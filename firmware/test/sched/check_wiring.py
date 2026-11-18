@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Le banc prouve que sched.c prend les bonnes decisions. Il ne prouve pas que le firmware s'en SERT :
+retirer le recontrole d'un portail avant l'ordre, ou appliquer des horaires avant de les avoir ecrits,
+laissait le banc vert. Ce controle lit le code et refuse :
+  - une tache qui ne decide pas par sched_due, ou qui n'envoie pas l'ordre par shutters_cmd_synced ;
+  - un ordre envoye sans recontroler la cible (sched_check sur shutters_target_kind) juste avant ;
+  - un enregistrement ou une restauration qui applique les horaires avant de les avoir ecrits en NVS ;
+  - une sauvegarde sans les horaires, une restauration qui ne les controle pas AVANT de rien changer,
+    ou qui ne les importe pas, ou dont l'echec d'ecriture ne remonte pas ;
+  - un demarrage sans sched_start() apres shutters_init() ;
+  - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire.
+
+  python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
+"""
+import pathlib, re, sys
+
+main = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent / "../../main")
+
+
+def body(src: str, signature: str) -> str:
+    """Le corps de la fonction dont la definition commence par signature (accolades equilibrees)."""
+    start = src.find(signature)
+    if start < 0:
+        return ""
+    i = src.index("{", start)
+    depth = 0
+    for j in range(i, len(src)):
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return src[i:j + 1]
+    return ""
+
+
+errors = []
+task_src = (main / "sched_task.c").read_text(encoding="utf-8")
+shutters = (main / "shutters.c").read_text(encoding="utf-8")
+boot = (main / "main.c").read_text(encoding="utf-8")
+web = (main / "web_ui.c").read_text(encoding="utf-8")
+
+task = body(task_src, "static void task(void *arg)")
+if "sched_due(" not in task:
+    errors.append("la tache ne decide pas par sched_due")
+if not re.search(r"const char \*why = sched_check\(&p, shutters_target_kind\(p\.target\)\);\s*"
+                 r"if \(why\) \{[^}]*continue; \}", task):
+    errors.append("la tache n'arrete pas un ordre dont la cible ne se programme plus (sched_check sur shutters_target_kind)")
+order = task.find("shutters_cmd_synced(")
+recheck = task.find("sched_check(&p, shutters_target_kind(")
+if order < 0:
+    errors.append("la tache n'envoie pas l'ordre par shutters_cmd_synced")
+elif recheck < 0 or recheck > order:
+    errors.append("la tache envoie l'ordre avant d'avoir recontrole la cible")
+if re.search(r"\bshutters_cmd\(", task):
+    errors.append("la tache envoie un ordre hors de shutters_cmd_synced (verrou d'emission entre cartes)")
+
+for sig, label in (("sched_set_rc_t sched_set_json(", "l'enregistrement"), ("esp_err_t sched_import(", "la restauration")):
+    b = body(task_src, sig)
+    save, apply_ = b.find("save_nvs("), b.find("apply(")
+    if save < 0 or apply_ < 0 or apply_ < save:
+        errors.append(f"{label} applique les horaires avant de les ecrire en NVS")
+    elif not re.search(r"if \((rc == SCHED_SET_OK && )?saved == ESP_OK\) apply\(", b):
+        errors.append(f"{label} applique les horaires meme quand l'ecriture en NVS echoue")
+
+if "sched_export()" not in body(shutters, "char *shutters_export_json(void)"):
+    errors.append("la sauvegarde n'exporte pas les horaires")
+imp = body(shutters, "int shutters_import_json(")
+check, reset, sched_imp = imp.find("sched_backup_check("), imp.find("reset_state();"), imp.find("sched_import(")
+if check < 0 or reset < 0 or check > reset:
+    errors.append("la restauration ne controle pas les horaires AVANT de changer la config")
+if sched_imp < 0:
+    errors.append("la restauration n'importe pas les horaires")
+if not re.search(r"if \(saved == ESP_OK\) saved = sched_saved;", imp):
+    errors.append("un echec d'ecriture des horaires a la restauration ne remonte pas (nvs)")
+
+if not re.search(r"shutters_init\(\);\s*sched_start\(\);", boot):
+    errors.append("le demarrage ne lance pas sched_start() juste apres shutters_init()")
+
+for method, handler in (("HTTP_GET", "h_sched_get"), ("HTTP_POST", "h_sched_post")):
+    if not re.search(r'reg\(s, "/api/sched",\s*' + method + r",\s*" + handler + r"\)", web):
+        errors.append(f"route /api/sched {method} absente")
+if not re.search(r"if \(!js\) return httpd_resp_send_err\(r, HTTPD_500_INTERNAL_SERVER_ERROR",
+                 body(web, "static esp_err_t h_sched_get(")):
+    errors.append("GET /api/sched repond sans les horaires quand la memoire manque (au lieu d'une erreur)")
+
+for e in errors:
+    print("FAIL", e)
+print("cablage de la programmation horaire :", "en echec" if errors else "ok")
+sys.exit(1 if errors else 0)

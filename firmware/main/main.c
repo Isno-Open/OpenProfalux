@@ -29,6 +29,7 @@
 #include "pfx_enrol.h"
 #include "web_ui.h"
 #include "ota.h"
+#include "sched_task.h"
 #include <esp_timer.h>
 #include <esp_mac.h>
 #include "mdns.h"
@@ -316,6 +317,7 @@ void app_main(void) {
     memprobe("boot-radio");
     shutters_set_update_auto(s_upd_auto);   /* avant shutters_init : la 1re verification en tient compte */
     shutters_init();
+    sched_start();   /* programmation horaire : apres les volets (ses cibles) */
     memprobe("boot-volets");
     pfx_enrol_init();   /* identite virtuelle 0x067 (apprentissage sans telecommande, experimental) */
     if (s_log_frames) shutters_set_log_frames(true);

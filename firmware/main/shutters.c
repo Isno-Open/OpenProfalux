@@ -11,6 +11,7 @@
 #include "pfx_enrol.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
 #include "virt_counter.h"   /* compteur des telecommandes virtuelles a la restauration */
+#include "sched_task.h"
 #include "cover_attrs.h"    /* description d'un appareil pour le portail cloud (attrs) */
 #include <string.h>
 #include <ctype.h>
@@ -1378,6 +1379,26 @@ uint16_t shutters_virt_counter_for_serial(uint32_t serial) {
     return 0;
 }
 
+/* Un portail n'a rien a faire dans un horaire (l'ouvrir en ton absence) : il est signale, et une
+ * centrale qui en contient un aussi, puisqu'elle diffuse l'ordre a ses membres. */
+sched_target_kind_t shutters_target_kind(const char *id) {
+    LOCK();
+    const volet_t *v = (id && *id) ? find_volet(id) : NULL;
+    sched_target_kind_t k = SCHED_TARGET_NONE;
+    if (v && v->central) {
+        k = SCHED_TARGET_CENTRAL;
+        char mid[SH_ID_LEN];
+        for (const char *p = cfg_members_next(v->members, mid); p; p = cfg_members_next(p, mid)) {
+            const volet_t *m = find_volet(mid);
+            if (m && !m->central && !is_zone(m) && m->type != TYPE_VOLET) { k = SCHED_TARGET_CENTRAL_MIXED; break; }
+        }
+    } else if (v) {
+        k = is_zone(v) ? SCHED_TARGET_ZONE : v->type != TYPE_VOLET ? SCHED_TARGET_NOT_SHUTTER : SCHED_TARGET_SHUTTER;
+    }
+    UNLOCK();
+    return k;
+}
+
 /* Cree (ou convertit) un volet VIRTUEL a partir d'une identite 0x067 enrolee : il apparait
  * dans l'onglet Volets + en cover HA, et pilote le moteur par generation (compteur roulant). */
 int shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter) {
@@ -2283,6 +2304,10 @@ char *shutters_export_json(void) {
     if (!root) return js;
     free(js);
     cJSON_AddItemToObject(root, "pfx_enrol", pfx_enrol_export());
+    /* + les horaires (sched_task.c), cle a part et seulement s'il y en a : sans programme,
+     * l'export reste identique a l'octet. */
+    cJSON *h = sched_export();
+    if (h) cJSON_AddItemToObject(root, "horaires", h);
     js = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return js;
@@ -2297,6 +2322,13 @@ int shutters_import_json(const char *js, const char **err) {
     /* Une sauvegarde, et rien d'autre : l'export des trames (meme onglet), {} ou []
      * passaient, et remettaient toute la config a zero avant de n'importer rien. */
     if (!cfg_model_is_backup(root)) { cJSON_Delete(root); return -1; }
+    /* Les horaires (sched_task.c) d'abord : illisibles, toute la restauration est refusee AVANT de
+     * rien changer, plutot qu'une config restauree sans ses horaires. */
+    char sched_err[96] = "";
+    if (sched_backup_check(cJSON_GetObjectItem(root, "horaires"), sched_err, sizeof(sched_err)) != 0) {
+        cJSON_Delete(root);
+        *err = "horaires"; return -1;
+    }
     LOCK();
     /* Copie de la config courante, pour pouvoir revenir en arriere. Sans copie, on ne
      * remplace pas une config qui a des volets ; sans volet, il n'y a rien a perdre. */
@@ -2331,6 +2363,8 @@ int shutters_import_json(const char *js, const char **err) {
     /* Table d'enrolement, et compteurs-photo des volets virtuels restaures : non confirmes,
      * un re-enrolement sautera devant le moteur au lieu de repartir derriere (issue #45). */
     pfx_enrol_import(cJSON_GetObjectItem(root, "pfx_enrol"));
+    /* Absente : horaires actuels gardes. Un echec d'ecriture compte comme celui de la config. */
+    esp_err_t sched_saved = sched_import(cJSON_GetObjectItem(root, "horaires"));
     for (int i = 0; i < s_nvolets; i++) if (is_pfx_virt(&s_volets[i])) pfx_enrol_unconfirm(s_volets[i].virt_serial);
     /* L'echec d'ecriture remonte a l'UI : une restauration repondait "ok" meme
      * quand la NVS pleine l'empechait de survivre au redemarrage. */
@@ -2340,6 +2374,7 @@ int shutters_import_json(const char *js, const char **err) {
     UNLOCK();
     pub_flush();
     cJSON_Delete(root);
+    if (saved == ESP_OK) saved = sched_saved;
     ESP_LOGI(TAG, "config restauree : %d volets, %d telecommandes%s", s_nvolets, s_nremotes,
              saved == ESP_OK ? "" : " (NON enregistree en NVS)");
     *err = saved == ESP_OK ? NULL : "nvs";

@@ -11,6 +11,7 @@
 #include "esp_err.h"
 #include <stdint.h>
 #include <time.h>
+#include "sched.h"   /* sched_target_kind_t (shutters_target_kind) */
 
 #define SH_MAX_VOLETS   24
 /* Longueur maximale (NUL compris) de la liste des membres d'une centrale, CSV
@@ -179,6 +180,9 @@ bool     shutters_virt_serial_used(uint32_t serial);        /* serial 0x067 déj
 bool     shutters_heard_serial_used(uint32_t serial);       /* serial déjà entendu sur l'air (télécommande tierce) ? */
 bool     shutters_virt_name_for_serial(uint32_t serial, char *out, size_t cap); /* volet virtuel de ce serial */
 uint16_t shutters_virt_counter_for_serial(uint32_t serial); /* compteur du volet de ce serial (0 si aucun) */
+/* Nature d'une cible de la programmation horaire (voir sched_target_kind_t).
+ * Prend le verrou des volets : ne pas appeler depuis le code qui le tient deja. */
+sched_target_kind_t shutters_target_kind(const char *id);
 
 #endif
 /* Publications perdues faute de place dans la file differee (voir PUB_DEFER_BUDGET). */

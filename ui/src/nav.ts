@@ -21,6 +21,7 @@ export interface Tab {
 
 export const TABS: Tab[] = [
   { id: TAB.control, label: 'Volets', icon: ICON.shutter },
+  { id: TAB.schedule, label: 'Programmations', short: 'Horaires', icon: ICON.schedule },
   {
     id: TAB.remotes, label: 'Appareils', icon: ICON.devices,
     sections: [

@@ -1,0 +1,74 @@
+/* sched : voir sched.h. */
+#include "sched.h"
+
+uint32_t sched_day(int year, int month, int mday) {
+    /* Jours depuis le 1970-01-01 du calendrier civil (algorithme de Howard Hinnant). */
+    int y = year - (month <= 2);
+    int era = (y >= 0 ? y : y - 399) / 400;
+    int yoe = y - era * 400;
+    int doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + mday - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (uint32_t)(era * 146097 + doe - 719468);
+}
+
+int sched_offset(uint32_t day, int idx, int jitter) {
+    if (jitter <= 0) return 0;
+    uint32_t h = day * 0x9E3779B1u ^ (uint32_t)(idx + 1) * 0x85EBCA77u;
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    return (int)(h % (uint32_t)(2 * jitter + 1)) - jitter;
+}
+
+int sched_minute_for(const sched_prog_t *p, int idx, uint32_t day, const sched_opts_t *o) {
+    int m = p->minute;
+    if (o && o->presence && p->vary) m += sched_offset(day, idx, o->jitter);
+    if (m < 0) m = 0;
+    if (m > SCHED_DAY_MINUTES - 1) m = SCHED_DAY_MINUTES - 1;
+    return m;
+}
+
+bool sched_due(const sched_prog_t *p, int idx, uint32_t day, int wday, int minute,
+               const sched_opts_t *o, uint32_t last_day) {
+    if (!p->on || wday < 0 || wday > 6 || !(p->days & (1u << wday))) return false;
+    if (last_day == day) return false;   /* une seule fois par jour (heure repetee a l'automne) */
+    int at = sched_minute_for(p, idx, day, o);
+    return minute >= at && minute <= at + SCHED_CATCHUP;
+}
+
+int sched_next(const sched_prog_t *progs, int n, uint32_t day, int wday, int minute,
+               const sched_opts_t *o, const uint32_t *last_day, int *in_days, int *at) {
+    for (int d = 0; d <= 7; d++) {
+        int best = -1, best_at = 0;
+        int wd = (wday + d) % 7;
+        for (int i = 0; i < n; i++) {
+            const sched_prog_t *p = &progs[i];
+            if (!p->on || !(p->days & (1u << wd))) continue;
+            int m = sched_minute_for(p, i, day + (uint32_t)d, o);
+            if (d == 0 && (m < minute || (last_day && last_day[i] == day))) continue;
+            if (best < 0 || m < best_at) { best = i; best_at = m; }
+        }
+        if (best >= 0) { if (in_days) *in_days = d; if (at) *at = best_at; return best; }
+    }
+    return -1;
+}
+
+const char *sched_check(const sched_prog_t *p, sched_target_kind_t target_kind) {
+    if (p->minute >= SCHED_DAY_MINUTES) return "heure invalide";
+    if (!(p->days & SCHED_ALL_DAYS)) return "aucun jour coché";
+    if (p->action >= SCHED_ACTION_COUNT) return "action inconnue";
+    if (p->action == SCHED_POS && p->value > SCHED_POS_MAX) return "position hors de 0 à 100 %";
+    if (!p->target[0]) return "aucune cible";
+    if (target_kind == SCHED_TARGET_NONE) return "cible introuvable (volet renommé ou supprimé ?)";
+    if (target_kind == SCHED_TARGET_NOT_SHUTTER) return "un portail ne se programme pas (volets, centrales et zones seulement)";
+    if (target_kind == SCHED_TARGET_CENTRAL_MIXED) return "cette centrale contient un portail : elle ne se programme pas";
+    if (p->action == SCHED_POS && target_kind == SCHED_TARGET_CENTRAL) return "position impossible vers une centrale";
+    if (p->action == SCHED_POS && target_kind == SCHED_TARGET_ZONE) return "position impossible vers une zone";
+    return 0;
+}
+
+bool sched_int_in(double v, int lo, int hi, int *out) {
+    if (!(v >= lo && v <= hi)) return false;   /* NaN compris : toute comparaison est fausse */
+    int i = (int)v;                            /* defini : v est dans les bornes d'un int */
+    if ((double)i != v) return false;          /* 20.5 n'est pas une valeur entiere */
+    *out = i;
+    return true;
+}
