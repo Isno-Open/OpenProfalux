@@ -97,9 +97,14 @@ typedef struct {
     int   target;            /* -1 = aucun, sinon 0..100 */
     bool  own_move;          /* true = notre commande (on stream) ; false = externe (on suit sans emettre) */
     int64_t last_tick_us;
-    /* Generation de l'ordre pas a pas en cours : chaque nouvel ordre l'avance, et un ordre a plusieurs appuis
-     * qui la retrouve changee apres une attente s'efface devant le plus recent (un stop interrompt la suite). */
-    uint8_t step_gen;
+    /* Appuis planifies d'un ordre pas a pas : le premier part tout de suite, les suivants a step_due_us, emis par la
+     * boucle de suivi. Personne n'attend : un nouvel ordre (un stop) arrive tout de suite et remplace le plan.
+     * step_planned faux (valeur d'une fiche neuve, remise a zero) : rien de planifie. step_want : la commande visee.
+     * step_left : appuis encore permis (au plus la longueur du cycle). */
+    bool    step_planned;
+    int8_t  step_want;
+    uint8_t step_left;
+    int64_t step_due_us;
     int   pub_pos;           /* derniere position publiee MQTT (evite le spam) */
     int   pub_dir;           /* derniere direction publiee MQTT */
 } volet_t;

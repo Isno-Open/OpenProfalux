@@ -970,8 +970,8 @@ static void end_of_travel(volet_t *v) {
 /* Un appui : emet la trame du bouton pas a pas, avance le cycle et suit ce que fait le portail. false si rien
  * n'est parti. Le bouton pas a pas porte toutes les commandes de son cycle : sa trame est celle d'ouvrir. */
 static bool step_press_once(volet_t *v, const catalog_cycle_t *c) {
-    /* Le mouvement en cours avance jusqu'a cet appui : entre deux appuis d'une meme commande, la boucle de suivi n'a
-     * pas la main (verrou). S'il a atteint sa butee, la carte a deja saute le stop. */
+    /* Le mouvement en cours avance jusqu'a cet appui (la boucle de suivi a pu ne pas encore passer). S'il a atteint
+     * sa butee, la carte a deja saute le stop. */
     if (integrate_move(v, esp_timer_get_time())) end_of_travel(v);
     radio_pause_rx(true);   /* comme start_move : l'ecoute ne doit pas bloquer le TX */
     if (!emit_cmd(v, CAT_CMD_UP)) { radio_pause_rx(false); return false; }
@@ -993,25 +993,12 @@ static int step_remaining(volet_t *v, const catalog_cycle_t *c, catalog_cmd_t wa
     if (integrate_move(v, esp_timer_get_time())) end_of_travel(v);
     return step_presses(c, step_next_of(v, c), step_state(v), want);
 }
-/* Attente entre deux appuis, verrou RELACHE : pendant ce temps, la boucle de suivi integre les autres appareils et
- * emet leurs STOP aux positions demandees. Au retour, l'appareil est retrouve par son nom (une suppression a pu
- * decaler le tableau). NULL : il a disparu, ou un ordre plus recent a pris la main (sa generation a change). */
-static volet_t *step_wait(const char *id, uint8_t gen, uint32_t gap_ms) {
-    UNLOCK();
-    pub_flush();
-    vTaskDelay(pdMS_TO_TICKS(gap_ms));
-    LOCK();
-    volet_t *v = find_volet(id);
-    if (!v) { ESP_LOGW(TAG, "pas a pas '%s' : appareil disparu pendant l'attente, appuis restants abandonnes", id); return NULL; }
-    if (v->step_gen != gen) { ESP_LOGW(TAG, "pas a pas '%s' : un ordre plus recent prend la main", id); return NULL; }
-    return v;
-}
-/* Ordre ouvrir / fermer / stop : autant d'appuis que le cycle en demande, espaces de press_gap_ms. L'attente relache
- * le verrou (step_wait) : `*vp` peut donc changer, et vaut NULL si l'appareil a disparu ou si un ordre plus recent l'a
- * remplace. 0 : obtenu (ou deja obtenu, ou remplace) ; SH_CMD_REFUSED : rien emis, ou le cycle n'y mene pas. */
-static int step_command(volet_t **vp, const catalog_cycle_t *c, catalog_cmd_t want) {
-    volet_t *v = *vp;
-    const uint8_t gen = ++v->step_gen;   /* tout ordre interrompt la suite d'appuis d'un ordre precedent */
+/* Ordre ouvrir / fermer / stop : autant d'appuis que le cycle en demande, espaces de press_gap_ms. Le premier part tout
+ * de suite ; les suivants sont PLANIFIES (step_tick, dans la boucle de suivi) : la tache qui a recu l'ordre (serveur
+ * web, MQTT) ne l'attend pas, et un ordre suivant (un stop) est traite aussitot. Tout ordre remplace le plan d'avant.
+ * 0 : obtenu, ou en route ; SH_CMD_REFUSED : rien emis, ou le cycle n'y mene pas. */
+static int step_command(volet_t *v, const catalog_cycle_t *c, catalog_cmd_t want) {
+    v->step_planned = false;   /* tout ordre efface les appuis planifies d'un ordre precedent */
     /* Sans temps de course mesure, la fin de course suivie n'est qu'un repli : en deduire plusieurs appuis risquerait
      * d'arreter un portail qu'on voulait fermer. Un appui alors, comme la telecommande, et le suivi reste indicatif.
      * Stop compris : l'immobilite n'est qu'estimee (fin de course de repli), le portail peut rouler encore. */
@@ -1022,23 +1009,40 @@ static int step_command(volet_t **vp, const catalog_cycle_t *c, catalog_cmd_t wa
     /* Un arret demande a un portail immobile ne fait rien : un appui le mettrait en marche. Etalonne, son immobilite
      * se deduit d'une course mesuree. */
     if (want == CAT_CMD_STOP && v->dir == 0) return 0;
-    /* Appui par appui, l'action restante est RECALCULEE : pendant l'attente, le portail peut atteindre une butee, et
-     * la carte saute alors le stop prevu ; un nombre d'appuis fige d'avance finirait par un appui de trop. L'attente
-     * ne precede qu'un appui encore necessaire. Au plus la longueur du cycle. */
-    for (int i = 0; ; i++) {
-        int k = step_remaining(v, c, want);
-        if (k > 0 && i) {
-            char id[SH_ID_LEN]; strlcpy(id, v->id, sizeof id);
-            if (!(v = *vp = step_wait(id, gen, c->press_gap_ms))) return 0;
-            if (!(c = step_cycle_of(v))) return SH_CMD_REFUSED;   /* type change pendant l'attente */
-            k = step_remaining(v, c, want);
-        }
-        if (k == 0) return 0;
-        if (k < 0 || i >= c->len) {
-            ESP_LOGW(TAG, "pas a pas '%s' : ordre %s refuse, le cycle du type '%s' n'y mene pas", v->id, catalog_cmd_name(want), v->type);
-            return SH_CMD_REFUSED;
-        }
-        if (!step_press_once(v, c)) return SH_CMD_REFUSED;
+    int k = step_remaining(v, c, want);
+    if (k == 0) return 0;
+    if (k < 0) {
+        ESP_LOGW(TAG, "pas a pas '%s' : ordre %s refuse, le cycle du type '%s' n'y mene pas", v->id, catalog_cmd_name(want), v->type);
+        return SH_CMD_REFUSED;
+    }
+    if (!step_press_once(v, c)) return SH_CMD_REFUSED;
+    if (step_remaining(v, c, want) > 0 && c->len > 1) {
+        v->step_planned = true; v->step_want = (int8_t)want; v->step_left = (uint8_t)(c->len - 1);
+        v->step_due_us = esp_timer_get_time() + (int64_t)c->press_gap_ms * 1000;
+    }
+    return 0;
+}
+/* Boucle de suivi (LOCK pris) : l'appui planifie d'un ordre pas a pas, s'il est du. L'action restante est RECALCULEE a
+ * chaque appui : pendant l'attente, le portail peut atteindre une butee, et la carte saute alors le stop prevu ; un
+ * nombre d'appuis fige d'avance finirait par un appui de trop. */
+static void publish_volet_state(volet_t *v);   /* defini plus bas */
+static void step_tick(volet_t *v, int64_t now) {
+    if (!v->step_planned || now < v->step_due_us) return;
+    const catalog_cmd_t want = (catalog_cmd_t)v->step_want;
+    v->step_planned = false;
+    const catalog_cycle_t *c = step_cycle_of(v);
+    if (!c) return;   /* type change entre-temps */
+    const int k = step_remaining(v, c, want);
+    if (k == 0) return;
+    if (k < 0 || !v->step_left) {
+        ESP_LOGW(TAG, "pas a pas '%s' : ordre %s abandonne, le cycle du type '%s' n'y mene pas", v->id, catalog_cmd_name(want), v->type);
+        return;
+    }
+    if (!step_press_once(v, c)) return;
+    publish_volet_state(v);
+    if (step_remaining(v, c, want) > 0 && v->step_left > 1) {
+        v->step_planned = true; v->step_left--;
+        v->step_due_us = now + (int64_t)c->press_gap_ms * 1000;
     }
 }
 /* Redemarrage pendant une course : la fiche a garde le cycle d'un portail EN MOUVEMENT (le prochain appui est le
@@ -1058,15 +1062,13 @@ static void resume_steps_at_boot(void) {
     }
 }
 /* Ordre a un appareil (hors centrale) : par le cycle de son bouton pas a pas s'il en a un, sinon par le bouton de
- * chaque commande. `step` : un appui du bouton pas a pas. 0 si emis (ou deja obtenu), SH_CMD_REFUSED sinon. Un ordre
- * a plusieurs appuis relache le verrou entre deux : au retour, `*vp` est l'appareil retrouve, ou NULL. */
-static int device_cmd(volet_t **vp, const char *cmd, int value) {
-    volet_t *v = *vp;
+ * chaque commande. `step` : un appui du bouton pas a pas. 0 si emis (ou deja obtenu), SH_CMD_REFUSED sinon. */
+static int device_cmd(volet_t *v, const char *cmd, int value) {
     const catalog_cycle_t *c = step_cycle_of(v);
     const int want = catalog_cmd_of(cmd);
     if (c) {
-        if (!strcmp(cmd, CMD_STEP)) { v->step_gen++; return step_press_once(v, c) ? 0 : SH_CMD_REFUSED; }
-        if (want == CAT_CMD_UP || want == CAT_CMD_STOP || want == CAT_CMD_DOWN) return step_command(vp, c, (catalog_cmd_t)want);
+        if (!strcmp(cmd, CMD_STEP)) { v->step_planned = false; return step_press_once(v, c) ? 0 : SH_CMD_REFUSED; }
+        if (want == CAT_CMD_UP || want == CAT_CMD_STOP || want == CAT_CMD_DOWN) return step_command(v, c, (catalog_cmd_t)want);
         ESP_LOGW(TAG, "'%s' : commande %s sans objet pour un bouton pas a pas, refusee", v->id, cmd);
         return SH_CMD_REFUSED;
     }
@@ -1353,30 +1355,16 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
     ESP_LOGW(TAG, "CMD %s '%s' (up=%dc stop=%dc down=%dc)", cmd, id,
              (int)strlen(v->up), (int)strlen(v->stop), (int)strlen(v->down));
     if (v->central) {   /* centrale : diffuse la commande a chaque volet membre (CSV) */
-        /* Un portail membre relache le verrou entre ses appuis : la liste et la centrale elle-meme peuvent changer
-         * pendant ce temps. On parcourt donc une COPIE des membres, et on retrouve la centrale par son nom. */
-        char cid[SH_ID_LEN], mid[SH_ID_LEN];
-        strlcpy(cid, v->id, sizeof cid);
-        /* La diffusion porte sa generation, comme l'ordre d'un portail : un ordre plus recent donne a la centrale
-         * pendant l'attente d'un membre (un Stop) l'avance, et la suite de la liste n'est plus commandee. */
-        const uint8_t cgen = ++v->step_gen;
-        char *members = strdup(v->members ? v->members : "");   /* sur le tas : la liste peut faire ~600 octets */
-        if (!members) { ESP_LOGW(TAG, "CMD %s '%s' : memoire insuffisante, refusee", cmd, cid); UNLOCK(); return SH_CMD_REFUSED; }
-        for (const char *p = cfg_members_next(members, mid); p; p = cfg_members_next(p, mid)) {
+        char mid[SH_ID_LEN];
+        for (const char *p = cfg_members_next(v->members, mid); p; p = cfg_members_next(p, mid)) {
             volet_t *m = find_volet(mid);
-            if (!m || !strcmp(mid, cid) || m->central) continue;
+            if (!m || m == v || m->central) continue;
             /* un membre qui refuse la commande (aucun bouton ne la porte) ne bloque pas les autres ; un portail
-             * pas a pas y obeit par son cycle */
+             * pas a pas y obeit par son cycle (ses appuis suivants sont planifies, la diffusion ne les attend pas) */
             const int mc = catalog_cmd_of(cmd);
-            if (mc == CAT_CMD_UP || mc == CAT_CMD_DOWN || mc == CAT_CMD_STOP) device_cmd(&m, cmd, 0);
-            if (m) publish_volet_state(m);
-            /* un membre a plusieurs appuis a relache le verrou : la centrale a pu etre supprimee, ou recevoir un
-             * ordre plus recent, qui a deja commande toute la liste */
-            const volet_t *c = find_volet(cid);
-            if (!c || c->step_gen != cgen) { ESP_LOGW(TAG, "centrale '%s' : un ordre plus recent prend la main, diffusion de %s arretee", cid, cmd); break; }
+            if (mc == CAT_CMD_UP || mc == CAT_CMD_DOWN || mc == CAT_CMD_STOP) device_cmd(m, cmd, 0);
+            publish_volet_state(m);
         }
-        free(members);
-        if (!(v = find_volet(cid))) { UNLOCK(); pub_flush(); return 0; }   /* centrale supprimee pendant un portail */
         if (!strcmp(cmd, "up")) v->position = 0; else if (!strcmp(cmd, "down")) v->position = 100;
         v->dir = 0;
         publish_volet_state(v);
@@ -1399,8 +1387,8 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         ESP_LOGW(TAG, "CMD pos refusee : '%s' est une zone", id);
         UNLOCK(); return -1;
     }
-    const int rc = device_cmd(&v, cmd, value);
-    if (v) publish_volet_state(v);
+    const int rc = device_cmd(v, cmd, value);
+    publish_volet_state(v);
     UNLOCK();
     pub_flush();
     return rc;
@@ -1537,6 +1525,7 @@ static void tick_task(void *arg) {
         int64_t now = esp_timer_get_time();
         for (int i = 0; i < s_nvolets; i++) {
             volet_t *v = &s_volets[i];
+            step_tick(v, now);   /* appui planifie d'un ordre pas a pas (portail) */
             if (v->dir == 0) continue;
             const bool reached = integrate_move(v, now);
             if (reached) {
