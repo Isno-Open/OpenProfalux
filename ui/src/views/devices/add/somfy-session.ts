@@ -7,5 +7,8 @@ import type { Tone } from '../../../domain';
 export const name = ref('');
 export const address = ref('');
 export const created = ref('');   // id du volet cree ; vide = rien de cree
+/* Le profil avec lequel il a ete cree : un autre profil Somfy (un autre format de trame) repart d'un formulaire vide,
+   au lieu d'appairer le volet du premier (revue de la PR #156). */
+export const createdWith = ref('');
 export const message = ref<{ tone: Tone; text: string } | null>(null);
-export function startOver(): void { name.value = ''; address.value = ''; created.value = ''; message.value = null; }
+export function startOver(): void { name.value = ''; address.value = ''; created.value = ''; createdWith.value = ''; message.value = null; }

@@ -10,7 +10,7 @@ import { BUTTON, TONE } from '../../../domain';
 import OpField from '../../../components/base/OpField.vue';
 import OpButton from '../../../components/base/OpButton.vue';
 import OpStatline from '../../../components/base/OpStatline.vue';
-import { address, created, message, name, startOver } from './somfy-session';
+import { address, created, createdWith, message, name, startOver } from './somfy-session';
 
 const props = defineProps<{ profile: ProfileView }>();
 const emit = defineEmits<{ started: []; done: []; resumed: [] }>();
@@ -22,6 +22,7 @@ const ADDRESS_MAX = 0xFFFFFF;
 onMounted(() => {
   /* Le volet en cours a ete supprime entre-temps (Appareils) : plus rien a appairer. */
   if (created.value && state.status && !state.status.volets.some(d => d.id === created.value)) startOver();
+  if (created.value && createdWith.value !== props.profile.id) startOver();
   if (created.value) emit('resumed'); else emit('started');
 });
 function generate(): void {
@@ -34,6 +35,7 @@ async function create(): Promise<void> {
   try {
     await api.somfyCreate({ id: n, address: address.value.trim(), profile: props.profile.id });
     created.value = n;
+    createdWith.value = props.profile.id;
     message.value = { tone: TONE.ok, text: `Volet « ${n} » créé. Appaire maintenant le moteur.` };
     refresh();
     emit('done');
