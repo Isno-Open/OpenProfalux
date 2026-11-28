@@ -8,6 +8,7 @@
  */
 #include "pfx_enrol.h"
 #include "catalog.h"
+#include "enrol_tx.h"
 #include "keeloq.h"
 #include "pfx_keys.h"
 #include "shutters.h"
@@ -350,7 +351,6 @@ int pfx_enrol_frame(uint32_t serial, uint8_t button, uint16_t counter, char out[
  * du volet enregistre ensuite ces memes valeurs (web_ui), pour les commandes ulterieures. */
 static tx_params_t s_tx = { 0, 0, -1, -1 };
 void pfx_enrol_set_tx_params(const tx_params_t *p) { s_tx = p ? *p : (tx_params_t){ 0, 0, -1, -1 }; }
-
 static int emit(uint8_t button, uint16_t counter) {
     if (!s_id.active) return -1;
     const catalog_protocol_t *p = keeloq();
@@ -361,7 +361,7 @@ static int emit(uint8_t button, uint16_t counter) {
         return -1;
     }
     ESP_LOGW(TAG, "TX 0x067 serial=0x%07X btn=0x%X cnt=%u te=%u",
-             (unsigned)s_id.serial, button, counter, (unsigned)cc1101_get_tx_te());
+             (unsigned)s_id.serial, button, counter, (unsigned)enrol_tx_emitted_te(&s_tx, cc1101_get_tx_te()));
     return 0;
 }
 
@@ -390,7 +390,7 @@ int pfx_enrol_emit_learn(void) {
         vTaskDelay(pdMS_TO_TICKS(p->enrol.burst_gap_ms));
     }
     ESP_LOGW(TAG, "TX 0x067 APPRENTISSAGE serial=0x%07X btn=0x%X cnt=%u (%d salves) te=%u",
-             (unsigned)s_id.serial, (unsigned)p->enrol.code, cnt, p->enrol.bursts, (unsigned)cc1101_get_tx_te());
+             (unsigned)s_id.serial, (unsigned)p->enrol.code, cnt, p->enrol.bursts, (unsigned)enrol_tx_emitted_te(&s_tx, cc1101_get_tx_te()));
     return 0;
 }
 
