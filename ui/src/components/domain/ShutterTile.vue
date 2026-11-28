@@ -29,7 +29,9 @@ const status = computed(() => state.status);
 const type = computed(() => typeOf(props.device));
 const isCentral = computed(() => !!props.device.central);
 const isZone = computed(() => !isCentral.value && !!props.device.zone);
-const isGate = computed(() => type.value.key === DEVICE_TYPE.gate);
+/* Le role prime sur le type, comme pour l'icone (deviceIcon) : une centrale ou une zone diffuse ▲ ■ ▼ a ses membres,
+   meme si sa fiche a garde le type d'un portail dont elle a repris le nom. Un appui pas a pas n'y serait transmis a personne. */
+const isGate = computed(() => !isCentral.value && !isZone.value && type.value.key === DEVICE_TYPE.gate);
 const icon = computed<IconName>(() => (isCentral.value ? ICON.central : isZone.value ? ICON.zone : isGate.value ? ICON.gate : ICON.shutter));
 /* Position affichee seulement avec l'ecoute permanente : sans elle, un appui sur la vraie telecommande
    desynchronise l'estimation, et un pourcentage faux est pire qu'aucun. */

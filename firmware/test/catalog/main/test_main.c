@@ -149,6 +149,8 @@ int main(int argc, char **argv) {
     refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "},\"w\":{" ENT "}},"
             "\"profiles\":[{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\",\"w\"],\"radio\":{\"freq_khz\":868000}}]}",
             "plus de types que la fiche", "R24 profil a deux types, la fiche n'en retient qu'un");
+    refused("{\"protocols\":{\"c\":{\"encoder\":\"raw-replay\",\"press\":{\"frames\":8}}},\"types\":{\"v\":{" ENT "}}}",
+            "press.gap_us exige", "R25 rejeu sans ecart entre trames");
     refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
             "\"profiles\":[{\"id\":\"b\",\"inherits\":\"a\"},{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000}}]}",
             "base absente", "R13 base declaree apres ce qui en herite");

@@ -42,6 +42,10 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_CO
 #define CATALOG_FRAMES_MAX       255       /* trames par appui, trames par salve, salves d'enrolement (un octet) */
 #define CATALOG_FRAME_GAP_MAX_US 1000000   /* plus long ecart entre deux trames d'un appui */
 #define CATALOG_BURST_GAP_MAX_MS 60000     /* plus long ecart entre deux salves d'enrolement */
+/* Encodeurs sans ecart entre trames qui leur soit propre : leur protocole doit declarer press.gap_us. Le rejeu brut
+ * rejoue une capture, il n'a pas de norme qui fixe ce silence. Le lecteur refuse un tel protocole sans ecart, et le
+ * generateur avant lui (sinon chaque emission de ce protocole serait refusee). */
+#define CATALOG_GAP_REQUIRED_ENCODERS "raw-replay"
 
 /* L'entite Home Assistant d'un type (types[].entity). La FAMILLE (component) est du code : le firmware sait
  * annoncer celles-ci, et seulement celles-ci. La CLASSE (device_class) est une donnee : un type nouveau d'une

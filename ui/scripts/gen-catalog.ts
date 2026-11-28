@@ -68,6 +68,8 @@ export interface FirmwareLimits {
   code: number; frames: number; frameGapUs: number; burstGapMs: number;
   /** les types qu'un profil peut declarer : la fiche n'en retient que ce nombre */
   profileTypes: number;
+  /** les encodeurs dont le protocole doit declarer press.gap_us */
+  gapRequired: string[];
   /** les familles d'entites Home Assistant que le firmware sait annoncer, et les classes d'un cover */
   components: string[]; coverClasses: string[];
 }
@@ -87,7 +89,7 @@ export function firmwareLimits(path = CATALOG_H): FirmwareLimits {
   return { components: names('CATALOG_COMPONENTS'), coverClasses: names('CATALOG_COVER_CLASSES'), profiles: value('CATALOG_PROFILES_MAX'), types: value('CATALOG_TYPES_MAX'), models: value('CATALOG_MODELS_MAX'),
     id: value('CATALOG_ID_MAX'), name: value('CATALOG_NAME_MAX'), cycle: value('CATALOG_CYCLE_MAX'), pressGapMs: value('CATALOG_PRESS_GAP_MAX_MS'),
     code: value('CATALOG_CODE_MAX'), frames: value('CATALOG_FRAMES_MAX'), frameGapUs: value('CATALOG_FRAME_GAP_MAX_US'), burstGapMs: value('CATALOG_BURST_GAP_MAX_MS'),
-    profileTypes: value('CATALOG_PROFILE_TYPES_MAX') };
+    profileTypes: value('CATALOG_PROFILE_TYPES_MAX'), gapRequired: names('CATALOG_GAP_REQUIRED_ENCODERS') };
 }
 
 /** Ce que le lecteur du firmware accepte (catalog.c) : tailles, et un protocole au plus par encodeur. */
@@ -132,6 +134,7 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
     const press = obj(p.press), enrol = obj(p.enrol);
     over('press.frames', press.frames, limits.frames);
     over('press.gap_us', press.gap_us, limits.frameGapUs);
+    if (press.gap_us === undefined && limits.gapRequired.includes(String(p.encoder))) errors.push(`firmware : protocole ${key}, encodeur ${String(p.encoder)} sans press.gap_us, que le lecteur exige`);
     over('enrol.code', enrol.code, limits.code);
     // une trame d'enrolement en salves se decrit entiere : le lecteur exige les trois avec le code
     if (enrol.code !== undefined)

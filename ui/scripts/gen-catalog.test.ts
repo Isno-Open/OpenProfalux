@@ -241,6 +241,16 @@ const PROTOCOL_LIMITS: [string, (p: Json, over: (max: number) => number) => void
   ['enrol.bursts', (p, over) => { p.enrol.bursts = over(limits.frames); }, () => limits.frames],
   ['enrol.burst_gap_ms', (p, over) => { p.enrol.burst_gap_ms = over(limits.burstGapMs); }, () => limits.burstGapMs],
 ];
+test('firmware : un protocole de rejeu sans ecart entre trames est refuse a la construction', () => {
+  const doc = real();
+  const protocols: Json = doc.protocols;
+  const found = Object.entries(protocols).find(([k, p]) => !k.startsWith('_') && limits.gapRequired.includes(p?.encoder));
+  assert.ok(found, 'le catalogue a un protocole dont l\'encodeur exige press.gap_us');
+  const [key, p] = found;
+  delete p.press.gap_us;
+  refuses(doc, new RegExp(`firmware : protocole ${key}, encodeur ${p.encoder} sans press\\.gap_us, que le lecteur exige`));
+});
+
 for (const field of ENROL_BURST_FIELDS) {
   test(`firmware : enrol.code sans enrol.${field} est refuse a la construction`, () => {
     const doc = real(); const [key, p] = enrolProtocol(doc);

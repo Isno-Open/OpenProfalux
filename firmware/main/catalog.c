@@ -91,6 +91,9 @@ static int read_protocol(const cJSON *p, char *err, size_t errlen) {
         out->code[cmd] = (int8_t)code;
     }
 
+    static const char *const GAP_REQUIRED[] = { CATALOG_GAP_REQUIRED_ENCODERS };
+    bool gap_required = false;
+    for (size_t i = 0; i < sizeof GAP_REQUIRED / sizeof *GAP_REQUIRED; i++) if (!strcmp(ENCODER_NAME[enc], GAP_REQUIRED[i])) gap_required = true;
     const cJSON *press = cJSON_GetObjectItemCaseSensitive(p, "press");
     long frames = int_in(press, "frames", 1, CATALOG_FRAMES_MAX);
     if (frames < 0) return fail(err, errlen, "press.frames absent ou hors 1..255", key);
@@ -99,7 +102,7 @@ static int read_protocol(const cJSON *p, char *err, size_t errlen) {
         long gap = int_in(press, "gap_us", 1, CATALOG_FRAME_GAP_MAX_US);
         if (gap < 0) return fail(err, errlen, "press.gap_us hors 1..1000000", key);
         out->press_gap_us = (uint32_t)gap;
-    }
+    } else if (gap_required) return fail(err, errlen, "press.gap_us exige par cet encodeur", key);
 
     const cJSON *enrol = cJSON_GetObjectItemCaseSensitive(p, "enrol");
     if (enrol) {
