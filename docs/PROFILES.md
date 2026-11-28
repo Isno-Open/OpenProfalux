@@ -279,7 +279,8 @@ passent par le modèle « Capture radio ».
 | boutons | portés par le **type** (`commands`, `buttons`) ; le protocole dit s'il les impose (`fixed`) ou non (`free`) |
 | types par profil | une liste (`types`) dans le schéma, mais un seul type par profil : la fiche n'en retient qu'un, et le générateur comme le boîtier refusent davantage |
 | type de l'appareil | la **clé** du type dans la fiche (`volet`, `portail`), attribuée par le profil choisi à l'ajout ; Home Assistant reçoit la famille et la classe du type |
-| procédures d'ajout | déclarées par protocole et par méthode ; l'écran d'ajout unique qui les déroule est l'étape 8 de #134 |
+| procédures d'ajout | déclarées par protocole et par méthode, avec les textes du profil (`before`, `gestures`). Un seul écran les déroule (`AddFlow.vue`, adresse `#remotes/ajout/<profil>`) : il lit les étapes, et chaque méthode n'apporte que ce qui parle à son API (identifier, capturer, émettre, piloter, enregistrer). Retirer une étape du catalogue la retire de l'écran |
+| pavé de commande | choisi d'après les boutons du type (`DevicePad.vue`) : un bouton pas à pas donne le bouton unique du portail, sinon ▲ ■ ▼ ; le même dans l'onglet Volets et à l'étape « tester » |
 | héritage | `inherits`, résolu par le générateur et par le boîtier, sans boucle |
 | schéma | `profiles.schema.json` ; le générateur engendre les types TypeScript et refuse un catalogue que le firmware ne saurait pas lire |
 | fiches d'avant #134 | migrées au démarrage : le numéro de type (mode legacy) devient sa clé, et chaque fiche reçoit son profil |

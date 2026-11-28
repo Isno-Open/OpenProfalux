@@ -104,7 +104,7 @@ export const TAB = {
 export type TabId = ValueOf<typeof TAB>;
 export const SECTION = {
   add: 'add', devices: 'devices', central: 'central', calibration: 'calib', captured: 'list',
-  learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy',
+  learn: 'learn', replay: 'rejeu', procedure: 'ajout',
   wifi: 'wifi', mqtt: 'mqtt', cloud: 'cloud',
   device: 'device', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;

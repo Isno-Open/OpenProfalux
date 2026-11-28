@@ -6,12 +6,11 @@ import { computed } from 'vue';
 import { state, sendCommand, remoteName } from '../../store';
 import { typeOf } from '../../profiles';
 import type { Device } from '../../api/types';
-import { COMMAND, DEVICE_TYPE, TONE, type Command } from '../../domain';
+import { COMMAND, TONE, type Command } from '../../domain';
 import { ICON, type IconName } from '../../icons';
 import OpIcon from '../base/OpIcon.vue';
 import OpBadge from '../base/OpBadge.vue';
-import ShutterControl from './ShutterControl.vue';
-import GateControl from './GateControl.vue';
+import DevicePad from './DevicePad.vue';
 import PositionBar from './PositionBar.vue';
 import BatteryBadge from './BatteryBadge.vue';
 import SignalBars from './SignalBars.vue';
@@ -31,7 +30,7 @@ const isCentral = computed(() => !!props.device.central);
 const isZone = computed(() => !isCentral.value && !!props.device.zone);
 /* Le role prime sur le type, comme pour l'icone (deviceIcon) : une centrale ou une zone diffuse ▲ ■ ▼ a ses membres,
    meme si sa fiche a garde le type d'un portail dont elle a repris le nom. Un appui pas a pas n'y serait transmis a personne. */
-const isGate = computed(() => !isCentral.value && !isZone.value && type.value.key === DEVICE_TYPE.gate);
+const isGate = computed(() => !isCentral.value && !isZone.value && type.value.stepLabel !== null);
 const icon = computed<IconName>(() => (isCentral.value ? ICON.central : isZone.value ? ICON.zone : isGate.value ? ICON.gate : ICON.shutter));
 /* Position affichee seulement avec l'ecoute permanente : sans elle, un appui sur la vraie telecommande
    desynchronise l'estimation, et un pourcentage faux est pire qu'aucun. */
@@ -44,7 +43,6 @@ const signal = computed(() => {
   for (const f of status.value?.rf ?? []) if (props.device.serials.includes(f.serial)) return f.rssi;
   return null;
 });
-const gateLabel = computed(() => type.value.capture[0]?.label);
 const send = (cmd: Command, value?: number): Promise<void> =>
   sendCommand(value == null ? { id: props.device.id, cmd } : { id: props.device.id, cmd, value });
 </script>
@@ -66,8 +64,7 @@ const send = (cmd: Command, value?: number): Promise<void> =>
       </span>
     </header>
 
-    <GateControl v-if="isGate" :label="gateLabel" :sending="sending === COMMAND.step" :disabled="busy" @command="cmd => send(cmd)" />
-    <ShutterControl v-else :labels="type.dpad" :sending="sending" :disabled="busy" @command="cmd => send(cmd)" />
+    <DevicePad :type="type" :directional="!isGate" :sending="sending" :disabled="busy" @command="cmd => send(cmd)" />
 
     <PositionBar v-if="positional" :position="device.position" :disabled="busy" @choose="p => send(COMMAND.position, p)" />
 

@@ -8,6 +8,7 @@ import {
   type Command, type FieldKind, type Flow, type Mechanism, type MoveCommand, type TxFieldName,
 } from './domain';
 import { resolveProfiles } from './lib/detection';
+import { resolveProcedure, type ProcedureStep } from './lib/procedure';
 import { ICON, type IconName } from './icons';
 import { state } from './store';
 
@@ -36,6 +37,7 @@ export interface ProfileView {
   tx: NonNullable<Profile['tx']>;
   models: string[];
   instructions: NonNullable<Profile['instructions']>;
+  procedure: ProcedureStep[];   // la procedure du protocole pour cette methode, avec les textes du profil
 }
 
 export const catalog = (): Catalog | null => state.profiles;
@@ -46,8 +48,8 @@ const protocols = (): Record<string, Protocol> => state.profiles?.protocols ?? {
    copie), ou un clone (code tournant copie : le boitier apprend l'identite). */
 const mechanismOf = (add: AddMethod, protocol: Protocol | undefined): Mechanism =>
   add === ADD.enrol ? MECHANISM.enrolment : protocol?.code === CODE_FIXED ? MECHANISM.replay : MECHANISM.clone;
-/* Parcours d'aujourd'hui d'un enrolement, par encodeur. Un seul ecran deroulera la procedure du protocole (#134,
-   etape 8) ; d'ici la, chaque encodeur garde le sien. */
+/* Ce qui fait les etapes propres a une methode (identifier, capturer, emettre), par encodeur : le pilote de l'ecran
+   d'ajout (views/devices/add). Les etapes elles-memes viennent du protocole. */
 const ENROL_FLOW: Partial<Record<Encoder, Flow>> = { [ENCODER.keeloq]: FLOW.enrolPfx, [ENCODER.somfyRts]: FLOW.createSomfy };
 const COPY_FLOW: Record<Mechanism, Flow> = { [MECHANISM.replay]: FLOW.replay, [MECHANISM.clone]: FLOW.learn, [MECHANISM.enrolment]: FLOW.learn };
 
@@ -62,6 +64,7 @@ function view(p: Profile): ProfileView | null {
     id: p.id, name: p.name, description: p.description, brand: p.brand ?? p.name, type: p.types[0], protocol: p.protocol ?? '',
     encoder: protocol.encoder, add: p.add, mechanism, flow, band: radio.band, freq_khz: radio.freq_khz, rx: radio.rx,
     tx: p.tx ?? {}, models: p.models ?? [], instructions: p.instructions ?? {},
+    procedure: resolveProcedure(protocol.procedures[p.add], p.instructions ?? {}),
   };
 }
 
@@ -94,17 +97,19 @@ export interface TypeView {
   travel_s?: DeviceType['travel_s'];
   dpad: Record<MoveCommand, string>;          // libelles des commandes (pave, Home Assistant, cloud)
   capture: { cmd: Command; label: string }[]; // un creneau de capture par bouton
+  stepLabel: string | null;                   // le bouton pas a pas du type (portail), null s'il n'en a pas : le pave le suit
 }
 const DEFAULT_DPAD: Record<MoveCommand, string> = { [COMMAND.up]: 'Montée', [COMMAND.stop]: 'Stop', [COMMAND.down]: 'Descente' };
 export function typeView(key: string): TypeView {
   const t = types()[key];
-  if (!t) return { key, label: 'Volet', positional: true, dpad: DEFAULT_DPAD, capture: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })) };
+  if (!t) return { key, label: 'Volet', positional: true, dpad: DEFAULT_DPAD, capture: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })), stepLabel: null };
   const dpad = { [COMMAND.up]: t.commands.up.label, [COMMAND.stop]: t.commands.stop.label, [COMMAND.down]: t.commands.down.label };
   const capture = t.buttons.map(b => ({
     cmd: captureSlot(b.command),
     label: b.label ?? (b.command === COMMAND.up || b.command === COMMAND.stop || b.command === COMMAND.down ? dpad[b.command] : b.command),
   }));
-  return { key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture };
+  const step = t.buttons.find(b => b.command === STEP);
+  return { key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture, stepLabel: step ? step.label ?? t.label : null };
 }
 
 /* Le type d'un appareil : la cle que porte sa fiche (le firmware traduit l'ancien numero, mode legacy). Une cle que
@@ -183,8 +188,8 @@ export function defaultSummary(field: TxField): string {
 }
 
 /* Ou mene une methode de la pyramide, avec l'identifiant du profil pour qu'un F5 garde la marque choisie. */
-const FLOW_SECTION: Record<Flow, string> = { [FLOW.learn]: SECTION.learn, [FLOW.replay]: SECTION.learn, [FLOW.enrolPfx]: SECTION.enrol, [FLOW.createSomfy]: SECTION.somfy };
-export const methodRoute = (profile: ProfileView): string => `${TAB.remotes}/${FLOW_SECTION[profile.flow]}/${encodeURIComponent(profile.id)}`;
+/* Toutes les methodes menent au meme ecran, qui deroule la procedure du protocole (AddFlow, #134 etape 8). */
+export const methodRoute = (profile: ProfileView): string => `${TAB.remotes}/${SECTION.procedure}/${encodeURIComponent(profile.id)}`;
 
 /* Phrase de repli par methode, pour un profil sans champ description (les « note » du catalogue sont des notes de
    developpeur, jamais montrees). */
