@@ -66,6 +66,8 @@ export interface FirmwareLimits {
   profiles: number; types: number; models: number; id: number; name: number; cycle: number; pressGapMs: number;
   /** les bornes des parametres d'un protocole (catalog.c, read_protocol) */
   code: number; frames: number; frameGapUs: number; burstGapMs: number;
+  /** les types qu'un profil peut declarer : la fiche n'en retient que ce nombre */
+  profileTypes: number;
   /** les familles d'entites Home Assistant que le firmware sait annoncer, et les classes d'un cover */
   components: string[]; coverClasses: string[];
 }
@@ -84,7 +86,8 @@ export function firmwareLimits(path = CATALOG_H): FirmwareLimits {
   };
   return { components: names('CATALOG_COMPONENTS'), coverClasses: names('CATALOG_COVER_CLASSES'), profiles: value('CATALOG_PROFILES_MAX'), types: value('CATALOG_TYPES_MAX'), models: value('CATALOG_MODELS_MAX'),
     id: value('CATALOG_ID_MAX'), name: value('CATALOG_NAME_MAX'), cycle: value('CATALOG_CYCLE_MAX'), pressGapMs: value('CATALOG_PRESS_GAP_MAX_MS'),
-    code: value('CATALOG_CODE_MAX'), frames: value('CATALOG_FRAMES_MAX'), frameGapUs: value('CATALOG_FRAME_GAP_MAX_US'), burstGapMs: value('CATALOG_BURST_GAP_MAX_MS') };
+    code: value('CATALOG_CODE_MAX'), frames: value('CATALOG_FRAMES_MAX'), frameGapUs: value('CATALOG_FRAME_GAP_MAX_US'), burstGapMs: value('CATALOG_BURST_GAP_MAX_MS'),
+    profileTypes: value('CATALOG_PROFILE_TYPES_MAX') };
 }
 
 /** Ce que le lecteur du firmware accepte (catalog.c) : tailles, et un protocole au plus par encodeur. */
@@ -103,6 +106,7 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
   for (const p of profiles) {
     tooLong('identifiant de profil', String(p.id), limits.id);
     if (typeof p.brand === 'string') tooLong('marque', p.brand, limits.name);
+    if (list(p.types).length > limits.profileTypes) errors.push(`firmware : profil ${String(p.id)}, ${list(p.types).length} types, la fiche n'en retient que ${limits.profileTypes}`);
   }
   for (const [key] of types) tooLong('cle de type', key, limits.id);
   // un bouton pas a pas au plus par type, dont le cycle et le delai tiennent dans le lecteur (catalog.c, read_type)

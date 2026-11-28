@@ -192,7 +192,9 @@ static int read_profile(const cJSON *p, const cJSON *protocols, char *err, size_
     snprintf(out->id, sizeof out->id, "%s", id);
     const char *brand = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "brand"));
     if (brand) snprintf(out->brand, sizeof out->brand, "%s", brand);
-    const char *type = cJSON_GetStringValue(cJSON_GetArrayItem(cJSON_GetObjectItemCaseSensitive(p, "types"), 0));
+    const cJSON *ptypes = cJSON_GetObjectItemCaseSensitive(p, "types");
+    if (cJSON_GetArraySize(ptypes) > CATALOG_PROFILE_TYPES_MAX) return fail(err, errlen, "plus de types que la fiche n'en retient", id);
+    const char *type = cJSON_GetStringValue(cJSON_GetArrayItem(ptypes, 0));
     if (type) snprintf(out->type, sizeof out->type, "%s", type);
     const char *add = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "add"));
     if (add) out->enrol = !strcmp(add, ADD_ENROL);

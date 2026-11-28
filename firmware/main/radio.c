@@ -49,7 +49,15 @@ void radio_tx(const char *bits, int repeats) {
 int radio_tx_device(const char *bits, int repeats, const tx_params_t *p) {
     if (!bits || !bits[0] || !s_mtx) return -1;
     if (!p) { radio_tx(bits, repeats); return 0; }
+    bool was = s_paused; s_paused = true;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
+    /* La radio dont la bande declaree contient la porteuse de l'appareil (p.ex. la radio 433 d'une carte a deux
+     * radios, pour un profil KeeLoq a 433), comme radio_tx_ook_pulses ; sans porteuse propre, ou sans radio qui la
+     * couvre, l'active (la garde de bande refusera alors une porteuse hors de sa bande). */
+    const int prev = cc1101_active_radio();
+    int idx = p->freq_khz ? cc1101_radio_for_khz(p->freq_khz) : -1;
+    if (idx < 0) idx = prev;
+    if (idx != prev) cc1101_select(idx);
     /* Sauve l'etat courant, applique les params de l'appareil, emet, restaure : une autre marque
      * sur la meme radio ne doit jamais heriter de la porteuse ou des options de la precedente. */
     uint32_t f0 = cc1101_get_freq_khz(), te0 = cc1101_get_tx_te();
@@ -63,7 +71,9 @@ int radio_tx_device(const char *bits, int repeats, const tx_params_t *p) {
     if (p->te_us)    cc1101_set_tx_te(te0);
     if (p->rpt >= 0) cc1101_set_tx_repeat_bit(rpt0);
     if (p->rmt >= 0) cc1101_set_tx_rmt(rmt0);
+    if (idx != prev) cc1101_select(prev);   /* rend la main a la radio d'avant (la primaire) */
     xSemaphoreGive(s_mtx);
+    s_paused = was;
     return r;
 }
 

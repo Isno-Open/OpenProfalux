@@ -277,7 +277,7 @@ passent par le modèle « Capture radio ».
 | encodeurs | `keeloq`, `somfy-rts`, `rejeu-brut` ; `came_tx.c` existe mais n'est pas appelé ; `io-homecontrol` (PR #147, fermée) et `ook-fixe` à écrire |
 | protocoles | déclarés dans `profiles.json` (`profalux`, `rts`, `came`) : codes des commandes, trames par appui, trame d'apprentissage, procédures. Le firmware les lit (`catalog.c`) |
 | boutons | portés par le **type** (`commands`, `buttons`) ; le protocole dit s'il les impose (`fixed`) ou non (`free`) |
-| types par profil | une liste (`types`) ; la fiche prend le premier |
+| types par profil | une liste (`types`) dans le schéma, mais un seul type par profil : la fiche n'en retient qu'un, et le générateur comme le boîtier refusent davantage |
 | type de l'appareil | la **clé** du type dans la fiche (`volet`, `portail`), attribuée par le profil choisi à l'ajout ; Home Assistant reçoit la famille et la classe du type |
 | procédures d'ajout | déclarées par protocole et par méthode ; l'écran d'ajout unique qui les déroule est l'étape 8 de #134 |
 | héritage | `inherits`, résolu par le générateur et par le boîtier, sans boucle |

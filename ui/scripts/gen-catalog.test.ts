@@ -229,7 +229,8 @@ test('firmware : un delai entre appuis plus long que le lecteur est refuse', () 
 /* Les parametres d'un protocole au-dela du lecteur (catalog.c, read_protocol) : il viderait le catalogue entier au
    demarrage. Le protocole essaye est le premier qui a une trame d'enrolement en salves, pris dans le vrai catalogue. */
 const enrolProtocol = (doc: Json): [string, Json] => {
-  const found = Object.entries(doc.protocols as Json).find(([k, p]) => !k.startsWith('_') && typeof p?.enrol?.bursts === 'number');
+  const protocols: Json = doc.protocols;
+  const found = Object.entries(protocols).find(([k, p]) => !k.startsWith('_') && typeof p?.enrol?.bursts === 'number');
   assert.ok(found, 'le catalogue a un protocole a enrolement en salves');
   return [found[0], found[1]];
 };
@@ -247,6 +248,12 @@ for (const [field, set, max] of PROTOCOL_LIMITS) {
     refuses(doc, new RegExp(`firmware : protocole ${key}, ${field.replace('.', '\\.')} ${max() + 1}, le lecteur en prend ${max()} au plus`));
   });
 }
+test('firmware : un profil qui declare plus de types que la fiche n\'en retient est refuse', () => {
+  const doc = real(); const p = profile(doc, PROFILE.cameReplay);
+  p.types = [...p.types, ...Object.keys(doc.types).filter(k => !k.startsWith('_') && !p.types.includes(k))];
+  refuses(doc, new RegExp(`firmware : profil ${PROFILE.cameReplay}, ${p.types.length} types, la fiche n'en retient que ${limits.profileTypes}`));
+});
+
 test('firmware : deux boutons pas a pas sur un type sont refuses', () => {
   const doc = real(); const b = doc.types.portail.buttons[0];
   doc.types.portail.buttons.push({ ...b, id: 'second', position: { row: 1, col: 0 } });

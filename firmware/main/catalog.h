@@ -35,6 +35,9 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_CO
 #define CATALOG_PRESS_GAP_MAX_MS 60000   /* plus long delai entre deux appuis d'un bouton pas a pas */
 /* Bornes des parametres d'un protocole (read_protocol). Le generateur de l'interface les relit et refuse un catalogue
  * qui les depasse : au-dela, le lecteur vide le catalogue entier au demarrage, et plus aucun appareil n'emet. */
+/* Types d'un profil : la fiche d'un appareil n'en retient qu'un, le premier. Un profil qui en declarerait davantage
+ * laisserait croire qu'il sert aussi les suivants : le lecteur le refuse, et le generateur avant lui. */
+#define CATALOG_PROFILE_TYPES_MAX 1
 #define CATALOG_CODE_MAX         15        /* code d'une commande ou de la trame d'enrolement (4 bits) */
 #define CATALOG_FRAMES_MAX       255       /* trames par appui, trames par salve, salves d'enrolement (un octet) */
 #define CATALOG_FRAME_GAP_MAX_US 1000000   /* plus long ecart entre deux trames d'un appui */
