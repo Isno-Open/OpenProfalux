@@ -229,6 +229,7 @@ async function save(): Promise<void> {
     toast('Volet créé : voir l\'onglet Volets');
     done.value = { tone: TONE.ok, text: `Volet « ${n} » enregistré. Il est dans l'onglet Volets et dans Home Assistant.` };
     name.value = '';
+    dropDraft();    // session finie : le prochain enrolement repart du profil
     await read();   // l'identite a migre vers le volet
     refresh();
   } catch { toast('Échec de l\'enregistrement'); }
@@ -237,6 +238,7 @@ async function forget(): Promise<void> {
   await api.pfxForget().catch(() => {});
   toast('Identité désélectionnée · compteur conservé');
   restart(); captureMsg.value = null; done.value = null;
+  dropDraft();    // session finie : le prochain enrolement repart du profil
   await read();
 }
 const subtitle = computed(() => (profile.value ? `${profile.value.nom}${profile.value.freq_khz ? ` · ${mhz(profile.value.freq_khz)}` : ''}` : ''));

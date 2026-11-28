@@ -317,7 +317,7 @@ jobs:
   # panneau avance doivent etre ceux que le boitier emet, apres une capture ratee comme apres un changement
   # d'onglet. Le temoin rejoue les memes gestes sur l'interface 0.2.16 et EXIGE l'echec : un banc qui ne
   # peut pas echouer ne prouve rien. Voir ui/test/enrol-flow.
-  banc-ecran-enrolement:
+  banc-enrol-flow:
     name: Banc de l'ecran d'enrolement (navigateur)
     needs: interface
     runs-on: ubuntu-latest

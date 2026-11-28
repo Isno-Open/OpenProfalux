@@ -1,15 +1,17 @@
 """Banc de l'ecran d'enrolement (issue #159) : rejoue les gestes d'un utilisateur dans un vrai navigateur, sur
 une interface servie par le faux boitier, et compare ce qu'il a saisi a ce que le boitier emet.
 
-    python3 scenarios.py <adresse du faux boitier> <current|legacy> <pass|fail>
+    python3 scenarios.py <adresse du faux boitier> <current|legacy>
 
-`current` pilote l'interface du depot, `legacy` celle de la 0.2.16 (le temoin : le banc DOIT y echouer, sinon
-il ne prouve rien). `pass` attend que tous les scenarios passent, `fail` que ceux de MUST_FAIL echouent.
+`current` pilote l'interface du depot : tous les scenarios doivent passer. `legacy` pilote celle de la 0.2.16 (le
+temoin) : ceux de MUST_FAIL doivent y echouer, sinon le banc ne prouve rien. L'attente se deduit ici de
+l'interface pilotee : elle n'est pas repassee en argument.
 """
 import json, sys, urllib.request
 from playwright.sync_api import sync_playwright
 
-BASE, UI, EXPECT = sys.argv[1], sys.argv[2], sys.argv[3]
+BASE, UI = sys.argv[1], sys.argv[2]
+CURRENT, LEGACY = "current", "legacy"   # les deux interfaces pilotees (memes mots que run.sh)
 MEASURED = {"freq_khz": 868330, "te_us": 439}   # porteuse et TE du rapport #159, a cote du profil (868425 kHz, 400 us)
 BRAND, FLOW = "Profalux", "enrol-pfx"
 RC_NOTHING = -3
@@ -67,8 +69,10 @@ class Current:
         button = page.get_by_role("button", name="Émettre la trame")
         button.wait_for(); page.wait_for_function("[...document.querySelectorAll('button')].some(b => b.textContent.includes('Émettre la trame') && !b.disabled)")
         button.click(); page.wait_for_timeout(EMISSION_MS)
+    def forget(self, page):
+        page.get_by_role("button", name="Désélectionner").click(); page.wait_for_timeout(1200)
 
-TYPE, FAILED_CAPTURE, CAPTURE, LEAVE, EMIT = "saisir", "capture ratee", "capture", "autre onglet", "emettre"
+TYPE, FAILED_CAPTURE, CAPTURE, LEAVE, EMIT, FORGET = "saisir", "capture ratee", "capture", "autre onglet", "emettre", "deselectionner"
 SCENARIOS = [
     ("A capture, emission", [TYPE, CAPTURE, EMIT]),
     ("D capture ratee, puis recapture sans rien retoucher", [TYPE, FAILED_CAPTURE, CAPTURE, EMIT]),
@@ -77,7 +81,11 @@ SCENARIOS = [
     ("G aller-retour sur un autre onglet apres la capture", [TYPE, CAPTURE, LEAVE, EMIT]),
     ("H valeurs saisies apres la capture seulement", [CAPTURE, TYPE, EMIT]),
 ]
-MUST_FAIL = {"legacy": ["A", "D", "F", "H"]}   # ce que le temoin doit montrer : la saisie perdue (A) et l'emission au profil (D, F, H)
+# Propre a l'interface du depot (le temoin n'a pas de brouillon) : la fin de session rend le panneau au profil.
+CURRENT_ONLY = [
+    ("I saisie gardee en brouillon, puis identite deselectionnee", [CAPTURE, TYPE, LEAVE, FORGET]),
+]
+MUST_FAIL = {LEGACY: ["A", "D", "F", "H"]}   # ce que le temoin doit montrer : la saisie perdue (A) et l'emission au profil (D, F, H)
 
 def run(driver, name, steps):
     """Rend la liste des ecarts : panneau qui ne montre plus la saisie, ou emission differente de la saisie."""
@@ -86,6 +94,7 @@ def run(driver, name, steps):
         start = len(get("/__log"))
         post("/api/pfx/forget", {})   # session d'avant close
         driver.open(page)
+        profile = {k: v for k, v in driver.panel(page).items() if k in MEASURED}   # ce que le profil propose, lu a l'ecran
         gaps, typed = [], False
         for step in steps:
             if step == TYPE: driver.type(page)
@@ -93,23 +102,26 @@ def run(driver, name, steps):
             elif step == CAPTURE: driver.capture(page, True)
             elif step == LEAVE: driver.leave_and_return(page)
             elif step == EMIT: driver.emit(page)
-            typed = typed or step == TYPE
+            elif step == FORGET: driver.forget(page)
+            typed = (typed or step == TYPE) and step != FORGET   # la session finie, la saisie ne vaut plus
             shown = {k: v for k, v in driver.panel(page).items() if k in MEASURED}
             if typed and shown != MEASURED: gaps.append(f"apres « {step} », le panneau montre {shown}")
+            if step == FORGET and shown != profile: gaps.append(f"apres « {step} », le panneau montre {shown}, attendu le profil {profile}")
         emissions = [{k: e[k] for k in MEASURED} for e in get("/__log")[start:] if e["kind"] == "emission"]
-        if emissions != [MEASURED]: gaps.append(f"emission {emissions}, attendu {[MEASURED]}")
+        expected = [MEASURED] if EMIT in steps else []
+        if emissions != expected: gaps.append(f"emission {emissions}, attendu {expected}")
         browser.close()
         return gaps
 
 if __name__ == "__main__":
-    driver = {"current": Current, "legacy": Legacy}[UI]()
+    driver = {CURRENT: Current, LEGACY: Legacy}[UI]()
     failed = []
-    for name, steps in SCENARIOS:
+    for name, steps in SCENARIOS + (CURRENT_ONLY if UI == CURRENT else []):
         gaps = run(driver, name, steps)
         print(("  FAIL " if gaps else "  ok   ") + name)
         for g in gaps: print("         " + g)
         if gaps: failed.append(name[0])
-    if EXPECT == "pass":
+    if UI not in MUST_FAIL:
         print("ECHEC : %d scenario(s)" % len(failed) if failed else "Tout passe")
         sys.exit(1 if failed else 0)
     missing = [s for s in MUST_FAIL[UI] if s not in failed]
