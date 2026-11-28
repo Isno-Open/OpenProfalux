@@ -1,6 +1,6 @@
 // Les routes du firmware (web_ui.c) pour la session, le pilotage et les appareils. Memes appels et memes
 // corps que l'interface d'avant (app.js) : le firmware n'a rien a changer.
-import { FAILURE, HTTP_UNAUTHORIZED, SCAN_STATE, type Command } from '../domain';
+import { FAILURE, HTTP_UNAUTHORIZED, OUT_OF_BAND, SCAN_STATE, type Command } from '../domain';
 import { json, post, requireOk, poll } from './http';
 import type { Catalog } from './catalog.generated';
 import type {
@@ -102,6 +102,7 @@ export default {
   pfxState: () => json<PfxState>('/api/pfx'),
   async pfxCapture(body: Record<string, unknown>): Promise<PfxCaptureReply> {
     const r = await post<OkReply>('/api/pfx/capture', body).catch(() => null);
+    if (r?.err === OUT_OF_BAND) return Promise.reject(OUT_OF_BAND);
     if (!r || !r.ok) return Promise.reject(FAILURE.start);
     return poll<PfxCaptureReply>('/api/pfx/capture/poll', d => !!d.done, 20, 1000);
   },

@@ -69,6 +69,9 @@ export const SWEEP_STATUS = { found: 0, tooWeak: -2, outOfRange: -3 } as const;
 export const GRANT_STATE = { idle: 'idle', pending: 'pending', ready: 'ready', expired: 'expired', denied: 'denied', error: 'error' } as const;
 /* Refus d'une demande d'appairage : le boitier est deja appaire (champ err). */
 export const CLOUD_ALREADY_PAIRED = 'paired';
+/* Refus d'une frequence hors des bandes de la carte (garde de bande, champ err ; firmware : API_ERR_OUT_OF_BAND). */
+export const OUT_OF_BAND = 'band';
+export const OUT_OF_BAND_TEXT = 'Fréquence hors des bandes de ce boîtier : rien ne serait émis. Choisis une fréquence que sa radio couvre.';
 
 /* Raisons de refus internes a l'interface (rejets de la couche api). */
 export const FAILURE = {

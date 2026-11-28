@@ -30,7 +30,7 @@ import { profileById, typeView, hasComma, mhz, type ProfileView } from '../../pr
 import api from '../../api/index';
 import type { PfxCaptureReply, PfxState } from '../../api/types';
 import {
-  BUTTON, DEVICE_TYPE, FAILURE, FLOW, NO_SERIAL, SECTION, TAB, TONE, TRISTATE, type Command,
+  BUTTON, DEVICE_TYPE, FAILURE, FLOW, NO_SERIAL, OUT_OF_BAND, OUT_OF_BAND_TEXT, SECTION, TAB, TONE, TRISTATE, type Command,
 } from '../../domain';
 import { ICON } from '../../icons';
 import OpCard from '../../components/base/OpCard.vue';
@@ -147,7 +147,7 @@ async function capture(): Promise<void> {
     const d = await api.pfxCapture(captureBody());
     captureMsg.value = captureOutcome(d);
   } catch (e) {
-    captureMsg.value = { tone: TONE.danger, text: e === FAILURE.start ? 'Échec du démarrage de la capture' : 'Aucune réponse du boîtier' };
+    captureMsg.value = { tone: TONE.danger, text: e === OUT_OF_BAND ? OUT_OF_BAND_TEXT : e === FAILURE.start ? 'Échec du démarrage de la capture' : 'Aucune réponse du boîtier' };
   } finally { clearInterval(ticker); state.radioBusy = false; }
   await read();
 }

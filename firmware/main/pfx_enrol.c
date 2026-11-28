@@ -356,7 +356,10 @@ static int emit(uint8_t button, uint16_t counter) {
     const catalog_protocol_t *p = keeloq();
     if (!p || !p->enrol.frames_per_burst) { ESP_LOGE(TAG, "catalogue sans protocole KeeLoq : rien emis"); return -1; }
     char bits[68]; frame_with_key(s_id.serial, s_id.key, button, counter, bits);
-    radio_tx_device(bits, p->enrol.frames_per_burst, &s_tx);   /* rafale, compteur figé sur toute la rafale */
+    if (radio_tx_device(bits, p->enrol.frames_per_burst, &s_tx) != 0) {   /* garde de bande : rien n'est parti */
+        ESP_LOGE(TAG, "TX 0x067 REFUSEE serial=0x%07X btn=0x%X cnt=%u : rien emis", (unsigned)s_id.serial, button, counter);
+        return -1;
+    }
     ESP_LOGW(TAG, "TX 0x067 serial=0x%07X btn=0x%X cnt=%u te=%u",
              (unsigned)s_id.serial, button, counter, (unsigned)cc1101_get_tx_te());
     return 0;
@@ -380,7 +383,10 @@ int pfx_enrol_emit_learn(void) {
     char bits[68];
     frame_with_key(s_id.serial, s_id.key, (uint8_t)p->enrol.code, cnt, bits);
     for (int i = 0; i < p->enrol.bursts; i++) {
-        radio_tx_device(bits, p->enrol.frames_per_burst, &s_tx);
+        if (radio_tx_device(bits, p->enrol.frames_per_burst, &s_tx) != 0) {   /* garde de bande : porteuse de la session hors bande */
+            ESP_LOGE(TAG, "TX 0x067 APPRENTISSAGE REFUSE serial=0x%07X : rien emis", (unsigned)s_id.serial);
+            return -1;
+        }
         vTaskDelay(pdMS_TO_TICKS(p->enrol.burst_gap_ms));
     }
     ESP_LOGW(TAG, "TX 0x067 APPRENTISSAGE serial=0x%07X btn=0x%X cnt=%u (%d salves) te=%u",

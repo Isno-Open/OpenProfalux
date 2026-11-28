@@ -13,7 +13,7 @@ import {
 import api from '../../api/index';
 import { isOtherRemote, type CaptureRequest } from '../../api/real';
 import {
-  BUTTON, DEVICE_TYPE, FAILURE, FLOW, NEW_DEVICE, SECTION, TAB, TONE, type Command, type Tone,
+  BUTTON, DEVICE_TYPE, FAILURE, FLOW, NEW_DEVICE, OUT_OF_BAND, OUT_OF_BAND_TEXT, SECTION, TAB, TONE, type Command, type Tone,
 } from '../../domain';
 import OpCard from '../../components/base/OpCard.vue';
 import OpField from '../../components/base/OpField.vue';
@@ -131,7 +131,7 @@ async function capture(cmd: Command): Promise<void> {
       const body: Record<string, unknown> = { id: target };
       for (const [k, v] of Object.entries(settings)) if (v) body[k] = v;
       if (p) { body.marque = p.brand; body.profile = p.id; }
-      if (Object.keys(body).length > 1) await api.saveTxParams(body).catch(() => {});
+      if (Object.keys(body).length > 1) await api.saveTxParams(body).catch(err => { if (err === OUT_OF_BAND) toast(OUT_OF_BAND_TEXT); });
     }
     toast('n' in r ? `✓ ${label} captée (${r.n} impulsions)`
       : `✓ ${label} apprise (0x${r.button}, ${r.rssi} dBm)${r.remoteNameRefused ? ' · nom de la télécommande non enregistré : liste des télécommandes pleine' : ''}`);

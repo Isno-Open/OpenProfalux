@@ -20,7 +20,8 @@ const detail = computed(() => (props.device.central || props.device.zone
   <div class="row-item" :class="{ open }">
     <OpIcon :name="deviceIcon(device)" size="1.6em" />
     <div class="text">
-      <span class="name"><b>{{ device.id }}</b><OpBadge :tone="device.central || device.zone ? TONE.accent : TONE.neutral">{{ kind.label }}</OpBadge></span>
+      <span class="name"><b>{{ device.id }}</b><OpBadge :tone="device.central || device.zone ? TONE.accent : TONE.neutral">{{ kind.label }}</OpBadge>
+        <OpBadge v-if="device.out_of_band" :tone="TONE.danger" title="Sa fréquence est hors des bandes de ce boîtier : rien n'est émis pour lui. Corrige-la dans Modifier, Réglages avancés.">Hors bande</OpBadge></span>
       <span class="detail">{{ detail }}</span>
     </div>
     <OpButton small :variant="open ? BUTTON.primary : BUTTON.normal" :aria-expanded="open" @click="$emit('edit')">{{ open ? 'Fermer' : 'Modifier' }}</OpButton>

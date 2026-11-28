@@ -556,6 +556,7 @@ static void migrate_profiles(void) {
 }
 
 static void resume_steps_at_boot(void);   /* (defini plus bas) : un portail redemarre en pleine course */
+static void warn_out_of_band(void);   /* defini plus bas, avec tx_params_of */
 static cfg_layout_t load_cfg(void) {
     cfg_layout_t lay = cfg_model_load(&s_model);
     for (int i = 0; i < s_nvolets; i++)   /* DIAGNOSTIC : verifie que la calibration est bien relue */
@@ -564,6 +565,7 @@ static cfg_layout_t load_cfg(void) {
     migrate_tx_overrides();
     migrate_profiles();   /* apres #111 : les options figees par appareil y sont deja */
     resume_steps_at_boot();
+    warn_out_of_band();
     return lay;
 }
 
@@ -601,7 +603,10 @@ static bool emit_press(const volet_t *v, const char *bits) {
     }
     if (v) {
         tx_params_t p = tx_params_of(v);
-        radio_tx_device(bits, frames, &p);   /* par appareil : porteuse/TE/rpt/rmt de la fiche */
+        if (radio_tx_device(bits, frames, &p) != 0) {   /* par appareil : porteuse/TE/rpt/rmt de la fiche */
+            ESP_LOGE(TAG, "TX '%s' REFUSEE : rien emis (garde de bande)", v->id);
+            return false;
+        }
     } else {
         radio_tx(bits, frames);              /* trame brute sans volet (rejeu RF debug) */
     }
@@ -756,6 +761,21 @@ static tx_params_t tx_params_of(const volet_t *v) {
     tx_params_t p = { .freq_khz = t.freq_khz, .te_us = t.te_us, .rpt = t.rpt, .rmt = t.rmt };
     return p;
 }
+/* Garde de bande sur une fiche (#134, etape 7) : sa porteuse, celle de la fiche ou de son profil, n'est couverte par
+ * aucune radio de la carte. La fiche GARDE sa valeur (une sauvegarde ou une migration ne la change pas en silence) ;
+ * la garde d'emission (cc1101.c) refuse chaque trame, et l'interface montre l'appareil en erreur. */
+static bool out_of_band(const volet_t *v) {
+    if (v->central || is_zone(v)) return false;   /* n'emet rien par lui-meme */
+    const uint32_t f = tx_params_of(v).freq_khz;
+    return f && cc1101_radio_for_khz(f) < 0;
+}
+/* Au chargement et a la restauration : chaque fiche hors bande est dite, sans etre modifiee. */
+static void warn_out_of_band(void) {
+    for (int i = 0; i < s_nvolets; i++)
+        if (out_of_band(&s_volets[i]))
+            ESP_LOGE(TAG, "'%s' : porteuse %u kHz hors des bandes de la carte, gardee ; le boitier n'emettra rien pour cet appareil",
+                     s_volets[i].id, (unsigned)tx_params_of(&s_volets[i]).freq_khz);
+}
 
 static bool emit_virt_profalux(volet_t *v, catalog_cmd_t cmd) {
     int code = catalog_code(CAT_ENC_KEELOQ, cmd), frames = press_frames(CAT_ENC_KEELOQ);
@@ -776,7 +796,10 @@ static bool emit_virt_profalux(volet_t *v, catalog_cmd_t cmd) {
         return false;
     }
     tx_params_t p = tx_params_of(v);
-    radio_tx_device(bits, frames, &p);
+    if (radio_tx_device(bits, frames, &p) != 0) {   /* garde de bande : rien n'est parti */
+        ESP_LOGE(TAG, "TX VIRT REFUSEE serial=0x%07X btn=0x%X cnt=%u (compteur consomme, rien emis)", (unsigned)v->virt_serial, button, cnt);
+        return false;
+    }
     ESP_LOGW(TAG, "TX VIRT serial=0x%07X btn=0x%X cnt=%u te=%u",
              (unsigned)v->virt_serial, button, cnt, (unsigned)cc1101_get_tx_te());
     return true;
@@ -988,14 +1011,16 @@ static volet_t *step_wait(const char *id, uint8_t gen, uint32_t gap_ms) {
 static int step_command(volet_t **vp, const catalog_cycle_t *c, catalog_cmd_t want) {
     volet_t *v = *vp;
     const uint8_t gen = ++v->step_gen;   /* tout ordre interrompt la suite d'appuis d'un ordre precedent */
-    /* Un arret demande a un portail immobile ne fait rien : un appui le mettrait en marche. */
-    if (want == CAT_CMD_STOP && v->dir == 0) return 0;
     /* Sans temps de course mesure, la fin de course suivie n'est qu'un repli : en deduire plusieurs appuis risquerait
-     * d'arreter un portail qu'on voulait fermer. Un appui alors, comme la telecommande, et le suivi reste indicatif. */
+     * d'arreter un portail qu'on voulait fermer. Un appui alors, comme la telecommande, et le suivi reste indicatif.
+     * Stop compris : l'immobilite n'est qu'estimee (fin de course de repli), le portail peut rouler encore. */
     if (!cover_travel_ok(v->travel_up_ms) || !cover_travel_ok(v->travel_down_ms)) {
         ESP_LOGW(TAG, "pas a pas '%s' : temps de course non etalonne, un seul appui", v->id);
         return step_press_once(v, c) ? 0 : SH_CMD_REFUSED;
     }
+    /* Un arret demande a un portail immobile ne fait rien : un appui le mettrait en marche. Etalonne, son immobilite
+     * se deduit d'une course mesuree. */
+    if (want == CAT_CMD_STOP && v->dir == 0) return 0;
     /* Appui par appui, l'action restante est RECALCULEE : pendant l'attente, le portail peut atteindre une butee, et
      * la carte saute alors le stop prevu ; un nombre d'appuis fige d'avance finirait par un appui de trop. L'attente
      * ne precede qu'un appui encore necessaire. Au plus la longueur du cycle. */
@@ -1929,6 +1954,12 @@ int shutters_set_orientation(const char *id, int orientation) {
  * ignoree (garde l'actuelle). */
 int shutters_set_tx_params(const char *id, uint32_t freq_khz, uint32_t te_us,
                            int rpt, int rmt, int frame_bits, const char *marque, const char *profile) {
+    /* Garde de bande a l'enregistrement (#134, etape 7) : une porteuse qu'aucune radio de la carte ne couvre est
+     * refusee ici, avant de devenir celle de l'appareil. La garde d'emission (cc1101.c) reste la derniere barriere. */
+    if (freq_khz && cc1101_radio_for_khz(freq_khz) < 0) {
+        ESP_LOGE(TAG, "'%s' : frequence %u kHz refusee, hors des bandes de la carte", id ? id : "?", (unsigned)freq_khz);
+        return SH_TX_OUT_OF_BAND;
+    }
     LOCK();
     volet_t *v = find_volet(id);
     if (!v) { UNLOCK(); return -1; }
@@ -2315,6 +2346,7 @@ static cJSON *status_device_json(const volet_t *v) {
         cJSON_AddStringToObject(o, "virt_serial", vhex);
     }
     if (v->central) cJSON_AddBoolToObject(o, "central", true);
+    if (out_of_band(v)) cJSON_AddBoolToObject(o, "out_of_band", true);   /* garde de bande : rien ne sera emis */
     if (v->central || v->members) cJSON_AddStringToObject(o, "members", v->members ? v->members : "");   /* centrale : membres ; zone : suiveurs */
     if (is_zone(v)) cJSON_AddBoolToObject(o, "zone", true);
     if (zone_of(v)) {   /* zones que ce volet suit (il peut en suivre plusieurs) */
@@ -2524,6 +2556,7 @@ int shutters_import_json(const char *js, const char **err) {
     }
     reset_state();
     cfg_model_import(&s_model, root);
+    warn_out_of_band();   /* une sauvegarde peut porter une porteuse hors bande : gardee, jamais emise */
     for (int i = 0; i < s_nvolets; i++) {
         volet_t *v = &s_volets[i];
         if (!v->virt) continue;

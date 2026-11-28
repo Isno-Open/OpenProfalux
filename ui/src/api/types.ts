@@ -21,6 +21,7 @@ export interface Device {
   zone?: boolean;
   members?: string;
   follows?: string[];   // les zones que ce volet suit
+  out_of_band?: boolean;   // sa porteuse est hors des bandes de la carte : le boitier n'emet rien pour lui
   order: number;
   orientation?: number;
   position?: number;

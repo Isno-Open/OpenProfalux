@@ -482,6 +482,10 @@ static esp_err_t h_orientation(httpd_req_t *r) {
     httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
     return ESP_OK;
 }
+/* Refus d'une frequence hors des bandes de la carte (garde de bande, #134) : champ err, lu par l'interface
+ * (domain.ts, OUT_OF_BAND). */
+#define API_ERR_OUT_OF_BAND "band"
+
 /* /api/volet/txparams : edition PAR APPAREIL de la porteuse, du TE, du bit de repetition et du RMT
  * (etage 2, issue #111 ; panneau avance). freq_khz/te_us a 0 = heriter du defaut ; tx_rpt/tx_rmt =
  * tri-etat (0 heriter, 1 off, 2 on). Chaque appareil garde SES valeurs : en regler un ne touche aucun
@@ -503,7 +507,7 @@ static esp_err_t h_volet_txparams(httpd_req_t *r) {
         cJSON_IsNumber(fb) ? (int)fb->valuedouble : 0,
         jstr(j, "marque"), jstr(j, "profile"));
     cJSON_Delete(j);
-    httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
+    httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : rc == SH_TX_OUT_OF_BAND ? "{\"ok\":0,\"err\":\"" API_ERR_OUT_OF_BAND "\"}" : "{\"ok\":0}");
     return ESP_OK;
 }
 /* /api/volet/order : {"ids":["id1","id2",...]} dans l'ordre d'affichage voulu.
@@ -1374,7 +1378,16 @@ static esp_err_t h_pfx_capture(httpd_req_t *r) {
     cJSON *mo = cJSON_GetObjectItem(j, "model");
     s_pcap_model = cJSON_IsNumber(mo) ? (int)mo->valuedouble : -1;
     /* Params du profil (facultatifs) : memorises pour la fiche, et poses pour l'apprentissage. */
-    cJSON *fk = cJSON_GetObjectItem(j, "freq_khz"); s_enrol_freq = cJSON_IsNumber(fk) ? (uint32_t)fk->valuedouble : 0;
+    cJSON *fk = cJSON_GetObjectItem(j, "freq_khz");
+    /* Garde de bande (#134, etape 7) : une porteuse hors des bandes de la carte est refusee AVANT la capture, pour
+     * que l'ecran le dise ; l'emission d'apprentissage ne partirait de toute facon pas (cc1101.c). */
+    if (cJSON_IsNumber(fk) && fk->valuedouble > 0 && cc1101_radio_for_khz((uint32_t)fk->valuedouble) < 0) {
+        ESP_LOGE(TAG, "PFX CAPTURE refusee : %u kHz hors des bandes de la carte", (unsigned)fk->valuedouble);
+        cJSON_Delete(j);
+        httpd_resp_set_type(r, "application/json");
+        return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"" API_ERR_OUT_OF_BAND "\"}");
+    }
+    s_enrol_freq = cJSON_IsNumber(fk) ? (uint32_t)fk->valuedouble : 0;
     cJSON *tu = cJSON_GetObjectItem(j, "te_us");     s_enrol_te   = cJSON_IsNumber(tu) ? (uint32_t)tu->valuedouble : 0;
     s_enrol_rpt = txovr_of(j, "tx_repeat_bit");
     s_enrol_rmt = txovr_of(j, "tx_rmt");

@@ -7,7 +7,7 @@ import { computed, reactive, ref, useId, watch } from 'vue';
 import { txFields, defaultSummary, mhz, type ProfileView } from '../../profiles';
 import { withRadio, radioFor } from '../../store';
 import api from '../../api/index';
-import { BUTTON, FAILURE, FIELD_KIND, SWEEP_STATUS, TONE, TRISTATE, TX_FIELD, type Tone, type TxFieldName } from '../../domain';
+import { BUTTON, FAILURE, FIELD_KIND, OUT_OF_BAND, OUT_OF_BAND_TEXT, SWEEP_STATUS, TONE, TRISTATE, TX_FIELD, type Tone, type TxFieldName } from '../../domain';
 import { ICON } from '../../icons';
 import OpDetails from '../base/OpDetails.vue';
 import OpField from '../base/OpField.vue';
@@ -66,7 +66,7 @@ async function save(): Promise<void> {
   if (!props.onSave) return;
   message.value = null;
   try { await props.onSave(read()); message.value = { tone: TONE.ok, text: 'Réglages enregistrés.' }; }
-  catch { message.value = { tone: TONE.danger, text: 'Échec de l\'enregistrement.' }; }
+  catch (e) { message.value = { tone: TONE.danger, text: e === OUT_OF_BAND ? OUT_OF_BAND_TEXT : 'Échec de l\'enregistrement.' }; }
 }
 async function tuneToRemote(): Promise<void> {
   tuning.value = { tone: TONE.neutral, text: 'Appuie et tiens un bouton de ta télécommande, à 1 ou 2 m du boîtier…', running: true };
