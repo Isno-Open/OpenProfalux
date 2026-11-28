@@ -1364,8 +1364,9 @@ int main(void) {
         /* recapturer un bouton quand le fichier reste illisible : refuse, sinon la sauvegarde
          * ecraserait les autres boutons du fichier (revue de la PR #156) */
         static const uint8_t lvl2[] = { 1, 0 }; static const uint16_t us2[] = { 400, 800 };
+        const char *recap_cmd = catalog_cmd_name(CAT_CMD_STOP);   /* le bouton recapture ; les autres doivent rester */
         volet_t *wv = &g_seen.volets[g_seen.nvolets - 1];
-        bool recap_refused = cfg_device_store_capture(&g_seen.m, wv, "stop", 433920, lvl2, us2, 2, 0) == CFG_CAPTURE_ERR && !wv->rejeu;
+        bool recap_refused = cfg_device_store_capture(&g_seen.m, wv, recap_cmd, 433920, lvl2, us2, 2, 0) == CFG_CAPTURE_ERR && !wv->rejeu;
         CHECK(recap_refused, "recapture sur une capture illisible : acceptee");
         printf("  recapture sur une capture illisible : refusee -> %s\n", recap_refused ? "OK" : "KO");
         esp_err_t es = cfg_model_save(&g_seen.m, NULL);
@@ -1385,11 +1386,11 @@ int main(void) {
         /* fichier lisible de nouveau : la recapture d'un bouton le relit et garde les autres */
         {
             cJSON *before = saved ? cJSON_Parse(saved) : NULL;
-            bool ok = before && cfg_device_store_capture(&g_seen.m, wv, "stop", 433920, lvl2, us2, 2, 0) == CFG_CAPTURE_OK;
+            bool ok = before && cfg_device_store_capture(&g_seen.m, wv, recap_cmd, 433920, lvl2, us2, 2, 0) == CFG_CAPTURE_OK;
             cJSON *after = ok && wv->rejeu ? cJSON_Parse(wv->rejeu) : NULL;
             int kept_cmds = 0, other_cmds = 0;
             for (const cJSON *c = before ? before->child : NULL; c; c = c->next)
-                if (cJSON_IsString(c) && strcmp(c->string, "stop")) { other_cmds++; kept_cmds += cJSON_GetObjectItem(after, c->string) != NULL; }
+                if (cJSON_IsString(c) && strcmp(c->string, recap_cmd)) { other_cmds++; kept_cmds += cJSON_GetObjectItem(after, c->string) != NULL; }
             bool recap_keeps = ok && after && other_cmds > 0 && kept_cmds == other_cmds;
             CHECK(recap_keeps, "recapture apres relecture : %d boutons gardes sur %d", kept_cmds, other_cmds);
             printf("  recapture apres relecture : %d boutons gardes sur %d -> %s\n", kept_cmds, other_cmds, recap_keeps ? "OK" : "KO");
