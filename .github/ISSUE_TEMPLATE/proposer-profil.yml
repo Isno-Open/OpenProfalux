@@ -1,0 +1,102 @@
+name: Proposer un profil
+description: Proposer une marque, un appareil ou une procédure à ajouter au catalogue d'OpenProfalux (profiles.json)
+title: "[profil] "
+labels: ["a-trier"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci ! Un profil dit comment piloter une famille d'appareils : son protocole, son type, sa radio et sa méthode
+        d'ajout. Le modèle est décrit dans [docs/PROFILES.md](https://github.com/Isno-Open/OpenProfalux/blob/main/docs/PROFILES.md).
+
+        **N'écris jamais ici une clé, un numéro de série ou une identité de télécommande.** Le catalogue est public :
+        il ne porte que ce qui décrit une famille d'appareils, jamais un appareil. Les captures radio passent par le
+        modèle « Capture radio », clé masquée.
+  - type: input
+    id: name
+    attributes:
+      label: Nom du profil
+      description: Ce que verra l'utilisateur dans « Ajouter un appareil ».
+      placeholder: "Nouvelle télécommande Franciaflex"
+    validations: { required: true }
+  - type: input
+    id: brand
+    attributes:
+      label: Marque
+      description: Facultative. Sans marque, c'est un profil générique (par exemple « volet à code fixe »).
+      placeholder: "Franciaflex"
+  - type: dropdown
+    id: type
+    attributes:
+      label: Type d'appareil
+      description: Si ton appareil n'est ni un volet ni un portail, choisis « Autre » et décris-le plus bas.
+      options: ["Volet (avec position)", "Portail (bouton pas à pas)", "Autre (à décrire)"]
+    validations: { required: true }
+  - type: textarea
+    id: new_type
+    attributes:
+      label: Type nouveau (seulement si « Autre »)
+      description: |
+        Ce que l'appareil est pour Home Assistant (porte de garage, store, prise...), s'il a une position, ses
+        commandes et ses boutons.
+  - type: dropdown
+    id: protocol
+    attributes:
+      label: Protocole
+      description: Si tu ne le connais pas, choisis « Je ne sais pas » et joins une capture radio.
+      options: ["Profalux (KeeLoq)", "Somfy RTS", "CAME (code fixe, rejeu)", "Autre code fixe", "Je ne sais pas"]
+    validations: { required: true }
+  - type: dropdown
+    id: method
+    attributes:
+      label: Méthode d'ajout
+      options:
+        - "Copie : le boîtier reprend la télécommande d'origine"
+        - "Enrôlement : le boîtier devient une nouvelle télécommande que le moteur apprend"
+        - "Je ne sais pas"
+    validations: { required: true }
+  - type: input
+    id: inherits
+    attributes:
+      label: Profil proche à reprendre (facultatif)
+      description: Un profil du catalogue dont celui-ci ne change que quelques valeurs (fréquence, marque, gestes).
+      placeholder: "profalux-enrol"
+  - type: input
+    id: radio
+    attributes:
+      label: Radio
+      description: Bande et fréquence, si tu les connais (« Caler sur ma télécommande » dans les réglages avancés la mesure).
+      placeholder: "868 MHz, 868,330 MHz"
+  - type: input
+    id: models
+    attributes:
+      label: Modèles de télécommande concernés
+      placeholder: "MAI-EMPX, M4G"
+  - type: textarea
+    id: procedure
+    attributes:
+      label: Procédure d'ajout
+      description: |
+        Pour un enrôlement, les gestes à faire sur la télécommande d'origine, dans l'ordre, tels qu'ils doivent
+        s'afficher. Pour une copie, les boutons à capturer.
+  - type: dropdown
+    id: tested
+    attributes:
+      label: Essayé sur un vrai appareil ?
+      options: ["Oui, ça marche", "Oui, en partie (je détaille plus bas)", "Non, pas encore"]
+    validations: { required: true }
+  - type: input
+    id: board
+    attributes:
+      label: Carte et version du firmware
+      placeholder: "isno-super, 0.2.17"
+  - type: textarea
+    id: json
+    attributes:
+      label: Le profil en JSON (facultatif)
+      description: Si tu l'as écrit, au format de firmware/main/web/profiles.json (schéma profiles.schema.json).
+      render: json
+  - type: textarea
+    id: notes
+    attributes:
+      label: Remarques
