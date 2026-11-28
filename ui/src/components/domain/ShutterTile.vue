@@ -64,7 +64,7 @@ const send = (cmd: Command, value?: number): Promise<void> =>
       </span>
     </header>
 
-    <DevicePad :type="type" :directional="!isGate" :sending="sending" :disabled="busy" @command="cmd => send(cmd)" />
+    <DevicePad :type="type" :directional="isCentral || isZone" :sending="sending" :disabled="busy" @command="cmd => send(cmd)" />
 
     <PositionBar v-if="positional" :position="device.position" :disabled="busy" @choose="p => send(COMMAND.position, p)" />
 
