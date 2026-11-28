@@ -226,6 +226,27 @@ test('firmware : un delai entre appuis plus long que le lecteur est refuse', () 
   refuses(doc, /firmware : type portail, press_gap_ms .* au plus/);
 });
 
+/* Les parametres d'un protocole au-dela du lecteur (catalog.c, read_protocol) : il viderait le catalogue entier au
+   demarrage. Le protocole essaye est le premier qui a une trame d'enrolement en salves, pris dans le vrai catalogue. */
+const enrolProtocol = (doc: Json): [string, Json] => {
+  const found = Object.entries(doc.protocols as Json).find(([k, p]) => !k.startsWith('_') && typeof p?.enrol?.bursts === 'number');
+  assert.ok(found, 'le catalogue a un protocole a enrolement en salves');
+  return [found[0], found[1]];
+};
+const PROTOCOL_LIMITS: [string, (p: Json, over: (max: number) => number) => void, () => number][] = [
+  ['press.frames', (p, over) => { p.press.frames = over(limits.frames); }, () => limits.frames],
+  ['press.gap_us', (p, over) => { p.press.gap_us = over(limits.frameGapUs); }, () => limits.frameGapUs],
+  ['enrol.frames_per_burst', (p, over) => { p.enrol.frames_per_burst = over(limits.frames); }, () => limits.frames],
+  ['enrol.bursts', (p, over) => { p.enrol.bursts = over(limits.frames); }, () => limits.frames],
+  ['enrol.burst_gap_ms', (p, over) => { p.enrol.burst_gap_ms = over(limits.burstGapMs); }, () => limits.burstGapMs],
+];
+for (const [field, set, max] of PROTOCOL_LIMITS) {
+  test(`firmware : ${field} au-dela du lecteur est refuse a la construction`, () => {
+    const doc = real(); const [key, p] = enrolProtocol(doc);
+    set(p, m => m + 1);
+    refuses(doc, new RegExp(`firmware : protocole ${key}, ${field.replace('.', '\\.')} ${max() + 1}, le lecteur en prend ${max()} au plus`));
+  });
+}
 test('firmware : deux boutons pas a pas sur un type sont refuses', () => {
   const doc = real(); const b = doc.types.portail.buttons[0];
   doc.types.portail.buttons.push({ ...b, id: 'second', position: { row: 1, col: 0 } });

@@ -64,6 +64,8 @@ export function spriteIcons(path = SPRITE): string[] {
  *  demarrage, et le boitier n'emettrait plus rien. On les lit dans l'en-tete, leur seule definition. */
 export interface FirmwareLimits {
   profiles: number; types: number; models: number; id: number; name: number; cycle: number; pressGapMs: number;
+  /** les bornes des parametres d'un protocole (catalog.c, read_protocol) */
+  code: number; frames: number; frameGapUs: number; burstGapMs: number;
   /** les familles d'entites Home Assistant que le firmware sait annoncer, et les classes d'un cover */
   components: string[]; coverClasses: string[];
 }
@@ -81,7 +83,8 @@ export function firmwareLimits(path = CATALOG_H): FirmwareLimits {
     return found;
   };
   return { components: names('CATALOG_COMPONENTS'), coverClasses: names('CATALOG_COVER_CLASSES'), profiles: value('CATALOG_PROFILES_MAX'), types: value('CATALOG_TYPES_MAX'), models: value('CATALOG_MODELS_MAX'),
-    id: value('CATALOG_ID_MAX'), name: value('CATALOG_NAME_MAX'), cycle: value('CATALOG_CYCLE_MAX'), pressGapMs: value('CATALOG_PRESS_GAP_MAX_MS') };
+    id: value('CATALOG_ID_MAX'), name: value('CATALOG_NAME_MAX'), cycle: value('CATALOG_CYCLE_MAX'), pressGapMs: value('CATALOG_PRESS_GAP_MAX_MS'),
+    code: value('CATALOG_CODE_MAX'), frames: value('CATALOG_FRAMES_MAX'), frameGapUs: value('CATALOG_FRAME_GAP_MAX_US'), burstGapMs: value('CATALOG_BURST_GAP_MAX_MS') };
 }
 
 /** Ce que le lecteur du firmware accepte (catalog.c) : tailles, et un protocole au plus par encodeur. */
@@ -112,6 +115,21 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
     }
   }
   for (const m of models) tooLong('modele', m, limits.name);
+  // les parametres de chaque protocole tiennent dans le lecteur (catalog.c, read_protocol) : au-dela, il viderait le
+  // catalogue entier au demarrage
+  for (const [key, p] of entries(root.protocols)) {
+    const over = (what: string, v: unknown, max: number): void => {
+      if (typeof v === 'number' && v > max) errors.push(`firmware : protocole ${key}, ${what} ${v}, le lecteur en prend ${max} au plus`);
+    };
+    for (const [cmd, c] of entries(p.commands)) over(`commands.${cmd}.code`, obj(c).code, limits.code);
+    const press = obj(p.press), enrol = obj(p.enrol);
+    over('press.frames', press.frames, limits.frames);
+    over('press.gap_us', press.gap_us, limits.frameGapUs);
+    over('enrol.code', enrol.code, limits.code);
+    over('enrol.frames_per_burst', enrol.frames_per_burst, limits.frames);
+    over('enrol.bursts', enrol.bursts, limits.frames);
+    over('enrol.burst_gap_ms', enrol.burst_gap_ms, limits.burstGapMs);
+  }
   const encoders = entries(root.protocols).map(([, p]) => String(p.encoder));
   for (const e of new Set(encoders)) if (encoders.filter(x => x === e).length > 1) errors.push(`firmware : deux protocoles pour l'encodeur ${e}`);
   return errors;

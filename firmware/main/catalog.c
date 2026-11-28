@@ -85,18 +85,18 @@ static int read_protocol(const cJSON *p, char *err, size_t errlen) {
     const cJSON *c;
     cJSON_ArrayForEach(c, cmds) {
         int cmd = catalog_cmd_of(c->string);
-        long code = int_in(c, "code", 0, 15);
+        long code = int_in(c, "code", 0, CATALOG_CODE_MAX);
         if (cmd < 0) continue;   /* commande que ce firmware n'emet pas (step : un bouton, pas un code) */
         if (code < 0) return fail(err, errlen, "code de commande absent ou hors 0..15", key);
         out->code[cmd] = (int8_t)code;
     }
 
     const cJSON *press = cJSON_GetObjectItemCaseSensitive(p, "press");
-    long frames = int_in(press, "frames", 1, 255);
+    long frames = int_in(press, "frames", 1, CATALOG_FRAMES_MAX);
     if (frames < 0) return fail(err, errlen, "press.frames absent ou hors 1..255", key);
     out->press_frames = (uint8_t)frames;
     if (cJSON_GetObjectItemCaseSensitive(press, "gap_us")) {
-        long gap = int_in(press, "gap_us", 1, 1000000);
+        long gap = int_in(press, "gap_us", 1, CATALOG_FRAME_GAP_MAX_US);
         if (gap < 0) return fail(err, errlen, "press.gap_us hors 1..1000000", key);
         out->press_gap_us = (uint32_t)gap;
     }
@@ -104,9 +104,9 @@ static int read_protocol(const cJSON *p, char *err, size_t errlen) {
     const cJSON *enrol = cJSON_GetObjectItemCaseSensitive(p, "enrol");
     if (enrol) {
         if (cJSON_GetObjectItemCaseSensitive(enrol, "code")) {
-            long code = int_in(enrol, "code", 0, 15);
-            long fpb = int_in(enrol, "frames_per_burst", 1, 255), bursts = int_in(enrol, "bursts", 1, 255);
-            long gap = int_in(enrol, "burst_gap_ms", 0, 60000);
+            long code = int_in(enrol, "code", 0, CATALOG_CODE_MAX);
+            long fpb = int_in(enrol, "frames_per_burst", 1, CATALOG_FRAMES_MAX), bursts = int_in(enrol, "bursts", 1, CATALOG_FRAMES_MAX);
+            long gap = int_in(enrol, "burst_gap_ms", 0, CATALOG_BURST_GAP_MAX_MS);
             if (code < 0 || fpb < 0 || bursts < 0 || gap < 0)
                 return fail(err, errlen, "enrol : code, frames_per_burst, bursts et burst_gap_ms attendus", key);
             out->enrol.code = (int8_t)code;
