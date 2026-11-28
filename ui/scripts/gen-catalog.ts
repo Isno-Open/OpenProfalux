@@ -20,6 +20,7 @@ const WEB = join(here, '../../firmware/main/web');
 const BOARDS = join(here, '../../boards');
 const SPRITE = join(here, '../src/assets/icons.svg.txt');
 const CATALOG_H = join(here, '../../firmware/main/catalog.h');
+const TX_TE_H = join(here, '../../firmware/main/tx_te.h');   // la plage de TE que la radio emet
 export const CATALOG_PATH = join(WEB, 'profiles.json');
 export const SCHEMA_PATH = join(WEB, 'profiles.schema.json');
 const OUT_PATH = join(here, '../src/api/catalog.generated.ts');
@@ -70,11 +71,13 @@ export interface FirmwareLimits {
   profileTypes: number;
   /** les encodeurs dont le protocole doit declarer press.gap_us */
   gapRequired: string[];
+  /** la plage de TE d'un profil (tx_te.h) */
+  teMinUs: number; teMaxUs: number;
   /** les familles d'entites Home Assistant que le firmware sait annoncer, et les classes d'un cover */
   components: string[]; coverClasses: string[];
 }
-export function firmwareLimits(path = CATALOG_H): FirmwareLimits {
-  const text = readFileSync(path, 'utf8');
+export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H): FirmwareLimits {
+  const text = readFileSync(path, 'utf8') + '\n' + readFileSync(tePath, 'utf8');
   const value = (name: string): number => {
     const m = new RegExp(`#define\\s+${name}\\s+(\\d+)`).exec(text);
     if (!m?.[1]) throw new Error(`${path} : ${name} introuvable`);
@@ -89,7 +92,8 @@ export function firmwareLimits(path = CATALOG_H): FirmwareLimits {
   return { components: names('CATALOG_COMPONENTS'), coverClasses: names('CATALOG_COVER_CLASSES'), profiles: value('CATALOG_PROFILES_MAX'), types: value('CATALOG_TYPES_MAX'), models: value('CATALOG_MODELS_MAX'),
     id: value('CATALOG_ID_MAX'), name: value('CATALOG_NAME_MAX'), cycle: value('CATALOG_CYCLE_MAX'), pressGapMs: value('CATALOG_PRESS_GAP_MAX_MS'),
     code: value('CATALOG_CODE_MAX'), frames: value('CATALOG_FRAMES_MAX'), frameGapUs: value('CATALOG_FRAME_GAP_MAX_US'), burstGapMs: value('CATALOG_BURST_GAP_MAX_MS'),
-    profileTypes: value('CATALOG_PROFILE_TYPES_MAX'), gapRequired: names('CATALOG_GAP_REQUIRED_ENCODERS') };
+    profileTypes: value('CATALOG_PROFILE_TYPES_MAX'), gapRequired: names('CATALOG_GAP_REQUIRED_ENCODERS'),
+    teMinUs: value('TX_TE_MIN_US'), teMaxUs: value('TX_TE_MAX_US') };
 }
 
 /** Ce que le lecteur du firmware accepte (catalog.c) : tailles, et un protocole au plus par encodeur. */
@@ -111,6 +115,8 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
   for (const p of profiles) {
     tooLong('identifiant de profil', String(p.id), limits.id);
     if (typeof p.brand === 'string') tooLong('marque', p.brand, limits.name);
+    const te = obj(p.tx).te_us;
+    if (typeof te === 'number' && (te < limits.teMinUs || te > limits.teMaxUs)) errors.push(`firmware : profil ${String(p.id)}, tx.te_us ${te}, la radio emet de ${limits.teMinUs} a ${limits.teMaxUs}`);
     if (list(p.types).length > limits.profileTypes) errors.push(`firmware : profil ${String(p.id)}, ${list(p.types).length} types, la fiche n'en retient que ${limits.profileTypes}`);
   }
   for (const [key] of types) tooLong('cle de type', key, limits.id);

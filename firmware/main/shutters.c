@@ -1357,6 +1357,9 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
          * pendant ce temps. On parcourt donc une COPIE des membres, et on retrouve la centrale par son nom. */
         char cid[SH_ID_LEN], mid[SH_ID_LEN];
         strlcpy(cid, v->id, sizeof cid);
+        /* La diffusion porte sa generation, comme l'ordre d'un portail : un ordre plus recent donne a la centrale
+         * pendant l'attente d'un membre (un Stop) l'avance, et la suite de la liste n'est plus commandee. */
+        const uint8_t cgen = ++v->step_gen;
         char *members = strdup(v->members ? v->members : "");   /* sur le tas : la liste peut faire ~600 octets */
         if (!members) { ESP_LOGW(TAG, "CMD %s '%s' : memoire insuffisante, refusee", cmd, cid); UNLOCK(); return SH_CMD_REFUSED; }
         for (const char *p = cfg_members_next(members, mid); p; p = cfg_members_next(p, mid)) {
@@ -1367,6 +1370,10 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
             const int mc = catalog_cmd_of(cmd);
             if (mc == CAT_CMD_UP || mc == CAT_CMD_DOWN || mc == CAT_CMD_STOP) device_cmd(&m, cmd, 0);
             if (m) publish_volet_state(m);
+            /* un membre a plusieurs appuis a relache le verrou : la centrale a pu etre supprimee, ou recevoir un
+             * ordre plus recent, qui a deja commande toute la liste */
+            const volet_t *c = find_volet(cid);
+            if (!c || c->step_gen != cgen) { ESP_LOGW(TAG, "centrale '%s' : un ordre plus recent prend la main, diffusion de %s arretee", cid, cmd); break; }
         }
         free(members);
         if (!(v = find_volet(cid))) { UNLOCK(); pub_flush(); return 0; }   /* centrale supprimee pendant un portail */

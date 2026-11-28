@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "catalog.h"
+#include "tx_te.h"
 #include "somfy_rts.h"
 
 /* Le profil du catalogue qui reconnait le modele NeoSol. */
@@ -151,6 +152,13 @@ int main(int argc, char **argv) {
             "plus de types que la fiche", "R24 profil a deux types, la fiche n'en retient qu'un");
     refused("{\"protocols\":{\"c\":{\"encoder\":\"raw-replay\",\"press\":{\"frames\":8}}},\"types\":{\"v\":{" ENT "}}}",
             "press.gap_us exige", "R25 rejeu sans ecart entre trames");
+    {   /* un TE de profil hors de la plage que la radio emet (tx_te.h) */
+        char doc[512];
+        snprintf(doc, sizeof doc, "{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
+                 "\"profiles\":[{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000},\"tx\":{\"te_us\":%u}}]}",
+                 (unsigned)(TX_TE_MAX_US + 1));
+        refused(doc, "tx.te_us hors bornes", "R26 TE de profil au-dessus de la plage de la radio");
+    }
     refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
             "\"profiles\":[{\"id\":\"b\",\"inherits\":\"a\"},{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000}}]}",
             "base absente", "R13 base declaree apres ce qui en herite");

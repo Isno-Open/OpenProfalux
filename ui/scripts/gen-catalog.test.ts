@@ -241,6 +241,14 @@ const PROTOCOL_LIMITS: [string, (p: Json, over: (max: number) => number) => void
   ['enrol.bursts', (p, over) => { p.enrol.bursts = over(limits.frames); }, () => limits.frames],
   ['enrol.burst_gap_ms', (p, over) => { p.enrol.burst_gap_ms = over(limits.burstGapMs); }, () => limits.burstGapMs],
 ];
+for (const [what, te] of [['au-dessus', () => limits.teMaxUs + 1], ['au-dessous', () => limits.teMinUs - 1]] as const) {
+  test(`firmware : un TE de profil ${what} de la plage de la radio est refuse a la construction`, () => {
+    const doc = real(); const p = profile(doc, PROFILE.profaluxEnrol);
+    p.tx = { ...p.tx, te_us: te() };
+    refuses(doc, new RegExp(`firmware : profil ${PROFILE.profaluxEnrol}, tx\\.te_us ${te()}, la radio emet de ${limits.teMinUs} a ${limits.teMaxUs}`));
+  });
+}
+
 test('firmware : un protocole de rejeu sans ecart entre trames est refuse a la construction', () => {
   const doc = real();
   const protocols: Json = doc.protocols;

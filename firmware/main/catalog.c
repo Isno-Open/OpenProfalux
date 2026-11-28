@@ -1,5 +1,6 @@
 /* Le catalogue lu au demarrage. Voir catalog.h. */
 #include "catalog.h"
+#include "tx_te.h"
 #include <stdio.h>
 #include <string.h>
 #include "cJSON.h"
@@ -216,7 +217,7 @@ static int read_profile(const cJSON *p, const cJSON *protocols, char *err, size_
     }
     const cJSON *tx = cJSON_GetObjectItemCaseSensitive(p, "tx");
     if (cJSON_GetObjectItemCaseSensitive(tx, "te_us")) {
-        long te = int_in(tx, "te_us", 1, 65535);
+        long te = int_in(tx, "te_us", TX_TE_MIN_US, TX_TE_MAX_US);   /* la plage que la radio emet (tx_te.h) */
         if (te < 0) return fail(err, errlen, "tx.te_us hors bornes", id);
         out->te_us = (uint16_t)te;
     }
