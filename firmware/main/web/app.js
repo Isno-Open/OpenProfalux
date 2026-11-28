@@ -2246,6 +2246,7 @@ let ioPairedId = null;   // id du volet io cree par l'appairage, cible du test (
 let ioCmdFrame = null;      // trame 0x00 d'UNE commande, captee au geste 1 (gabarit + cible + basse conso)
 let ioEnrollFrame = null;   // trame 0x30 captee au PROG, conservee jusqu'au clic Appairer distinct
 let ioCmdFreq = 0;          // porteuse reelle mesuree au geste 1 (canal + FREQEST), reutilisee a l'enrolement
+let ioCmdMeasured = 0;      // porteuse mesuree au geste 1, pour l'affichage seulement (essai io12r)
 function loadIoAdd() {
   const p = IO_ADD_PROFILE;
   const title = $('#io-add-title'), learn = $('#io-add-learn'), st = $('#io-add-status');
@@ -2279,8 +2280,12 @@ function loadIoAdd() {
       const d = await api('/api/io/sniff', { method: 'POST', body: JSON.stringify({ kind: 'cmd', freq_khz: (p && p.freq_khz) || 0 }) });
       if (d && d.ok && d.frame) {
         ioCmdFrame = d.frame;
-        ioCmdFreq = d.freq_khz || 0;   // porteuse reelle mesuree (canal + FREQEST) : reutilisee aux gestes 2 et 3, puis rangee dans la freq du volet
-        if (cst) { cst.className = 'statline ok'; cst.textContent = "✅ Commande captée. Passe à l'enrôlement (geste 2)."; }
+        /* ESSAI io12r : frequence FORCEE a celle du profil (868 950 pour l'io), sans l'affinage FREQEST du geste 1.
+           La mesure donnait +66 kHz sur ce boitier sans confirmation independante : on ecarte ce doute en emettant
+           au canal nominal. La valeur mesuree reste affichee pour le diagnostic. */
+        ioCmdFreq = (p && p.freq_khz) || 0;
+        ioCmdMeasured = d.freq_khz || 0;
+        if (cst) { cst.className = 'statline ok'; cst.textContent = `✅ Commande captée (mesurée à ${ioCmdMeasured} kHz, émission forcée à ${ioCmdFreq} kHz). Passe à l'enrôlement (geste 2).`; }
       } else { ioCmdFrame = null;
         if (cst) { cst.className = 'statline bad'; cst.textContent = "❌ Rien capté. Appuie bien sur un bouton pendant l'écoute et réessaie."; } }
     } catch (e) { if (cst) { cst.className = 'statline bad'; cst.textContent = `❌ Échec (${e}).`; } }
