@@ -68,7 +68,8 @@ const learned = computed<Partial<Record<Command, string | true>>>(() => {
   return out;
 });
 const complete = computed(() => actions.value.length > 0 && actions.value.every(a => learned.value[a.cmd]));
-watch(complete, c => { if (c) emit('complete', id.value); else emit('incomplete'); }, { immediate: true });
+/* L'appareil compte aussi : passer d'un appareil complet a un autre complet change celui que l'on teste. */
+watch([complete, id], ([c, d]) => { if (c) emit('complete', d); else emit('incomplete'); }, { immediate: true });
 
 /* Nom de la telecommande : prerempli avec son nom actuel quand l'appareil en a deja une (Renommer), sinon vide
    (le nom saisi est donne a la telecommande captee). Relu quand on change d'appareil. */

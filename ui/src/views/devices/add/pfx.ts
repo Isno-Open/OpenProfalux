@@ -12,13 +12,16 @@ import PfxSave from './PfxSave.vue';
 const sending = ref<Command | ''>('');
 
 async function emitEnrol(): Promise<Outcome> {
+  /* La radio est reservee toute l'emission (~5 s) : un second clic ne relance pas un apprentissage. */
+  if (state.radioBusy) return { ok: false, tone: TONE.danger, text: 'Radio occupée, réessaie dans un instant.' };
+  state.radioBusy = true;
   try {
     const r = await api.pfxLearn(txBody());
     dropDraft();
     if (r && r.ok) return { ok: true, tone: TONE.ok, text: 'Émission finie.' };
     return { ok: false, tone: TONE.danger, text: r?.err === OUT_OF_BAND ? OUT_OF_BAND_TEXT : r && r.err ? r.err : 'Échec (radio occupée ?)' };
   } catch { return { ok: false, tone: TONE.danger, text: 'Radio occupée, réessaie dans un instant.' }; }
-  finally { await read(); }
+  finally { state.radioBusy = false; await read(); }
 }
 
 async function command(cmd: Command): Promise<void> {
