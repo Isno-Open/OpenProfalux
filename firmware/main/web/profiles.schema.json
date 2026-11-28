@@ -73,6 +73,9 @@
     "types": {
       "type": "object",
       "minProperties": 1,
+      "propertyNames": {
+        "$ref": "#/$defs/TypeKey"
+      },
       "additionalProperties": {
         "$ref": "#/$defs/DeviceType"
       }
@@ -86,6 +89,11 @@
     }
   },
   "$defs": {
+    "TypeKey": {
+      "description": "Cle d'un type : elle part telle quelle dans les attributs publies (cover_attrs.c) et dans la NVS. Le lecteur du firmware impose le meme alphabet (catalog_key_ok, catalog.c).",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
     "Command": {
       "description": "Commande d'un appareil, telle qu'elle part sur le fil (corps de /api/shutter).",
       "type": "string",

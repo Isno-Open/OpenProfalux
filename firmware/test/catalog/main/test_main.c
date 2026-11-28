@@ -150,6 +150,8 @@ int main(int argc, char **argv) {
     refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "},\"w\":{" ENT "}},"
             "\"profiles\":[{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\",\"w\"],\"radio\":{\"freq_khz\":868000}}]}",
             "plus de types que la fiche", "R24 profil a deux types, la fiche n'en retient qu'un");
+    refused("{\"protocols\":{},\"types\":{\"garage door\":{" ENT "}}}", "cle de type hors", "R27 cle de type avec un espace (les attributs publies la refuseraient)");
+    refused("{\"protocols\":{},\"types\":{\"Volet\":{" ENT "}}}", "cle de type hors", "R28 cle de type en majuscule");
     refused("{\"protocols\":{\"c\":{\"encoder\":\"raw-replay\",\"press\":{\"frames\":8}}},\"types\":{\"v\":{" ENT "}}}",
             "press.gap_us exige", "R25 rejeu sans ecart entre trames");
     {   /* un TE de profil hors de la plage que la radio emet (tx_te.h) */

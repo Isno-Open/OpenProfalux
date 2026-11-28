@@ -40,6 +40,13 @@ test('forme : une cle inconnue est refusee', () => {
   refuses(doc, /forme : .*must NOT have additional properties/);
 });
 
+test("forme : une cle de type hors de l'alphabet publie est refusee", () => {
+  for (const key of ['garage door', 'Volet', '9volet']) {
+    const doc = real(); doc.types[key] = doc.types.volet;
+    refuses(doc, /forme : \/types property name must be valid/);
+  }
+});
+
 test('forme : une commande inconnue est refusee', () => {
   const doc = real(); doc.types.volet.buttons[0].command = 'ouvrir';
   refuses(doc, /forme : \/types\/volet\/buttons\/0\/command/);

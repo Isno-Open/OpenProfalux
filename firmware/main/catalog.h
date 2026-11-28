@@ -129,6 +129,9 @@ const catalog_model_t *catalog_model(int i);   /* NULL hors borne */
 
 /* Le type d'une cle, NULL si le catalogue ne le declare pas. */
 const catalog_type_t *catalog_type(const char *key);
+/* Cle de type bien formee : [a-z][a-z0-9-]*, le motif $defs/TypeKey de profiles.schema.json. Elle part
+ * telle quelle dans les attributs publies (cover_attrs.c), qui refusent tout autre caractere. */
+bool catalog_key_ok(const char *key);
 /* Mode legacy : la cle du type d'un ancien numero, NULL si aucun type ne le porte. */
 const char *catalog_type_of_legacy(int code);
 /* Le profil d'un identifiant, NULL s'il n'existe pas. */

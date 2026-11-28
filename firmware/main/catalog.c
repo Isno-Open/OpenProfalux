@@ -128,7 +128,15 @@ static int read_protocol(const cJSON *p, char *err, size_t errlen) {
     return 0;
 }
 
+bool catalog_key_ok(const char *key) {
+    if (!key || !(*key >= 'a' && *key <= 'z')) return false;
+    for (const char *c = key + 1; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '-')) return false;
+    return true;
+}
+
 static int read_type(const cJSON *t, char *err, size_t errlen) {
+    if (!catalog_key_ok(t->string)) return fail(err, errlen, "cle de type hors [a-z][a-z0-9-]*", t->string);
     if (s_n_types >= CATALOG_TYPES_MAX) return fail(err, errlen, "trop de types", t->string);
     if (strlen(t->string) >= CATALOG_ID_MAX) return fail(err, errlen, "cle de type trop longue", t->string);
     catalog_type_t *out = &s_types[s_n_types++];

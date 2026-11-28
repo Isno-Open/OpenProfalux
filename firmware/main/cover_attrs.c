@@ -72,7 +72,7 @@ static bool put_json_string(char *out, size_t cap, size_t *w, const char *s) {
 bool cover_travel_ok(uint32_t ms) { return ms >= COVER_TRAVEL_MIN_MS && ms <= COVER_TRAVEL_MAX_MS; }
 
 /* Cle de type publiable telle quelle dans le JSON : non vide, alphabet d'un slug (le catalogue impose
- * [a-z][a-z0-9-]*, ceci refuse en plus toute fiche abimee). */
+ * [a-z][a-z0-9-]*, catalog_key_ok ; ceci refuse en plus toute fiche abimee). */
 static bool type_key_ok(const char *t) {
     if (!t || !*t) return false;
     for (; *t; t++) if (!slug_char(*t)) return false;
