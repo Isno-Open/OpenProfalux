@@ -91,6 +91,9 @@ export function firmwareLimits(path = CATALOG_H): FirmwareLimits {
 }
 
 /** Ce que le lecteur du firmware accepte (catalog.c) : tailles, et un protocole au plus par encodeur. */
+/** Ce que le lecteur exige avec enrol.code (catalog.c, read_protocol) : la trame d'enrolement en salves. */
+export const ENROL_BURST_FIELDS = ['frames_per_burst', 'bursts', 'burst_gap_ms'] as const;
+
 export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
   const errors: string[] = [];
   const root = obj(doc);
@@ -130,6 +133,9 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
     over('press.frames', press.frames, limits.frames);
     over('press.gap_us', press.gap_us, limits.frameGapUs);
     over('enrol.code', enrol.code, limits.code);
+    // une trame d'enrolement en salves se decrit entiere : le lecteur exige les trois avec le code
+    if (enrol.code !== undefined)
+      for (const f of ENROL_BURST_FIELDS) if (enrol[f] === undefined) errors.push(`firmware : protocole ${key}, enrol.code sans enrol.${f}, que le lecteur exige avec lui`);
     over('enrol.frames_per_burst', enrol.frames_per_burst, limits.frames);
     over('enrol.bursts', enrol.bursts, limits.frames);
     over('enrol.burst_gap_ms', enrol.burst_gap_ms, limits.burstGapMs);

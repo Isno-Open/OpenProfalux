@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CATALOG_PATH, SCHEMA_PATH, boardBands, checkCatalog, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
+import { CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, boardBands, checkCatalog, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
 
 /* Les profils du vrai catalogue que ce banc casse, par leur identifiant. */
 const PROFILE = { cameReplay: 'came-replay', eveno: 'eveno-enrol', neosol: 'neosol-enrol', profaluxEnrol: 'profalux-enrol', somfy: 'somfy-rts-enrol' } as const;
@@ -241,6 +241,13 @@ const PROTOCOL_LIMITS: [string, (p: Json, over: (max: number) => number) => void
   ['enrol.bursts', (p, over) => { p.enrol.bursts = over(limits.frames); }, () => limits.frames],
   ['enrol.burst_gap_ms', (p, over) => { p.enrol.burst_gap_ms = over(limits.burstGapMs); }, () => limits.burstGapMs],
 ];
+for (const field of ENROL_BURST_FIELDS) {
+  test(`firmware : enrol.code sans enrol.${field} est refuse a la construction`, () => {
+    const doc = real(); const [key, p] = enrolProtocol(doc);
+    delete p.enrol[field];
+    refuses(doc, new RegExp(`firmware : protocole ${key}, enrol\\.code sans enrol\\.${field}, que le lecteur exige avec lui`));
+  });
+}
 for (const [field, set, max] of PROTOCOL_LIMITS) {
   test(`firmware : ${field} au-dela du lecteur est refuse a la construction`, () => {
     const doc = real(); const [key, p] = enrolProtocol(doc);
