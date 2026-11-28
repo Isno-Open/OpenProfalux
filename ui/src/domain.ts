@@ -16,6 +16,8 @@ export type MoveCommand = (typeof MOVE_COMMANDS)[number];
 const COMMAND_VALUES: readonly string[] = Object.values(COMMAND);
 /* Une commande lue ailleurs que dans le code (choix d'une liste) : verifiee avant d'etre envoyee. */
 export const isCommand = (value: string): value is Command => COMMAND_VALUES.includes(value);
+const MOVE_VALUES: readonly string[] = MOVE_COMMANDS;
+export const isMoveCommand = (value: string): value is MoveCommand => MOVE_VALUES.includes(value);
 /* Serial vide d'une telecommande (aucune trame, aucune identite) dans les reponses du firmware. */
 export const NO_SERIAL = '0x0000000';
 /* Choix « nouvel appareil » d'une liste de puces (valeur interne, jamais un nom d'appareil valide). */

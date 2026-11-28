@@ -4,7 +4,7 @@
 import type { Device } from './api/types';
 import type { AddMethod, Band, Catalog, Command as ButtonCommand, DeviceType, Encoder, Profile, Protocol, Radio } from './api/catalog.generated';
 import {
-  BAND, BRAND, COMMAND, DEVICE_TYPE, ENCODER, FIELD_KIND, FLOW, MECHANISM, MOVE_COMMANDS, PROTOCOL, SECTION, TAB, TX_FIELD, isCommand,
+  BAND, BRAND, COMMAND, DEVICE_TYPE, ENCODER, FIELD_KIND, FLOW, MECHANISM, MOVE_COMMANDS, PROTOCOL, SECTION, TAB, TX_FIELD, isCommand, isMoveCommand,
   type Command, type FieldKind, type Flow, type Mechanism, type MoveCommand, type TxFieldName,
 } from './domain';
 import { resolveProfiles } from './lib/detection';
@@ -97,19 +97,24 @@ export interface TypeView {
   travel_s?: DeviceType['travel_s'];
   dpad: Record<MoveCommand, string>;          // libelles des commandes (pave, Home Assistant, cloud)
   capture: { cmd: Command; label: string }[]; // un creneau de capture par bouton
-  stepLabel: string | null;                   // le bouton pas a pas du type (portail), null s'il n'en a pas : le pave le suit
+  stepLabel: string | null;                   // le bouton pas a pas du type (portail), null s'il n'en a pas
+  buttons: PadButton[];                       // les boutons declares, dans l'ordre de leur place (rangee, puis colonne) : le pave
 }
+/** Un bouton du pave d'un appareil : la commande qu'il envoie, et son libelle. */
+export interface PadButton { cmd: Command; label: string }
 const DEFAULT_DPAD: Record<MoveCommand, string> = { [COMMAND.up]: 'Montée', [COMMAND.stop]: 'Stop', [COMMAND.down]: 'Descente' };
 export function typeView(key: string): TypeView {
   const t = types()[key];
-  if (!t) return { key, label: 'Volet', positional: true, dpad: DEFAULT_DPAD, capture: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })), stepLabel: null };
+  if (!t) return { key, label: 'Volet', positional: true, dpad: DEFAULT_DPAD, capture: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })), stepLabel: null, buttons: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })) };
   const dpad = { [COMMAND.up]: t.commands.up.label, [COMMAND.stop]: t.commands.stop.label, [COMMAND.down]: t.commands.down.label };
   const capture = t.buttons.map(b => ({
     cmd: captureSlot(b.command),
     label: b.label ?? (b.command === COMMAND.up || b.command === COMMAND.stop || b.command === COMMAND.down ? dpad[b.command] : b.command),
   }));
   const step = t.buttons.find(b => b.command === STEP);
-  return { key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture, stepLabel: step ? step.label ?? t.label : null };
+  const buttons = [...t.buttons].sort((a, b) => a.position.row - b.position.row || a.position.col - b.position.col)
+    .flatMap(b => (isCommand(b.command) ? [{ cmd: b.command, label: b.label ?? (isMoveCommand(b.command) ? dpad[b.command] : t.label) }] : []));
+  return { key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture, stepLabel: step ? step.label ?? t.label : null, buttons };
 }
 
 /* Le type d'un appareil : la cle que porte sa fiche (le firmware traduit l'ancien numero, mode legacy). Une cle que

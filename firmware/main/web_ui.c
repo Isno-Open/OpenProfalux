@@ -1543,6 +1543,9 @@ static esp_err_t h_pfx_learn(httpd_req_t *r) {
     if (given && !enrol_tx_in_band(&request, "APPRENTISSAGE")) { cJSON_Delete(j); return enrol_tx_refuse_band(r); }
     enrol_tx_learn(&s_enrol_tx, &request, given);
     if (given && jstr(j, "marque")) strlcpy(s_enrol_marque, jstr(j, "marque"), SH_ID_LEN);
+    /* Le profil aussi : choisi de nouveau entre la capture et l'emission (un autre modele dans l'ecran d'ajout),
+     * c'est celui de l'apprentissage que la fiche doit porter a l'enregistrement (revue de la PR #156). */
+    if (given && jstr(j, "profile")) strlcpy(s_enrol_profile, jstr(j, "profile"), sizeof s_enrol_profile);
     enrol_tx_apply();
     cJSON_Delete(j);
     int rc = pfx_enrol_emit_learn();
