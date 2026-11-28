@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, boardBands, checkCatalog, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
+import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, boardBands, checkCatalog, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
 
 /* Les profils du vrai catalogue que ce banc casse, par leur identifiant. */
 const PROFILE = { cameReplay: 'came-replay', eveno: 'eveno-enrol', neosol: 'neosol-enrol', profaluxEnrol: 'profalux-enrol', somfy: 'somfy-rts-enrol' } as const;
@@ -21,6 +21,7 @@ const schema: object = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
 const bands = boardBands();
 const icons = spriteIcons();
 const limits = firmwareLimits();
+const schemaCommands = (): string[] => JSON.parse(readFileSync(SCHEMA_PATH, 'utf8')).$defs.Command.enum;
 const profile = (doc: Json, id: string): Json => doc.profiles.find((p: Json) => p.id === id);
 
 /* La regle refuse ce catalogue, et son message le dit. */
@@ -101,6 +102,16 @@ test("profil : une methode d'ajout sans procedure dans le protocole est refusee"
 test('profil : un protocole a codes ne porte pas un bouton dont il ne connait pas la commande', () => {
   const doc = real(); profile(doc, PROFILE.somfy).types = ['portail'];
   refuses(doc, /profil somfy-rts-enrol : le protocole rts n'a pas de code pour la commande step du type portail/);
+});
+
+test('profil : un protocole a boutons libres ne porte pas un bouton que la capture ne sait pas ranger', () => {
+  const doc = real();
+  const commands: string[] = schemaCommands();
+  const extra = commands.find(c => !CAPTURED_COMMANDS.includes(c));
+  assert.ok(extra, 'le schema devrait connaitre une commande que la capture ne range pas');
+  const type = doc.types[profile(doc, PROFILE.cameReplay).types[0]];
+  type.buttons.push({ id: 'extra', command: extra, label: 'Extra', position: { row: 9, col: 0 } });
+  refuses(doc, /ne se capture pas/);
 });
 
 test('profil : une instruction exigee par la procedure doit exister dans le profil', () => {

@@ -40,6 +40,10 @@ const entries = (x: unknown): [string, Json][] => Object.entries(obj(x)).filter(
 const BUTTONS = { fixed: 'fixed', free: 'free' } as const;
 const STEP_COMMAND = 'step';
 const STEP_INSTRUCTION = 'instruction';
+/* Ce qu'une capture sait ranger pour un protocole a boutons libres (rejeu brut) : une trame par commande up, stop et
+   down (rejeu_cmds du firmware), le bouton pas a pas sous up. Un autre bouton serait propose a la capture sans pouvoir
+   y etre enregistre ni emis (revue de la PR #156). */
+export const CAPTURED_COMMANDS: readonly string[] = ['up', 'stop', 'down', STEP_COMMAND];
 
 /** Bande autorisee d'une radio, telle qu'une carte la declare (boards/<carte>.json). */
 export interface BandAllowed { radio: string; low: number; high: number }
@@ -267,9 +271,10 @@ export function checkCatalog(doc: unknown, bands: readonly BandAllowed[], icons:
     for (const t of list(p.types)) {
       const type = types.get(String(t));
       if (!type) { fail(`profil ${id} : type ${String(t)} inconnu`); continue; }
-      if (protocol.buttons !== BUTTONS.fixed) continue;
       for (const b of list(type.buttons).map(obj)) {
-        if (!codes.includes(String(b.command))) fail(`profil ${id} : le protocole ${String(p.protocol)} n'a pas de code pour la commande ${String(b.command)} du type ${String(t)}`);
+        const c = String(b.command);
+        if (protocol.buttons === BUTTONS.fixed && !codes.includes(c)) fail(`profil ${id} : le protocole ${String(p.protocol)} n'a pas de code pour la commande ${c} du type ${String(t)}`);
+        if (protocol.buttons === BUTTONS.free && !CAPTURED_COMMANDS.includes(c)) fail(`profil ${id} : la commande ${c} du type ${String(t)} ne se capture pas (boutons libres : ${CAPTURED_COMMANDS.join(', ')})`);
       }
     }
     if (protocol.buttons === BUTTONS.fixed && codes.length === 0) fail(`protocole ${String(p.protocol)} : boutons imposes sans commandes`);
