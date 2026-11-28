@@ -240,7 +240,7 @@ démarrage (`catalog.c`) et refuse ce qu'il ne sait pas faire :
 
 Le générateur relit aussi `firmware/main/catalog.h` : les familles et les classes d'entités Home Assistant que le
 firmware sait annoncer doivent être celles du schéma, et le catalogue doit tenir dans les plafonds du firmware
-(profils, types, modèles, longueur des noms, cycle pas à pas). Une divergence fait échouer la construction.
+(profils, types, modèles, longueur des noms, cycle pas à pas, codes, trames et écarts de chaque protocole). Une divergence fait échouer la construction.
 
 Au pilotage, une commande qu'aucun bouton de l'appareil ne porte est **refusée**, jamais acquittée sans émission.
 
