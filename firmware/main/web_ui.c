@@ -9,6 +9,7 @@
 #include "enrol_gate.h"
 #include "radio.h"
 #include "io/io_pair.h"
+#include "io/io_trace.h"
 #include "esp_random.h"
 #include "io/io_radio.h"   /* io_radio_set_freq_offset */
 #include <ctype.h>
@@ -1668,11 +1669,19 @@ static esp_err_t h_io_sniff(httpd_req_t *r) {
     free(body);
     uint8_t frame[32];
     const uint32_t timeout_ms = kind == IO_SNIFF_ENROLL ? 20000u : 8000u;
+    const char *gesture = kind == IO_SNIFF_ENROLL ? "GESTE 2 (ecoute du PROG)" : "GESTE 1 (capter la telecommande)";
+    io_trace_event("%s : ecoute %u s a %u kHz (0 = canal par defaut)", gesture, (unsigned)(timeout_ms / 1000), (unsigned)freq_khz);
     int n = radio_io_sniff(frame, sizeof frame, timeout_ms, kind, freq_khz);
     httpd_resp_set_type(r, "application/json");
-    if (n <= 0) return httpd_resp_sendstr(r, "{\"ok\":0}");
+    if (n <= 0) {
+        io_trace_event("%s : RIEN capte", gesture);
+        io_trace_flush();
+        return httpd_resp_sendstr(r, "{\"ok\":0}");
+    }
     char hex[2 * sizeof(frame) + 1];
     for (int i = 0; i < n && i < (int)sizeof(frame); i++) sprintf(&hex[i * 2], "%02X", frame[i]);
+    io_trace_event("%s : capte %d o, porteuse mesuree %u kHz : %s", gesture, n, (unsigned)io_radio_last_carrier_khz(), hex);
+    io_trace_flush();
     /* Banniere de journal auto-explicatif : marque l'etape franchie (geste 1 = commande 0x00, ou le
      * 0x30 si une capture d'enrolement separee est demandee) avec la trame et sa porteuse mesuree. */
     ESP_LOGW(TAG, "===== io ETAPE : %s captee (%d o, %u kHz) : %s =====",
@@ -1710,7 +1719,19 @@ static int hex_to_frame(const char *hex, uint8_t *frame, int max) {
     return (int)(len / 2);
 }
 
+/* Appairage : le traitement est entoure pour que CHAQUE sortie (refus, echec, succes) laisse sa cause
+ * dans la trace persistante, avec la place restante en memoire de configuration au moment du clic. */
+static esp_err_t io_pair_1w_run(httpd_req_t *r);
 static esp_err_t h_io_pair_1w(httpd_req_t *r) {
+    nvs_stats_t nv = {0};
+    nvs_get_stats(NULL, &nv);
+    io_trace_event("GESTE 3 (Appairer) : clic recu, %u entrees disponibles en memoire de configuration", (unsigned)nv.available_entries);
+    esp_err_t e = io_pair_1w_run(r);
+    io_trace_event("GESTE 3 : fin du traitement");
+    io_trace_flush();
+    return e;
+}
+static esp_err_t io_pair_1w_run(httpd_req_t *r) {
     char *body = read_body(r);
     if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
@@ -1787,6 +1808,7 @@ static esp_err_t h_io_pair_1w(httpd_req_t *r) {
     }
     if (!profok) {
         cJSON_Delete(j);
+        io_trace_event("GESTE 3 : REFUSE avant emission, commande, overlay ou trame 0x30 du PROG invalide");
         return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "enrolement : commande, overlay et trame 0x30 du PROG requis ; tx=0 exige aussi rolling");
     }
     uint8_t src[3], key[16], x4[4] = {0};
@@ -1807,18 +1829,27 @@ static esp_err_t h_io_pair_1w(httpd_req_t *r) {
     }
     int rolling = roll ? (int)roll->valuedouble : -1;
     cJSON_Delete(j);
-    if (!derived) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "identite io non derivee");
+    if (!derived) {
+        io_trace_event("GESTE 3 : ECHEC avant emission, aucune identite libre n'a pu etre tiree");
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "identite io non derivee");
+    }
     if (tx)
         ESP_LOGW(TAG, "io OpenProfalux : src=%02X%02X%02X tiree, X4=%02X%02X%02X%02X, cle R/X4 calculee",
                  src[0], src[1], src[2], x4[0], x4[1], x4[2], x4[3]);
     int rc = radio_io_enroll(&profile, src, key, tx, rolling, freq_khz, tx && !separate_actions);
     memset(key, 0, sizeof key);
-    if (rc != 0) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "echec io : stockage, compteur (recul ou epuise) ou emission ; pas de nouvel essai");
+    if (rc != 0) {
+        io_trace_event("GESTE 3 : ECHEC de l'appairage %02X%02X%02X (cause dans les lignes APPAIRAGE et TX ci-dessus)", src[0], src[1], src[2]);
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "echec io : stockage, compteur (recul ou epuise) ou emission ; pas de nouvel essai");
+    }
     char id[SH_ID_LEN];
     snprintf(id, sizeof id, "io-%02X%02X%02X", src[0], src[1], src[2]);
     uint32_t serial = ((uint32_t)src[0] << 16) | ((uint32_t)src[1] << 8) | src[2];
-    if (shutters_create_io_volet(id, serial) != 0)
+    if (shutters_create_io_volet(id, serial) != 0) {
+        io_trace_event("GESTE 3 : ECHEC APRES emission, l'identite %s est en memoire mais son volet n'a pas pu etre cree", id);
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "identite enregistree mais volet non cree");
+    }
+    io_trace_event("GESTE 3 : volet %s cree (%s)", id, tx ? "0x30 emis" : "reprise sans emission");
     /* Range la porteuse apprise dans le parametre frequence par appareil (meme champ que Profalux) :
      * les commandes io (radio_io_send(v->freq_khz)) l'utiliseront, et elle est editable dans l'avance. */
     if (freq_khz) shutters_set_tx_params(id, freq_khz, 0, -1, -1, 0, NULL);
@@ -1865,6 +1896,30 @@ static esp_err_t h_io_erase(httpd_req_t *r) {
     char out[48]; snprintf(out, sizeof out, "{\"ok\":1,\"erased\":%d}", n);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, out);
+}
+/* Envoie un fichier de trace tel quel ; absent = rien (ce n'est pas une erreur). */
+static void io_trace_send_file(httpd_req_t *r, const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char chunk[512];
+    size_t k;
+    while ((k = fread(chunk, 1, sizeof chunk, f)) > 0)
+        if (httpd_resp_send_chunk(r, chunk, k) != ESP_OK) break;
+    fclose(f);
+}
+/* GET : la trace persistante des gestes io, le fichier precedent puis le courant (ordre chronologique). */
+static esp_err_t h_io_trace(httpd_req_t *r) {
+    io_trace_flush();   /* ce qui attend en memoire part d'abord dans le fichier */
+    httpd_resp_set_type(r, "text/plain; charset=utf-8");
+    io_trace_send_file(r, IO_TRACE_OLD_FILE);
+    io_trace_send_file(r, IO_TRACE_FILE);
+    return httpd_resp_send_chunk(r, NULL, 0);
+}
+/* POST : efface la trace. */
+static esp_err_t h_io_trace_clear(httpd_req_t *r) {
+    int rc = io_trace_clear();
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
 }
 static esp_err_t h_pfx_save_volet(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
@@ -2181,5 +2236,7 @@ void web_ui_start(void) {
     reg(s, "/api/io/listen", HTTP_POST, h_io_listen);  /* io-homecontrol : ecoute io permanente ON/OFF (#87) */
     reg(s, "/api/io/banner", HTTP_POST, h_io_banner);  /* repere de phase dans le journal (capture segmentee) */
     reg(s, "/api/io/erase",  HTTP_POST, h_io_erase);   /* vide les identites io stockees */
+    reg(s, "/api/io/trace",  HTTP_GET,  h_io_trace);         /* trace persistante des gestes io (SPIFFS) */
+    reg(s, "/api/io/trace",  HTTP_POST, h_io_trace_clear);   /* efface la trace */
     ESP_LOGI(TAG, "HTTP UI demarree");
 }

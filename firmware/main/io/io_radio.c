@@ -1,5 +1,6 @@
 /* io_radio : voir io_radio.h. Config CC1101 io reprise de samr037/iohc-flipper (MIT). */
 #include "io_radio.h"
+#include "io_trace.h"
 #include "cc1101.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
@@ -245,9 +246,14 @@ int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_
     size_t k = io_frame_to_fifo(io_bytes, n, fifo, sizeof fifo);
     if (k == 0 || k > 60) {
         ESP_LOGE(TAG, "encapsulation refusee (%u octets io)", (unsigned)n);
+        io_trace_event("TX REFUSEE (encapsulation, %u octets) : %s", (unsigned)n, hex);
         return -1;
     }
-    return io_radio_tx_packet_at(fifo, k, data_start_us, actual_start_us);
+    int rc = io_radio_tx_packet_at(fifo, k, data_start_us, actual_start_us);
+    /* Trace persistante : la trame, la porteuse programmee et le resultat rendu par la radio. Ecrite
+     * APRES l'emission (tampon memoire seul), pour ne rien decaler dans la rafale. */
+    io_trace_event("TX %s a %u kHz : %s", rc == 0 ? "ok" : "ECHEC", (unsigned)cc1101_get_freq_khz(), hex);
+    return rc;
 }
 
 int io_radio_tx_frame(const uint8_t *io_bytes, uint8_t n) {

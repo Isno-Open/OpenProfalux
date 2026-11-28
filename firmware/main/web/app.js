@@ -2246,6 +2246,19 @@ let ioPairedId = null;   // id du volet io cree par l'appairage, cible du test (
 let ioCmdFrame = null;      // trame 0x00 d'UNE commande, captee au geste 1 (gabarit + cible + basse conso)
 let ioEnrollFrame = null;   // trame 0x30 captee au PROG, conservee jusqu'au clic Appairer distinct
 let ioCmdFreq = 0;          // porteuse reelle mesuree au geste 1 (canal + FREQEST), reutilisee a l'enrolement
+/* Fin de la trace io persistante, affichee sous le bouton Appairer apres chaque essai : le testeur voit
+   tout de suite ce qui a ete emis et pourquoi un essai echoue, sans attendre qu'on relise son boitier. */
+const IO_TRACE_TAIL_LINES = 40;
+async function showIoTraceTail() {
+  const pre = $('#io-trace-tail'); if (!pre) return;
+  try {
+    const r = await fetch('/api/io/trace', { credentials: 'same-origin' });
+    if (!r.ok) return;
+    const lines = (await r.text()).trimEnd().split('\n');
+    pre.textContent = lines.slice(-IO_TRACE_TAIL_LINES).join('\n');
+    pre.hidden = false; pre.scrollTop = pre.scrollHeight;
+  } catch (e) { /* trace indisponible : l'essai lui-meme n'en depend pas */ }
+}
 let ioCmdMeasured = 0;      // porteuse mesuree au geste 1, pour l'affichage seulement (essai io12r)
 function loadIoAdd() {
   const p = IO_ADD_PROFILE;
@@ -2323,7 +2336,7 @@ function loadIoAdd() {
       const nameInp = $('#io-volet-name'); if (nameInp) nameInp.value = d.id;
     } catch (e) {
       if (st) { st.className = 'statline bad'; st.textContent = `❌ Échec (${e}). Recapture le PROG avant un nouvel essai.`; }
-    } finally { btn.disabled = false; setRadioBusy(false); refreshPair(); }
+    } finally { btn.disabled = false; setRadioBusy(false); refreshPair(); showIoTraceTail(); }
   };
   if (btn) btn.onclick = () => startIoPair();
   // Etape 2 : TEST (partage) -> pilotage commun a tous les volets (sendCmd -> /api/shutter -> io par proto).

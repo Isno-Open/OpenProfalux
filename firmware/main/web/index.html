@@ -252,6 +252,8 @@
           </div>
           <p class="hint">Le boîtier choisit automatiquement une identité libre et calcule une clé fraîche. Une identité sauvegardée n'est jamais réutilisée.</p>
           <p class="statline" id="io-add-status" hidden></p>
+          <p class="hint">Chaque geste (capture, émission, échec) est enregistré dans une trace conservée sur le boîtier, même après un redémarrage : <a href="/api/io/trace" target="_blank" rel="noopener">ouvrir la trace io</a>.</p>
+          <pre class="hint" id="io-trace-tail" hidden style="white-space:pre-wrap;word-break:break-all;max-height:16em;overflow:auto"></pre>
           <div id="io-add-finish" hidden>
             <h3>4. Tester</h3>
             <p class="sub">Le moteur peut mettre un instant à répondre. Ces boutons pilotent le volet que tu viens d'appairer.</p>

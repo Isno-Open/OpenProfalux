@@ -10,6 +10,7 @@
 #include "io/io_send.h"
 #include "io/io_store.h"
 #include "io/io_pair.h"
+#include "io/io_trace.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -269,11 +270,16 @@ int radio_io_send(const uint8_t src[3], io_action_t action, uint32_t freq_khz) {
     uint32_t back = cc1101_get_freq_khz();
     io_radio_config();
     if (freq_khz) io_radio_set_carrier_khz(freq_khz);   /* porteuse par appareil ; 0 = CH2 868950 par defaut */
-    int r = io_store_get_key(src, key) ? io_hc_send_shutter_1w(src, key, action) : -1;
+    io_trace_event("COMMANDE %d de %02X%02X%02X (porteuse demandee %u kHz, 0 = canal par defaut)",
+                   (int)action, src[0], src[1], src[2], (unsigned)freq_khz);
+    bool known = io_store_get_key(src, key);
+    int r = known ? io_hc_send_shutter_1w(src, key, action) : -1;
     cc1101_apply_config_ook();
     cc1101_set_freq_khz(back);
     xSemaphoreGive(s_mtx);
     s_paused = was;
+    io_trace_event("COMMANDE : %s", r == 0 ? "emise" : known ? "ECHEC a l'emission" : "ECHEC, identite absente de la memoire");
+    io_trace_flush();
     return r;
 }
 
@@ -282,6 +288,8 @@ int radio_io_erase(void) {
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     int r = io_store_erase_all();
     xSemaphoreGive(s_mtx);
+    io_trace_event("VIDAGE des identites io : %d entrees (les volets io ne sont pas supprimes)", r);
+    io_trace_flush();
     return r;
 }
 
@@ -300,6 +308,8 @@ static void io_log_rx_frame(const uint8_t *buf, int k, int8_t rssi, uint32_t khz
     const char *lbl = io_cmd_label(cmd);
     ESP_LOGW(TAG, "io DIAG reponse : trame (%d o, %u kHz, RSSI %d dBm, %s) cmd=0x%02X (%s) : %s",
              k, (unsigned)khz, rssi, where, cmd, lbl ? lbl : "inconnu", hex);
+    io_trace_event("RX apres emission (%s, %u kHz, RSSI %d dBm) cmd=0x%02X (%s) : %s",
+                   where, (unsigned)khz, rssi, cmd, lbl ? lbl : "inconnu", hex);
     /* Banniere dediee quand on voit la confirmation 0x2e : c'est la FIN de la ceremonie du remote. Vu
      * APRES notre emission ici, elle situe notre 0x30 dans la ceremonie (io12g emet avant cette fin). */
     if (io_cmd_is_pair_confirm(cmd))
@@ -367,6 +377,8 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
     if (!s_mtx || !profile || !src || !key || (!tx && rolling < 0)) return -1;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     int r = io_store_set(src, key, profile, rolling) ? 0 : -1;
+    io_trace_event("APPAIRAGE %02X%02X%02X : identite %s en memoire", src[0], src[1], src[2],
+                   r == 0 ? "rangee" : "NON rangee (memoire de configuration pleine ou compteur refuse) : rien n'est emis");
     if (r == 0 && tx) {
         bool was = s_paused; s_paused = true;
         uint32_t back = cc1101_get_freq_khz();
@@ -379,7 +391,11 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
         uint8_t ourframe[31];
         int ourlen = 0;
         /* Ceremonie d'ajout (0x39, 0x30 vers 4 destinations, STOP, DESCENTE), recette iohc-flipper. */
+        io_trace_event("APPAIRAGE : ceremonie a %u kHz, vers %02X%02X%02X, man_id 0x%02X, statut 0x%02X",
+                       (unsigned)emit_khz, profile->enroll_target[0], profile->enroll_target[1],
+                       profile->enroll_target[2], profile->man_id, profile->pair_status);
         r = io_hc_pair_1w_ceremony(profile, src, key, ourframe, &ourlen);
+        io_trace_event("APPAIRAGE : ceremonie %s", r == 0 ? "emise en entier" : "INTERROMPUE (voir les lignes TX ci-dessus)");
         if (r == 0) {
             /* Banniere d'emission : NOTRE 0x30 est parti (horodatage ESP), sa frequence, sa dest
              * d'enrolement CAPTEE et la trame exacte. Avec les bannieres de capture et le 0x2e ci-dessous,
