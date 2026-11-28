@@ -562,13 +562,17 @@ int cfg_device_slot(const volet_t *v, catalog_cmd_t cmd) {
     return (t && (unsigned)cmd < CAT_CMD_COUNT) ? t->slot[cmd] : CATALOG_NO_SLOT;
 }
 
+bool cfg_device_is_replay(const volet_t *v) {
+    return !v->virt && (v->rejeu || v->replay_file[0]);
+}
+
 bool cfg_device_is_blank(const volet_t *v) {
-    return !v->virt && !v->central && !v->rejeu && !v->up[0] && !v->down[0] && !v->stop[0];
+    return !v->virt && !v->central && !cfg_device_is_replay(v) && !v->up[0] && !v->down[0] && !v->stop[0];
 }
 
 catalog_encoder_t cfg_device_encoder(const volet_t *v) {
     if (!v->virt) {
-        if (v->rejeu) return CAT_ENC_RAW_REPLAY;
+        if (cfg_device_is_replay(v)) return CAT_ENC_RAW_REPLAY;
         return cfg_device_is_blank(v) ? CAT_ENC_NONE : CAT_ENC_KEELOQ;
     }
     switch ((volet_proto_t)v->proto) {

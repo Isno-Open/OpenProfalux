@@ -1356,6 +1356,11 @@ int main(void) {
         int files0 = count_captures();
         load_seen();
         bool lost = !g_seen.volets[g_seen.nvolets - 1].rejeu;
+        /* elle reste un rejeu : l'interface la recapture en rejeu, pas en copie KeeLoq (revue de la PR #156) */
+        const volet_t *uv = &g_seen.volets[g_seen.nvolets - 1];
+        bool still_replay = cfg_device_encoder(uv) == CAT_ENC_RAW_REPLAY && !cfg_device_is_blank(uv);
+        CHECK(still_replay, "capture non relue : encodeur %d, fiche vide %d", (int)cfg_device_encoder(uv), cfg_device_is_blank(uv));
+        printf("  capture non relue : reste un rejeu -> %s\n", still_replay ? "OK" : "KO");
         esp_err_t es = cfg_model_save(&g_seen.m, NULL);
         bool file_kept = count_captures() == files0 && access(path, F_OK) == 0;
         /* la sauvegarde et la copie d'avant restauration refusent de sortir sans cette capture */

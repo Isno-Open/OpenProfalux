@@ -177,6 +177,9 @@ char *cfg_replay_empty(void);
 /* Fiche qui n'a rien a emettre : ni identite generee, ni rejeu, ni trame copiee (une centrale n'en est
  * pas une). Typiquement la coquille d'un appareil dont la capture n'a jamais ete enregistree. */
 bool cfg_device_is_blank(const volet_t *v);
+/* Appareil de rejeu brut : sa capture est en RAM, ou dans un fichier que le demarrage n'a pas pu relire
+ * (replay_file garde alors son nom). Dans les deux cas c'est un rejeu, pas une copie KeeLoq. */
+bool cfg_device_is_replay(const volet_t *v);
 /* Ce que l'appareil dit de lui-meme : son encodeur. CAT_ENC_NONE pour une fiche vide, ou d'un protocole
  * que ce firmware ne connait pas (io, ecrit par une autre branche) : elle reste alors sans profil plutot
  * que de passer pour une copie Profalux. */

@@ -873,7 +873,7 @@ static bool emit_cmd(volet_t *v, catalog_cmd_t cmd) {
         return false;
     }
     if (v->virt)  return emit_virt(v, (catalog_cmd_t)slot);
-    if (v->rejeu) return rejeu_emit(v, catalog_cmd_name((catalog_cmd_t)slot));   /* rejeu brut par commande */
+    if (cfg_device_is_replay(v)) return rejeu_emit(v, catalog_cmd_name((catalog_cmd_t)slot));   /* rejeu brut par commande (refuse sans capture relue) */
     /* vraie telecommande capturee, par appareil ; sans la trame de ce bouton, rien */
     const char *bits = slot == CAT_CMD_UP ? v->up : slot == CAT_CMD_STOP ? v->stop : slot == CAT_CMD_DOWN ? v->down : NULL;
     return emit_press(v, bits);
@@ -2405,10 +2405,10 @@ static cJSON *status_device_json(const volet_t *v) {
      * le moteur (rejeu vs clone KeeLoq) et montrer quelles commandes sont deja captees. Le cadre
      * brut est range dans v->rejeu (JSON {f, up, stop, down}) ; on expose juste les commandes
      * presentes, pas les impulsions. */
-    if (v->rejeu) {
+    if (cfg_device_is_replay(v)) {   /* meme si sa capture n'a pas pu etre relue : on la recapture en rejeu */
         cJSON_AddBoolToObject(o, "rejeu", true);
         cJSON *rc = cJSON_AddObjectToObject(o, "rejeu_cmds");
-        cJSON *rj = cJSON_Parse(v->rejeu);
+        cJSON *rj = v->rejeu ? cJSON_Parse(v->rejeu) : NULL;
         if (rj) {
             for (const char *const *c = (const char *[]){ "up", "stop", "down", NULL }; *c; c++) {
                 const char *s = cJSON_GetStringValue(cJSON_GetObjectItem(rj, *c));
