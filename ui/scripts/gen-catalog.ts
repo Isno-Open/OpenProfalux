@@ -142,6 +142,9 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
     over('press.gap_us', press.gap_us, limits.frameGapUs);
     if (press.gap_us === undefined && limits.gapRequired.includes(String(p.encoder))) errors.push(`firmware : protocole ${key}, encodeur ${String(p.encoder)} sans press.gap_us, que le lecteur exige`);
     over('enrol.code', enrol.code, limits.code);
+    // une commande d'enrolement (Somfy PROG) est l'une des commandes du protocole, avec son code
+    if (enrol.command !== undefined && obj(p.commands)[String(enrol.command)] === undefined)
+      errors.push(`firmware : protocole ${key}, enrol.command ${String(enrol.command)} sans code dans commands, que le lecteur exige`);
     // une trame d'enrolement en salves se decrit entiere : le lecteur exige les trois avec le code
     if (enrol.code !== undefined)
       for (const f of ENROL_BURST_FIELDS) if (enrol[f] === undefined) errors.push(`firmware : protocole ${key}, enrol.code sans enrol.${f}, que le lecteur exige avec lui`);

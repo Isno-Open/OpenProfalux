@@ -249,6 +249,16 @@ for (const [what, te] of [['au-dessus', () => limits.teMaxUs + 1], ['au-dessous'
   });
 }
 
+test('firmware : une commande d\'enrolement sans code dans commands est refusee a la construction', () => {
+  const doc = real();
+  const protocols: Json = doc.protocols;
+  const found = Object.entries(protocols).find(([k, p]) => !k.startsWith('_') && typeof p?.enrol?.command === 'string');
+  assert.ok(found, 'le catalogue a un protocole a commande d\'enrolement');
+  const [key, p] = found;
+  delete p.commands[p.enrol.command];
+  refuses(doc, new RegExp(`firmware : protocole ${key}, enrol\\.command ${p.enrol.command} sans code dans commands, que le lecteur exige`));
+});
+
 test('firmware : un protocole de rejeu sans ecart entre trames est refuse a la construction', () => {
   const doc = real();
   const protocols: Json = doc.protocols;
