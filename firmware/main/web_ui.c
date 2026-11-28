@@ -422,7 +422,7 @@ static esp_err_t h_learn_assign(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
-    int rc = shutters_learn_assign(jstr(j, "id"), jstr(j, "action"), jstr(j, "bits"));
+    int rc = shutters_learn_assign(jstr(j, "id"), jstr(j, "action"), jstr(j, "bits"), jstr(j, "profile"));   /* profil choisi a l'ajout */
     cJSON_Delete(j); s_lready = false;
     httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
     return ESP_OK;

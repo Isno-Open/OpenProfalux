@@ -592,9 +592,9 @@ const catalog_profile_t *cfg_device_assign_profile(volet_t *v, const char *wante
     return catalog_profile(v->profile);
 }
 
-const catalog_profile_t *cfg_device_assign_copy_profile(volet_t *v, const cfg_tx_t *radio) {
+const catalog_profile_t *cfg_device_assign_copy_profile(volet_t *v, const cfg_tx_t *radio, const char *wanted) {
     const bool had_profile = v->profile[0];
-    const catalog_profile_t *p = cfg_device_assign_profile(v, NULL);
+    const catalog_profile_t *p = cfg_device_assign_profile(v, wanted);
     if (!had_profile && p && p->encoder == CAT_ENC_KEELOQ) cfg_device_rebase_tx(v, p, radio);
     return p;
 }

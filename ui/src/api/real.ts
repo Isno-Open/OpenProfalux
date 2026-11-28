@@ -18,6 +18,7 @@ export interface CaptureRequest {
   replay: boolean;
   type: string;   // cle d'un type du catalogue
   brand?: string;
+  profile?: string;   // le profil choisi a l'ajout : il type la fiche neuve des la premiere trame
   radio: number;
   freq_khz: number;
   rx?: { datarate_baud?: number; bandwidth_khz?: number };
@@ -57,7 +58,7 @@ export default {
   /* Capture d'une commande : rejeu brut (CAME, code fixe) ou clone KeeLoq. Rejets : FAILURE.nothing (rien
      capte), OtherRemote (une autre telecommande que celle de l'appareil). */
   async capture(req: CaptureRequest): Promise<CaptureResult> {
-    const { id, action, replay, type, radio, freq_khz, rx, remoteName, exists, knownSerials = [], virtual } = req;
+    const { id, action, replay, type, profile, radio, freq_khz, rx, remoteName, exists, knownSerials = [], virtual } = req;
     if (replay) {
       if (!exists) await requireOk(post('/api/rejeu/create', { id, type })).catch(() => Promise.reject(FAILURE.nothing));
       const body: Record<string, unknown> = { id, cmd: action, radio };
@@ -79,7 +80,7 @@ export default {
        echouer la capture ; l'ecran le dit. */
     const named = !remoteName || await requireOk(post('/api/remote', { serial: r.serial, name: remoteName })).then(() => true, () => false);
     /* Refus du boitier (liste des appareils pleine) : rien n'est enregistre, la capture n'a pas abouti. */
-    await requireOk(post('/api/learn/assign', { id, action, bits: r.bits }));
+    await requireOk(post('/api/learn/assign', { id, action, bits: r.bits, ...(profile ? { profile } : {}) }));
     return named ? r : { ...r, remoteNameRefused: true };
   },
   moveCapture: ({ id, from, to }: { id: string; from: Command; to: Command }) => requireOk(post('/api/learn/reassign', { id, from, to })),

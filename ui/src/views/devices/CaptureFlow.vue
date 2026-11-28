@@ -119,7 +119,7 @@ async function capture(cmd: Command): Promise<void> {
   const target = id.value, isNew = choiceId.value === NEW_DEVICE;
   const targetSerial = current?.serials[0] ?? '';
   const request: Omit<CaptureRequest, 'radio'> = {
-    id: target, action: cmd, replay: replay.value, type: typeKeyOf.value, brand: p?.brand,
+    id: target, action: cmd, replay: replay.value, type: typeKeyOf.value, brand: p?.brand, profile: fromPyramid ? p?.id : undefined,
     freq_khz: frequency.value, rx: p?.rx, exists: !!current, remoteName: remoteSerial.value ? '' : remoteNameDraft.value.trim(),
     knownSerials: current?.serials ?? [], virtual: virtual.value,
   };

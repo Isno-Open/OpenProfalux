@@ -114,6 +114,7 @@ const char *__asan_default_options(void) { return "detect_leaks=0"; }
 #define PROFALUX_ENROL  "profalux-enrol"
 #define CAME_REPLAY     "came-replay"
 #define PROFALUX_COPY   "profalux-copy"
+#define GATE_COPY       "essai-copie-portail"   /* profil de copie de type portail, declare le temps d'un essai */
 #define UNKNOWN_KEY     "garage"
 #define NVS_MAX 0x8000                      /* taille maximale geree par le banc */
 static const esp_partition_t *s_part;
@@ -581,13 +582,48 @@ int main(void) {
                 const catalog_profile_t *pc = catalog_profile(PROFALUX_COPY);
                 const cfg_tx_t radio = { .freq_khz = 868330, .te_us = pc ? pc->te_us : 0, .rpt = pc ? pc->repeat_bit : -1, .rmt = pc ? pc->rmt : -1 };
                 volet_t c2; memset(&c2, 0, sizeof c2); strlcpy(c2.id, "Copie 868330", SH_ID_LEN); strlcpy(c2.up, "1010", SH_BITS_LEN);
-                const catalog_profile_t *got = cfg_device_assign_copy_profile(&c2, &radio);
+                const catalog_profile_t *got = cfg_device_assign_copy_profile(&c2, &radio, NULL);
                 cfg_tx_t t = cfg_device_tx(&c2, got);
                 CHECK(got && !strcmp(c2.profile, PROFALUX_COPY) && t.freq_khz == 868330 && c2.te_us == 0,
                       "copie : profil %s, emet a %u kHz (radio 868330), TE de la fiche %u (egal au profil : 0)", c2.profile, (unsigned)t.freq_khz, (unsigned)c2.te_us);
                 c2.freq_khz = 868999;
-                cfg_device_assign_copy_profile(&c2, &radio);
+                cfg_device_assign_copy_profile(&c2, &radio, NULL);
                 CHECK(c2.freq_khz == 868999, "copie qui avait deja son profil : ses reglages ne bougent pas");
+            }
+            /* Profil de copie choisi a l'ajout, d'un autre type que volet : il type la fiche des la premiere trame
+             * (revue de la PR #156). Le catalogue n'en a pas : on en declare un, le temps de l'essai. */
+            {
+                char *text = cfg_read_file(CATALOG_PATH, 1 << 18, NULL);
+                cJSON *doc = text ? cJSON_Parse(text) : NULL;
+                cJSON *src = NULL, *it;
+                cJSON_ArrayForEach(it, cJSON_GetObjectItem(doc, "profiles"))
+                    if (cJSON_IsString(cJSON_GetObjectItem(it, "id")) && !strcmp(cJSON_GetObjectItem(it, "id")->valuestring, PROFALUX_COPY)) src = it;
+                cJSON *dup = src ? cJSON_Duplicate(src, 1) : NULL;
+                if (dup) {
+                    cJSON_ReplaceItemInObject(dup, "id", cJSON_CreateString(GATE_COPY));
+                    cJSON_ReplaceItemInObject(dup, "name", cJSON_CreateString(GATE_COPY));
+                    cJSON *types = cJSON_CreateArray(); cJSON_AddItemToArray(types, cJSON_CreateString(gate));
+                    cJSON_ReplaceItemInObject(dup, "types", types);
+                    cJSON_DeleteItemFromObject(dup, "models");
+                    cJSON_AddItemToArray(cJSON_GetObjectItem(doc, "profiles"), dup);
+                }
+                char *js = doc ? cJSON_PrintUnformatted(doc) : NULL;
+                char err[CATALOG_ERR_MAX] = "";
+                const int lrc = js ? catalog_load(js, err, sizeof err) : -1;
+                CHECK(lrc == 0, "catalogue d'essai avec un profil de copie portail : %s", err);
+                const catalog_profile_t *pc = catalog_profile(PROFALUX_COPY);
+                const cfg_tx_t radio = { .freq_khz = pc ? pc->freq_khz : 0, .te_us = pc ? pc->te_us : 0, .rpt = pc ? pc->repeat_bit : -1, .rmt = pc ? pc->rmt : -1 };
+                volet_t g; memset(&g, 0, sizeof g); strlcpy(g.id, "Copie portail", SH_ID_LEN); strlcpy(g.up, "1010", SH_BITS_LEN);
+                cfg_device_assign_copy_profile(&g, &radio, GATE_COPY);
+                CHECK(!strcmp(g.profile, GATE_COPY) && !strcmp(g.type, gate),
+                      "copie : le profil choisi (%s) type la fiche neuve des la premiere trame (type '%s', attendu '%s')", g.profile, g.type, gate);
+                volet_t s; memset(&s, 0, sizeof s); strlcpy(s.id, "Copie volet", SH_ID_LEN); strlcpy(s.up, "1010", SH_BITS_LEN);
+                strlcpy(s.type, shutter, sizeof s.type);
+                cfg_device_assign_copy_profile(&s, &radio, GATE_COPY);
+                CHECK(!strcmp(s.type, shutter), "copie : une fiche qui a deja son type le garde (type '%s')", s.type);
+                cJSON_free(js); cJSON_Delete(doc);
+                CHECK(text && catalog_load(text, err, sizeof err) == 0, "catalogue rendu : %s", err);
+                free(text);
             }
             strlcpy(blank->up, "1010", SH_BITS_LEN);
             CHECK(cfg_device_assign_profile(blank, NULL) && !strcmp(blank->profile, PROFALUX_COPY),

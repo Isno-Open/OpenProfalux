@@ -50,7 +50,7 @@ int  shutters_ignore_remote(const char *serial, const char **why);   /* retire +
 int  shutters_unignore_remote(const char *serial);
 
 /* Apprentissage : affecte une trame captee (bitstring) a une action d'un volet. Cree le volet si absent. */
-int  shutters_learn_assign(const char *id, const char *action, const char *bits);
+int  shutters_learn_assign(const char *id, const char *action, const char *bits, const char *profile);
 /* Cree un volet "virtuel PFX" a partir d'une identite 0x067 enrolee (pilote par generation,
  * pas rejeu) : apparait dans l'onglet Volets + cover HA. `profile` : le profil choisi a l'ajout, qui
  * donne son type a une fiche neuve (NULL : deduit). Retourne 0 si OK. */

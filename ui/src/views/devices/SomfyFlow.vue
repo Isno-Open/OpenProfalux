@@ -36,9 +36,10 @@ const NAME_EXISTS = 'exists';   // refus du firmware : un appareil porte deja ce
 const ADDRESS_PATTERN = /^0x[0-9a-f]{6}$/i;
 const ADDRESS_MAX = 0xFFFFFF;
 /* Le profil choisi dans « Ajouter un appareil » (methodRoute) : le boitier l'attribue a la creation, avant tout
-   appairage. Sans lui, il prendrait le premier profil Somfy du catalogue, peut-etre d'un autre format de trame. */
+   appairage. Sans lui, il prendrait le premier profil Somfy du catalogue, peut-etre d'un autre format de trame.
+   Resolu a la demande : apres un rechargement de la page, le catalogue arrive apres l'ouverture de l'ecran. */
 const profileId = decodeURIComponent(route.rest[0] ?? '');
-const chosenProfile = profileById(profileId)?.flow === FLOW.createSomfy ? profileId : '';
+const chosenProfile = computed(() => (profileById(profileId)?.flow === FLOW.createSomfy ? profileId : ''));
 /* Le volet en cours a ete supprime entre-temps (Appareils) : plus rien a appairer. */
 if (created.value && state.status && !state.status.volets.some(d => d.id === created.value)) startOver();
 const step = computed(() => (!created.value ? 0 : !paired.value ? 1 : 2));
@@ -53,7 +54,7 @@ async function create(): Promise<void> {
   if (!n || hasComma(n)) { message.value = { tone: TONE.danger, text: 'Donne un nom au volet, sans virgule.' }; return; }
   if (!ADDRESS_PATTERN.test(address.value.trim())) { message.value = { tone: TONE.danger, text: 'L\'adresse fait 6 chiffres hexadécimaux, par exemple 0x1A2B3C. Clique Générer.' }; return; }
   try {
-    await api.somfyCreate({ id: n, address: address.value.trim(), ...(chosenProfile ? { profile: chosenProfile } : {}) });
+    await api.somfyCreate({ id: n, address: address.value.trim(), ...(chosenProfile.value ? { profile: chosenProfile.value } : {}) });
     created.value = n;
     message.value = { tone: TONE.ok, text: `Volet « ${n} » créé. Appaire maintenant le moteur.` };
     refresh();

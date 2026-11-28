@@ -1531,7 +1531,7 @@ static void tick_task(void *arg) {
 }
 
 /* ── Apprentissage / calibration / nommage ── */
-int shutters_learn_assign(const char *id, const char *action, const char *bits) {
+int shutters_learn_assign(const char *id, const char *action, const char *bits, const char *profile) {
     if (!id || !*id || !bits) return -1;
     LOCK();
     volet_t *v = get_or_create(id);
@@ -1541,10 +1541,11 @@ int shutters_learn_assign(const char *id, const char *action, const char *bits) 
     else if (!strcmp(action, "down")) { strlcpy(v->down, bits, SH_BITS_LEN); v->down_btn = btn; }
     else if (!strcmp(action, "stop")) { strlcpy(v->stop, bits, SH_BITS_LEN); v->stop_btn = btn; }
     else { UNLOCK(); return -1; }
-    /* une telecommande copiee : le profil de sa marque, s'il n'en a pas. APRES la trame : une fiche
-     * vide n'a pas d'encodeur, donc pas de profil (cfg_device_encoder). */
+    /* une telecommande copiee : le profil choisi a l'ajout, sinon celui de sa marque, s'il n'en a pas. APRES la
+     * trame : une fiche vide n'a pas d'encodeur, donc pas de profil (cfg_device_encoder). Des la premiere trame :
+     * le profil donne alors son type a la fiche neuve, qu'un profil pose plus tard ne remplacerait plus. */
     const cfg_tx_t radio = keeloq_radio_tx();
-    cfg_device_assign_copy_profile(v, &radio);
+    cfg_device_assign_copy_profile(v, &radio, profile);
     /* memorise le serial de cette telecommande pour ce volet (sync position) */
     uint32_t ser = 0; if ((int)strlen(bits) >= 60) for (int i = 0; i < 28; i++) if (bits[32 + i] == '1') ser |= (1u << i);
     char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)ser);
@@ -1860,7 +1861,7 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
     }
     UNLOCK();
     if (!bits[0]) return -1;
-    return shutters_learn_assign(id, action, bits);   /* prend son propre LOCK */
+    return shutters_learn_assign(id, action, bits, NULL);   /* prend son propre LOCK */
 }
 
 /* Cree un volet a partir d'une telecommande deja captee (Telecommandes > Liste) : pour chaque
@@ -1891,7 +1892,7 @@ int shutters_create_volet_from_remote(const char *id, const char *serial, char *
     if (!bits[0][0] && !bits[1][0] && !bits[2][0]) { *why = "aucune trame ▲ ■ ▼ de cette telecommande dans le journal RF"; return -1; }
     for (int c = 0; c < 3; c++) {
         if (!bits[c][0]) continue;
-        if (shutters_learn_assign(id, CMD[c].action, bits[c]) != 0) { *why = "creation du volet impossible"; return -1; }
+        if (shutters_learn_assign(id, CMD[c].action, bits[c], NULL) != 0) { *why = "creation du volet impossible"; return -1; }
         if (cap) { if (learned[0]) strlcat(learned, ",", cap); strlcat(learned, CMD[c].action, cap); }
     }
     LOCK();

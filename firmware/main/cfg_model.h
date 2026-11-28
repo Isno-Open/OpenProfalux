@@ -191,8 +191,9 @@ const catalog_profile_t *cfg_device_assign_profile(volet_t *v, const char *wante
 /* Profil d'une telecommande copiee (apprentissage, « Telecommandes captees ») : celui de sa marque, s'il
  * n'en a pas. Tout juste donne, la copie garde ce qu'emettait la radio (`radio` : porteuse reglee pour la
  * capter, par exemple 868330 kHz), pas le defaut du profil : fige, puis rendu au profil ce qui lui est
- * egal, comme a la migration (revue de la PR #156). Renvoie le profil de la fiche, ou NULL. */
-const catalog_profile_t *cfg_device_assign_copy_profile(volet_t *v, const cfg_tx_t *radio);
+ * egal, comme a la migration (revue de la PR #156). `wanted` : le profil choisi a l'ajout (NULL : celui de la
+ * marque) ; des la premiere trame, il donne son type a une fiche neuve. Renvoie le profil de la fiche, ou NULL. */
+const catalog_profile_t *cfg_device_assign_copy_profile(volet_t *v, const cfg_tx_t *radio, const char *wanted);
 /* Migration vers les profils (#134) : chaque fiche sans profil recoit le sien (cfg_device_assign_profile),
  * puis ses reglages sont rebases sur ce qu'elle emet aujourd'hui (keeloq, somfy : les defauts qu'elle
  * heritait). Une fiche vide ou inclassable reste telle quelle. Renvoie le nombre de fiches migrees. */
