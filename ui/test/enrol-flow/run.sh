@@ -4,6 +4,7 @@
 #   ui/test/enrol-flow/run.sh current   # l'interface du depot (ui/dist, construite par tools/build_ui.sh) : doit passer
 #   ui/test/enrol-flow/run.sh legacy    # l'interface 0.2.16 (temoin) : doit reproduire le defaut
 set -e
+export PYTHONDONTWRITEBYTECODE=1   # pas de __pycache__ dans le depot
 cd "$(dirname "$0")"
 CURRENT=current LEGACY=legacy   # les deux interfaces pilotees (memes mots que scenarios.py)
 MODE=${1:-$CURRENT}

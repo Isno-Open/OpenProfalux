@@ -25,6 +25,7 @@ cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fsanitize=address -g \
 | T4 | Apprentissage revenu aux valeurs du profil | La session hérite |
 | T5 | Identité désélectionnée ou enregistrée | Tout hérite |
 | T6 | TE affiché au journal | Celui de la session, sinon celui de la radio |
+| T7 | TE hors de la plage de la radio | Écarté de la session et du journal, le reste de la requête gardé |
 
 Le banc détecte chaque règle cassée exprès : apprentissage qui ignore ses réglages (T2),
 apprentissage sans réglages qui écrase la session (T3), fin de session qui garde la porteuse (T5),

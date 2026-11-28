@@ -13,8 +13,10 @@
 #include <stdint.h>
 #include "radio.h"         /* tx_params_t */
 #include "tx_override.h"   /* tx_override_t */
+#include "tx_te.h"         /* tx_te_accepted */
 
-/* Reglages d'une session, ou d'une requete. freq_khz / te_us a 0 = heriter du profil. */
+/* Reglages d'une session, ou d'une requete. freq_khz / te_us a 0 = heriter du profil. Un TE que la radio
+ * n'accepte pas (tx_te.h) n'entre pas dans la session : il vaut « heriter », et l'ecran le montre. */
 typedef struct {
     uint32_t freq_khz;
     uint32_t te_us;

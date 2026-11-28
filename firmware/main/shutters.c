@@ -4,6 +4,7 @@
  * dataset de trames et le ring RF vivent en SPIFFS (partition "storage").
  */
 #include "shutters.h"
+#include "tx_te.h"
 #include "cfg_store.h"
 #include "cfg_model.h"
 #include "remote_battery.h"
@@ -1728,7 +1729,7 @@ int shutters_set_tx_params(const char *id, uint32_t freq_khz, uint32_t te_us,
     volet_t *v = find_volet(id);
     if (!v) { UNLOCK(); return -1; }
     v->freq_khz = freq_khz;                                  /* 0 = heriter */
-    v->te_us    = (te_us && (te_us < 200 || te_us > 900)) ? v->te_us : te_us;   /* hors plage HCS300 : on garde */
+    v->te_us    = (te_us && !tx_te_accepted(te_us)) ? v->te_us : te_us;   /* hors plage HCS300 : on garde */
     if (rpt >= TXOVR_INHERIT && rpt <= TXOVR_ON) v->tx_rpt = (uint8_t)rpt;
     if (rmt >= TXOVR_INHERIT && rmt <= TXOVR_ON) v->tx_rmt = (uint8_t)rmt;
     if (frame_bits == 56 || frame_bits == 80) v->frame_bits = (uint8_t)frame_bits;   /* Somfy ; autre = inchange */

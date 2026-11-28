@@ -9,6 +9,7 @@ porteuse et le TE que le boitier aurait emis.
 """
 import ctypes, json, os, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from journal import EMISSION, REQUEST
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures")
@@ -73,7 +74,7 @@ class Box:
         self.lib.enrol_tx_learn(ctypes.byref(self.session), ctypes.byref(request), ctypes.c_bool(given))
         if given and isinstance(body.get("marque"), str): self.brand = body["marque"]
         params = self.lib.enrol_tx_params(ctypes.byref(self.session))
-        self.log.append({"kind": "emission", "freq_khz": params.freq_khz or self.radio_khz,
+        self.log.append({"kind": EMISSION, "freq_khz": params.freq_khz or self.radio_khz,
                          "te_us": self.lib.enrol_tx_emitted_te(ctypes.byref(params), ctypes.c_uint32(self.radio_te))})
         self.counter += 1
         return {"ok": 1}
@@ -107,7 +108,7 @@ def handler(box, web):
             try: body = json.loads(raw) if raw else None
             except ValueError: body = None
             path = self.path.split("?")[0]
-            box.log.append({"kind": "request", "path": path, "body": body})
+            box.log.append({"kind": REQUEST, "path": path, "body": body})
             if path == "/__next_capture": box.next_rc = list(body); return self.reply({"ok": 1})
             if path == "/api/pfx/capture": box.capture(body); return self.reply({"ok": 1})
             if path == "/api/pfx/learn": return self.reply(box.learn(body))

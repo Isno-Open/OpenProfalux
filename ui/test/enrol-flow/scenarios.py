@@ -9,6 +9,7 @@ l'interface pilotee : elle n'est pas repassee en argument.
 """
 import json, sys, urllib.request
 from playwright.sync_api import sync_playwright
+from journal import EMISSION
 
 BASE, UI = sys.argv[1], sys.argv[2]
 CURRENT, LEGACY = "current", "legacy"   # les deux interfaces pilotees (memes mots que run.sh)
@@ -107,7 +108,7 @@ def run(driver, name, steps):
             shown = {k: v for k, v in driver.panel(page).items() if k in MEASURED}
             if typed and shown != MEASURED: gaps.append(f"apres « {step} », le panneau montre {shown}")
             if step == FORGET and shown != profile: gaps.append(f"apres « {step} », le panneau montre {shown}, attendu le profil {profile}")
-        emissions = [{k: e[k] for k in MEASURED} for e in get("/__log")[start:] if e["kind"] == "emission"]
+        emissions = [{k: e[k] for k in MEASURED} for e in get("/__log")[start:] if e["kind"] == EMISSION]
         expected = [MEASURED] if EMIT in steps else []
         if emissions != expected: gaps.append(f"emission {emissions}, attendu {expected}")
         browser.close()

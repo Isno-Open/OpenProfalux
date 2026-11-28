@@ -58,6 +58,18 @@ int main(void) {
     check(enrol_tx_emitted_te(&inherit, PROFILE_TE_US) == PROFILE_TE_US, "T6 journal : TE de la radio quand la session herite");
     check(enrol_tx_emitted_te(NULL, PROFILE_TE_US) == PROFILE_TE_US, "T6 journal : sans reglages, TE de la radio");
 
+    /* T7 : un TE que la radio n'accepte pas n'entre pas dans la session (elle emettrait avec le precedent), et
+     * le journal ne l'annonce pas. Les autres reglages de la meme requete restent. */
+    enrol_tx_t wide = { .freq_khz = MEASURED_KHZ, .te_us = TX_TE_MAX_US + 1, .rpt = TXOVR_INHERIT, .rmt = TXOVR_INHERIT };
+    enrol_tx_clear(&s); enrol_tx_capture(&s, &wide);
+    check(s.te_us == 0 && s.freq_khz == MEASURED_KHZ, "T7 capture : TE hors plage ecarte, porteuse gardee");
+    wide.te_us = TX_TE_MIN_US - 1; enrol_tx_learn(&s, &wide, true);
+    check(s.te_us == 0, "T7 apprentissage : TE hors plage ecarte");
+    wide.te_us = TX_TE_MAX_US; enrol_tx_learn(&s, &wide, true);
+    check(s.te_us == TX_TE_MAX_US, "T7 la borne haute est acceptee");
+    tx_params_t out = { .freq_khz = 0, .te_us = TX_TE_MAX_US + 1, .rpt = -1, .rmt = -1 };
+    check(enrol_tx_emitted_te(&out, PROFILE_TE_US) == PROFILE_TE_US, "T7 journal : un TE hors plage n'est pas annonce");
+
     printf(g_fail ? "ECHEC : %d test(s)\n" : "Tout passe\n", g_fail);
     return g_fail ? 1 : 0;
 }
