@@ -180,6 +180,9 @@ bool cfg_device_is_blank(const volet_t *v);
 /* Appareil de rejeu brut : sa capture est en RAM, ou dans un fichier que le demarrage n'a pas pu relire
  * (replay_file garde alors son nom). Dans les deux cas c'est un rejeu, pas une copie KeeLoq. */
 bool cfg_device_is_replay(const volet_t *v);
+/* Avant de modifier la capture d'un rejeu : si le demarrage n'a pas pu relire son fichier, le relit.
+ * false : le fichier reste illisible, et on ne doit rien y ecrire (on ecraserait ses autres boutons). */
+bool cfg_device_replay_reload(const cfg_model_t *m, volet_t *v);
 /* Ce que l'appareil dit de lui-meme : son encodeur. CAT_ENC_NONE pour une fiche vide, ou d'un protocole
  * que ce firmware ne connait pas (io, ecrit par une autre branche) : elle reste alors sans profil plutot
  * que de passer pour une copie Profalux. */

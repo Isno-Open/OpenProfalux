@@ -127,6 +127,14 @@ static void replay_load_file(const cfg_model_t *m, volet_t *v, const char *name)
     v->replay_hash = fnv1a(buf);
 }
 
+bool cfg_device_replay_reload(const cfg_model_t *m, volet_t *v) {
+    if (v->rejeu || !v->replay_file[0]) return true;
+    char name[sizeof v->replay_file];
+    strlcpy(name, v->replay_file, sizeof name);
+    replay_load_file(m, v, name);
+    return v->rejeu != NULL;
+}
+
 /* ── Membres d'une centrale ── */
 int cfg_volet_set_members(volet_t *v, const char *csv) {
     size_t n = csv ? strlen(csv) : 0;
@@ -316,6 +324,8 @@ size_t cfg_model_export_len(const cfg_model_t *m) {
 cfg_capture_rc_t cfg_device_store_capture(const cfg_model_t *m, volet_t *v, const char *cmd, uint32_t freq,
                                           const uint8_t *lvl, const uint16_t *us, int n, size_t reserved) {
     if (n < 2) return CFG_CAPTURE_ERR;
+    /* les autres boutons sont dans le fichier : partir d'un document vide les effacerait a la sauvegarde */
+    if (!cfg_device_replay_reload(m, v)) { ESP_LOGE(TAG, "'%s' : capture %s illisible, recapture refusee", v->id, v->replay_file); return CFG_CAPTURE_ERR; }
     const size_t cap = (size_t)n * 9 + 1;   /* « -65535, » au plus par impulsion */
     char *csv = malloc(cap);
     if (!csv) return CFG_CAPTURE_ERR;

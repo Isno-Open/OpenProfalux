@@ -1691,6 +1691,8 @@ int shutters_create_rejeu(const char *id, const char *type) {
     LOCK();
     volet_t *v = get_or_create(id);
     if (!v) { UNLOCK(); return -1; }
+    /* Sa capture est dans un fichier que le demarrage n'a pas relu : un document vide l'ecraserait */
+    if (!cfg_device_replay_reload(&s_model, v)) { UNLOCK(); return -1; }
     v->virt = false;
     /* Un rejeu sans capture encore : un document vide le dit. Sans lui, la fiche passait pour une copie
      * KeeLoq et recevait le profil d'une telecommande Profalux (constate sur une Super). */
