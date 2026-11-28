@@ -1026,24 +1026,26 @@ static int step_command(volet_t *v, const catalog_cycle_t *c, catalog_cmd_t want
  * chaque appui : pendant l'attente, le portail peut atteindre une butee, et la carte saute alors le stop prevu ; un
  * nombre d'appuis fige d'avance finirait par un appui de trop. */
 static void publish_volet_state(volet_t *v);   /* defini plus bas */
-static void step_tick(volet_t *v, int64_t now) {
-    if (!v->step_planned || now < v->step_due_us) return;
+/* true : un appui est parti (la rafale a pris du temps, l'heure d'avant n'est plus la bonne). */
+static bool step_tick(volet_t *v, int64_t now) {
+    if (!v->step_planned || now < v->step_due_us) return false;
     const catalog_cmd_t want = (catalog_cmd_t)v->step_want;
     v->step_planned = false;
     const catalog_cycle_t *c = step_cycle_of(v);
-    if (!c) return;   /* type change entre-temps */
+    if (!c) return false;   /* type change entre-temps */
     const int k = step_remaining(v, c, want);
-    if (k == 0) return;
+    if (k == 0) return false;
     if (k < 0 || !v->step_left) {
         ESP_LOGW(TAG, "pas a pas '%s' : ordre %s abandonne, le cycle du type '%s' n'y mene pas", v->id, catalog_cmd_name(want), v->type);
-        return;
+        return false;
     }
-    if (!step_press_once(v, c)) return;
+    if (!step_press_once(v, c)) return false;
     publish_volet_state(v);
     if (step_remaining(v, c, want) > 0 && v->step_left > 1) {
         v->step_planned = true; v->step_left--;
         v->step_due_us = now + (int64_t)c->press_gap_ms * 1000;
     }
+    return true;
 }
 /* Redemarrage pendant une course : la fiche a garde le cycle d'un portail EN MOUVEMENT (le prochain appui est le
  * stop qui suit ce mouvement), mais le suivi repart immobile. La carte du moteur, elle, ne s'est pas arretee : on
@@ -1525,7 +1527,9 @@ static void tick_task(void *arg) {
         int64_t now = esp_timer_get_time();
         for (int i = 0; i < s_nvolets; i++) {
             volet_t *v = &s_volets[i];
-            step_tick(v, now);   /* appui planifie d'un ordre pas a pas (portail) */
+            /* appui planifie d'un ordre pas a pas (portail). Sa rafale a pris du temps et step_press_once a pose
+             * last_tick_us apres elle : integrer avec l'heure d'avant donnerait un delta negatif (revue de la PR #156). */
+            if (step_tick(v, now)) now = esp_timer_get_time();
             if (v->dir == 0) continue;
             const bool reached = integrate_move(v, now);
             if (reached) {
