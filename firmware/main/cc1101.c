@@ -246,12 +246,18 @@ static void spi_xfer(uint8_t *tx, uint8_t *rx, size_t n) {
 /* Ecritures VERIFIEES. Mesure 2026-10-09 (D1 mini ESP32 + module CC1101) : apres une rafale
  * de ~5-10 acces SPI (lectures comprises), le CC1101 ignorait les ecritures pendant moins
  * d'1 ms. Il repondait bien en mode ecriture (octet d'etat 0x0F) mais ne gardait pas la
- * valeur ; lectures et strobes passaient. Independant de la frequence SPI et du DMA. Sans
+ * valeur ; lectures et strobes passaient. Ce defaut-la ne dependait ni de la frequence SPI ni
+ * du DMA. Sans
  * verification, l'init perdait au hasard MCSM1/MCSM0/FREND0/TEST* et le PATABLE : puissance
  * d'emission et modulation fausses, sans aucun message. Le defaut a disparu apres une
  * coupure d'alimentation (puce en surconsommation, elle chauffait) : la verification sert a
  * le rendre VISIBLE (spi_retries/spi_fails dans /api/diag) et a s'en remettre.
- * On relit donc chaque registre de config et on reessaie apres 1 ms. */
+ * On relit donc chaque registre de config et on reessaie apres 1 ms.
+ *
+ * LIMITE de cette verification, mesuree le 2026-11-29 (docs/MESURES-RF.md) : elle ne couvre que les
+ * registres. Une ecriture EN RAFALE (file d'emission) ne se relit pas, et a 6 MHz elle sortait a
+ * l'antenne avec des octets decales d'un bit, spi_retries et spi_fails restant a 0. D'ou le bus a
+ * 1 MHz (tools/gen_board.py). Une emission par la file ne se valide qu'avec un recepteur independant. */
 static uint32_t s_spi_retries, s_spi_fails;
 void cc1101_spi_stats(uint32_t *retries, uint32_t *fails) {
     if (retries) *retries = s_spi_retries;

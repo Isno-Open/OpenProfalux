@@ -37,7 +37,7 @@
     #define CC1101_PIN_CS              5
     #define CC1101_PIN_GDO0            4  /* Interrupt data */
     #define CC1101_PIN_GDO2            2  /* Debug (optional) */
-    #define CC1101_SPI_FREQ_HZ  6000000  /* 6 MHz safe */
+    #define CC1101_SPI_FREQ_HZ  1000000  /* 1 MHz : voir docs/MESURES-RF.md */
 
     /* Optional debug buttons (=disabled by default, trigger via MQTT/HA) */
     #define BTN_PIN_DEBUG_UP          -1
@@ -62,7 +62,7 @@
     #define CC1101_PIN_CS             22  /* bottom G22 - ⚪ blanc */
     #define CC1101_PIN_GDO0           25  /* bottom G25 - 🟠 orange */
     #define CC1101_PIN_GDO2           21  /* bottom G21 - 🟣 violet (optionnel) */
-    #define CC1101_SPI_FREQ_HZ  4000000
+    #define CC1101_SPI_FREQ_HZ  1000000  /* 1 MHz : voir docs/MESURES-RF.md */
 
     /* VCC = 3.3V bottom - 🔴 rouge / GND = bottom - ⚫ noir */
     /* Aucun bouton : tout via MQTT/HA */
