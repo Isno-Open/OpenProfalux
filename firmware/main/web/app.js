@@ -2230,7 +2230,15 @@ function routeLeaf(prof) {
      fiche de l'appareil. Sans ça, Profalux/Eveno/NeoSol atterrissaient sur le même panneau générique et
      la marque était perdue (d'où l'Eveno qui émettait à la fréquence du Profalux). */
   if (prof.flow === 'enrol-pfx') ENROL_PROFILE = prof;
-  if (prof.flow === 'pair-io') IO_ADD_PROFILE = prof;
+  /* Ajout io : meme principe que l'ecran de capture, l'index du profil vit dans le hash et survit a un
+     rechargement. Sans lui le profil ne tenait que dans une variable de la page : apres un F5, le
+     geste 1 ecoutait au canal par defaut et « Appairer » refusait (« Profil sans codes de commande »),
+     deux gestes faits pour rien (essai du 2026-11-29). */
+  if (prof.flow === 'pair-io') {
+    IO_ADD_PROFILE = prof;
+    location.hash = `remotes/io/${PROFILES.profils.indexOf(prof)}`;
+    return;
+  }
   const panel = ADD_FLOW_PANEL[prof.flow];
   if (panel) location.hash = `remotes/${panel}`;
 }
@@ -2259,7 +2267,18 @@ async function showIoTraceTail() {
     pre.hidden = false; pre.scrollTop = pre.scrollHeight;
   } catch (e) { /* trace indisponible : l'essai lui-meme n'en depend pas */ }
 }
-function loadIoAdd() {
+async function loadIoAdd() {
+  /* Le profil vient du hash (#remotes/io/<index de profil>), voir routeLeaf. Sans profil io, aucun
+     geste n'a de sens : on renvoie au choix de l'appareil au lieu de laisser capter pour rien. */
+  const idx = parseInt((location.hash || '').split('/')[2] || '', 10);
+  if (!PROFILES) { try { PROFILES = await fetch('/profiles.json').then(r => r.json()); } catch (e) { /* UI dégradée */ } }
+  const fromHash = (!Number.isNaN(idx) && PROFILES && PROFILES.profils && PROFILES.profils[idx]) || null;
+  if (fromHash && fromHash.flow === 'pair-io') IO_ADD_PROFILE = fromHash;
+  if (!IO_ADD_PROFILE) {
+    toast("Choisis d'abord le volet io à ajouter");
+    location.hash = 'remotes/add';
+    return;
+  }
   const p = IO_ADD_PROFILE;
   const title = $('#io-add-title'), learn = $('#io-add-learn'), st = $('#io-add-status');
   const btn = $('#io-add-pair'), fin = $('#io-add-finish'), cst = $('#io-cap-stat');
