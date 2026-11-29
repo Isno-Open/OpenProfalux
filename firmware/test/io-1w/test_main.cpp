@@ -278,14 +278,15 @@ int main() {
     // (0x0003), verite terrain de la passerelle de reference (ses identites demarrent a 0003). src2 n'a jamais ete stockee.
     assert(io_store_set(src2, key, &profile, -1));
     assert(io_store_next_rolling(src2, &seq) && seq == 0x0003);   // 0x0003 voulu (reference), pas le vieux 0x0001
-    // Ceremonie d'ajout iohc-flipper : 0x39 signe a NOTRE adresse vers 00003F, 0x30 (man_id CAPTE) vers
-    // les 4 destinations au MEME code roulant, puis STOP et DESCENTE captes. Chaque trame : 4 copies, la
-    // 1re avec le bit basse conso (sauf commandes : basse conso captee), un code roulant par trame.
+    // Ceremonie d'ajout : 0x39 signe a NOTRE adresse vers 00003F, puis 0x30 vers les 4 destinations au
+    // MEME code roulant, avec le man_id de l'ENROLEUR (IO_ENROLL_MAN_ID), pas celui capte. Rien apres le
+    // 0x30 : STOP et DESCENTE sont desactives (essai du 2026-11-29). Chaque trame : 4 copies, la 1re avec
+    // le bit basse conso, un code roulant par trame.
     sent.clear(); sent_at.clear();
     assert(io_store_set(src, key, &profile, 0x0100));
     uint8_t cer30[31]; int cer30_len = 0;
     assert(io_hc_pair_1w_ceremony(&profile, src, key, cer30, &cer30_len) == 0);
-    assert(sent.size() == 4 + 16 + 4 + 4);
+    assert(sent.size() == 4 + 16);                                       // 0x39 puis 0x30 x4 dest, aucune commande
     auto check_group = [&](size_t first, uint8_t cmd, const uint8_t dst[3], size_t seq_at, uint16_t seq,
                            bool lpm_first) {
         for (size_t c = 0; c < 4; c++) {
@@ -300,13 +301,9 @@ int main() {
     check_group(0, 0x39, IO_PAIR_BROADCAST, 10, 0x0100, true);
     for (size_t d = 0; d < 4; d++) {
         check_group(4 + 4 * d, 0x30, IO_PAIR_DESTS[d], 27, 0x0101, true);   // meme code roulant partout
-        assert(sent[4 + 4 * d][25] == profile.man_id && sent[4 + 4 * d][26] == profile.pair_status);
+        assert(sent[4 + 4 * d][25] == IO_ENROLL_MAN_ID && sent[4 + 4 * d][26] == profile.pair_status);
     }
-    assert(profile.man_id == 0x02);                                      // capte, pas IO_ENROLL_MAN_ID
-    check_group(20, 0x00, cmd_dst, 17, 0x0102, false);
-    assert(sent[20][9 + 2] == 0xD2);                                     // STOP capte
-    check_group(24, 0x00, cmd_dst, 17, 0x0103, false);
-    assert(sent[24][9 + 2] == 0xC8);                                     // DESCENTE captee
+    assert(profile.man_id == 0x02 && IO_ENROLL_MAN_ID == 0x01);          // le man_id capte (0x02) n'est PAS emis
     assert(cer30_len == 31 && memcmp(&cer30[2], IO_PAIR_DESTS[0], 3) == 0 && cer30[8] == 0x30);
     sent.clear(); sent_at.clear();
     io_profile_t no_man = profile;

@@ -303,9 +303,10 @@ extern "C" int io_hc_pair_1w(const io_profile_t *profile, const uint8_t src[3],
 }
 
 /* Ceremonie d'ajout d'un emetteur 1W, recette iohc-flipper (voir IO_PAIR_* dans iohome_constants.h) :
- *   0x39 signe a NOTRE adresse -> 0x30 vers les 4 destinations (meme code roulant) -> STOP -> DESCENTE.
- * man_id du 0x30 = celui CAPTE du 0x30 de la telecommande d'origine (0x02 Somfy, 0x01 Velux). STOP et
- * DESCENTE sont nos commandes captees (io_hc_send_shutter_1w), signees avec la nouvelle cle. La
+ *   0x39 signe a NOTRE adresse -> 0x30 vers les 4 destinations (meme code roulant).
+ * man_id du 0x30 = IO_ENROLL_MAN_ID (0x01, la marque de l'enroleur) ; le man_id capte sur la
+ * telecommande d'origine ne sert plus qu'a savoir qu'un PROG a bien ete capte. STOP et DESCENTE, qui
+ * suivaient, sont desactives (essai du 2026-11-29, voir plus bas). La
  * telecommande d'origine doit avoir ouvert le mode ajout (PROG) juste avant : l'appelant (clic Appairer)
  * garantit ce moment. L'identite est deja rangee dans io_store. out_frame/out_len recoivent le 0x30
  * vers la 1re destination, pour le journal. */
@@ -333,7 +334,9 @@ extern "C" int io_hc_pair_1w_ceremony(const io_profile_t *profile, const uint8_t
         memcpy(&f[OFFSET_SRC_NODE], src, NODE_ID_SIZE);
         f[OFFSET_COMMAND_ID] = CMD_KEY_TRANSFER_1W;
         memcpy(&f[OFFSET_DATA], enc, sizeof enc);
-        f[OFFSET_PAIR_MAN_ID] = profile->man_id;
+        /* man_id de l'ENROLEUR (0x01), pas celui capte sur la telecommande : c'est ce que porte le
+         * 0x30 de l'enroleur accepte par ce moteur (capture du 2026-11-08). Essai du 2026-11-29. */
+        f[OFFSET_PAIR_MAN_ID] = IO_ENROLL_MAN_ID;
         f[OFFSET_PAIR_STATUS] = profile->pair_status;
         f[27] = (uint8_t)(seq >> 8);
         f[28] = (uint8_t)seq;
@@ -344,10 +347,14 @@ extern "C" int io_hc_pair_1w_ceremony(const io_profile_t *profile, const uint8_t
         }
         if (d + 1 < ndest) vTaskDelay(pdMS_TO_TICKS(IO_PAIR_DEST_GAP_MS));
     }
-    vTaskDelay(pdMS_TO_TICKS(IO_PAIR_STEP_GAP_MS));
 
-    /* 3. STOP puis DESCENTE, signes avec la nouvelle cle (fin d'enregistrement Velux). */
+    /* 3. STOP puis DESCENTE, signes avec la nouvelle cle (fin d'enregistrement Velux).
+     * DESACTIVE pour l'essai du 2026-11-29 : l'enroleur accepte par le moteur Somfy n'emet rien apres
+     * son 0x30, et on veut voir ce que le moteur fait de la cle seule. A retablir si le Velux en a besoin.
+    vTaskDelay(pdMS_TO_TICKS(IO_PAIR_STEP_GAP_MS));
     if (io_hc_send_shutter_1w(src, key, IO_ACTION_STOP) != 0) return -1;
     vTaskDelay(pdMS_TO_TICKS(IO_PAIR_STEP_GAP_MS));
     return io_hc_send_shutter_1w(src, key, IO_ACTION_DOWN);
+     */
+    return 0;
 }

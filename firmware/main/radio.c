@@ -440,12 +440,13 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
         if (wait_ceremony_end) io_wait_ceremony_end(emit_khz, 6000);
         uint8_t ourframe[31];
         int ourlen = 0;
-        /* Ceremonie d'ajout (0x39, 0x30 vers 4 destinations, STOP, DESCENTE), recette iohc-flipper. */
-        io_trace_event("APPAIRAGE : ceremonie a %u kHz, vers %02X%02X%02X, man_id 0x%02X, statut 0x%02X",
+        /* Ceremonie d'ajout (0x39, 0x30 vers 4 destinations), recette iohc-flipper sans les commandes. */
+        io_trace_event("APPAIRAGE : ceremonie a %u kHz, vers %02X%02X%02X, man_id capte 0x%02X, statut 0x%02X",
                        (unsigned)emit_khz, profile->enroll_target[0], profile->enroll_target[1],
                        profile->enroll_target[2], profile->man_id, profile->pair_status);
         r = io_hc_pair_1w_ceremony(profile, src, key, ourframe, &ourlen);
-        io_trace_event("APPAIRAGE : ceremonie %s", r == 0 ? "emise en entier" : "INTERROMPUE (voir les lignes TX ci-dessus)");
+        io_trace_event("APPAIRAGE : ceremonie %s, man_id emis 0x%02X", r == 0 ? "emise en entier" : "INTERROMPUE (voir les lignes TX ci-dessus)",
+                       (ourlen > 25 ? ourframe[25] : 0));
         if (r == 0) {
             /* Banniere d'emission : NOTRE 0x30 est parti (horodatage ESP), sa frequence, sa dest
              * d'enrolement CAPTEE et la trame exacte. Avec les bannieres de capture et le 0x2e ci-dessous,
@@ -453,8 +454,8 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
             char ohex[2 * sizeof(ourframe) + 1];
             int m = ourlen < (int)sizeof(ourframe) ? ourlen : (int)sizeof(ourframe);
             for (int i = 0; i < m; i++) snprintf(&ohex[i * 2], 3, "%02X", ourframe[i]);
-            /* man_id EMIS (octet 25 de notre trame) : celui capte de la telecommande d'origine. */
-            ESP_LOGW(TAG, "===== io ETAPE : ceremonie emise (0x39, 0x30 x4 dest, STOP, DESCENTE) ; NOTRE 0x30 vers %02X%02X%02X (man_id 0x%02X, %u kHz) : %s =====",
+            /* man_id EMIS (octet 25 de notre trame). */
+            ESP_LOGW(TAG, "===== io ETAPE : ceremonie emise (0x39, 0x30 x4 dest) ; NOTRE 0x30 vers %02X%02X%02X (man_id 0x%02X, %u kHz) : %s =====",
                      profile->enroll_target[0], profile->enroll_target[1], profile->enroll_target[2],
                      (ourlen > 25 ? ourframe[25] : 0), (unsigned)emit_khz, ohex);
             io_probe_motor_response(emit_khz);   /* DIAG : le moteur repond-il ? (1W vs 2W), + capte le 0x2e de fin, passif */
