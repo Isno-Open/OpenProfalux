@@ -2259,7 +2259,6 @@ async function showIoTraceTail() {
     pre.hidden = false; pre.scrollTop = pre.scrollHeight;
   } catch (e) { /* trace indisponible : l'essai lui-meme n'en depend pas */ }
 }
-let ioCmdMeasured = 0;      // porteuse mesuree au geste 1, pour l'affichage seulement (essai io12r)
 function loadIoAdd() {
   const p = IO_ADD_PROFILE;
   const title = $('#io-add-title'), learn = $('#io-add-learn'), st = $('#io-add-status');
@@ -2293,12 +2292,12 @@ function loadIoAdd() {
       const d = await api('/api/io/sniff', { method: 'POST', body: JSON.stringify({ kind: 'cmd', freq_khz: (p && p.freq_khz) || 0 }) });
       if (d && d.ok && d.frame) {
         ioCmdFrame = d.frame;
-        /* ESSAI io12r : frequence FORCEE a celle du profil (868 950 pour l'io), sans l'affinage FREQEST du geste 1.
-           La mesure donnait +66 kHz sur ce boitier sans confirmation independante : on ecarte ce doute en emettant
-           au canal nominal. La valeur mesuree reste affichee pour le diagnostic. */
-        ioCmdFreq = (p && p.freq_khz) || 0;
-        ioCmdMeasured = d.freq_khz || 0;
-        if (cst) { cst.className = 'statline ok'; cst.textContent = `✅ Commande captée (mesurée à ${ioCmdMeasured} kHz, émission forcée à ${ioCmdFreq} kHz). Passe à l'enrôlement (geste 2).`; }
+        /* L'appairage et les commandes partent a la porteuse MESUREE sur la telecommande (FREQEST du
+           geste 1), pas a celle du profil : c'est elle qui absorbe le decalage de quartz du boitier.
+           Mesure du 2026-11-29 : un boitier 72 kHz trop bas emettait hors de portee du moteur quand la
+           frequence du profil etait forcee (essai io12r, retire). Sans mesure, on retombe sur le profil. */
+        ioCmdFreq = d.freq_khz || (p && p.freq_khz) || 0;
+        if (cst) { cst.className = 'statline ok'; cst.textContent = `✅ Commande captée. Télécommande mesurée à ${ioCmdFreq} kHz : l'appairage partira à cette fréquence. Passe à l'enrôlement (geste 2).`; }
       } else { ioCmdFrame = null;
         if (cst) { cst.className = 'statline bad'; cst.textContent = "❌ Rien capté. Appuie bien sur un bouton pendant l'écoute et réessaie."; } }
     } catch (e) { if (cst) { cst.className = 'statline bad'; cst.textContent = `❌ Échec (${e}).`; } }
