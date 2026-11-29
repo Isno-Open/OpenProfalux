@@ -15,7 +15,7 @@
   "ap_slug": "OpenProfalux",
   "mcu": "esp32",
   "psram": false,
-  "spi_freq_hz": 6000000,
+  "spi_freq_hz": 1000000,
   "radios": [
     { "chip": "CC1101", "band": "868", "module": "E07-900M10S",
       "pins": { "sck": 14, "miso": 32, "mosi": 13, "cs": 33, "gdo0": 4, "gdo2": -1 } }

@@ -5,7 +5,7 @@
     "OpenProfalux/firmware/main/hardware_config.h, cible m5stack (2026-09-18).",
     "La LED de l'ATOM est une RGB adressable (G27), pas une sortie simple : -1.",
     "Pas de straps d'identification : la carte est nommee, pas lue.",
-    "OpenProfalux pilote la LED RGB WS2812 (G27) et cadence le SPI a 4 MHz (cablage Dupont)."
+    "OpenProfalux pilote la LED RGB WS2812 (G27). SPI a 1 MHz (voir tools/gen_board.py)."
   ],
   "id": "m5-atom-lite",
   "name": "M5Stack ATOM Lite + CC1101",
@@ -44,5 +44,5 @@
       "max_dbm": 10
     }
   ],
-  "spi_freq_hz": 4000000
+  "spi_freq_hz": 1000000
 }

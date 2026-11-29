@@ -137,6 +137,15 @@ def radio_table_lines(d, primary, bands):
     return L
 
 
+# Frequence du bus SPI du CC1101. Mesure du 2026-11-29 (docs/MESURES-RF.md) : a 6 MHz demandes
+# (5,71 MHz reels sur l'ESP32), une ecriture EN RAFALE (file d'emission, PATABLE) sort avec environ
+# deux octets sur trois decales d'un bit, sur un montage a fils comme sur le circuit de la Super ;
+# juste de 1 a 5 MHz. Les registres, relus apres ecriture, ne le montrent pas, et la file ne se
+# relit pas : rien ne signale le defaut. Le bus ne transporte que des reglages et de courtes
+# trames, la vitesse n'apporte rien : 1 MHz quand la carte ne declare rien. Une carte qui declare
+# plus (spi_freq_hz dans son fichier) le fait sur sa propre mesure, a noter dans son _comment.
+SPI_FREQ_DEFAULT_HZ = 1_000_000
+
 def header(d):
     ui = d.get("ui", {})
     radio = pick_radio(d)
@@ -148,7 +157,7 @@ def header(d):
     b = bands[band]
     # SPI2_HOST existe sur l'ESP32 comme sur l'ESP32-S3 ; VSPI/HSPI_HOST ont
     # disparu sur le S3. Un seul hote, valable partout, evite le #if par puce.
-    freq = int(d.get("spi_freq_hz", 6_000_000))
+    freq = int(d.get("spi_freq_hz", SPI_FREQ_DEFAULT_HZ))
     ws2812 = 1 if ui.get("led_ws2812", False) else 0
     L = [
         "/* ENGENDRE par tools/gen_board.py depuis boards/%s.json. Ne pas modifier. */" % d["id"],
