@@ -113,6 +113,7 @@ const char *__asan_default_options(void) { return "detect_leaks=0"; }
 #define GATE_KEY        "portail"
 #define PROFALUX_ENROL  "profalux-enrol"
 #define CAME_REPLAY     "came-replay"
+#define REPLAY_FILE_SAMPLE "rj-essai"   /* un nom de fichier de capture, pour une fiche dont la capture n'est pas relue */
 #define PROFALUX_COPY   "profalux-copy"
 #define GATE_COPY       "essai-copie-portail"   /* profil de copie de type portail, declare le temps d'un essai */
 #define UNKNOWN_KEY     "garage"
@@ -554,6 +555,11 @@ int main(void) {
             r.freq_khz = came ? came->freq_khz : 0;
             cfg_device_inherit_equal(&r, came);
             CHECK(came && r.freq_khz == came->freq_khz, "rejeu : la porteuse egale au profil reste ecrite (0 = celle de la capture)");
+            volet_t unread; memset(&unread, 0, sizeof unread);
+            strlcpy(unread.replay_file, REPLAY_FILE_SAMPLE, sizeof unread.replay_file);   /* fichier non relu : rejeu a NULL */
+            unread.freq_khz = came ? came->freq_khz : 0;
+            cfg_device_inherit_equal(&unread, came);
+            CHECK(came && unread.freq_khz == came->freq_khz, "rejeu non relu : la porteuse egale au profil reste ecrite");
         }
 
         /* Fiche vide, rejeu sans capture, copie : leur encodeur, et le profil que leur donne la migration.
