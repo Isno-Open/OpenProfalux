@@ -49,6 +49,7 @@ idf_component_register(
     SRCS
         "main.c"
         "cc1101.c"
+        "cc1101_modem.c"
         "wifi_bridge.c"
         "mqtt_bridge.c"
         "mqtt_tls_policy.c"

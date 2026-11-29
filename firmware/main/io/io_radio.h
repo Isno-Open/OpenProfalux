@@ -7,6 +7,7 @@
  * l'io sur un vrai CC1101 : valeurs prouvees, pas devinees. Voir firmware/main/io/README.md. */
 #include <stdint.h>
 #include <stddef.h>
+#include "cc1101_modem.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -19,6 +20,13 @@ typedef enum { IO_CH1 = 0, IO_CH2 = 1, IO_CH3 = 2 } io_channel_t;
  * par defaut (CH2, 868,95 MHz). A appeler sous le mutex radio ; l'appelant restaure ensuite
  * la porteuse/config Profalux (meme patron que le retune Somfy RTS). */
 void io_radio_config(void);
+
+/* Remet la radio en OOK asynchrone (Profalux) et relit la puce : un ecart part dans la trace io. */
+void io_radio_restore_ook(void);
+
+/* Relit la puce et la compare a la couche radio `phy`. Rend 0 si conforme ; `desc` recoit la ligne
+ * lisible (modulation, format, debit, excursion, puissance, verdict). Sans emission. */
+unsigned io_radio_selfcheck(radio_phy_t phy, char *desc, size_t len);
 
 /* Pose le canal io et la correction NVS cfg/io_offset (kHz, defaut 0). */
 void io_radio_set_channel(io_channel_t ch);

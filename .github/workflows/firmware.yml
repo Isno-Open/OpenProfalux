@@ -349,6 +349,21 @@ jobs:
              -o radio_profile_host_test
           ./radio_profile_host_test
 
+  # La couche radio de chaque protocole (cc1101_modem.c) : pour chaque profil de profiles.json,
+  # modulation, format de paquet, debit, excursion et puissance que la puce obtient, y compris
+  # juste apres un passage par l'autre couche radio (OOK puis io, io puis OOK).
+  # Voir firmware/test/radio-modem/README.md. Pur, un simple gcc suffit.
+  banc-radio-modem:
+    name: Banc de test des couches radio (OOK et io)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: modulation et puissance de chaque profil (gcc + AddressSanitizer)
+        working-directory: firmware/test/radio-modem
+        run: ./run.sh
+
 env:
   # Version epinglee : une montee d'IDF se decide, elle ne se subit pas au
   # prochain build. Le depot compile sur v6.1 depuis la migration du 27/09.

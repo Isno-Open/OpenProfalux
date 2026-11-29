@@ -1208,9 +1208,11 @@ static esp_err_t h_diag(httpd_req_t *r) {
     uint32_t retries = 0, fails = 0;
     cc1101_spi_stats(&retries, &fails);
     int gdo0_lvl = -1, gdo0 = cc1101_gdo0_state(&gdo0_lvl);
-    char out[192];
-    snprintf(out, sizeof(out), "{\"tx_ok\":%d,\"partnum\":%d,\"version\":%d,\"spi_retries\":%u,\"spi_fails\":%u,\"gdo0\":%d,\"gdo0_lvl\":%d}",
-             tx_ok, partnum, version, (unsigned)retries, (unsigned)fails, gdo0, gdo0_lvl);
+    uint32_t phy_checks = 0, phy_bad = 0;
+    cc1101_phy_stats(&phy_checks, &phy_bad);
+    char out[256];
+    snprintf(out, sizeof(out), "{\"tx_ok\":%d,\"partnum\":%d,\"version\":%d,\"spi_retries\":%u,\"spi_fails\":%u,\"phy_checks\":%u,\"phy_bad\":%u,\"gdo0\":%d,\"gdo0_lvl\":%d}",
+             tx_ok, partnum, version, (unsigned)retries, (unsigned)fails, (unsigned)phy_checks, (unsigned)phy_bad, gdo0, gdo0_lvl);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, out);
 }
@@ -1915,6 +1917,24 @@ static esp_err_t h_io_trace(httpd_req_t *r) {
     io_trace_send_file(r, IO_TRACE_FILE);
     return httpd_resp_send_chunk(r, NULL, 0);
 }
+/* GET : autotest des deux couches radio (io 2-FSK et OOK Profalux), relues sur la puce. Aucune emission. */
+static esp_err_t h_io_radio_check(httpd_req_t *r) {
+    char io_desc[224] = "", ook_desc[224] = "";
+    int bad = radio_phy_selfcheck(io_desc, sizeof(io_desc), ook_desc, sizeof(ook_desc));
+    uint32_t checks = 0, nbad = 0;
+    cc1101_phy_stats(&checks, &nbad);
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "ok", bad == 0);
+    cJSON_AddStringToObject(j, "io", io_desc);
+    cJSON_AddStringToObject(j, "ook", ook_desc);
+    cJSON_AddNumberToObject(j, "phy_checks", checks);
+    cJSON_AddNumberToObject(j, "phy_bad", nbad);
+    char *out = cJSON_PrintUnformatted(j); cJSON_Delete(j);
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = httpd_resp_sendstr(r, out ? out : "{}");
+    free(out);
+    return e;
+}
 /* POST : efface la trace. */
 static esp_err_t h_io_trace_clear(httpd_req_t *r) {
     int rc = io_trace_clear();
@@ -2238,5 +2258,6 @@ void web_ui_start(void) {
     reg(s, "/api/io/erase",  HTTP_POST, h_io_erase);   /* vide les identites io stockees */
     reg(s, "/api/io/trace",  HTTP_GET,  h_io_trace);         /* trace persistante des gestes io (SPIFFS) */
     reg(s, "/api/io/trace",  HTTP_POST, h_io_trace_clear);   /* efface la trace */
+    reg(s, "/api/io/radio-check", HTTP_GET, h_io_radio_check);   /* autotest des couches radio, sans emission */
     ESP_LOGI(TAG, "HTTP UI demarree");
 }

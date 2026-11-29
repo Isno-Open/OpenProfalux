@@ -1,5 +1,7 @@
 /* io_radio : voir io_radio.h. Config CC1101 io reprise de samr037/iohc-flipper (MIT). */
 #include "io_radio.h"
+#include "io_radio_regs.h"
+#include "cc1101_modem.h"
 #include "io_trace.h"
 #include "cc1101.h"
 #include "esp_log.h"
@@ -31,48 +33,7 @@ static bool first_tx = true;
 #define CC_STAT_FREQEST 0x32   /* FREQEST : offset de frequence estime du dernier paquet recu (signed) */
 #define MARC_IDLE       0x01
 
-/* Table de registres CC1101 pour io-homecontrol, d'apres iohc-flipper radio_cc1101_regs.h (MIT) :
- * 2-FSK, DRATE ~38 383 bps, deviation ~19 kHz, sync 16 bits 0x57FD (queue de preambule + 0xFF
- * encode UART), FIFO longueur fixe, sans whitening ni CRC materiel. Adresses CC1101 standard.
- * FREQ2/1/0 sont posees par io_radio_set_channel (via cc1101_set_freq_khz). */
-typedef struct { uint8_t addr, val; } io_reg_t;
-static const io_reg_t IO_REGS[] = {
-    {0x00, 0x2E},  /* IOCFG2 : GDO2 desactive */
-    {0x02, 0x06},  /* IOCFG0 : GDO0 = sync word recu/emis */
-    {0x03, 0x07},  /* FIFOTHR */
-    {0x04, 0x57},  /* SYNC1 */
-    {0x05, 0xFD},  /* SYNC0 */
-    {0x06, 0xFF},  /* PKTLEN */
-    {0x07, 0x00},  /* PKTCTRL1 : pas de filtre d'adresse, pas de status */
-    {0x08, 0x00},  /* PKTCTRL0 : FIFO, pas de whitening, pas de CRC materiel, longueur fixe */
-    {0x09, 0x00},  /* ADDR */
-    {0x0A, 0x00},  /* CHANNR */
-    {0x0B, 0x06},  /* FSCTRL1 */
-    {0x0C, 0x00},  /* FSCTRL0 */
-    {0x10, 0x6A},  /* MDMCFG4 : BW 270 kHz, DRATE_E */
-    {0x11, 0x83},  /* MDMCFG3 : DRATE_M -> ~38 383 bps */
-    {0x12, 0x06},  /* MDMCFG2 : 2-FSK, pas de Manchester, sync 16/16 + carrier sense */
-    {0x13, 0x22},  /* MDMCFG1 */
-    {0x14, 0xF8},  /* MDMCFG0 */
-    {0x15, 0x34},  /* DEVIATN : ~19 kHz */
-    {0x16, 0x07},  /* MCSM2 */
-    {0x17, 0x00},  /* MCSM1 : toujours TX (ignore RSSI), RX/TX -> IDLE */
-    {0x18, 0x18},  /* MCSM0 : calibration IDLE -> RX/TX */
-    {0x19, 0x16},  /* FOCCFG */
-    {0x1A, 0x6C},  /* BSCFG */
-    {0x1B, 0x43},  /* AGCCTRL2 */
-    {0x1C, 0x40},  /* AGCCTRL1 */
-    {0x1D, 0x91},  /* AGCCTRL0 */
-    {0x21, 0x56},  /* FREND1 */
-    {0x22, 0x10},  /* FREND0 */
-    {0x23, 0xE9},  /* FSCAL3 */
-    {0x24, 0x2A},  /* FSCAL2 */
-    {0x25, 0x00},  /* FSCAL1 */
-    {0x26, 0x1F},  /* FSCAL0 */
-    {0x2C, 0x81},  /* TEST2 */
-    {0x2D, 0x35},  /* TEST1 */
-    {0x2E, 0x09},  /* TEST0 */
-};
+/* La table de registres io (IO_REGS) et sa puissance vivent dans io_radio_regs.h. */
 
 static const uint32_t IO_CH_KHZ[3] = { 868250u, 868950u, 869850u };
 
@@ -123,12 +84,43 @@ void io_radio_set_channel(io_channel_t ch) {
     cc1101_set_freq_khz((uint32_t)((int32_t)IO_CH_KHZ[ch] + s_offset_khz));
 }
 
+/* Relit la puce et compare a la couche radio attendue. `always` : ecrit la ligne dans la trace meme
+ * si tout est conforme (avant une emission) ; sinon seulement l'ecart, et sans noyer la trace quand
+ * il se repete (l'ecoute io permanente repasse ici plusieurs fois par seconde). */
+#define IO_PHY_TRACE_MAX 20
+static unsigned verify_phy_traced(radio_phy_t phy, const char *when, bool always) {
+    static unsigned s_bad_traced;
+    cc1101_modem_t m;
+    const unsigned bad = cc1101_verify_phy(phy, &m);
+    if (!bad && !always) return 0;
+    char line[224];
+    cc1101_modem_describe(&m, phy, line, sizeof(line));
+    if (bad) {
+        ESP_LOGE(TAG, "RADIO %s : %s", when, line);
+        if (s_bad_traced >= IO_PHY_TRACE_MAX) return bad;
+        s_bad_traced++;
+    }
+    io_trace_event("RADIO %s : porteuse %u kHz, %s", when, (unsigned)cc1101_get_freq_khz(), line);
+    return bad;
+}
+
 void io_radio_config(void) {
     first_tx = true;
-    for (size_t i = 0; i < sizeof(IO_REGS) / sizeof(IO_REGS[0]); i++)
-        cc1101_write_reg(IO_REGS[i].addr, IO_REGS[i].val);
-    cc1101_write_reg(0x3E, 0xC0);   /* PATABLE[0] : ~+10 dBm, puissance d'emission (TX) */
+    cc1101_apply_phy(RADIO_PHY_IO_FSK);   /* registres io + PATABLE[0], ecritures relues */
     io_radio_set_channel(IO_CH2);
+    verify_phy_traced(RADIO_PHY_IO_FSK, "apres passage en io", false);
+}
+
+void io_radio_restore_ook(void) {
+    cc1101_apply_config_ook();
+    verify_phy_traced(RADIO_PHY_OOK_ASYNC, "apres retour en OOK", false);
+}
+
+unsigned io_radio_selfcheck(radio_phy_t phy, char *desc, size_t len) {
+    cc1101_modem_t m;
+    const unsigned bad = cc1101_verify_phy(phy, &m);
+    if (desc && len) cc1101_modem_describe(&m, phy, desc, len);
+    return bad;
 }
 
 static void wait_until_us(int64_t target_us) {
@@ -152,6 +144,10 @@ static int io_radio_tx_packet_at(const uint8_t *buf, size_t len, int64_t data_st
      * tout de suite et de fabriquer artificiellement un preambule long de plus de 100 ms. */
     if (data_start_us > 0) wait_until_us(data_start_us - 10000);
     cc1101_strobe_cmd(CC_SIDLE);
+    /* Premiere trame d'une rafale : ce que la puce va REELLEMENT emettre (modulation, format, debit,
+     * excursion, puissance), relu juste avant STX et ecrit dans la trace. Les suivantes partent sous
+     * la meme configuration ; ne pas les relire evite de decaler la rafale. */
+    if (first_tx) verify_phy_traced(RADIO_PHY_IO_FSK, "avant emission io", true);
     cc1101_strobe_cmd(CC_SFTX);                       /* vide la TXFIFO */
     cc1101_write_reg(CC_REG_PKTLEN, (uint8_t)len);    /* longueur fixe = ce paquet */
     /* FIFO vide au demarrage TX : le CC1101 prolonge le preambule (fiche technique 15.2). */

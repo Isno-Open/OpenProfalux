@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "cc1101_modem.h"
 
 typedef void (*cc1101_rx_cb_t)(const uint8_t *frame, size_t bits, int8_t rssi_dbm);
 
@@ -97,5 +98,11 @@ void cc1101_write_burst(uint8_t addr, const uint8_t *buf, size_t len);
 void cc1101_read_burst(uint8_t addr, uint8_t *buf, size_t len);
 /* Reapplique la config OOK/Profalux (restaure la modulation apres un passage FSK io). */
 void cc1101_apply_config_ook(void);
+/* Changement de couche radio par le chemin unique (radio_phy_apply), table de puissance relue. */
+void cc1101_apply_phy(radio_phy_t phy);
+void cc1101_write_patable(const uint8_t *levels, size_t n);
+/* Relit la puce et rend l'ecart a la couche radio attendue (0 = conforme) ; `out` peut etre NULL. */
+unsigned cc1101_verify_phy(radio_phy_t phy, cc1101_modem_t *out);
+void cc1101_phy_stats(uint32_t *checks, uint32_t *bad);
 
 #endif

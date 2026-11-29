@@ -255,7 +255,7 @@ int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t k
             break;
         }
     }
-    cc1101_apply_config_ook();                 /* restaure la modulation OOK Profalux */
+    io_radio_restore_ook();                 /* restaure la modulation OOK Profalux */
     cc1101_set_freq_khz(back);                 /* restaure la porteuse */
     xSemaphoreGive(s_mtx);
     s_paused = was;
@@ -274,13 +274,33 @@ int radio_io_send(const uint8_t src[3], io_action_t action, uint32_t freq_khz) {
                    (int)action, src[0], src[1], src[2], (unsigned)freq_khz);
     bool known = io_store_get_key(src, key);
     int r = known ? io_hc_send_shutter_1w(src, key, action) : -1;
-    cc1101_apply_config_ook();
+    io_radio_restore_ook();
     cc1101_set_freq_khz(back);
     xSemaphoreGive(s_mtx);
     s_paused = was;
     io_trace_event("COMMANDE : %s", r == 0 ? "emise" : known ? "ECHEC a l'emission" : "ECHEC, identite absente de la memoire");
     io_trace_flush();
     return r;
+}
+
+/* Autotest des deux couches radio, SANS emission : passe en io, relit la puce, revient en OOK, relit.
+ * Rend le nombre de couches non conformes (0 = les deux sont bonnes). */
+int radio_phy_selfcheck(char *io_desc, size_t io_len, char *ook_desc, size_t ook_len) {
+    if (!s_mtx) return -1;
+    bool was = s_paused; s_paused = true;
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    uint32_t back = cc1101_get_freq_khz();
+    io_radio_config();
+    int bad = io_radio_selfcheck(RADIO_PHY_IO_FSK, io_desc, io_len) ? 1 : 0;
+    io_radio_restore_ook();
+    cc1101_set_freq_khz(back);
+    bad += io_radio_selfcheck(RADIO_PHY_OOK_ASYNC, ook_desc, ook_len) ? 1 : 0;
+    xSemaphoreGive(s_mtx);
+    s_paused = was;
+    io_trace_event("AUTOTEST radio io : %s", io_desc);
+    io_trace_event("AUTOTEST radio OOK : %s", ook_desc);
+    io_trace_flush();
+    return bad;
 }
 
 int radio_io_erase(void) {
@@ -409,7 +429,7 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
                      (ourlen > 25 ? ourframe[25] : 0), (unsigned)emit_khz, ohex);
             io_probe_motor_response(emit_khz);   /* DIAG : le moteur repond-il ? (1W vs 2W), + capte le 0x2e de fin, passif */
         }
-        cc1101_apply_config_ook();
+        io_radio_restore_ook();
         cc1101_set_freq_khz(back);
         s_paused = was;
     }
@@ -614,7 +634,7 @@ static void rx_task(void *arg) {
             int ni = io_radio_rx_packet(iob, sizeof iob, 300);
             int8_t rssi = ni > 0 ? cc1101_get_rssi() : 0;   /* lu AVANT restauration OOK (sinon stale) */
             uint32_t khz = io_radio_last_carrier_khz();     /* porteuse mesuree de la trame (base + FREQEST) */
-            cc1101_apply_config_ook();
+            io_radio_restore_ook();
             cc1101_set_freq_khz(ook_freq);
             xSemaphoreGive(s_mtx);
             if (ni > 0) {
