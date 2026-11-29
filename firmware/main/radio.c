@@ -12,6 +12,7 @@
 #include "io/io_pair.h"
 #include "io/io_trace.h"
 #include <string.h>
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -45,10 +46,33 @@ void radio_init(void) {
     esp_log_level_set("rmt", ESP_LOG_NONE);
 }
 
+/* Trace persistante d'une emission OOK : comme pour l'io, ce que la PUCE avait en registres pour
+ * emettre (porteuse, modulation, format de paquet, puissance) et le verdict, relus sur elle juste
+ * apres l'emission et AVANT de retablir la porteuse. A appeler sous le mutex ; l'ecriture en fichier
+ * est differee (io_trace_start_autoflush), pour ne rien decaler entre deux salves. `rc` < 0 = l'emission a echoue. */
+static void trace_ook_tx(const char *what, int rc, const char *detail) {
+    cc1101_modem_t chip;
+    const unsigned bad = cc1101_verify_phy(RADIO_PHY_OOK_ASYNC, &chip);
+    io_trace_event("TX %s %s [puce : radio %d, %u kHz, %s, %s, PATABLE[%u]=0x%02X, PATABLE[0]=0x%02X, %s] : %s",
+                   what, rc < 0 ? "ECHEC" : "ok", cc1101_active_radio(), (unsigned)chip.freq_khz,
+                   cc1101_modulation_name(chip.modulation), cc1101_pkt_format_name(chip.pkt_format),
+                   (unsigned)chip.pa_index, (unsigned)chip.pa_level, (unsigned)chip.pa_level0,
+                   bad ? "NON CONFORME" : "conforme", detail ? detail : "");
+    if (bad) {
+        char line[224];
+        cc1101_modem_describe(&chip, RADIO_PHY_OOK_ASYNC, line, sizeof(line));
+        ESP_LOGE(TAG, "RADIO pendant une emission OOK : %s", line);
+        io_trace_event("RADIO pendant une emission OOK : %s", line);
+    }
+}
+
 void radio_tx(const char *bits, int repeats) {
     if (!bits || !bits[0] || !s_mtx) return;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
-    cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);   /* rafale en UNE session TX */
+    int rc = cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);   /* rafale en UNE session TX */
+    char detail[112];
+    snprintf(detail, sizeof(detail), "%d repetitions, %s", repeats, bits);
+    trace_ook_tx("OOK (trame)", rc, detail);
     xSemaphoreGive(s_mtx);
 }
 
@@ -66,7 +90,10 @@ void radio_tx_device(const char *bits, int repeats, const tx_params_t *p) {
     if (p->te_us)    cc1101_set_tx_te(p->te_us);
     if (p->rpt >= 0) cc1101_set_tx_repeat_bit(p->rpt != 0);
     if (p->rmt >= 0) cc1101_set_tx_rmt(p->rmt != 0);
-    cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);
+    int rc = cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);
+    char detail[112];
+    snprintf(detail, sizeof(detail), "%d repetitions, %s", repeats, bits);
+    trace_ook_tx("OOK (trame)", rc, detail);
     if (p->freq_khz) cc1101_set_freq_khz(f0);
     if (p->te_us)    cc1101_set_tx_te(te0);
     if (p->rpt >= 0) cc1101_set_tx_repeat_bit(rpt0);
@@ -192,6 +219,9 @@ int radio_tx_ook_pulses(uint32_t freq_khz, const uint8_t *levels, const uint32_t
     uint32_t back = cc1101_get_freq_khz();
     int r = cc1101_set_freq_khz(freq_khz);
     if (r == 0) r = cc1101_tx_ook_pulses(levels, us, n);
+    char detail[64];
+    snprintf(detail, sizeof(detail), "%d impulsions, porteuse demandee %u kHz", n, (unsigned)freq_khz);
+    trace_ook_tx("OOK (impulsions)", r, detail);
     cc1101_set_freq_khz(back);   /* retablit la porteuse de cette radio, quoi qu'il arrive */
     cc1101_select(prev);         /* rend la main a la radio primaire (868) */
     xSemaphoreGive(s_mtx);
@@ -444,6 +474,7 @@ int radio_tx_selftest(void) {
     bool was = s_paused; s_paused = true;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     int r = cc1101_tx_selftest();
+    trace_ook_tx("OOK (autotest)", r, "");
     xSemaphoreGive(s_mtx);
     s_paused = was;
     return r;
@@ -680,6 +711,7 @@ static void rx_task(void *arg) {
 }
 
 void radio_start(radio_frame_cb_t cb) {
+    io_trace_start_autoflush();   /* les emissions OOK tracent sans ecrire en fichier elles-memes */
     if (!s_mtx) radio_init();
     s_cb = cb; s_run = true;
     xTaskCreate(rx_task, "radio_rx", 4096, NULL, 5, NULL);

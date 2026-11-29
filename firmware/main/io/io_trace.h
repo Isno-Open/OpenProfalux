@@ -18,6 +18,10 @@ void io_trace_event(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* Ecrit le tampon dans le fichier. A appeler en FIN de geste (jamais pendant une rafale). */
 void io_trace_flush(void);
 
+/* Lance l'ecriture differee du tampon (toutes les 2 s), pour les emissions qui ne peuvent pas
+ * attendre une ecriture en fichier. Sans effet au deuxieme appel. */
+void io_trace_start_autoflush(void);
+
 /* Efface la trace (fichier courant et precedent). 0 si fait. */
 int io_trace_clear(void);
 

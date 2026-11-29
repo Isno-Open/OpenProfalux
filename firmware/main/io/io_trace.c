@@ -5,6 +5,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -106,6 +107,25 @@ void io_trace_flush(void) {
     portENTER_CRITICAL(&s_flush_lock);
     s_flushing = false;
     portEXIT_CRITICAL(&s_flush_lock);
+}
+
+/* Ecriture differee : les emissions OOK (Profalux, Somfy RTS, CAME) tracent sous le mutex radio et
+ * ne peuvent pas attendre une ecriture SPIFFS entre deux salves (l'apprentissage Profalux les espace
+ * de 15 ms). Cette tache vide le tampon dans le fichier toutes les IO_TRACE_AUTOFLUSH_MS. */
+#define IO_TRACE_AUTOFLUSH_MS 2000
+static void autoflush_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(IO_TRACE_AUTOFLUSH_MS));
+        if (s_len > 0) io_trace_flush();
+    }
+}
+
+void io_trace_start_autoflush(void) {
+    static bool started = false;
+    if (started) return;
+    started = xTaskCreate(autoflush_task, "trace_flush", 4096, NULL, 2, NULL) == pdPASS;
+    if (!started) ESP_LOGE(TAG, "tache d'ecriture differee de la trace non creee");
 }
 
 int io_trace_clear(void) {
