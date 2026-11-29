@@ -37,7 +37,7 @@ import { profiles, types, hasComma, mhz } from '../../profiles';
 import api from '../../api/index';
 import type { PfxCaptureReply, PfxState, Profile } from '../../api/types';
 import {
-  BUTTON, COMMAND, DEVICE_TYPE, FAILURE, FLOW, NO_SERIAL, SECTION, TAB, TONE, TRISTATE, type Command,
+  BUTTON, COMMAND, DEVICE_TYPE, FAILURE, FLAG, FLOW, NO_SERIAL, SECTION, TAB, TONE, TRISTATE, type Command,
 } from '../../domain';
 import { ICON } from '../../icons';
 import OpCard from '../../components/base/OpCard.vue';
@@ -104,8 +104,18 @@ async function read(): Promise<void> {
   const serial = d.active ? d.serial ?? '' : '';
   if (serial !== owner.value) { owner.value = serial; gestures.value = false; testAllowedAt.value = 0; emission.value = null; }
 }
-/* L'ecran affiche recopie l'etat du boitier relu par n'importe quelle instance, avec le modele de l'identite active. */
-watch(lastPfx, d => { if (!d) return; pfx.value = d; if (d.active) model.value = d.model ?? 0; }, { immediate: true, flush: 'sync' });
+/* L'ecran affiche recopie l'etat du boitier relu par n'importe quelle instance, avec le modele de l'identite active.
+   L'etat recopie a l'ouverture vient du cache et peut etre perime (une capture lancee entre-temps a deselectionne
+   l'identite) : il s'affiche, mais seul un etat relu depuis l'ouverture (fresh) decide du modele. */
+const fresh = ref(false);
+let opening = true;
+watch(lastPfx, d => {
+  if (!d) return;
+  pfx.value = d;
+  if (!opening) fresh.value = true;
+  if (d.active) model.value = d.model ?? 0;
+}, { immediate: true, flush: 'sync' });
+opening = false;
 onMounted(() => {
   clock = setInterval(() => { now.value = Date.now(); }, COUNTDOWN_TICK_MS);
   read();
@@ -115,7 +125,7 @@ onMounted(() => {
    une seule fois : ensuite, c'est le choix de l'utilisateur. */
 const modelSet = ref(false);
 watch([pfx, profile], () => {
-  if (modelSet.value || !pfx.value) return;
+  if (modelSet.value || !pfx.value || !fresh.value) return;
   if (pfx.value.active) { modelSet.value = true; return; }
   const p = profile.value;
   if (!p || !models.value.length) return;
@@ -172,6 +182,9 @@ async function capture(): Promise<void> {
   state.radioBusy = true;
   renewable.value = false;
   restart();
+  /* Le boitier deselectionne l'identite au debut de la capture : le cache aussi, pour qu'un ecran rouvert pendant
+     l'attente ne la croie pas encore active. */
+  if (lastPfx.value?.active) lastPfx.value = { ...lastPfx.value, active: FLAG.off };
   let n = CAPTURE_WINDOW_S;
   const text = (): string => `Appuie MAINTENANT sur ta télécommande d'origine… ${n} s`;
   captureMsg.value = { tone: TONE.neutral, text: text(), running: true };

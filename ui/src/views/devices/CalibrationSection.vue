@@ -14,6 +14,8 @@ const stopwatch = ref<{ direction: Direction; start: number; id: string } | null
    remesure en cours ne doit pas retrouver l'ancien temps de l'autre direction (l'enregistrement melerait les deux).
    Un temps absent montre celui du boitier ; ils s'effacent une fois l'enregistrement relu. */
 const drafts = reactive<Record<string, Partial<Record<Direction, string>>>>({});
+/* Temps envoyes et pas encore confirmes par une relecture du statut, par volet (voir reconcile). */
+const pending: Record<string, Record<Direction, string>> = {};
 </script>
 
 <script setup lang="ts">
@@ -42,6 +44,22 @@ const savedTime = (x: Device | null, direction: Direction): string => {
 };
 const timeOf = (direction: Direction): string => drafts[String(id.value)]?.[direction] ?? savedTime(shutter.value, direction);
 function setTime(shutterId: string, direction: Direction, value: string): void { (drafts[shutterId] ??= {})[direction] = value; }
+/* Un brouillon enregistre ne s'efface que lorsqu'une relecture du statut rapporte les temps envoyes (refresh() ne relit
+   rien s'il tourne deja, et une relecture peut echouer), et seulement pour les valeurs restees egales a celles envoyees :
+   une saisie faite pendant l'enregistrement est gardee. */
+const toMs = (t: string): number => Math.round(Number(t) * 1000);
+function reconcile(): void {
+  for (const [shutterId, sent] of Object.entries(pending)) {
+    const x = (state.status?.volets ?? []).find(d => d.id === shutterId);
+    if (!x || x.travel_up_ms !== toMs(sent.up) || x.travel_down_ms !== toMs(sent.down)) continue;
+    const draft = drafts[shutterId];
+    if (draft?.up === sent.up) delete draft.up;
+    if (draft?.down === sent.down) delete draft.down;
+    if (draft && draft.up === undefined && draft.down === undefined) delete drafts[shutterId];
+    delete pending[shutterId];
+  }
+}
+watch(() => state.status, reconcile, { immediate: true });
 const upTime = computed({ get: () => timeOf(COMMAND.up), set: (v: string) => setTime(String(id.value), COMMAND.up, String(v)) });
 const downTime = computed({ get: () => timeOf(COMMAND.down), set: (v: string) => setTime(String(id.value), COMMAND.down, String(v)) });
 
@@ -76,11 +94,11 @@ async function save(): Promise<void> {
   const target = String(id.value), up = upTime.value, down = downTime.value;
   if ([up, down].some(t => Number(t) < min || Number(t) > max)) { toast(`Temps de course entre ${min} et ${max} s`); return; }
   try {
-    await api.calibrate({ id: target, travel_up_ms: Math.round(Number(up) * 1000), travel_down_ms: Math.round(Number(down) * 1000) });
+    await api.calibrate({ id: target, travel_up_ms: toMs(up), travel_down_ms: toMs(down) });
     toast('Calibration enregistrée');
   } catch { toast('Refusé : calibration non enregistrée'); refresh(); return; }
-  await refresh();
-  delete drafts[target];   // le statut relu porte maintenant ces temps
+  pending[target] = { up, down };
+  refresh();   // la relecture qui rapporte ces temps efface le brouillon (reconcile)
 }
 const seconds = (x: number): string => `${x.toFixed(1).replace('.', ',')} s`;
 const STOPWATCHES: { direction: Direction; symbol: string; go: string; stop: string }[] = [
