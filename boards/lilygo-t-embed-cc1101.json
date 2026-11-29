@@ -27,7 +27,7 @@
       }
     }
   ],
-  "spi_freq_hz": 8000000,
+  "spi_freq_hz": 1000000,
   "init_gpio": [
     { "pin": 15, "level": 1, "note": "alimentation du CC1101" },
     { "pin": 47, "level": 0, "note": "SW1 : selection de bande 868" },

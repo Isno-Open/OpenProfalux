@@ -45,5 +45,5 @@
       "max_dbm": 10
     }
   ],
-  "spi_freq_hz": 4000000
+  "spi_freq_hz": 1000000
 }
