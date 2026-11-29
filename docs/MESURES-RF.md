@@ -151,7 +151,8 @@ Sur la carte Super : 0 trame sur 12 a 6 MHz, 11 sur 11 captees a 1 MHz.
 - Les trames OOK emises par GDO0 ne sont pas touchees, quelle que soit la vitesse.
 - La carte `d1-mini` avait deja releve ce symptome le 2026-10-10 (voir son fichier de carte).
 
-Consequence : `tools/gen_board.py` prend 1 MHz par defaut et refuse une carte au-dela de 5 MHz.
+Consequence : toutes les cartes de `boards/` sont a 1 MHz, et `tools/gen_board.py` prend 1 MHz
+quand une carte ne declare rien. Une carte qui veut plus le declare dans son fichier, sur sa mesure.
 Une emission par la file du CC1101 ne se valide qu'avec un recepteur independant, pas avec la
 trace du boitier.
 
