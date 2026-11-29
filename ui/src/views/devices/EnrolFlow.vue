@@ -27,13 +27,17 @@ const draft = ref<{ brand: string; values: Partial<Record<TxFieldName, number>> 
    une capture, la relecture finale, faite par l'instance de depart (demontee depuis), doit atteindre l'ecran affiche.
    Chaque instance le recopie dans son pfx (watch de lastPfx). */
 const lastPfx = ref<import('../../api/types').PfxState | null>(null);
+/* Ordre des lectures de /api/pfx, partage lui aussi : une reponse partie avant un etat deja applique (une lecture plus
+   recente, ou le debut d'une capture) arrive trop tard et ne doit pas republier l'ancien etat. */
+let pfxRequested = 0;
+let pfxApplied = 0;
 </script>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, onUnmounted, watch } from 'vue';
 import { route, navigate } from '../../router';
 import { state, refresh, toast } from '../../store';
-import { profiles, types, hasComma, mhz } from '../../profiles';
+import { profiles, types, hasComma, mhz, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
 import api from '../../api/index';
 import type { PfxCaptureReply, PfxState, Profile } from '../../api/types';
 import {
@@ -98,8 +102,10 @@ const identityLine = computed(() => {
 });
 
 async function read(): Promise<void> {
+  const ticket = ++pfxRequested;
   const d = await api.pfxState().catch(() => null);
-  if (!d) return;
+  if (!d || ticket < pfxApplied) return;
+  pfxApplied = ticket;
   lastPfx.value = d;
   const serial = d.active ? d.serial ?? '' : '';
   if (serial !== owner.value) { owner.value = serial; gestures.value = false; testAllowedAt.value = 0; emission.value = null; }
@@ -184,6 +190,7 @@ async function capture(): Promise<void> {
   restart();
   /* Le boitier deselectionne l'identite au debut de la capture : le cache aussi, pour qu'un ecran rouvert pendant
      l'attente ne la croie pas encore active. */
+  pfxApplied = ++pfxRequested;   // les lectures parties avant la capture arrivent trop tard
   if (lastPfx.value?.active) lastPfx.value = { ...lastPfx.value, active: FLAG.off };
   let n = CAPTURE_WINDOW_S;
   const text = (): string => `Appuie MAINTENANT sur ta télécommande d'origine… ${n} s`;
@@ -242,6 +249,7 @@ async function save(): Promise<void> {
   const n = name.value.trim();
   if (!n) { toast('Donne un nom au volet'); return; }
   if (hasComma(n)) { toast('La virgule n\'est pas permise dans un nom de volet'); return; }
+  if (nameTooLong(n)) { toast(nameTooLongText()); return; }
   try {
     await api.pfxSave(n);
     toast('Volet créé : voir l\'onglet Volets');
@@ -326,7 +334,7 @@ const subtitle = computed(() => (profile.value ? `${profile.value.nom}${profile.
             <h3 class="section-title">3. Enregistrer comme volet</h3>
             <p class="hint">Pour le retrouver dans l'onglet <b>Volets</b> et le piloter depuis Home Assistant.</p>
             <div class="row line">
-              <input v-model="name" class="op-input" placeholder="Nom du volet (ex : Salon)" :maxlength="state.profiles?.name_max || 23" aria-label="Nom du volet">
+              <input v-model="name" class="op-input" placeholder="Nom du volet (ex : Salon)" :maxlength="nameMax()" aria-label="Nom du volet">
               <OpButton :variant="BUTTON.primary" @click="save">💾 Enregistrer</OpButton>
             </div>
           </section>

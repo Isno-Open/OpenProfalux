@@ -21,7 +21,7 @@ function startOver(): void {
 import { computed } from 'vue';
 import { navigate } from '../../router';
 import { state, sendCommand, refresh, typeOf } from '../../store';
-import { hasComma } from '../../profiles';
+import { hasComma, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
 import api from '../../api/index';
 import { BUTTON, COMMAND, DEVICE_TYPE, DEVICE_TYPE_CODE, SECTION, TAB, TONE, type Command } from '../../domain';
 import { ICON } from '../../icons';
@@ -47,6 +47,7 @@ function generate(): void {
 async function create(): Promise<void> {
   const n = name.value.trim();
   if (!n || hasComma(n)) { message.value = { tone: TONE.danger, text: 'Donne un nom au volet, sans virgule.' }; return; }
+  if (nameTooLong(n)) { message.value = { tone: TONE.danger, text: nameTooLongText() }; return; }
   if (!ADDRESS_PATTERN.test(address.value.trim())) { message.value = { tone: TONE.danger, text: 'L\'adresse fait 6 chiffres hexadécimaux, par exemple 0x1A2B3C. Clique Générer.' }; return; }
   try {
     await api.somfyCreate({ id: n, address: address.value.trim() });
@@ -69,7 +70,7 @@ async function pair(): Promise<void> {
     <div class="flow">
       <OpSteps :steps="['Créer', 'Appairer', 'Tester']" :current="step" />
       <OpField label="Nom du volet" control="somfy-name">
-        <input id="somfy-name" v-model="name" class="op-input" placeholder="ex : Volet salon Somfy" :maxlength="state.profiles?.name_max || 23" :disabled="!!created">
+        <input id="somfy-name" v-model="name" class="op-input" placeholder="ex : Volet salon Somfy" :maxlength="nameMax()" :disabled="!!created">
       </OpField>
       <OpField label="Adresse (24 bits)" control="somfy-address" hint="L'identité de la télécommande virtuelle. Garde-la : c'est elle que le moteur retient.">
         <div class="row line">

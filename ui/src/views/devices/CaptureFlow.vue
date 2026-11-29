@@ -7,7 +7,7 @@
 import { computed, ref, watch } from 'vue';
 import { route, navigate } from '../../router';
 import { state, withRadio, radioFor, refresh, toast, remoteName, renameFailureText } from '../../store';
-import { profiles, types, typeKey, mechanism, deviceIcon, profileOf, isSomfy, hasComma, mhz } from '../../profiles';
+import { profiles, types, typeKey, mechanism, deviceIcon, profileOf, isSomfy, hasComma, mhz, nameMax, nameTooLong, nameTooLongText, fitName } from '../../profiles';
 import api from '../../api/index';
 import { isOtherRemote, type CaptureRequest } from '../../api/real';
 import type { Profile } from '../../api/types';
@@ -82,8 +82,12 @@ watch(() => `${id.value}|${remoteSerial.value}`, () => {
   remoteNameDraft.value = remoteSerial.value ? (state.status?.remotes[remoteSerial.value] || id.value) : '';
 }, { immediate: true });
 async function renameRemote(): Promise<void> {
-  try { await api.remoteRename(remoteSerial.value, remoteNameDraft.value.trim()); toast('Télécommande renommée'); }
-  catch (e) { toast(renameFailureText(e)); }
+  const typed = remoteNameDraft.value, sent = fitName(typed);
+  try {
+    await api.remoteRename(remoteSerial.value, sent);
+    toast('Télécommande renommée');
+    if (remoteNameDraft.value === typed) remoteNameDraft.value = sent;   // le nom garde, sauf nouvelle saisie entre-temps
+  } catch (e) { toast(renameFailureText(e)); }
   refresh();
 }
 
@@ -111,6 +115,7 @@ async function capture(cmd: Command): Promise<void> {
   if (!id.value) { nameError.value = profile.value ? 'Donne d\'abord un nom à l\'appareil.' : 'Choisis d\'abord un appareil.'; return; }
   if (choiceId.value === NEW_DEVICE) {
     if (hasComma(id.value)) { nameError.value = 'La virgule n\'est pas permise dans un nom de volet.'; return; }
+    if (nameTooLong(id.value)) { nameError.value = nameTooLongText(); return; }
     if (device.value && !compatible.value.includes(device.value)) { nameError.value = 'Ce nom est déjà pris par un autre appareil.'; return; }
   }
   const label = actions.value.find(a => a.cmd === cmd)?.label ?? cmd;
@@ -122,7 +127,7 @@ async function capture(cmd: Command): Promise<void> {
   const targetSerial = current?.serials[0] ?? '';
   const request: Omit<CaptureRequest, 'radio'> = {
     id: target, action: cmd, replay: replay.value, type: types()[typeKeyOf.value]?.code ?? 0, brand: p?.marque,
-    freq_khz: frequency.value, rx: p?.rx, exists: !!current, remoteName: remoteSerial.value ? '' : remoteNameDraft.value.trim(),
+    freq_khz: frequency.value, rx: p?.rx, exists: !!current, remoteName: remoteSerial.value ? '' : fitName(remoteNameDraft.value),
     knownSerials: current?.serials ?? [], virtual: virtual.value,
   };
   busy.value = cmd;
@@ -191,11 +196,11 @@ const enrolmentRoute = (p: Profile): string => `${TAB.remotes}/${SECTION.enrol}/
       </OpField>
       <OpField v-if="choiceId === NEW_DEVICE" label="Nom de l'appareil" control="cap-name" hint="Il sert d'identifiant (centrales, zones, Home Assistant). Pas de virgule.">
         <input id="cap-name" v-model="name" class="op-input" :disabled="!!busy" :placeholder="replay ? 'ex : Portail entrée' : 'ex : Salon'"
-               :maxlength="state.profiles?.name_max || 23" autocomplete="off">
+               :maxlength="nameMax()" autocomplete="off">
       </OpField>
       <OpField v-if="!replay && !somfy" label="Nom de la télécommande" control="cap-remote" :hint="remoteSerial ? '' : 'Facultatif : pour la reconnaître dans Captées.'">
         <div class="row line">
-          <input id="cap-remote" v-model="remoteNameDraft" class="op-input" :placeholder="remoteSerial ? 'Nom de cette télécommande' : 'ex : Murale chambre parents'" autocomplete="off">
+          <input id="cap-remote" v-model="remoteNameDraft" class="op-input" :maxlength="nameMax()" :placeholder="remoteSerial ? 'Nom de cette télécommande' : 'ex : Murale chambre parents'" autocomplete="off">
           <OpButton v-if="remoteSerial" @click="renameRemote">Renommer</OpButton>
         </div>
       </OpField>
