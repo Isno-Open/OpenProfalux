@@ -4,6 +4,7 @@
  * dataset de trames et le ring RF vivent en SPIFFS (partition "storage").
  */
 #include "shutters.h"
+#include "tx_te.h"
 #include "cfg_store.h"
 #include "cfg_model.h"
 #include "remote_battery.h"
@@ -290,15 +291,7 @@ static volet_t *get_or_create(const char *id) {
 
 /* nom volet -> slug HA-safe ([a-zA-Z0-9_-]) : espaces/accents interdits dans les topics
  * (decouverte HA ET command/state), sinon commandes/decouverte cassees. */
-static void slugify(char *dst, int cap, const char *src) {
-    int p = 0;
-    for (int k = 0; src[k] && p < cap - 1; k++) {
-        char c = src[k];
-        dst[p++] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') ? c : '_';
-    }
-    dst[p] = 0;
-    if (!p && cap > 6) strlcpy(dst, "volet", cap);
-}
+static void slugify(char *dst, int cap, const char *src) { cover_slug(dst, (size_t)cap, src); }   /* une seule regle : cover_attrs.c */
 static volet_t *find_volet_by_slug(const char *slug) {
     char s[SH_ID_LEN];
     for (int i = 0; i < s_nvolets; i++) { slugify(s, sizeof(s), s_volets[i].id); if (!strcmp(s, slug)) return &s_volets[i]; }
@@ -888,7 +881,7 @@ static void publish_volet_state(volet_t *v) {
     /* attrs : type, positionnel, reglages (~120 o) + le nom echappe (SH_ID_LEN octets, au pire x6 en
      * \\u00XX) + pour une centrale ou une zone, ses membres (slugs entre guillemets). STATIQUES : trop gros
      * pour la pile de la tache appelante, et on est sous LOCK (un seul appelant a la fois). */
-    static char attrs[160 + 6 * SH_ID_LEN + SH_MAX_VOLETS * (SH_ID_LEN + 3)], member_slugs[SH_MEMBERS_LEN];
+    static char attrs[160 + 7 * SH_ID_LEN + SH_MAX_VOLETS * (SH_ID_LEN + 3)], member_slugs[SH_MEMBERS_LEN];
     char topic[96], pl[16], st[10], slug[SH_ID_LEN];
     slugify(slug, sizeof(slug), v->id);   /* topics slugifies (coherents avec la decouverte) */
     /* membres d'une centrale ou d'une zone, en SLUGS : l'identifiant de l'appareil dans le portail */
@@ -903,10 +896,12 @@ static void publish_volet_state(volet_t *v) {
             w += (size_t)k;
         }
     }
+    /* identifiant stable : un volet cree a l'instant, pas encore enregistre, le recoit ici */
+    if (!v->uid[0]) cfg_model_ensure_uids(&s_model);
     /* positionnel = position publiee (meme regle que ci-dessous et que la decouverte HA) */
     const cover_attrs_t ca = { .type = v->type, .positional = volet_positional(v), .name = v->id, .up_ms = v->travel_up_ms,
                                .down_ms = v->travel_down_ms, .rank = volet_rank(v), .orientation = v->orientation,
-                               .role = role, .members = member_slugs };
+                               .role = role, .members = member_slugs, .uid = v->uid };
     if (cover_attrs_json(&ca, attrs, sizeof(attrs)) > 0) {
         snprintf(topic, sizeof(topic), "openprofalux/cover/%s/attrs", slug);
         pub_defer(topic, attrs, 1, 1);
@@ -1640,19 +1635,15 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
     return shutters_learn_assign(id, action, bits);   /* prend son propre LOCK */
 }
 
-/* Cree un volet a partir d'une telecommande deja captee (Telecommandes > Liste) : pour chaque
- * commande, la trame la plus recente de ce serial dans le journal RF (boutons PFX_BTN_*). Les
- * commandes absentes du journal restent a apprendre. *learned recoit "up,stop,down" (celles
- * trouvees). Refuse un nom deja pris : on ne reecrit pas un volet existant. */
-int shutters_create_volet_from_remote(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
-    *why = NULL; if (cap) learned[0] = 0;
-    if (!id || !*id) { *why = "nom manquant"; return -1; }
-    if (!serial || !*serial) { *why = "serial manquant"; return -1; }
+/* Affecte a un volet les commandes d'une telecommande deja captee : pour chaque commande, la trame la plus
+ * recente de ce serial dans le journal RF (boutons PFX_BTN_*). Les commandes absentes du journal restent a
+ * apprendre. *learned recoit "up,stop,down" (celles trouvees). Coeur commun de la creation et de
+ * l'association : une seule lecture du journal. */
+static int assign_from_journal(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
     static const struct { const char *action; uint8_t btn; } CMD[] = {
         { "up", PFX_BTN_UP }, { "stop", PFX_BTN_STOP }, { "down", PFX_BTN_DOWN } };
     char bits[3][SH_BITS_LEN] = {{0}};
     LOCK();
-    if (find_volet(id)) { UNLOCK(); *why = "un volet porte deja ce nom"; return -1; }
     /* du plus recent au plus ancien : s_rfhead est la prochaine place libre de l'anneau */
     for (int k = 1; k <= s_rf_n; k++) {
         rfrec_t *r = &s_rf[(s_rfhead - k + s_rf_n) % s_rf_n];
@@ -1665,14 +1656,47 @@ int shutters_create_volet_from_remote(const char *id, const char *serial, char *
     if (!bits[0][0] && !bits[1][0] && !bits[2][0]) { *why = "aucune trame ▲ ■ ▼ de cette telecommande dans le journal RF"; return -1; }
     for (int c = 0; c < 3; c++) {
         if (!bits[c][0]) continue;
-        if (shutters_learn_assign(id, CMD[c].action, bits[c]) != 0) { *why = "creation du volet impossible"; return -1; }
+        if (shutters_learn_assign(id, CMD[c].action, bits[c]) != 0) { *why = "affectation au volet impossible"; return -1; }
         if (cap) { if (learned[0]) strlcat(learned, ",", cap); strlcat(learned, CMD[c].action, cap); }
     }
+    return 0;
+}
+
+/* Cree un volet a partir d'une telecommande deja captee (Telecommandes > Liste). Refuse un nom deja pris :
+ * on ne reecrit pas un volet existant. */
+int shutters_create_volet_from_remote(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
+    *why = NULL; if (cap) learned[0] = 0;
+    if (!id || !*id) { *why = "nom manquant"; return -1; }
+    if (!serial || !*serial) { *why = "serial manquant"; return -1; }
+    LOCK();
+    bool taken = find_volet(id) != NULL;
+    UNLOCK();
+    if (taken) { *why = "un volet porte deja ce nom"; return -1; }
+    if (assign_from_journal(id, serial, learned, cap, why) != 0) return -1;
     LOCK();
     remote_t *rm = remote_find(serial);
     if (rm && !rm->name[0]) { strlcpy(rm->name, id, SH_ID_LEN); save_cfg(); }   /* nomme la telecommande comme le volet */
     UNLOCK();
     ESP_LOGW(TAG, "volet '%s' cree depuis la telecommande %s (journal RF) : %s", id, serial, learned);
+    return 0;
+}
+
+/* Associe une telecommande deja captee a un volet enrole EXISTANT (telecommande virtuelle Profalux), pour
+ * suivre sa position quand la vraie telecommande le manoeuvre (issue #159). Le volet continue d'emettre
+ * avec son identite virtuelle : les trames rangees ne servent qu'au suivi. Refuse un volet clone ou
+ * rejoue, dont elles remplaceraient les commandes emises. */
+int shutters_attach_remote(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
+    *why = NULL; if (cap) learned[0] = 0;
+    if (!id || !*id) { *why = "volet manquant"; return -1; }
+    if (!serial || !*serial) { *why = "serial manquant"; return -1; }
+    LOCK();
+    volet_t *v = find_volet(id);
+    bool known = v != NULL, enrolled = v && is_pfx_virt(v);
+    UNLOCK();
+    if (!known) { *why = "volet inconnu"; return -1; }
+    if (!enrolled) { *why = "ce volet n'est pas une telecommande virtuelle Profalux"; return -1; }
+    if (assign_from_journal(id, serial, learned, cap, why) != 0) return -1;
+    ESP_LOGW(TAG, "telecommande %s associee au volet '%s' (journal RF) : %s", serial, id, learned);
     return 0;
 }
 
@@ -1705,7 +1729,7 @@ int shutters_set_tx_params(const char *id, uint32_t freq_khz, uint32_t te_us,
     volet_t *v = find_volet(id);
     if (!v) { UNLOCK(); return -1; }
     v->freq_khz = freq_khz;                                  /* 0 = heriter */
-    v->te_us    = (te_us && (te_us < 200 || te_us > 900)) ? v->te_us : te_us;   /* hors plage HCS300 : on garde */
+    v->te_us    = (te_us && !tx_te_accepted(te_us)) ? v->te_us : te_us;   /* hors plage HCS300 : on garde */
     if (rpt >= TXOVR_INHERIT && rpt <= TXOVR_ON) v->tx_rpt = (uint8_t)rpt;
     if (rmt >= TXOVR_INHERIT && rmt <= TXOVR_ON) v->tx_rmt = (uint8_t)rmt;
     if (frame_bits == 56 || frame_bits == 80) v->frame_bits = (uint8_t)frame_bits;   /* Somfy ; autre = inchange */

@@ -7,6 +7,7 @@
  */
 #include "cc1101.h"
 #include "radio_profile.h"
+#include "tx_te.h"
 #include "hardware_config.h"
 #include <string.h>
 #include <esp_log.h>
@@ -124,7 +125,7 @@ bool cc1101_get_tx_repeat_bit(void)    { return s_tx_rpt[s_active]; }
 static volatile bool s_tx_rmt[CC1101_COUNT];
 void cc1101_set_tx_rmt(bool on) { s_tx_rmt[s_active] = on; ESP_LOGW(TAG, "radio %d : TX par RMT %s", s_active, on ? "ON" : "OFF"); }
 bool cc1101_get_tx_rmt(void)    { return s_tx_rmt[s_active]; }
-void cc1101_set_tx_te(uint32_t te) { if (te >= 200 && te <= 900) { s_tx_te[s_active] = te; ESP_LOGW(TAG, "radio %d : TX TE=%u us", s_active, (unsigned)te); } }
+void cc1101_set_tx_te(uint32_t te) { if (tx_te_accepted(te)) { s_tx_te[s_active] = te; ESP_LOGW(TAG, "radio %d : TX TE=%u us", s_active, (unsigned)te); } }
 uint32_t cc1101_get_tx_te(void)    { return s_tx_te[s_active]; }
 /* TE (us) mesure sur la DERNIERE trame decodee (periode de bit / 3). Diagnostic seulement
  * (te= sur la ligne RX) : il ne regle plus l'emission. */
