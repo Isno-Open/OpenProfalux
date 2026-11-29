@@ -45,6 +45,7 @@ typedef struct {
     bool     manchester, whitening, hw_crc;
     uint8_t  sync_mode;      /* 3 bits bas de MDMCFG2 */
     uint16_t sync_word;
+    uint32_t freq_khz;       /* porteuse programmee (FREQ2:FREQ1:FREQ0), arrondie au kHz */
     uint32_t drate_bps;
     uint32_t deviation_hz;
     uint8_t  pa_index;       /* index de PATABLE designe par FREND0 */

@@ -114,6 +114,14 @@ int main(void) {
             expect_phy(p->name, scenario, (radio_phy_t)phy);
         }
 
+        /* La porteuse relue dans les registres est celle que le firmware y ecrit pour ce profil. */
+        const uint32_t word = radio_cc1101_freq_word(p->freq_khz);
+        s_regs[CC_FREQ2] = (uint8_t)(word >> 16); s_regs[CC_FREQ1] = (uint8_t)(word >> 8); s_regs[CC_FREQ0] = (uint8_t)word;
+        cc1101_modem_t back;
+        cc1101_modem_decode(s_regs, s_patable, &back);
+        snprintf(name, sizeof(name), "%s : porteuse relue %u kHz", p->name, p->freq_khz);
+        check(name, back.freq_khz == p->freq_khz, "la porteuse relue differe de celle ecrite");
+
         /* La frequence declaree tombe dans la bande que le profil annonce. */
         const int in_868 = !strcmp(p->band, "868"), in_433 = !strcmp(p->band, "433");
         snprintf(name, sizeof(name), "%s : %u kHz dans la bande %s", p->name, p->freq_khz, p->band);

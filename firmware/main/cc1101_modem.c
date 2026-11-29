@@ -45,6 +45,9 @@ void cc1101_modem_decode(const uint8_t *regs, const uint8_t *patable, cc1101_mod
     out->hw_crc     = (pkt0 & 0x04) != 0;
     out->length     = (cc1101_length_t)(pkt0 & 0x03);
     out->sync_word  = (uint16_t)((regs[0x04] << 8) | regs[0x05]);
+    /* Porteuse = mot de frequence * f_xosc / 2^16, arrondie au kHz le plus proche. */
+    const uint64_t word = ((uint64_t)regs[CC_FREQ2] << 16) | ((uint64_t)regs[CC_FREQ1] << 8) | regs[CC_FREQ0];
+    out->freq_khz = (uint32_t)((word * (XOSC_HZ / 1000) + 32768) >> 16);
     /* Debit = (256 + DRATE_M) * 2^DRATE_E * f_xosc / 2^28. */
     out->drate_bps = (uint32_t)((((256ULL + regs[CC_MDMCFG3]) << (regs[CC_MDMCFG4] & 0x0F)) * XOSC_HZ) >> 28);
     /* Excursion = f_xosc / 2^17 * (8 + DEVIATION_M) * 2^DEVIATION_E. */

@@ -248,7 +248,15 @@ int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_
     int rc = io_radio_tx_packet_at(fifo, k, data_start_us, actual_start_us);
     /* Trace persistante : la trame, la porteuse programmee et le resultat rendu par la radio. Ecrite
      * APRES l'emission (tampon memoire seul), pour ne rien decaler dans la rafale. */
-    io_trace_event("TX %s a %u kHz : %s", rc == 0 ? "ok" : "ECHEC", (unsigned)cc1101_get_freq_khz(), hex);
+    /* Chaque trame porte ce que la PUCE avait en registres pour l'emettre, relu sur elle et non dans
+     * nos variables : porteuse, modulation, format de paquet, puissance, et le verdict. La relecture
+     * se fait apres l'emission (les registres n'ont pas bouge), pour ne rien decaler dans la rafale. */
+    cc1101_modem_t chip;
+    const unsigned bad = cc1101_verify_phy(RADIO_PHY_IO_FSK, &chip);
+    io_trace_event("TX %s [puce : %u kHz, %s, %s, PATABLE[%u]=0x%02X, %s] : %s", rc == 0 ? "ok" : "ECHEC",
+                   (unsigned)chip.freq_khz, cc1101_modulation_name(chip.modulation), cc1101_pkt_format_name(chip.pkt_format),
+                   (unsigned)chip.pa_index, (unsigned)chip.pa_level, bad ? "NON CONFORME" : "conforme", hex);
+    if (bad) verify_phy_traced(RADIO_PHY_IO_FSK, "pendant une emission io", false);
     return rc;
 }
 
