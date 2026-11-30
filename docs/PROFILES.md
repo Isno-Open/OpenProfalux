@@ -266,6 +266,13 @@ qui ajoute `profiles/<id>.json`. Aucun serveur du projet n'intervient. Les profi
 `profiles/` : une proposition ne touche qu'un fichier. La CI les contrôle avec les règles d'un profil dérivé, et
 `tools/assemble_profiles.py` les ajoute au catalogue embarqué à la construction du firmware.
 
+Le fabricant d'une carte peut aussi livrer ses profils avec elle : un champ `profiles` dans `boards/<carte>.json`,
+liste de profils de la même forme (dérivés, mêmes règles). Ils n'entrent que dans le firmware de cette carte, après
+les profils proposés (ils peuvent en dériver), et leur porteuse doit tomber dans une bande que **cette** carte
+autorise, pas seulement une autre carte du dépôt. Une carte n'a pas besoin de répéter un profil déjà livré : seuls ses
+écarts y vont (une porteuse calée pour son antenne, un type qu'elle sert d'office). Aucune carte du dépôt n'en déclare
+aujourd'hui.
+
 Un profil qui change davantage (un protocole, un type, un modèle reconnu) entre dans le catalogue du projet,
 `firmware/main/web/profiles.json`, par une issue ou une PR :
 
@@ -301,3 +308,4 @@ passent par le modèle « Capture radio ».
 | puissance | `max_dbm` est déclaré par chaque carte mais lu par aucun code |
 | profil écrit par l'utilisateur | enregistré sur le boîtier (Appareils › Profils) : il dérive d'un profil existant et ne garde que ce qu'il change. Le lecteur du catalogue le contrôle champ par champ (`catalog_load_user`), le boîtier contrôle la bande de sa carte et refuse de supprimer un profil utilisé. Fichier `profiles-user.json` du SPIFFS (survit à la mise à jour), compris dans la sauvegarde. Éditeur en champs ou en JSON, import et copie du JSON. « Ajouter à OpenProfalux » ouvre sur GitHub la proposition qui crée `profiles/<id>.json` |
 | profils proposés | un fichier par profil dans `profiles/` (même forme qu'un profil du boîtier), assemblés au catalogue embarqué par `tools/assemble_profiles.py` ; le générateur les contrôle en CI avec les règles d'un profil dérivé, lues dans `catalog.h` |
+| profils de la carte | champ `profiles` de `boards/<carte>.json`, mêmes règles, ajoutés au seul firmware de cette carte par `tools/assemble_profiles.py` ; le générateur contrôle en CI le catalogue de chaque carte qui en déclare, porteuse comprise dans les bandes de cette carte. Aucune carte n'en déclare encore |

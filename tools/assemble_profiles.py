@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Assemble le catalogue que le firmware embarque : le catalogue du projet, plus les profils proposes.
 
-    python3 tools/assemble_profiles.py firmware/main/web/profiles.json profiles build/catalog/profiles.json
+    python3 tools/assemble_profiles.py firmware/main/web/profiles.json profiles build/catalog/profiles.json [boards/<carte>.json]
 
 Le catalogue du projet (firmware/main/web/profiles.json) porte les protocoles, les types et les profils de base. Les
 profils proposes par la communaute vivent un par fichier, profiles/<id>.json : une proposition ne touche qu'un fichier
 (docs/PROFILES.md, section 8). Chacun est un profil DERIVE, de la meme forme qu'un profil ecrit sur le boitier et
 exporte : le generateur de l'interface (ui/scripts/gen-catalog.ts) les controle avec les memes regles, en CI.
+
+La carte peut declarer les siens (champ profiles de boards/<carte>.json, ecrit par le fabricant de la carte) : des
+profils derives aussi, controles de la meme facon, et dans la bande de CETTE carte. Ils ne vont que dans le firmware
+de cette carte.
 
 Ils sont ajoutes a la suite des profils du projet, une base toujours avant ce qui en derive (le lecteur du firmware
 lit dans l'ordre). Appele par CMake a la configuration, comme gen_board.py ; rien d'engendre n'est commis. Un fichier
@@ -33,6 +37,17 @@ def contributed(directory):
     return out
 
 
+def board_profiles(path):
+    """Les profils que la carte declare (champ profiles de boards/<carte>.json), dans leur ordre."""
+    if not path:
+        return []
+    with open(path, encoding="utf-8") as f:
+        out = json.load(f).get("profiles", [])
+    if not isinstance(out, list) or not all(isinstance(p, dict) and isinstance(p.get("id"), str) for p in out):
+        raise SystemExit("%s : profiles doit etre une liste de profils, chacun avec son id" % path)
+    return out
+
+
 def assemble(core, extra):
     """Le catalogue du projet, plus les profils proposes, une base avant ce qui en derive."""
     known = {p["id"] for p in core["profiles"]}
@@ -53,13 +68,14 @@ def assemble(core, extra):
 
 
 def main(argv):
-    if len(argv) != 4:
+    if len(argv) not in (4, 5):
         print(__doc__, file=sys.stderr)
         return 2
-    core_path, directory, out_path = argv[1:]
+    core_path, directory, out_path = argv[1:4]
+    board = argv[4] if len(argv) == 5 else ""
     with open(core_path, encoding="utf-8") as f:
         core = json.load(f)
-    text = json.dumps(assemble(core, contributed(directory)), ensure_ascii=False, indent=1) + "\n"
+    text = json.dumps(assemble(core, contributed(directory) + board_profiles(board)), ensure_ascii=False, indent=1) + "\n"
     os.makedirs(os.path.dirname(out_path) or ".", exist_ok=True)
     if os.path.exists(out_path):
         with open(out_path, encoding="utf-8") as f:

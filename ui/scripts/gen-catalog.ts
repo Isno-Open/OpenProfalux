@@ -68,21 +68,25 @@ export function chipBands(path = CHIP): Record<string, { low: number; high: numb
   }));
 }
 
-/** Les bandes autorisees de toutes les cartes du depot. Aucune ne depasse ce que la puce sait emettre. */
-export function boardBands(dir = BOARDS, chip = chipBands()): BandAllowed[] {
-  return readdirSync(dir).filter(f => f.endsWith('.json')).flatMap(f => {
-    const board = obj(JSON.parse(readFileSync(join(dir, f), 'utf8')));
-    return list(board.bands_allowed_khz).map(b => {
-      const band = obj(b);
-      if (typeof band.radio !== 'string') throw new Error(`${f} : bands_allowed_khz {radio} attendu`);
-      const limit = chip[band.radio];
-      if (!limit) throw new Error(`${f} : radio ${band.radio} inconnue de la puce`);
-      if (board.region === REGION_CHIP) return { radio: band.radio, low: limit.low, high: limit.high };
-      if (typeof band.low !== 'number' || typeof band.high !== 'number') throw new Error(`${f} : bands_allowed_khz {radio, low, high} attendu`);
-      if (band.low < limit.low || band.high > limit.high) throw new Error(`${f} : radio ${band.radio} declaree de ${band.low} a ${band.high} kHz, au-dela de la puce (${limit.low} a ${limit.high})`);
-      return { radio: band.radio, low: band.low, high: band.high };
-    });
+/** Les bandes autorisees d'une carte (boards/<carte>.json). Aucune ne depasse ce que la puce sait emettre. */
+export function bandsOfBoard(board: unknown, name: string, chip = chipBands()): BandAllowed[] {
+  const b0 = obj(board);
+  return list(b0.bands_allowed_khz).map(b => {
+    const band = obj(b);
+    if (typeof band.radio !== 'string') throw new Error(`${name} : bands_allowed_khz {radio} attendu`);
+    const limit = chip[band.radio];
+    if (!limit) throw new Error(`${name} : radio ${band.radio} inconnue de la puce`);
+    if (b0.region === REGION_CHIP) return { radio: band.radio, low: limit.low, high: limit.high };
+    if (typeof band.low !== 'number' || typeof band.high !== 'number') throw new Error(`${name} : bands_allowed_khz {radio, low, high} attendu`);
+    if (band.low < limit.low || band.high > limit.high) throw new Error(`${name} : radio ${band.radio} declaree de ${band.low} a ${band.high} kHz, au-dela de la puce (${limit.low} a ${limit.high})`);
+    return { radio: band.radio, low: band.low, high: band.high };
   });
+}
+const boardFiles = (dir: string): string[] => readdirSync(dir).filter(f => f.endsWith('.json')).sort();
+const readBoard = (dir: string, f: string): unknown => JSON.parse(readFileSync(join(dir, f), 'utf8'));
+/** Les bandes autorisees de toutes les cartes du depot. */
+export function boardBands(dir = BOARDS, chip = chipBands()): BandAllowed[] {
+  return boardFiles(dir).flatMap(f => bandsOfBoard(readBoard(dir, f), f, chip));
 }
 
 /** Les dessins de la planche du projet (symboles i-<nom>), que les types et les roles nomment. */
@@ -135,24 +139,50 @@ export function contributedProfiles(dir = CONTRIB_DIR): { file: string; profile:
 }
 /** Un profil propose est un profil DERIVE, comme celui qu'on ecrit sur le boitier : les memes regles que
  *  catalog_load_user, lues dans catalog.h. Le reste (base, bande, type, plafonds) se controle sur le catalogue assemble. */
-export function checkContributed(list: { file: string; profile: unknown }[], limits: FirmwareLimits): string[] {
-  const errors: string[] = [];
-  for (const { file, profile } of list) {
-    const p = obj(profile);
-    const outside = (o: Record<string, unknown>, allowed: string[]): string[] => Object.keys(o).filter(k => !allowed.includes(k));
-    if (`${String(p.id)}.json` !== file) errors.push(`${file} : le nom du fichier doit etre l'identifiant du profil`);
-    if (typeof p.inherits !== 'string') errors.push(`${file} : un profil propose derive d'un profil existant (inherits)`);
-    for (const k of outside(p, limits.derivedKeys)) errors.push(`${file} : champ non modifiable dans un profil derive (${k})`);
-    for (const k of outside(obj(p.radio), limits.derivedRadioKeys)) errors.push(`${file} : radio : seule la porteuse se change (${k})`);
-    for (const k of outside(obj(p.tx), limits.derivedTxKeys)) errors.push(`${file} : tx : champ inconnu (${k})`);
-  }
-  return errors;
+function checkDerived(label: string, profile: unknown, limits: FirmwareLimits): string[] {
+  const p = obj(profile);
+  const outside = (o: Record<string, unknown>, allowed: string[]): string[] => Object.keys(o).filter(k => !allowed.includes(k));
+  return [
+    ...(typeof p.inherits !== 'string' ? [`${label} : un profil propose derive d'un profil existant (inherits)`] : []),
+    ...outside(p, limits.derivedKeys).map(k => `${label} : champ non modifiable dans un profil derive (${k})`),
+    ...outside(obj(p.radio), limits.derivedRadioKeys).map(k => `${label} : radio : seule la porteuse se change (${k})`),
+    ...outside(obj(p.tx), limits.derivedTxKeys).map(k => `${label} : tx : champ inconnu (${k})`),
+  ];
 }
+export function checkContributed(list: { file: string; profile: unknown }[], limits: FirmwareLimits): string[] {
+  return list.flatMap(({ file, profile }) => [
+    ...(`${String(obj(profile).id)}.json` !== file ? [`${file} : le nom du fichier doit etre l'identifiant du profil`] : []),
+    ...checkDerived(file, profile, limits),
+  ]);
+}
+
+/** Les cartes qui declarent leurs profils (champ profiles de boards/<carte>.json, ecrit par le fabricant de la carte).
+ *  Ils ne vont que dans le firmware de cette carte (tools/assemble_profiles.py). */
+export interface BoardProfiles { file: string; path: string; board: unknown; profiles: unknown[] }
+export function boardProfiles(dir = BOARDS): BoardProfiles[] {
+  return boardFiles(dir).map(file => ({ file, path: join(dir, file), board: readBoard(dir, file) }))
+    .filter(b => obj(b.board).profiles !== undefined)
+    .map(b => ({ ...b, profiles: list(obj(b.board).profiles) }));
+}
+/** Un profil de carte suit les regles d'un profil derive, et emet dans une bande que CETTE carte autorise : le
+ *  controle du catalogue ne demande qu'une bande autorisee par une carte, n'importe laquelle. */
+export function checkBoardProfiles(b: BoardProfiles, doc: unknown, limits: FirmwareLimits, chip = chipBands()): string[] {
+  const own = b.profiles.flatMap((p, i) => checkDerived(`${b.file} : profiles[${i}]`, p, limits));
+  if (own.length || !doc) return own;
+  const bands = bandsOfBoard(b.board, b.file, chip);
+  const ids = new Set(b.profiles.map(p => obj(p).id));
+  return resolveProfiles(doc).map(obj).filter(p => ids.has(p.id)).flatMap(p => {
+    const radio = obj(p.radio), f = Number(radio.freq_khz);
+    return bands.some(x => x.radio === radio.band && x.low <= f && f <= x.high) ? []
+      : [`${b.file} : profil ${String(p.id)} : ${f} kHz hors des bandes que la carte autorise`];
+  });
+}
+
 /** Le catalogue que le firmware embarque, assemble par SON outil (tools/assemble_profiles.py) : on controle ce qui
  *  sera embarque, dans le meme ordre, et l'assemblage n'est ecrit qu'une fois. Un refus de l'outil est une erreur. */
-export function assembled(catalogPath = CATALOG_PATH, dir = CONTRIB_DIR): { doc: unknown; error: string } {
+export function assembled(catalogPath = CATALOG_PATH, dir = CONTRIB_DIR, board = ''): { doc: unknown; error: string } {
   const out = join(mkdtempSync(join(tmpdir(), 'catalog-')), 'profiles.json');
-  const r = spawnSync('python3', [ASSEMBLE, catalogPath, dir, out], { encoding: 'utf8' });
+  const r = spawnSync('python3', [ASSEMBLE, catalogPath, dir, out, ...(board ? [board] : [])], { encoding: 'utf8' });
   if (r.status !== 0) return { doc: null, error: `assemblage : ${(r.stderr || r.stdout || String(r.error)).trim()}` };
   return { doc: JSON.parse(readFileSync(out, 'utf8')), error: '' };
 }
@@ -379,18 +409,27 @@ export async function typesOf(schema: JSONSchema): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const [catalogPath = CATALOG_PATH, outPath = OUT_PATH, schemaPath = SCHEMA_PATH, contribDir = CONTRIB_DIR] = process.argv.slice(2);
+  const [catalogPath = CATALOG_PATH, outPath = OUT_PATH, schemaPath = SCHEMA_PATH, contribDir = CONTRIB_DIR, boardsDir = BOARDS] = process.argv.slice(2);
   const doc: unknown = JSON.parse(readFileSync(catalogPath, 'utf8'));
   const schema: JSONSchema = JSON.parse(readFileSync(schemaPath, 'utf8'));
   const limits = firmwareLimits();
   const mirror = checkSchemaFirmware(schema, limits);
-  /* Les profils proposes se controlent avec le catalogue : un a un (regles d'un profil derive), puis assembles. */
+  const bands = boardBands(boardsDir), icons = spriteIcons();
+  /* Le catalogue tel que chaque firmware l'embarque : celui du projet plus les profils proposes (un a un, regles
+     d'un profil derive, puis assembles), et pour chaque carte qui en declare, ses propres profils en plus. */
   const contrib = contributedProfiles(contribDir);
   const own = checkContributed(contrib, limits);
-  const built = own.length ? { doc, error: '' } : assembled(catalogPath, contribDir);
-  const full = built.doc;
-  const shape = mirror.length ? mirror : [...own, ...(built.error ? [built.error] : checkShape(full, schema))];
-  const errors = shape.length ? shape : [...checkCatalog(full, boardBands(), spriteIcons()), ...checkFirmware(full, limits)];
+  const check = (built: { doc: unknown; error: string }, extra: (d: unknown) => string[] = () => []): string[] => {
+    if (built.error) return [built.error];
+    const shape = checkShape(built.doc, schema);
+    return shape.length ? shape : [...checkCatalog(built.doc, bands, icons), ...checkFirmware(built.doc, limits), ...extra(built.doc)];
+  };
+  const base = own.length ? own : check(assembled(catalogPath, contribDir));
+  const boards = base.length ? [] : boardProfiles(boardsDir).flatMap(b => {
+    const rules = checkBoardProfiles(b, null, limits);
+    return rules.length ? rules : check(assembled(catalogPath, contribDir, b.path), d => checkBoardProfiles(b, d, limits)).map(e => `${b.file} : ${e}`);
+  });
+  const errors = mirror.length ? mirror : [...base, ...boards];
   if (errors.length) {
     for (const e of errors) console.error(`${catalogPath} : ${e}`);
     process.exit(1);
