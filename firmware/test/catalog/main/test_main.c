@@ -327,6 +327,16 @@ int main(int argc, char **argv) {
             if (n > 0 && fc) { us[n - 1] = fc->press_gap_us; n += fixed_code_build(f, PASCAL_CODE ^ 1u, lv + n, us + n, 64); }
             CHECK(n > 0 && fixed_code_decode(f, lv, us, n, &code) == 0 && code == PASCAL_CODE, "F6 deux trames : la premiere est lue");
         }
+        {   /* une trame d'une autre longueur (un bit de plus) n'est pas lue comme celle-ci ; une impulsion hors plage non plus */
+            uint8_t lv[128]; uint32_t us[128], code = 0;
+            int n = f ? fixed_code_build(f, PASCAL_CODE, lv, us, 64) : 0;
+            const int base = n;
+            if (n > 0) { lv[n] = 1; us[n] = (uint32_t)f->one.high * f->te_us; n++; }
+            CHECK(n > 0 && fixed_code_decode(f, lv, us, n, &code) == -1, "F15 une trame d'un bit de trop n'est pas lue");
+            n = base;
+            if (n > 2) us[2] = (uint32_t)(f->zero.high > f->one.high ? f->zero.high : f->one.high) * f->te_us * 2;
+            CHECK(n > 2 && fixed_code_decode(f, lv, us, n, &code) == -1, "F16 une impulsion deux fois plus longue que la plus longue n'est pas lue");
+        }
         refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500}}}}",
                 "frame exige", "F7 encodeur a code fixe sans forme de trame");
         refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500},"
