@@ -78,17 +78,29 @@ static bool send_signed_1w(const uint8_t src[3], const uint8_t key[16], const ui
     size_t nb = serialize_frame(&f, io_bytes, sizeof io_bytes);
     if (nb == 0 || nb > sizeof io_bytes) return false;
 
-    bool ok = false;
-    /* Un appui = une seule rafale, meme compteur ; seuls le bit LPM et le CRC changent apres la 1re. */
-    for (uint8_t i = 0; i < IO_TX_REPEATS; i++) {
-        if (i == 1) {
-            io_bytes[1] &= (uint8_t)~CTRL1_LOW_POWER;
-            const uint16_t crc = crypto::compute_crc16(io_bytes, nb - CRC_SIZE);
-            io_bytes[nb - 2] = (uint8_t)crc;
-            io_bytes[nb - 1] = (uint8_t)(crc >> 8);
-        }
-        if (io_radio_tx_frame(io_bytes, (uint8_t)nb) == 0) ok = true;
-        if (i + 1 < IO_TX_REPEATS) vTaskDelay(pdMS_TO_TICKS(40));
+    /* Un appui = meme compteur sur toutes les copies. Rythme de la passerelle de reference (voir
+     * IO_CMD_* dans iohome_constants.h) : une copie avec le bit basse conso, la meme sans le bit
+     * IO_CMD_CTRL1_GAP_MS plus tard, et la paire reprise IO_CMD_BURST_PERIOD_MS apres. Le CRC couvre
+     * ctrl1, il est recalcule pour chaque variante ; la signature ne le couvre pas. */
+    uint8_t with_lpm[32], without_lpm[32];
+    memcpy(with_lpm, io_bytes, nb);
+    memcpy(without_lpm, io_bytes, nb);
+    with_lpm[1]    |= CTRL1_LOW_POWER;
+    without_lpm[1] &= (uint8_t)~CTRL1_LOW_POWER;
+    uint8_t *variants[2] = { with_lpm, without_lpm };
+    for (uint8_t *v : variants) {
+        const uint16_t crc = crypto::compute_crc16(v, nb - CRC_SIZE);
+        v[nb - 2] = (uint8_t)crc;
+        v[nb - 1] = (uint8_t)(crc >> 8);
+    }
+    bool ok = true;
+    int64_t first_start = 0;
+    for (uint8_t b = 0; b < IO_CMD_BURSTS; b++) {
+        const int64_t burst_at = b == 0 ? 0 : first_start + (int64_t)b * IO_CMD_BURST_PERIOD_MS * 1000;
+        int64_t start = 0;
+        if (io_radio_tx_frame_at(with_lpm, (uint8_t)nb, burst_at, &start) != 0) ok = false;
+        if (b == 0) first_start = start;
+        if (io_radio_tx_frame_at(without_lpm, (uint8_t)nb, start + (int64_t)IO_CMD_CTRL1_GAP_MS * 1000, NULL) != 0) ok = false;
     }
     return ok;
 }

@@ -88,20 +88,23 @@ bool encrypt_1w_key(const uint8_t key[16], const uint8_t[3], uint8_t out[16]) {
 }
 }}
 
-// Rafale de COMMANDE = 4 trames meme compteur. first_ctrl1 = octet de controle 1 CAPTE (basse conso) ;
-// clear_after : la commande retire le bit LPM apres la 1re trame. (L'enrolement 0x30 utilise la paire
-// de reference FC20->FC00, verifiee separement plus bas, pas cette fonction.)
-static void check_burst(uint16_t rolling, size_t counter_at, uint8_t first_ctrl1, bool clear_after) {
-    assert(sent.size() == 4);
+// Rafale de COMMANDE, rythme de la passerelle de reference (IO_CMD_*) : meme compteur partout, une
+// copie avec le bit basse conso puis la meme sans le bit IO_CMD_CTRL1_GAP_MS plus tard, la paire
+// reprise IO_CMD_BURST_PERIOD_MS apres. Le bit est pose par l'emission, quel que soit le ctrl1 capte
+// (first_ctrl1 = ses autres bits). (L'enrolement 0x30 est verifie separement plus bas.)
+static void check_burst(uint16_t rolling, size_t counter_at, uint8_t first_ctrl1, bool) {
+    assert(sent.size() == (size_t)2 * IO_CMD_BURSTS);
     for (size_t i = 0; i < sent.size(); i++) {
         const auto &f = sent[i];
         assert(f.size() == sent.front().size());
         assert(std::equal(f.begin() + 2, f.end() - 2, sent.front().begin() + 2));
         assert(f[0] == sent.front()[0]);
-        uint8_t expect1 = (i == 0 || !clear_after) ? first_ctrl1 : (uint8_t)(first_ctrl1 & ~0x20);
+        uint8_t expect1 = (i % 2 == 0) ? (uint8_t)(first_ctrl1 | 0x20) : (uint8_t)(first_ctrl1 & ~0x20);
         assert(f[1] == expect1);
         assert(f[counter_at] == (rolling >> 8) && f[counter_at + 1] == (rolling & 255));
         assert(crypto::verify_crc16(f.data(), f.size()));
+        const int64_t burst_at = sent_at.front() + (int64_t)(i / 2) * IO_CMD_BURST_PERIOD_MS * 1000;
+        assert(sent_at[i] == burst_at + (int64_t)(i % 2) * IO_CMD_CTRL1_GAP_MS * 1000);
     }
     sent.clear();
     sent_at.clear();

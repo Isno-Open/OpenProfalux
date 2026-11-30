@@ -158,6 +158,16 @@ constexpr uint16_t IO_TX_REPEAT_GAP_MS    = 25;
 // motif prouve, non retenu ici car la cible est un Somfy.)
 constexpr uint16_t IO_ENROLL_CTRL1_GAP_MS = 143;
 
+// Rythme d'une COMMANDE 0x00, releve sur la passerelle de reference qui pilote reellement un moteur
+// Somfy (journal du 2026-10-24, issue #87, identite 055A72, trois commandes) : une copie avec le bit
+// 0x20 de ctrl1, la meme sans le bit 134 ms plus tard (302222 -> 302356, 304790 -> 304924), et une
+// reprise environ 720 ms apres (302356 -> 303075). Code roulant constant sur toute la commande.
+// ESSAI (2026-11-30) : le nombre reel de copies n'est pas mesure, le recepteur du boitier ne capte
+// pas tout. A recaler sur une capture a la cle RTL.
+constexpr uint16_t IO_CMD_CTRL1_GAP_MS    = 134;
+constexpr uint16_t IO_CMD_BURST_PERIOD_MS = 720;
+constexpr uint8_t  IO_CMD_BURSTS          = 2;
+
 // Ceremonie d'ajout d'un emetteur 1W, recette de samr037/iohc-flipper (CC1101 comme nous, validee sur
 // du vrai materiel Somfy ET Velux avec une seule et meme ceremonie, tx_runner.c send_pair_with_identity) :
 //   1. 0x39 signe a NOTRE adresse vers 00003F : n'efface que notre propre entree eventuelle ;
