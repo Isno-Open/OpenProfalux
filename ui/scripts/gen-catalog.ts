@@ -10,7 +10,9 @@
 // Une seule erreur suffit a refuser : rien n'est engendre, et le code de sortie vaut 1.
 import { createRequire } from 'node:module';
 import { COMMAND, MOVE_COMMANDS } from '../src/domain.ts';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Ajv2020 } from 'ajv/dist/2020.js';
@@ -25,6 +27,9 @@ const TX_TE_H = join(here, '../../firmware/main/tx_te.h');   // la plage de TE q
 export const CATALOG_PATH = join(WEB, 'profiles.json');
 export const SCHEMA_PATH = join(WEB, 'profiles.schema.json');
 const OUT_PATH = join(here, '../src/api/catalog.generated.ts');
+/* Les profils proposes, un par fichier (tools/assemble_profiles.py les ajoute au catalogue embarque). */
+export const CONTRIB_DIR = join(here, '../../profiles');
+const ASSEMBLE = join(here, '../../tools/assemble_profiles.py');
 
 /* La seule resolution des heritages du projet : celle que l'interface et la detection utilisent. */
 const require = createRequire(import.meta.url);
@@ -99,6 +104,8 @@ export interface FirmwareLimits {
   teMinUs: number; teMaxUs: number;
   /** les familles d'entites Home Assistant que le firmware sait annoncer, et les classes d'un cover */
   components: string[]; coverClasses: string[];
+  /** ce qu'un profil derive peut porter (catalog_load_user) : ses champs, ceux de radio, ceux de tx */
+  derivedKeys: string[]; derivedRadioKeys: string[]; derivedTxKeys: string[];
 }
 export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H): FirmwareLimits {
   const text = readFileSync(path, 'utf8') + '\n' + readFileSync(tePath, 'utf8');
@@ -117,7 +124,37 @@ export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H): FirmwareLimi
     id: value('CATALOG_ID_MAX'), name: value('CATALOG_NAME_MAX'), cycle: value('CATALOG_CYCLE_MAX'), pressGapMs: value('CATALOG_PRESS_GAP_MAX_MS'),
     code: value('CATALOG_CODE_MAX'), frames: value('CATALOG_FRAMES_MAX'), frameGapUs: value('CATALOG_FRAME_GAP_MAX_US'), burstGapMs: value('CATALOG_BURST_GAP_MAX_MS'),
     profileTypes: value('CATALOG_PROFILE_TYPES_MAX'), gapRequired: names('CATALOG_GAP_REQUIRED_ENCODERS'),
-    teMinUs: value('TX_TE_MIN_US'), teMaxUs: value('TX_TE_MAX_US') };
+    teMinUs: value('TX_TE_MIN_US'), teMaxUs: value('TX_TE_MAX_US'),
+    derivedKeys: names('CATALOG_DERIVED_KEYS'), derivedRadioKeys: names('CATALOG_DERIVED_RADIO_KEYS'), derivedTxKeys: names('CATALOG_DERIVED_TX_KEYS') };
+}
+
+/** Les profils proposes (profiles/<id>.json), dans l'ordre de leur nom de fichier, avec ce nom. */
+export function contributedProfiles(dir = CONTRIB_DIR): { file: string; profile: unknown }[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).filter(f => f.endsWith('.json')).sort().map(file => ({ file, profile: JSON.parse(readFileSync(join(dir, file), 'utf8')) }));
+}
+/** Un profil propose est un profil DERIVE, comme celui qu'on ecrit sur le boitier : les memes regles que
+ *  catalog_load_user, lues dans catalog.h. Le reste (base, bande, type, plafonds) se controle sur le catalogue assemble. */
+export function checkContributed(list: { file: string; profile: unknown }[], limits: FirmwareLimits): string[] {
+  const errors: string[] = [];
+  for (const { file, profile } of list) {
+    const p = obj(profile);
+    const outside = (o: Record<string, unknown>, allowed: string[]): string[] => Object.keys(o).filter(k => !allowed.includes(k));
+    if (`${String(p.id)}.json` !== file) errors.push(`${file} : le nom du fichier doit etre l'identifiant du profil`);
+    if (typeof p.inherits !== 'string') errors.push(`${file} : un profil propose derive d'un profil existant (inherits)`);
+    for (const k of outside(p, limits.derivedKeys)) errors.push(`${file} : champ non modifiable dans un profil derive (${k})`);
+    for (const k of outside(obj(p.radio), limits.derivedRadioKeys)) errors.push(`${file} : radio : seule la porteuse se change (${k})`);
+    for (const k of outside(obj(p.tx), limits.derivedTxKeys)) errors.push(`${file} : tx : champ inconnu (${k})`);
+  }
+  return errors;
+}
+/** Le catalogue que le firmware embarque, assemble par SON outil (tools/assemble_profiles.py) : on controle ce qui
+ *  sera embarque, dans le meme ordre, et l'assemblage n'est ecrit qu'une fois. Un refus de l'outil est une erreur. */
+export function assembled(catalogPath = CATALOG_PATH, dir = CONTRIB_DIR): { doc: unknown; error: string } {
+  const out = join(mkdtempSync(join(tmpdir(), 'catalog-')), 'profiles.json');
+  const r = spawnSync('python3', [ASSEMBLE, catalogPath, dir, out], { encoding: 'utf8' });
+  if (r.status !== 0) return { doc: null, error: `assemblage : ${(r.stderr || r.stdout || String(r.error)).trim()}` };
+  return { doc: JSON.parse(readFileSync(out, 'utf8')), error: '' };
 }
 
 /** Ce que le lecteur du firmware accepte (catalog.c) : tailles, et un protocole au plus par encodeur. */
@@ -342,13 +379,18 @@ export async function typesOf(schema: JSONSchema): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const [catalogPath = CATALOG_PATH, outPath = OUT_PATH, schemaPath = SCHEMA_PATH] = process.argv.slice(2);
+  const [catalogPath = CATALOG_PATH, outPath = OUT_PATH, schemaPath = SCHEMA_PATH, contribDir = CONTRIB_DIR] = process.argv.slice(2);
   const doc: unknown = JSON.parse(readFileSync(catalogPath, 'utf8'));
   const schema: JSONSchema = JSON.parse(readFileSync(schemaPath, 'utf8'));
   const limits = firmwareLimits();
   const mirror = checkSchemaFirmware(schema, limits);
-  const shape = mirror.length ? mirror : checkShape(doc, schema);
-  const errors = shape.length ? shape : [...checkCatalog(doc, boardBands(), spriteIcons()), ...checkFirmware(doc, limits)];
+  /* Les profils proposes se controlent avec le catalogue : un a un (regles d'un profil derive), puis assembles. */
+  const contrib = contributedProfiles(contribDir);
+  const own = checkContributed(contrib, limits);
+  const built = own.length ? { doc, error: '' } : assembled(catalogPath, contribDir);
+  const full = built.doc;
+  const shape = mirror.length ? mirror : [...own, ...(built.error ? [built.error] : checkShape(full, schema))];
+  const errors = shape.length ? shape : [...checkCatalog(full, boardBands(), spriteIcons()), ...checkFirmware(full, limits)];
   if (errors.length) {
     for (const e of errors) console.error(`${catalogPath} : ${e}`);
     process.exit(1);

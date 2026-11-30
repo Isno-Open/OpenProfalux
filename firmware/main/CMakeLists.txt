@@ -37,11 +37,26 @@ endif()
 # ui/dist : rien d'engendre n'est commis. profiles.json (lu aussi par le plugin cloud et les bancs) et le
 # manifeste restent des sources dans web/.
 set(UI_DIST "${CMAKE_CURRENT_LIST_DIR}/../../ui/dist")
+# Le catalogue embarque : celui du projet (web/profiles.json) plus les profils proposes, un par fichier dans
+# profiles/ a la racine du depot (tools/assemble_profiles.py, docs/PROFILES.md section 8). Engendre ici, jamais commis.
+set(CATALOG_SRC "${CMAKE_CURRENT_LIST_DIR}/web/profiles.json")
+set(CONTRIB_DIR "${CMAKE_CURRENT_LIST_DIR}/../../profiles")
+set(CATALOG_OUT "${CMAKE_BINARY_DIR}/catalog/profiles.json")
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    execute_process(COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/../../tools/assemble_profiles.py" "${CATALOG_SRC}" "${CONTRIB_DIR}" "${CATALOG_OUT}"
+                    RESULT_VARIABLE r)
+    if(NOT r EQUAL 0)
+        message(FATAL_ERROR "assemble_profiles.py n'a pas pu assembler le catalogue")
+    endif()
+    file(GLOB CONTRIB_FILES "${CONTRIB_DIR}/*.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CATALOG_SRC}" ${CONTRIB_FILES} "${CONTRIB_DIR}"
+                 "${CMAKE_CURRENT_LIST_DIR}/../../tools/assemble_profiles.py")
+endif()
 set(WEB_SRCS "${UI_DIST}/index.html"
              "${UI_DIST}/style.css"
              "${UI_DIST}/app.js"
              "${CMAKE_CURRENT_LIST_DIR}/web/manifest.webmanifest"
-             "${CMAKE_CURRENT_LIST_DIR}/web/profiles.json")
+             "${CATALOG_OUT}")
 set(WEB_GZ_DIR "${CMAKE_BINARY_DIR}/web")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     foreach(f ${WEB_SRCS})
@@ -114,7 +129,7 @@ idf_component_register(
         "web/icon-192.png"
     # Le catalogue EN CLAIR, que le firmware lit au demarrage (catalog.c) ; sa copie .gz est servie.
     EMBED_TXTFILES
-        "web/profiles.json"
+        "${CATALOG_OUT}"
     REQUIRES
         nvs_flash
         spiffs

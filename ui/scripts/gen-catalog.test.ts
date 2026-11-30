@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, REGION_CHIP, boardBands, checkCatalog, chipBands, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
+import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, REGION_CHIP, assembled, boardBands, checkCatalog, checkContributed, chipBands, contributedProfiles, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
 
 /* Les profils du vrai catalogue que ce banc casse, par leur identifiant. */
 const PROFILE = { cameReplay: 'came-replay', eveno: 'eveno-enrol', neosol: 'neosol-enrol', profaluxEnrol: 'profalux-enrol', somfy: 'somfy-rts-enrol' } as const;
@@ -364,4 +364,47 @@ test("appel : un schema qui diverge du firmware fait echouer le generateur, sans
 test("forme : une classe d'entite inconnue est refusee", () => {
   const doc = real(); doc.types.portail.entity.device_class = ENTITY.unknownClass;
   refuses(doc, /forme : \/types\/portail\/entity\/device_class/);
+});
+
+/* Les profils proposes (profiles/<id>.json) : des profils derives, controles comme sur le boitier, puis assembles. */
+const CONTRIB = { base: 'essai-base', child: 'a-essai-enfant' } as const;   // l'enfant se range AVANT sa base
+function contribDir(files: Json[]): string {
+  const dir = mkdtempSync(join(tmpdir(), 'profiles-'));
+  for (const p of files) writeFileSync(join(dir, `${String(p.id)}.json`), JSON.stringify(p));
+  return dir;
+}
+const derived = (id: string, base: string): Json => ({ id, inherits: base, name: id });
+
+test('propose : les regles d\'un profil derive, lues dans catalog.h', () => {
+  const bad = (p: Json, file = `${String(p.id)}.json`): string[] => checkContributed([{ file, profile: p }], limits);
+  assert.deepEqual(bad(derived(CONTRIB.base, PROFILE.profaluxEnrol)), []);
+  assert.match(bad({ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), protocol: 'rts' }).join(), /champ non modifiable dans un profil derive \(protocol\)/);
+  assert.match(bad({ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), models: ['m'] }).join(), /\(models\)/);
+  assert.match(bad({ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), radio: { band: '433' } }).join(), /seule la porteuse/);
+  assert.match(bad({ id: CONTRIB.base, name: 'n' }).join(), /inherits/);
+  assert.match(bad(derived(CONTRIB.base, PROFILE.profaluxEnrol), 'autre.json').join(), /nom du fichier/);
+});
+
+test('propose : l\'assemblage met une base avant ce qui en derive, et refuse une base absente', () => {
+  const dir = contribDir([derived(CONTRIB.base, PROFILE.profaluxEnrol), derived(CONTRIB.child, CONTRIB.base)]);
+  assert.deepEqual(contributedProfiles(dir).map(c => c.file), [`${CONTRIB.child}.json`, `${CONTRIB.base}.json`]);
+  const { doc, error } = assembled(CATALOG_PATH, dir);
+  assert.equal(error, '');
+  const profiles: unknown = doc && typeof doc === 'object' && 'profiles' in doc ? doc.profiles : null;
+  assert.ok(Array.isArray(profiles));
+  const ids: string[] = profiles.map((p: Json) => p.id);
+  assert.ok(ids.indexOf(CONTRIB.base) >= 0 && ids.indexOf(CONTRIB.base) < ids.indexOf(CONTRIB.child));
+  assert.match(assembled(CATALOG_PATH, contribDir([derived(CONTRIB.base, 'absent')])).error, /sans base connue/);
+});
+
+test('appel : un profil propose fautif fait echouer le generateur, sans rien engendrer', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalog-'));
+  const input = join(dir, 'profiles.json'), output = join(dir, 'catalog.generated.ts'), schemaPath = join(dir, 'profiles.schema.json');
+  writeFileSync(input, JSON.stringify(real()));
+  writeFileSync(schemaPath, JSON.stringify(schema));
+  const bad = contribDir([{ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), radio: { freq_khz: OUT_OF_BAND_KHZ } }]);
+  const r = spawnSync(process.execPath, [script, input, output, schemaPath, bad], { encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /hors de toute bande/);
+  assert.equal(existsSync(output), false);
 });

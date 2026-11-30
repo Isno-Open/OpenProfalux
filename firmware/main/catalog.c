@@ -300,9 +300,9 @@ int catalog_load(const char *json, char *err, size_t errlen) {
  * Un profil utilisateur DERIVE d'un profil existant et ne porte que ce qu'il change. Il ne change ni le protocole, ni
  * la methode, ni la bande : ce serait un autre profil de base. Il ne porte jamais d'identite d'appareil. Seuls ces
  * champs sont admis ; tout autre est refuse, plutot qu'ignore (on croirait l'avoir regle). */
-static const char *const USER_KEYS[]       = { "id", "inherits", "name", "description", "brand", "types", "radio", "tx", "instructions", "test", "note" };
-static const char *const USER_RADIO_KEYS[] = { "freq_khz" };
-static const char *const USER_TX_KEYS[]    = { "te_us", "repeat_bit", "rmt", "frame_bits" };
+static const char *const USER_KEYS[]       = { CATALOG_DERIVED_KEYS };
+static const char *const USER_RADIO_KEYS[] = { CATALOG_DERIVED_RADIO_KEYS };
+static const char *const USER_TX_KEYS[]    = { CATALOG_DERIVED_TX_KEYS };
 #define COUNT_OF(a) (sizeof (a) / sizeof (a)[0])
 static bool only_keys(const cJSON *o, const char *const *keys, size_t n, const char **bad) {
     const cJSON *k;

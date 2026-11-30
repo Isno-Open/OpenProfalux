@@ -47,6 +47,13 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_CO
  * generateur avant lui (sinon chaque emission de ce protocole serait refusee). */
 #define CATALOG_GAP_REQUIRED_ENCODERS "raw-replay"
 
+/* Ce qu'un profil DERIVE (ecrit sur le boitier, ou propose dans profiles/<id>.json) peut porter : catalog_load_user les
+ * lit, et refuse tout autre champ. Le generateur de l'interface relit ces listes ici, leur seule definition, pour
+ * controler les profils proposes avec les memes regles. */
+#define CATALOG_DERIVED_KEYS       "id", "inherits", "name", "description", "brand", "types", "radio", "tx", "instructions", "test", "note"
+#define CATALOG_DERIVED_RADIO_KEYS "freq_khz"
+#define CATALOG_DERIVED_TX_KEYS    "te_us", "repeat_bit", "rmt", "frame_bits"
+
 /* L'entite Home Assistant d'un type (types[].entity). La FAMILLE (component) est du code : le firmware sait
  * annoncer celles-ci, et seulement celles-ci. La CLASSE (device_class) est une donnee : un type nouveau d'une
  * famille connue (porte de garage, store) se declare sans firmware. Les deux listes sont celles de Home
