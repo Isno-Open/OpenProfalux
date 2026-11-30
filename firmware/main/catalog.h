@@ -108,10 +108,21 @@ typedef struct {
     uint16_t          te_us;                     /* 0 = le profil n'en dit rien */
     int8_t            repeat_bit, rmt;           /* -1 = le profil n'en dit rien */
     uint8_t           frame_bits;                /* 0 = le profil n'en dit rien */
+    bool              user;                      /* ecrit par l'utilisateur (catalog_load_user), pas livre */
 } catalog_profile_t;
 
 /* Lit le catalogue. 0 si tout est lu ; -1 sinon, avec la raison dans err (et le catalogue vide). */
 int catalog_load(const char *json, char *err, size_t errlen);
+/* Les profils de l'utilisateur, une liste JSON de profils DERIVES, chargee APRES catalog_load et a la place de la
+ * precedente (docs/PROFILES.md, section 5). Chacun herite d'un profil existant (livre, ou utilisateur qui le precede)
+ * et ne change que son nom, sa description, sa marque, son type, sa porteuse, ses reglages d'emission, ses textes et
+ * son statut de test ; tout autre champ est refuse. La bande de la carte n'est pas controlee ici (unite pure) :
+ * l'appelant la controle. strict : le premier refus annule toute la couche (enregistrement), et rend -1 ; sinon
+ * chaque profil refuse est saute (demarrage : une mise a jour a pu retirer sa base) et le nombre de refus est rendu.
+ * err : la premiere raison. */
+int catalog_load_user(const char *json, bool strict, char *err, size_t errlen);
+/* Nombre de profils livres : ceux d'indice superieur sont ceux de l'utilisateur. */
+int catalog_builtin_count(void);
 /* Le protocole d'un encodeur, NULL si le catalogue n'est pas lu ou ne le declare pas. */
 const catalog_protocol_t *catalog_protocol(catalog_encoder_t enc);
 /* Code d'une commande pour un encodeur, CATALOG_NO_CODE si aucun. */

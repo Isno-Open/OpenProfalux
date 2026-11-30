@@ -26,6 +26,15 @@
 /* L'entite d'un type ecrit a la main : sans elle, le type est refuse avant la faute qu'un essai vise. */
 #define ENT "\"entity\":{\"component\":\"" COVER_COMPONENT "\",\"device_class\":\"" SHUTTER_CLASS "\"}"
 
+/* Profils utilisateur d'essai : leurs identifiants, leur marque, leur porteuse ; le profil de rejeu livre ; les types. */
+#define USER_PROFILE   "franciaflex-enrol"
+#define USER_CHILD     "franciaflex-salon"
+#define USER_BRAND     "Franciaflex"
+#define USER_FREQ      868330u
+#define REPLAY_PROFILE "came-replay"
+#define GATE_KEY       "portail"
+#define SHUTTER_KEY    "volet"
+
 static int s_fail;
 #define CHECK(cond, what) do { if (cond) printf("  ok   %s\n", what); else { printf("  ECHEC %s\n", what); s_fail = 1; } } while (0)
 
@@ -47,6 +56,15 @@ static void refused(const char *json, const char *reason, const char *what) {
     int rc = catalog_load(json, err, sizeof err);
     CHECK(rc == -1 && strstr(err, reason) && !catalog_protocol(CAT_ENC_KEELOQ) && catalog_model_count() == 0
           && !catalog_type_of_legacy(0) && !catalog_profile_infer(CAT_ENC_KEELOQ, true, ""), what);
+    if (rc != -1 || !strstr(err, reason)) printf("       raison : %s\n", err);
+}
+
+/* Une couche utilisateur refusee POUR LA RAISON ATTENDUE ; les profils livres restent lus. */
+static void user_refused(const char *json, const char *reason, const char *what) {
+    char err[CATALOG_ERR_MAX];
+    int rc = catalog_load_user(json, true, err, sizeof err);
+    CHECK(rc == -1 && strstr(err, reason) && catalog_profile(PROFALUX_ENROL_PROFILE) && catalog_builtin_count() > 0
+          && catalog_code(CAT_ENC_KEELOQ, CAT_CMD_UP) != CATALOG_NO_CODE, what);
     if (rc != -1 || !strstr(err, reason)) printf("       raison : %s\n", err);
 }
 
@@ -176,6 +194,40 @@ int main(int argc, char **argv) {
 
     printf("Un bon catalogue relu apres un faux :\n");
     CHECK(catalog_load(real, err, sizeof err) == 0 && catalog_code(CAT_ENC_KEELOQ, CAT_CMD_UP) == 0x2, "C15 relu entier");
+
+    printf("Profils de l'utilisateur (derives) :\n");
+    {
+        const catalog_profile_t *base = catalog_profile(PROFALUX_ENROL_PROFILE);
+        const catalog_profile_t *replay_base = catalog_profile(REPLAY_PROFILE);
+        char doc[1024];
+        snprintf(doc, sizeof doc, "[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"brand\":\"" USER_BRAND "\","
+                 "\"radio\":{\"freq_khz\":%u},\"test\":{\"status\":\"untested\"}},"
+                 "{\"id\":\"" USER_CHILD "\",\"inherits\":\"" USER_PROFILE "\",\"name\":\"n2\"}]", (unsigned)USER_FREQ);
+        CHECK(catalog_load_user(doc, true, err, sizeof err) == 0, "U1 profil derive enregistre");
+        const catalog_profile_t *u = catalog_profile(USER_PROFILE), *child = catalog_profile(USER_CHILD);
+        CHECK(u && u->user && u->freq_khz == USER_FREQ && base && u->encoder == base->encoder && u->te_us == base->te_us && !strcmp(u->brand, USER_BRAND),
+              "U2 il prend de sa base ce qu'il ne change pas, et porte sa porteuse");
+        CHECK(child && child->user && child->freq_khz == USER_FREQ, "U3 un derive d'un profil utilisateur herite de lui");
+        CHECK(base && !base->user && catalog_builtin_count() > 0 && catalog_profile(base->id) == base, "U4 les profils livres ne bougent pas");
+        CHECK(catalog_load_user("[]", true, err, sizeof err) == 0 && !catalog_profile(USER_PROFILE), "U5 une nouvelle liste remplace la precedente");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"protocol\":\"rts\"}]", "champ non modifiable", "U6 le protocole ne se change pas");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"add\":\"copy\"}]", "champ non modifiable", "U7 la methode ne se change pas");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"models\":[\"m\"]}]", "champ non modifiable", "U8 un derive n'ajoute pas de modele (leur ordre est un contrat)");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"radio\":{\"band\":\"433\"}}]", "seule la porteuse", "U9 la bande ne se change pas");
+        user_refused("[{\"id\":\"" PROFALUX_ENROL_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", "deja pris", "U10 un identifiant livre ne se reprend pas");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"name\":\"n\"}]", "inherits", "U11 un profil utilisateur derive toujours");
+        user_refused("[{\"id\":\"Franciaflex\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", "identifiant invalide", "U12 identifiant hors motif");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"absent\",\"name\":\"n\"}]", "base absente", "U13 base introuvable");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"types\":[\"" GATE_KEY "\"]}]", "ne s'emet pas", "U14 un portail pas a pas ne s'emet pas en KeeLoq");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"types\":[\"absent\"]}]", "type inconnu", "U15 type inconnu");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\"}]", "nom absent", "U16 profil sans nom");
+        CHECK(replay_base && catalog_load_user("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"types\":[\"" SHUTTER_KEY "\"]}]", true, err, sizeof err) == 0
+              && catalog_profile(USER_PROFILE) && !strcmp(catalog_profile(USER_PROFILE)->type, SHUTTER_KEY), "U17 un rejeu peut devenir un volet");
+        /* Au demarrage, un profil refuse (sa base a disparu a la mise a jour) est saute, les autres restent. */
+        int skipped = catalog_load_user("[{\"id\":\"x-gone\",\"inherits\":\"absent\",\"name\":\"n\"},{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", false, err, sizeof err);
+        CHECK(skipped == 1 && catalog_profile(USER_PROFILE) && !catalog_profile("x-gone"), "U18 au demarrage, un profil refuse est saute, les autres restent");
+        catalog_load_user("[]", true, err, sizeof err);
+    }
 
     free(real);
     printf(s_fail ? "ECHEC\n" : "OK\n");

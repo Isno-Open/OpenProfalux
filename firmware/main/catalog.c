@@ -35,6 +35,7 @@ static catalog_type_t     s_types[CATALOG_TYPES_MAX];
 static int                s_n_types;
 static catalog_profile_t  s_profiles[CATALOG_PROFILES_MAX];
 static int                s_n_profiles;
+static int                s_n_builtin;   /* profils livres ; les suivants sont ceux de l'utilisateur */
 
 int catalog_cmd_of(const char *name) {
     for (int c = 0; name && c < CAT_CMD_COUNT; c++) if (!strcmp(name, COMMAND_NAME[c])) return c;
@@ -63,11 +64,13 @@ static void reset(void) {
     s_n_types = 0;
     memset(s_profiles, 0, sizeof s_profiles);
     s_n_profiles = 0;
+    s_n_builtin = 0;
 }
 
+/* Une erreur : sa raison dans err. Ne vide rien : catalog_load vide le catalogue entier s'il echoue, alors qu'un
+ * profil utilisateur refuse n'emporte que la couche utilisateur (catalog_load_user). */
 static int fail(char *err, size_t errlen, const char *what, const char *where) {
     if (err && errlen) snprintf(err, errlen, "catalogue : %s (%s)", what, where ? where : "");
-    reset();
     return -1;
 }
 
@@ -288,8 +291,91 @@ int catalog_load(const char *json, char *err, size_t errlen) {
         }
     }
     cJSON_Delete(root);
+    if (rc) reset();
+    else s_n_builtin = s_n_profiles;
     return rc;
 }
+
+/* ── Profils de l'utilisateur (docs/PROFILES.md, section 5 ; issue #134, section 9) ──
+ * Un profil utilisateur DERIVE d'un profil existant et ne porte que ce qu'il change. Il ne change ni le protocole, ni
+ * la methode, ni la bande : ce serait un autre profil de base. Il ne porte jamais d'identite d'appareil. Seuls ces
+ * champs sont admis ; tout autre est refuse, plutot qu'ignore (on croirait l'avoir regle). */
+static const char *const USER_KEYS[]       = { "id", "inherits", "name", "description", "brand", "types", "radio", "tx", "instructions", "test", "note" };
+static const char *const USER_RADIO_KEYS[] = { "freq_khz" };
+static const char *const USER_TX_KEYS[]    = { "te_us", "repeat_bit", "rmt", "frame_bits" };
+#define COUNT_OF(a) (sizeof (a) / sizeof (a)[0])
+static bool only_keys(const cJSON *o, const char *const *keys, size_t n, const char **bad) {
+    const cJSON *k;
+    cJSON_ArrayForEach(k, o) {
+        bool ok = false;
+        for (size_t i = 0; i < n && !ok; i++) ok = !strcmp(k->string, keys[i]);
+        if (!ok) { *bad = k->string; return false; }
+    }
+    return true;
+}
+/* Identifiant de profil : [a-z0-9]+(-[a-z0-9]+)*, le motif du schema (Profile.id). */
+static bool profile_id_ok(const char *id) {
+    if (!id || !id[0] || id[0] == '-' || strlen(id) >= CATALOG_ID_MAX) return false;
+    for (const char *c = id; *c; c++) {
+        const bool alnum = (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9');
+        if (!alnum && !(*c == '-' && c[1] && c[1] != '-')) return false;
+    }
+    return true;
+}
+/* Le type choisi doit pouvoir s'emettre par le protocole herite : un protocole a codes (KeeLoq, Somfy) n'emet que les
+ * commandes qu'il code, et pas de bouton pas a pas ; un rejeu ne capture que montee, stop, descente et pas a pas. */
+static bool type_fits(const catalog_type_t *t, catalog_encoder_t enc) {
+    for (int c = 0; c < CAT_CMD_COUNT; c++) {
+        if (t->slot[c] == CATALOG_NO_SLOT) continue;
+        if (enc == CAT_ENC_RAW_REPLAY) { if (c == CAT_CMD_PROG) return false; continue; }
+        if (t->step.len || catalog_code(enc, (catalog_cmd_t)c) == CATALOG_NO_CODE) return false;
+    }
+    return true;
+}
+static int read_user_profile(const cJSON *p, char *err, size_t errlen) {
+    const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "id"));
+    const char *bad = NULL;
+    if (!cJSON_IsObject(p)) return fail(err, errlen, "profil : objet attendu", NULL);
+    if (!profile_id_ok(id)) return fail(err, errlen, "identifiant invalide ([a-z0-9] et tirets)", id);
+    if (catalog_profile(id)) return fail(err, errlen, "identifiant deja pris", id);
+    if (!cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "inherits")))
+        return fail(err, errlen, "un profil utilisateur derive d'un profil existant (inherits)", id);
+    const char *name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "name"));
+    if (!name || !name[0]) return fail(err, errlen, "nom absent", id);
+    if (!only_keys(p, USER_KEYS, COUNT_OF(USER_KEYS), &bad)) return fail(err, errlen, "champ non modifiable dans un profil derive", bad);
+    const cJSON *radio = cJSON_GetObjectItemCaseSensitive(p, "radio"), *tx = cJSON_GetObjectItemCaseSensitive(p, "tx");
+    if (radio && !only_keys(radio, USER_RADIO_KEYS, COUNT_OF(USER_RADIO_KEYS), &bad)) return fail(err, errlen, "radio : seule la porteuse se change", bad);
+    if (tx && !only_keys(tx, USER_TX_KEYS, COUNT_OF(USER_TX_KEYS), &bad)) return fail(err, errlen, "tx : champ inconnu", bad);
+    const int before = s_n_profiles;
+    if (read_profile(p, NULL, err, errlen) != 0) return -1;   /* sans protocole : il herite le sien */
+    catalog_profile_t *out = &s_profiles[before];
+    out->user = true;
+    const catalog_type_t *t = catalog_type(out->type);
+    if (!t) { s_n_profiles = before; return fail(err, errlen, "type inconnu", out->type); }
+    if (!type_fits(t, out->encoder)) { s_n_profiles = before; return fail(err, errlen, "ce type ne s'emet pas par le protocole de la base", out->type); }
+    return 0;
+}
+
+int catalog_load_user(const char *json, bool strict, char *err, size_t errlen) {
+    if (err && errlen) err[0] = 0;
+    s_n_profiles = s_n_builtin;
+    memset(&s_profiles[s_n_builtin], 0, sizeof s_profiles[0] * (CATALOG_PROFILES_MAX - s_n_builtin));
+    if (!json || !json[0]) return 0;
+    cJSON *root = cJSON_Parse(json);
+    if (!cJSON_IsArray(root)) { cJSON_Delete(root); return fail(err, errlen, "profils utilisateur : liste JSON attendue", NULL); }
+    int refused = 0;
+    char why[CATALOG_ERR_MAX];
+    const cJSON *p;
+    cJSON_ArrayForEach(p, root) {
+        if (read_user_profile(p, why, sizeof why) == 0) continue;
+        if (!refused && err && errlen) snprintf(err, errlen, "%s", why);   /* la premiere raison */
+        refused++;
+        if (strict) { s_n_profiles = s_n_builtin; break; }
+    }
+    cJSON_Delete(root);
+    return strict && refused ? -1 : refused;
+}
+int catalog_builtin_count(void) { return s_n_builtin; }
 
 const catalog_protocol_t *catalog_protocol(catalog_encoder_t enc) {
     return (enc < CAT_ENC_COUNT && s_proto[enc].present) ? &s_proto[enc] : NULL;
