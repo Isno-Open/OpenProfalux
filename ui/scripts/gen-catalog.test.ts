@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, boardBands, checkCatalog, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
+import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, REGION_CHIP, boardBands, checkCatalog, chipBands, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
 
 /* Les profils du vrai catalogue que ce banc casse, par leur identifiant. */
 const PROFILE = { cameReplay: 'came-replay', eveno: 'eveno-enrol', neosol: 'neosol-enrol', profaluxEnrol: 'profalux-enrol', somfy: 'somfy-rts-enrol' } as const;
@@ -19,6 +19,9 @@ type Json = Record<string, any>;   // un catalogue qu'on casse expres : sa forme
 const real = (): Json => JSON.parse(readFileSync(CATALOG_PATH, 'utf8'));
 const schema: object = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
 const bands = boardBands();
+/* Une porteuse au-dessus de toute bande 868 qu'une carte du depot autorise : refusee partout. */
+const BAND_868 = '868';
+const OUT_OF_BAND_KHZ = Math.max(...bands.filter(b => b.radio === BAND_868).map(b => b.high)) + 1;
 const icons = spriteIcons();
 const limits = firmwareLimits();
 const schemaCommands = (): string[] => JSON.parse(readFileSync(SCHEMA_PATH, 'utf8')).$defs.Command.enum;
@@ -120,8 +123,18 @@ test('profil : une instruction exigee par la procedure doit exister dans le prof
 });
 
 test("profil : une porteuse hors de la bande qu'une carte autorise est refusee", () => {
-  const doc = real(); profile(doc, PROFILE.eveno).radio.freq_khz = 871000;
-  refuses(doc, /profil eveno-enrol : 871000 kHz hors de toute bande 868 autorisee/);
+  const doc = real(); profile(doc, PROFILE.eveno).radio.freq_khz = OUT_OF_BAND_KHZ;
+  refuses(doc, new RegExp(`profil eveno-enrol : ${OUT_OF_BAND_KHZ} kHz hors de toute bande ${BAND_868} autorisee`));
+});
+
+test('carte : une carte de region chip prend la plage de la puce ; aucune ne la depasse', () => {
+  const chip = chipBands(), limit = chip[BAND_868];
+  assert.ok(limit);
+  const dir = mkdtempSync(join(tmpdir(), 'boards-'));
+  writeFileSync(join(dir, 'diy.json'), JSON.stringify({ region: REGION_CHIP, bands_allowed_khz: [{ radio: BAND_868, carrier_khz: limit.low }] }));
+  assert.deepEqual(boardBands(dir, chip), [{ radio: BAND_868, low: limit.low, high: limit.high }]);
+  writeFileSync(join(dir, 'diy.json'), JSON.stringify({ bands_allowed_khz: [{ radio: BAND_868, low: limit.low, high: limit.high + 1 }] }));
+  assert.throws(() => boardBands(dir, chip), /au-dela de la puce/);
 });
 
 test('profil : un champ ni declare ni herite est refuse', () => {
@@ -218,7 +231,7 @@ test('appel : une faute de forme fait echouer le generateur, sans rien engendrer
 });
 
 test('appel : une faute de regle fait echouer le generateur, sans rien engendrer', () => {
-  const doc = real(); profile(doc, PROFILE.eveno).radio.freq_khz = 871000;
+  const doc = real(); profile(doc, PROFILE.eveno).radio.freq_khz = OUT_OF_BAND_KHZ;
   const r = run(doc);
   assert.equal(r.code, 1);
   assert.match(r.out, /hors de toute bande/);

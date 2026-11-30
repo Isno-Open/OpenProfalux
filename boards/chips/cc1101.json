@@ -1,0 +1,13 @@
+{
+  "_comment": [
+    "Ce que la puce CC1101 sait emettre, par radio de carte (fiche Texas Instruments SWRS061, « Frequency range » :",
+    "300-348, 387-464 et 779-928 MHz). Une carte DIY declare ces plages : OpenProfalux ne regle pas ce que la loi",
+    "permet dans chaque pays, c'est l'affaire de celui qui choisit la frequence. Une carte qui a une conformite a tenir",
+    "(isno-super) declare moins. Aucune carte ne declare plus : ui/scripts/gen-catalog.ts le refuse."
+  ],
+  "chip": "CC1101",
+  "bands_khz": {
+    "433": { "low": 387000, "high": 464000 },
+    "868": { "low": 779000, "high": 928000 }
+  }
+}

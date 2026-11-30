@@ -49,13 +49,32 @@ export const CAPTURED_COMMANDS: readonly string[] = [...MOVE_COMMANDS, STEP_COMM
 /** Bande autorisee d'une radio, telle qu'une carte la declare (boards/<carte>.json). */
 export interface BandAllowed { radio: string; low: number; high: number }
 
-/** Les bandes autorisees de toutes les cartes du depot. */
-export function boardBands(dir = BOARDS): BandAllowed[] {
+/* Ce que la puce radio sait emettre, par radio de carte (boards/chips/cc1101.json, fiche du fabricant). */
+const CHIP = join(BOARDS, 'chips', 'cc1101.json');
+/* Une carte de cette region n'ecrit pas ses bornes : elle prend celles de la puce. OpenProfalux ne regle pas ce que
+   la loi de chaque pays permet ; une carte qui a une conformite a tenir (la Super) declare sa propre plage. */
+export const REGION_CHIP = 'chip';
+export function chipBands(path = CHIP): Record<string, { low: number; high: number }> {
+  const bands = obj(obj(JSON.parse(readFileSync(path, 'utf8'))).bands_khz);
+  return Object.fromEntries(Object.entries(bands).map(([radio, b]) => {
+    const r = obj(b);
+    if (typeof r.low !== 'number' || typeof r.high !== 'number') throw new Error(`${path} : ${radio} {low, high} attendu`);
+    return [radio, { low: r.low, high: r.high }];
+  }));
+}
+
+/** Les bandes autorisees de toutes les cartes du depot. Aucune ne depasse ce que la puce sait emettre. */
+export function boardBands(dir = BOARDS, chip = chipBands()): BandAllowed[] {
   return readdirSync(dir).filter(f => f.endsWith('.json')).flatMap(f => {
     const board = obj(JSON.parse(readFileSync(join(dir, f), 'utf8')));
     return list(board.bands_allowed_khz).map(b => {
       const band = obj(b);
-      if (typeof band.radio !== 'string' || typeof band.low !== 'number' || typeof band.high !== 'number') throw new Error(`${f} : bands_allowed_khz {radio, low, high} attendu`);
+      if (typeof band.radio !== 'string') throw new Error(`${f} : bands_allowed_khz {radio} attendu`);
+      const limit = chip[band.radio];
+      if (!limit) throw new Error(`${f} : radio ${band.radio} inconnue de la puce`);
+      if (board.region === REGION_CHIP) return { radio: band.radio, low: limit.low, high: limit.high };
+      if (typeof band.low !== 'number' || typeof band.high !== 'number') throw new Error(`${f} : bands_allowed_khz {radio, low, high} attendu`);
+      if (band.low < limit.low || band.high > limit.high) throw new Error(`${f} : radio ${band.radio} declaree de ${band.low} a ${band.high} kHz, au-dela de la puce (${limit.low} a ${limit.high})`);
       return { radio: band.radio, low: band.low, high: band.high };
     });
   });

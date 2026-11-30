@@ -235,7 +235,7 @@ démarrage (`catalog.c`) et refuse ce qu'il ne sait pas faire :
 - chaque bouton émet une commande que le protocole connaît, ou une capture ;
 - un protocole à boutons imposés : le profil ne déclare que des boutons du protocole ;
 - un bouton pas à pas a un cycle et un délai entre appuis, et ses actions sont connues ;
-- la fréquence est dans les bandes que la carte autorise (`bands_allowed_khz`) ;
+- la fréquence est dans les bandes que la carte autorise (`bands_allowed_khz`). Une carte DIY (région `chip`) autorise ce que sa puce sait émettre (`boards/chips/cc1101.json`) : OpenProfalux ne règle pas ce que la loi de chaque pays permet. Une carte qui a une conformité à tenir, comme la Super, déclare sa propre plage, jamais au-delà de la puce ;
 - une base (`inherits`) existe, sans boucle, et ne change ni l'encodeur ni la bande.
 
 Le générateur relit aussi `firmware/main/catalog.h` : les familles et les classes d'entités Home Assistant que le
