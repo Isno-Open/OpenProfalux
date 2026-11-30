@@ -408,3 +408,15 @@ test('appel : un profil propose fautif fait echouer le generateur, sans rien eng
   assert.match(r.stderr, /hors de toute bande/);
   assert.equal(existsSync(output), false);
 });
+
+test('appel : un profil propose qui change son protocole fait echouer le generateur', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'catalog-'));
+  const input = join(dir, 'profiles.json'), output = join(dir, 'catalog.generated.ts'), schemaPath = join(dir, 'profiles.schema.json');
+  writeFileSync(input, JSON.stringify(real()));
+  writeFileSync(schemaPath, JSON.stringify(schema));
+  const bad = contribDir([{ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), protocol: 'rts' }]);
+  const r = spawnSync(process.execPath, [script, input, output, schemaPath, bad], { encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /champ non modifiable/);
+  assert.equal(existsSync(output), false);
+});
