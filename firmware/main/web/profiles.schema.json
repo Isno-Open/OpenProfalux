@@ -135,7 +135,8 @@
       "enum": [
         "keeloq",
         "somfy-rts",
-        "raw-replay"
+        "raw-replay",
+        "fixed-code"
       ]
     },
     "Role": {
@@ -284,6 +285,10 @@
         "modulation": {
           "description": "Protocole natif : la modulation que son encodeur emet, qu'un profil ne change pas. Absente pour un protocole de rejeu : c'est le profil qui la declare (catalog.h, CATALOG_PROFILE_MODULATION_ENCODERS).",
           "$ref": "#/$defs/Modulation"
+        },
+        "frame": {
+          "description": "Encodeur a code fixe seulement (catalog.h, CATALOG_FRAME_ENCODERS) : la forme de sa trame.",
+          "$ref": "#/$defs/Frame"
         },
         "code": {
           "description": "rolling : code tournant, ne se rejoue pas. fixed : la meme trame a chaque appui.",
@@ -787,6 +792,61 @@
         "2-FSK",
         "GFSK"
       ]
+    },
+    "Cell": {
+      "description": "Une cellule de trame : [impulsion haute, creux], en multiples de TE (fixed_code.h, FIXED_CODE_UNITS_MAX).",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 8
+      },
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "Frame": {
+      "description": "Forme de la trame d'un encodeur a code fixe (fixed_code.h) : le firmware la construit a partir du code, et retrouve le code dans une capture. Codage PWM : chaque bit est une impulsion haute puis un creux.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "te_us",
+        "bits",
+        "zero",
+        "one",
+        "order"
+      ],
+      "properties": {
+        "te_us": {
+          "description": "Duree de base (us).",
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 5000
+        },
+        "bits": {
+          "description": "Bits du code.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "start": {
+          "description": "Cellule de depart, avant le premier bit (facultative).",
+          "$ref": "#/$defs/Cell"
+        },
+        "zero": {
+          "$ref": "#/$defs/Cell"
+        },
+        "one": {
+          "$ref": "#/$defs/Cell"
+        },
+        "order": {
+          "description": "Bit de poids fort (msb) ou faible (lsb) d'abord.",
+          "type": "string",
+          "enum": [
+            "msb",
+            "lsb"
+          ]
+        }
+      }
     }
   }
 }

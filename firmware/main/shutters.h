@@ -68,6 +68,8 @@ typedef enum {
 sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address, const char *profile);   /* profile : NULL = celui de la marque */
 int  shutters_create_rejeu(const char *id, const char *type);            /* appareil a rejeu brut OOK (code fixe) ; type = cle du catalogue */
 int  shutters_set_type(const char *id, const char *type);                /* corrige le type (cle du catalogue) d'un appareil existant */
+/* La capture d'un appareil a code fixe ne contient aucune trame de son protocole : rien n'est range. */
+#define SHUTTERS_CAPTURE_UNDECODED (-10)
 int  shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz, bool *backup_full); /* capture le cadre brut d'une commande, a freq_khz (0 = porteuse radio) */
 /* Cree une "centrale" virtuelle : une commande (ouvrir/fermer/stop) diffusee a un GROUPE de
  * volets. members_csv = ids de volets separes par des virgules. Apparait en cover HA. */

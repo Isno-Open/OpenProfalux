@@ -74,7 +74,7 @@ de refuser. `max_dbm` n'est lu par aucun code.
 
 | Niveau | Nature | Ce qu'il porte | Exemples |
 |---|---|---|---|
-| **encodeur** | du code | ce qui se calcule : cryptographie, clés, fabrication des trames | `keeloq`, `somfy-rts`, `io-homecontrol`, `ook-fixe`, `rejeu-brut` |
+| **encodeur** | du code | ce qui se calcule : cryptographie, clés, fabrication des trames | `keeloq`, `somfy-rts`, `io-homecontrol`, `fixed-code`, `raw-replay` |
 | **protocole** | une donnée, sur un encodeur | la structure de la trame, les commandes, la trame d'apprentissage, la procédure d'ajout, ce qu'il calcule lui-même | `profalux`, `rts`, `io`, `came` |
 | **type** | une donnée | une famille d'appareils : son entité Home Assistant et les commandes qu'elle exige | `volet`, `portail` |
 | **profil** | une donnée, sur un protocole et un ou plusieurs types | une marque, la radio, les boutons et ce que chacun émet, le statut de test | Profalux, Franciaflex, Somfy, Velux, Portail CAME |
@@ -87,8 +87,34 @@ Le mot « moteur » est réservé au moteur de l'appareil (celui du volet ou du 
 ## 2. L'encodeur
 
 L'encodeur est le savoir-faire écrit en C : coder des bits en durées OOK, chiffrer KeeLoq, obscurcir une trame RTS,
-chiffrer io, rejouer une capture. Un encodeur sert à plusieurs protocoles : `ook-fixe` sert CAME, Nice FLO, EV1527 et
-d'autres, avec des durées et des nombres de bits différents.
+chiffrer io, rejouer une capture. Un encodeur sert à plusieurs protocoles : `fixed-code` sert CAME, et servira Nice FLO,
+EV1527 et d'autres, avec des durées et des nombres de bits différents.
+
+### 2.1 Le code fixe
+
+Une télécommande à code fixe envoie la même trame à chaque appui. L'encodeur `fixed-code` (`fixed_code.c`) ne connaît
+aucune marque : c'est le **protocole** qui déclare la forme de la trame (`frame`) :
+
+| Champ | Sens | CAME TOP-432 |
+|---|---|---|
+| `te_us` | durée de base | 320 |
+| `bits` | bits du code | 12 |
+| `start` | cellule de départ, facultative | `[1, 1]` |
+| `zero`, `one` | un bit : [impulsion haute, creux], en multiples de TE | `[2, 1]`, `[1, 2]` |
+| `order` | poids fort (`msb`) ou faible (`lsb`) d'abord | `msb` |
+
+La copie garde la **capture brute**, comme le rejeu (`raw-replay`). À l'émission, l'encodeur la **décode** et réémet
+une trame propre, construite par cette forme : sans les défauts de la démodulation. À la capture, le boîtier vérifie
+qu'elle se décode, sinon il ne la garde pas et l'écran demande de rappuyer. Comme les deux encodeurs lisent la même
+capture, un appareil copié passe de l'un à l'autre en changeant de profil.
+
+Le décodage lit les **largeurs d'impulsion**, comme le décodeur `OOK_PWM` de rtl_433 : la démodulation retarde le front
+montant (sur les captures CAME de Pascal, impulsions raccourcies et creux allongés d'environ 120 µs), ce qui déplace la
+frontière entre une impulsion et son creux mais garde l'écart entre une courte et une longue. Ses trois captures
+propres donnent toutes le code `0x926` ; la trame que construit l'encodeur est, pour les 4096 codes, celle de
+l'ancien `came_tx.c`, que rtl_433 avait relue (banc `firmware/test/catalog`).
+
+Codage PWM seulement pour l'instant ; le PPM (EV1527 « Steffen ») viendra avec son premier profil.
 
 **Aucune clé ni aucune identité ne sort d'un encodeur.** Les profils et les protocoles sont publics (`/profiles.json`
 est servi par le boîtier, et le dépôt est ouvert).
@@ -115,9 +141,9 @@ Deux sortes de protocoles, et c'est le protocole qui le dit :
 - **`"buttons": "fixed"`** (`profalux`, `rts`, `io`) : le récepteur ne comprend que les commandes du protocole. Le
   protocole déclare donc ses boutons. Un profil ne peut que **choisir et présenter** : lesquels montrer, avec quel
   libellé, à quelle place. Il ne peut pas en inventer.
-- **`"buttons": "free"`** (`came`, et tout ce qui passe par `rejeu-brut` ou `ook-fixe`) : les boutons sont ceux de la
+- **`"buttons": "free"`** (`came`, `came-top432`, et tout ce qui passe par `raw-replay` ou `fixed-code`) : les boutons sont ceux de la
   télécommande d'origine. C'est le **profil** qui les déclare, et chacun se remplit par une capture (ou par un code
-  décodé pour `ook-fixe`).
+  décodé pour `fixed-code`).
 
 ### 3.2 La procédure d'ajout
 
@@ -301,8 +327,8 @@ passent par le modèle « Capture radio ».
 
 | Point du modèle | Aujourd'hui |
 |---|---|
-| encodeurs | `keeloq`, `somfy-rts`, `rejeu-brut` ; `came_tx.c` existe mais n'est pas appelé ; `io-homecontrol` (PR #147, fermée) et `ook-fixe` à écrire |
-| protocoles | déclarés dans `profiles.json` (`profalux`, `rts`, `came`) : codes des commandes, trames par appui, trame d'apprentissage, procédures. Le firmware les lit (`catalog.c`) |
+| encodeurs | `keeloq`, `somfy-rts`, `raw-replay`, `fixed-code` (CAME TOP-432, à essayer sur un vrai portail) ; `io-homecontrol` en cours (#87) |
+| protocoles | déclarés dans `profiles.json` (`profalux`, `rts`, `came`, `came-top432`) : codes des commandes, trames par appui, trame d'apprentissage, procédures. Le firmware les lit (`catalog.c`) |
 | boutons | portés par le **type** (`commands`, `buttons`) ; le protocole dit s'il les impose (`fixed`) ou non (`free`) |
 | types par profil | une liste (`types`) dans le schéma, mais un seul type par profil : la fiche n'en retient qu'un, et le générateur comme le boîtier refusent davantage |
 | type de l'appareil | la **clé** du type dans la fiche (`volet`, `portail`), attribuée par le profil choisi à l'ajout ; Home Assistant reçoit la famille et la classe du type |

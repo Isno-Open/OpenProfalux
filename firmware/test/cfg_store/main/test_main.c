@@ -113,6 +113,7 @@ const char *__asan_default_options(void) { return "detect_leaks=0"; }
 #define GATE_KEY        "portail"
 #define PROFALUX_ENROL  "profalux-enrol"
 #define CAME_REPLAY     "came-replay"
+#define CAME_FIXED      "came-top432-copy"
 #define REPLAY_FILE_SAMPLE "rj-essai"   /* un nom de fichier de capture, pour une fiche dont la capture n'est pas relue */
 #define PROFALUX_COPY   "profalux-copy"
 #define GATE_COPY       "essai-copie-portail"   /* profil de copie de type portail, declare le temps d'un essai */
@@ -1497,6 +1498,26 @@ int main(void) {
         CHECK(read_ok, "lecture : capture d'avant pas en OOK, ou modulation illisible acceptee");
         printf("  2-FSK rangee et relue %s, OOK sans trace %s, captures d'avant en OOK %s\n", fsk_ok ? "OK" : "KO", ook_ok ? "OK" : "KO", read_ok ? "OK" : "KO");
         s_capture_dir = NULL; clear_captures();
+    }
+
+    /* ── T16c. Une copie passe du rejeu brut au code fixe, et revient : sa capture sert aux deux ── */
+    printf("\n[T16c] Copie : rejeu brut ou code fixe, selon le profil\n");
+    {
+        wipe(); system_state(); model_init(&g_ref);
+        add_replay(&g_ref, "{}");
+        volet_t *v = &g_ref.volets[g_ref.nvolets - 1];
+        const catalog_profile_t *raw = cfg_device_assign_profile(v, CAME_REPLAY);
+        const bool raw_ok = raw && cfg_device_encoder(v) == CAT_ENC_RAW_REPLAY;
+        const catalog_profile_t *fixed = cfg_device_assign_profile(v, CAME_FIXED);
+        const bool fixed_ok = fixed && !strcmp(v->profile, CAME_FIXED) && cfg_device_encoder(v) == CAT_ENC_FIXED_CODE;
+        const bool back_ok = cfg_device_assign_profile(v, CAME_REPLAY) && !strcmp(v->profile, CAME_REPLAY) && cfg_device_encoder(v) == CAT_ENC_RAW_REPLAY;
+        /* un profil d'un autre encodeur (KeeLoq) reste refuse a une copie */
+        const bool keeloq_refused = cfg_device_assign_profile(v, PROFALUX_ENROL) && !strcmp(v->profile, CAME_REPLAY);
+        CHECK(raw_ok, "copie : le rejeu brut n'est pas son encodeur");
+        CHECK(fixed_ok, "copie : le profil a code fixe refuse, ou l'encodeur n'a pas suivi");
+        CHECK(back_ok, "copie : retour au rejeu brut refuse");
+        CHECK(keeloq_refused, "copie : un profil KeeLoq a ete accepte");
+        printf("  rejeu brut %s, code fixe %s, retour %s, KeeLoq refuse %s\n", raw_ok ? "OK" : "KO", fixed_ok ? "OK" : "KO", back_ok ? "OK" : "KO", keeloq_refused ? "OK" : "KO");
     }
 
     /* ── T17. Une commande s'emet par le bouton de son type ; sans bouton, elle est refusee ── */

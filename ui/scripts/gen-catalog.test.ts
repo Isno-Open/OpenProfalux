@@ -475,3 +475,35 @@ test("modulation : l'interface nomme exactement celles du firmware", () => {
   assert.match(checkUiFirmware(limits, { modulations: [...limits.modulations, MOD.unknown], withDeviation: limits.withDeviation }).join(), /MODULATION nomme/);
   assert.match(checkUiFirmware(limits, { modulations: limits.modulations, withDeviation: [] }).join(), /MODULATIONS_WITH_DEVIATION/);
 });
+
+/* L'encodeur a code fixe (fixed_code.h, catalog.c) : son protocole declare la forme de sa trame. */
+const FIXED = { protocol: 'came-top432' } as const;
+
+test('code fixe : le vrai catalogue declare la trame CAME, que le firmware lit', () => {
+  assert.ok(real().protocols[FIXED.protocol].frame);
+  assert.ok(limits.frameEncoders.includes(real().protocols[FIXED.protocol].encoder));
+  assert.deepEqual(checkFirmware(real(), limits), []);
+});
+
+test('code fixe : sans trame, avec un 0 egal au 1, ou une trame sur un autre encodeur, refuse', () => {
+  const a = real(); delete a.protocols[FIXED.protocol].frame;
+  firmwareRefuses(a, /protocole came-top432, encodeur fixed-code sans frame/);
+  const b = real(); b.protocols[FIXED.protocol].frame.one = [...b.protocols[FIXED.protocol].frame.zero];
+  firmwareRefuses(b, /protocole came-top432, frame : un 0 et un 1 identiques/);
+  const c = real(); c.protocols[PROTO.came].frame = real().protocols[FIXED.protocol].frame;
+  firmwareRefuses(c, /protocole came, frame declaree pour un encodeur qui ne la lit pas/);
+});
+
+test('code fixe : une cellule ou un nombre de bits au-dela du lecteur est refuse par la forme', () => {
+  const a = real(); a.protocols[FIXED.protocol].frame.zero = [limits.cellUnitsMax + 1, 1];
+  refuses(a, /zero/);
+  const b = real(); b.protocols[FIXED.protocol].frame.bits = limits.frameBitsMax + 1;
+  refuses(b, /bits/);
+});
+
+test('code fixe : le schema borne la trame comme le firmware', () => {
+  const sc = schemaCopy(); sc.$defs.Frame.properties.bits.maximum = limits.frameBitsMax + 1;
+  assert.match(checkSchemaFirmware(sc, limits).join('\n'), /Frame\.bits\.maximum/);
+  const so = schemaCopy(); so.$defs.Frame.properties.order.enum.push('milieu');
+  assert.match(checkSchemaFirmware(so, limits).join('\n'), /Frame\.order/);
+});

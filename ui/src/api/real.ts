@@ -73,6 +73,7 @@ export default {
       }
       const d = await post<ReplayCaptureReply>('/api/rejeu/capture', body).catch(() => null);
       if (d?.backup_full) return Promise.reject(FAILURE.backupFull);
+      if (d?.undecoded) return Promise.reject(FAILURE.undecoded);
       return d && d.n > 0 ? d : Promise.reject(FAILURE.nothing);
     }
     await post(`/api/learn/start?radio=${radio}${freq_khz ? `&freq_khz=${freq_khz}` : ''}`, { action });

@@ -1766,6 +1766,7 @@ static esp_err_t h_rejeu_capture(httpd_req_t *r) {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "n", n);
     if (backup_full) cJSON_AddBoolToObject(o, "backup_full", true);   /* refusee : la sauvegarde deborderait */
+    if (n == SHUTTERS_CAPTURE_UNDECODED) cJSON_AddBoolToObject(o, "undecoded", true);   /* code fixe : aucune trame de son protocole */
     char *js = cJSON_PrintUnformatted(o);
     cJSON_Delete(o); cJSON_Delete(j);
     httpd_resp_set_type(r, "application/json");

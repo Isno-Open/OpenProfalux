@@ -25,6 +25,7 @@ const SPRITE = join(here, '../src/assets/icons.svg.txt');
 const CATALOG_H = join(here, '../../firmware/main/catalog.h');
 const TX_TE_H = join(here, '../../firmware/main/tx_te.h');   // la plage de TE que la radio emet
 const MODULATION_H = join(here, '../../firmware/main/modulation.h');   // les modulations qu'une copie rejoue
+const FIXED_CODE_H = join(here, '../../firmware/main/fixed_code.h');   // la forme d'une trame a code fixe
 export const CATALOG_PATH = join(WEB, 'profiles.json');
 export const SCHEMA_PATH = join(WEB, 'profiles.schema.json');
 const OUT_PATH = join(here, '../src/api/catalog.generated.ts');
@@ -109,9 +110,11 @@ export interface FirmwareLimits {
   derivedKeys: string[]; derivedRadioKeys: string[]; derivedTxKeys: string[];
   /** les modulations (modulation.h), celles qui ont une deviation et ses bornes, et les encodeurs ou le profil choisit */
   modulations: string[]; withDeviation: string[]; deviationMinKhz: number; deviationMaxKhz: number; profileModulationEncoders: string[];
+  /** la forme d'une trame a code fixe (fixed_code.h) et les encodeurs qui la declarent */
+  frameEncoders: string[]; teMinFrameUs: number; teMaxFrameUs: number; frameBitsMax: number; cellUnitsMax: number; frameOrders: string[];
 }
-export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H, modPath = MODULATION_H): FirmwareLimits {
-  const text = readFileSync(path, 'utf8') + '\n' + readFileSync(tePath, 'utf8') + '\n' + readFileSync(modPath, 'utf8');
+export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H, modPath = MODULATION_H, framePath = FIXED_CODE_H): FirmwareLimits {
+  const text = [path, tePath, modPath, framePath].map(f => readFileSync(f, 'utf8')).join('\n');
   const value = (name: string): number => {
     const m = new RegExp(`#define\\s+${name}\\s+(\\d+)`).exec(text);
     if (!m?.[1]) throw new Error(`${path} : ${name} introuvable`);
@@ -131,7 +134,9 @@ export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H, modPath = MOD
     derivedKeys: names('CATALOG_DERIVED_KEYS'), derivedRadioKeys: names('CATALOG_DERIVED_RADIO_KEYS'), derivedTxKeys: names('CATALOG_DERIVED_TX_KEYS'),
     modulations: names('MODULATION_NAMES'), withDeviation: names('MODULATION_WITH_DEVIATION'),
     deviationMinKhz: value('MODULATION_DEVIATION_MIN_KHZ'), deviationMaxKhz: value('MODULATION_DEVIATION_MAX_KHZ'),
-    profileModulationEncoders: names('CATALOG_PROFILE_MODULATION_ENCODERS') };
+    profileModulationEncoders: names('CATALOG_PROFILE_MODULATION_ENCODERS'),
+    frameEncoders: names('CATALOG_FRAME_ENCODERS'), teMinFrameUs: value('FIXED_CODE_TE_MIN_US'), teMaxFrameUs: value('FIXED_CODE_TE_MAX_US'),
+    frameBitsMax: value('FIXED_CODE_BITS_MAX'), cellUnitsMax: value('FIXED_CODE_UNITS_MAX'), frameOrders: names('FIXED_CODE_ORDERS') };
 }
 
 /** Les profils proposes (profiles/<id>.json), dans l'ordre de leur nom de fichier, avec ce nom. */
@@ -242,6 +247,14 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
     if (limits.withDeviation.includes(String(radio.modulation)) !== (deviation !== undefined))
       errors.push(`firmware : profil ${id}, deviation exigee en FSK, interdite en OOK (${String(radio.modulation)})`);
   }
+  // la forme de trame (catalog.c, read_frame) : exigee par un encodeur a code fixe, un 0 et un 1 distincts
+  for (const [key, p] of protocols) {
+    const needs = limits.frameEncoders.includes(String(p.encoder));
+    if (needs && p.frame === undefined) errors.push(`firmware : protocole ${key}, encodeur ${String(p.encoder)} sans frame, que le lecteur exige`);
+    if (!needs && p.frame !== undefined) errors.push(`firmware : protocole ${key}, frame declaree pour un encodeur qui ne la lit pas`);
+    const f = obj(p.frame);
+    if (needs && JSON.stringify(f.zero) === JSON.stringify(f.one)) errors.push(`firmware : protocole ${key}, frame : un 0 et un 1 identiques`);
+  }
   const encoders = entries(root.protocols).map(([, p]) => String(p.encoder));
   for (const e of new Set(encoders)) if (encoders.filter(x => x === e).length > 1) errors.push(`firmware : deux protocoles pour l'encodeur ${e}`);
   return errors;
@@ -263,6 +276,14 @@ export function checkSchemaFirmware(schema: unknown, limits: FirmwareLimits): st
   const modulations = list(obj(defs.Modulation).enum).map(String);
   if (!same(modulations, limits.modulations))
     errors.push(`schema : Modulation enumere ${modulations.join(', ')}, le firmware connait ${limits.modulations.join(', ')}`);
+  const frame = obj(obj(defs.Frame).properties), cell = obj(obj(defs.Cell).items);
+  const bound = (what: string, got: unknown, want: number): void => { if (got !== want) errors.push(`schema : ${what} vaut ${String(got)}, le firmware ${want}`); };
+  bound('Frame.te_us.minimum', obj(frame.te_us).minimum, limits.teMinFrameUs);
+  bound('Frame.te_us.maximum', obj(frame.te_us).maximum, limits.teMaxFrameUs);
+  bound('Frame.bits.maximum', obj(frame.bits).maximum, limits.frameBitsMax);
+  bound('Cell.items.maximum', cell.maximum, limits.cellUnitsMax);
+  const orders = list(obj(frame.order).enum).map(String);
+  if (!same(orders, limits.frameOrders)) errors.push(`schema : Frame.order enumere ${orders.join(', ')}, le firmware ${limits.frameOrders.join(', ')}`);
   const dev = obj(obj(obj(defs.Radio).properties).deviation_khz);
   if (dev.minimum !== limits.deviationMinKhz || dev.maximum !== limits.deviationMaxKhz)
     errors.push(`schema : radio.deviation_khz de ${String(dev.minimum)} a ${String(dev.maximum)}, le firmware pose de ${limits.deviationMinKhz} a ${limits.deviationMaxKhz}`);

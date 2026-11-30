@@ -73,7 +73,7 @@
       "note": "Adresse 24 bits engendree par le boitier, code roulant. Le code de 'stop' est celui du bouton My de Somfy. Les timings de synchronisation (hw_sync 2560, sw_sync 4850, symbole 1280) sont ceux de la norme et restent dans l'encodeur (somfy_rts.h)."
     },
     "came": {
-      "label": "CAME (code fixe)",
+      "label": "Copie brute du signal (code fixe)",
       "encoder": "raw-replay",
       "code": "fixed",
       "buttons": "free",
@@ -84,7 +84,23 @@
           { "step": "test" }
         ]
       },
-      "note": "Rejeu brut de la capture en attendant l'encodeur ook-fixe (etape 4 de #134), qui decodera la trame (320/640 us, 12 bits) et la reemettra propre."
+      "note": "Rejeu brut de la capture, telle quelle : la copie de secours d'une telecommande a code fixe que le catalogue ne decrit pas encore. CAME TOP-432 a desormais son encodeur (protocole came-top432) ; les appareils deja copies ici gardent leur capture, et la servent aussi au profil came-top432-copy si on le leur donne."
+    },
+    "came-top432": {
+      "label": "CAME TOP-432 (code fixe 12 bits)",
+      "encoder": "fixed-code",
+      "modulation": "OOK",
+      "code": "fixed",
+      "buttons": "free",
+      "frame": { "te_us": 320, "bits": 12, "start": [1, 1], "zero": [2, 1], "one": [1, 2], "order": "msb" },
+      "press": { "frames": 8, "gap_us": 11500 },
+      "procedures": {
+        "copy": [
+          { "step": "capture", "text": "Appuie sur le bouton de ta télécommande quand le boîtier te le demande : il en lit le code." },
+          { "step": "test" }
+        ]
+      },
+      "note": "Trame du decodeur rtl_433 (CAME-TOP432) : cellule de depart courte, 12 bits poids fort d'abord, 0 = haut long + creux court, 1 = haut court + creux long, TE 320 us, 11,5 ms entre deux trames. Forme calee le 2026-11-03 par aller-retour rtl_433 sur le code 926 de Pascal (ex came_tx.c). La capture est gardee brute ; l'emission la decode et reemet une trame propre."
     }
   },
   "types": {
@@ -136,6 +152,16 @@
       "radio": { "band": "433", "freq_khz": 433920, "modulation": "OOK", "rx": { "datarate_baud": 3800, "bandwidth_khz": 135 } },
       "test": { "status": "tested" },
       "note": "Valide chez Pascal. rx 3800/135 releve sur sa telecommande (n=1)."
+    },
+    {
+      "id": "came-top432-copy",
+      "name": "Portail CAME TOP-432",
+      "description": "Le boîtier lit le code de ta télécommande et réémet une trame propre, sans les défauts de la capture. Un seul bouton suffit : le moteur du portail enchaîne la séquence.",
+      "brand": "CAME", "types": ["portail"],
+      "protocol": "came-top432", "add": "copy",
+      "radio": { "band": "433", "freq_khz": 433920, "rx": { "datarate_baud": 3800, "bandwidth_khz": 135 } },
+      "test": { "status": "untested" },
+      "note": "Reglage de reception releve sur la telecommande de Pascal (came-replay). A essayer sur un vrai portail avant de passer a tested."
     },
     {
       "id": "profalux-copy",

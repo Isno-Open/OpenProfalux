@@ -13,6 +13,7 @@
 #include "tx_te.h"
 #include "somfy_rts.h"
 #include "modulation.h"
+#include "fixed_code.h"
 
 /* Le profil du catalogue qui reconnait le modele NeoSol. */
 #define NEOSOL_PROFILE "neosol-enrol"
@@ -277,6 +278,74 @@ int main(int argc, char **argv) {
         CHECK(close && modulation_deviatn(47) == 0x47, "M15 DEVIATN : 47,6 kHz s'ecrit 0x47 (defaut de la fiche), chaque deviation a 10 %% pres");
         CHECK(modulation_of("2-FSK") == MOD_2FSK && modulation_of("FSK") == -1 && modulation_has_deviation(MOD_GFSK) && !modulation_has_deviation(MOD_OOK),
               "M16 noms et deviation");
+    }
+
+    printf("Encodeur a code fixe (CAME TOP-432) :\n");
+    {
+        const catalog_protocol_t *fc = catalog_protocol(CAT_ENC_FIXED_CODE);
+        const fixed_code_frame_t *f = fc ? &fc->frame : NULL;
+        CHECK(f && f->te_us && f->bits && fixed_code_frame_ok(f) && fc->press_frames && fc->press_gap_us && fc->modulation == MOD_OOK,
+              "F1 la forme de trame, les trames par appui et l'OOK sont lus dans le protocole");
+        /* chaque code se construit et se relit : la trame emise est celle que le decodeur reconnait */
+        bool round = f != NULL;
+        const uint32_t codes = f ? 1u << f->bits : 0;
+        for (uint32_t code = 0; round && code < codes; code++) {
+            uint8_t lv[2 * (1 + FIXED_CODE_BITS_MAX)]; uint32_t us[2 * (1 + FIXED_CODE_BITS_MAX)], back = 0;
+            const int n = fixed_code_build(f, code, lv, us, (int)(sizeof lv / sizeof lv[0]));
+            round = n > 0 && fixed_code_decode(f, lv, us, n, &back) == 0 && back == code;
+            if (!round) printf("       code 0x%lX relu 0x%lX\n", (unsigned long)code, (unsigned long)back);
+        }
+        CHECK(round, "F2 les 4096 codes se construisent et se relisent a l'identique");
+        /* Trois captures REELLES de la telecommande de Pascal (radio 433 de la Super, 31/10/2026, builds test104, 105
+         * et 107 ; ~/Documents/isno-brouillons/pascal-came-captures.md) : front montant retarde d'environ 120 us, meme
+         * code a chaque fois. Le rejeu brut de test107 a ouvert son portail. La quatrieme (test103) est du bruit. */
+        #define PASCAL_CODE 0x926u
+        static const int16_t CAPTURES[][25] = {
+            { 439,-727,211,-460,568,-381,553,-760,212,-452,561,-437,568,-715,280,-386,574,-440,565,-675,264,-788,161,-504,492 },
+            { 415,-694,253,-388,653,-378,568,-731,271,-397,603,-387,570,-722,274,-379,606,-385,616,-677,265,-736,270,-396,608 },
+            { 379,-752,201,-459,530,-429,541,-777,194,-461,552,-441,527,-765,229,-476,509,-449,540,-768,210,-776,194,-471,522 },
+        };
+        static const int16_t NOISE[] = { 420,-587,393,-877,109,-598,210,-101,51,-639,55,-1211,109,-542,463,-481,498,-822,164,-800,206,-442,548 };
+        bool pascal = f != NULL;
+        for (size_t c = 0; pascal && c < sizeof CAPTURES / sizeof CAPTURES[0]; c++) {
+            uint8_t lv[25]; uint32_t us[25], code = 0;
+            for (int i = 0; i < 25; i++) { lv[i] = CAPTURES[c][i] > 0; us[i] = (uint32_t)(CAPTURES[c][i] > 0 ? CAPTURES[c][i] : -CAPTURES[c][i]); }
+            pascal = fixed_code_decode(f, lv, us, 25, &code) == 0 && code == PASCAL_CODE;
+            if (!pascal) printf("       capture %u : 0x%lX\n", (unsigned)c, (unsigned long)code);
+        }
+        CHECK(pascal, "F3 les trois captures de Pascal donnent le meme code, 0x926");
+        {
+            const int n = (int)(sizeof NOISE / sizeof NOISE[0]);
+            uint8_t lv[sizeof NOISE / sizeof NOISE[0]]; uint32_t us[sizeof NOISE / sizeof NOISE[0]], code = 0;
+            for (int i = 0; i < n; i++) { lv[i] = NOISE[i] > 0; us[i] = (uint32_t)(NOISE[i] > 0 ? NOISE[i] : -NOISE[i]); }
+            CHECK(f && fixed_code_decode(f, lv, us, n, &code) == -1, "F4 une capture bruitee (test103) n'est pas lue comme un code");
+        }
+        {   /* deux trames separees par le silence d'un appui : la premiere est lue ; une trame tronquee ne l'est pas */
+            uint8_t lv[128]; uint32_t us[128], code = 0;
+            int n = f ? fixed_code_build(f, PASCAL_CODE, lv, us, 64) : 0;
+            CHECK(n > 4 && fixed_code_decode(f, lv, us, n - 4, &code) == -1, "F5 une trame tronquee n'est pas lue");
+            if (n > 0 && fc) { us[n - 1] = fc->press_gap_us; n += fixed_code_build(f, PASCAL_CODE ^ 1u, lv + n, us + n, 64); }
+            CHECK(n > 0 && fixed_code_decode(f, lv, us, n, &code) == 0 && code == PASCAL_CODE, "F6 deux trames : la premiere est lue");
+        }
+        refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500}}}}",
+                "frame exige", "F7 encodeur a code fixe sans forme de trame");
+        refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500},"
+                "\"frame\":{\"te_us\":320,\"bits\":12,\"zero\":[2,1],\"one\":[2,1],\"order\":\"msb\"}}}}",
+                "un 0 et un 1 identiques", "F8 un 0 et un 1 identiques");
+        refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500},"
+                "\"frame\":{\"te_us\":320,\"bits\":12,\"zero\":[9,1],\"one\":[1,2],\"order\":\"msb\"}}}}",
+                "cellule", "F9 une cellule plus longue que 8 TE");
+        refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500},"
+                "\"frame\":{\"te_us\":320,\"bits\":33,\"zero\":[2,1],\"one\":[1,2],\"order\":\"msb\"}}}}",
+                "te_us ou bits", "F10 plus de bits que le code n'en tient");
+        refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8}}}}",
+                "press.gap_us exige", "F11 code fixe sans silence entre trames");
+        CHECK(catalog_load(real, err, sizeof err) == 0, "F12 relu entier");
+        CHECK(catalog_encoder_captures(CAT_ENC_FIXED_CODE) && catalog_encoder_captures(CAT_ENC_RAW_REPLAY) && !catalog_encoder_captures(CAT_ENC_KEELOQ),
+              "F13 code fixe et rejeu emettent depuis une capture, pas KeeLoq");
+        CHECK(catalog_load_user("[{\"id\":\"mon-portail\",\"inherits\":\"came-top432-copy\",\"name\":\"n\",\"types\":[\"" SHUTTER_KEY "\"]}]", true, err, sizeof err) == 0,
+              "F14 un profil a code fixe peut servir un volet (boutons libres, captures)");
+        catalog_load_user("[]", true, err, sizeof err);
     }
 
     free(real);

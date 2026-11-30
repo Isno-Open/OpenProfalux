@@ -9,6 +9,7 @@
  * Un seul endroit les ecrit ; le schema (profiles.schema.json) enumere les memes. */
 static const char *const ENCODER_NAME[CAT_ENC_COUNT] = {
     [CAT_ENC_KEELOQ] = "keeloq", [CAT_ENC_SOMFY_RTS] = "somfy-rts", [CAT_ENC_RAW_REPLAY] = "raw-replay",
+    [CAT_ENC_FIXED_CODE] = "fixed-code",
 };
 static const char *const COMMAND_NAME[CAT_CMD_COUNT] = {
     [CAT_CMD_UP] = "up", [CAT_CMD_STOP] = "stop", [CAT_CMD_DOWN] = "down", [CAT_CMD_PROG] = "prog",
@@ -74,6 +75,47 @@ static int fail(char *err, size_t errlen, const char *what, const char *where) {
     return -1;
 }
 
+/* Vrai si l'encodeur figure dans une liste de noms du catalogue (catalog.h). */
+static bool encoder_in(int enc, const char *const *names, size_t n) {
+    for (size_t i = 0; i < n; i++) if (!strcmp(ENCODER_NAME[enc], names[i])) return true;
+    return false;
+}
+bool catalog_encoder_captures(catalog_encoder_t enc) {
+    static const char *const CAPTURE[] = { CATALOG_CAPTURE_ENCODERS };
+    return (unsigned)enc < CAT_ENC_COUNT && encoder_in(enc, CAPTURE, sizeof CAPTURE / sizeof *CAPTURE);
+}
+
+/* Une cellule de trame : [haut, bas] en multiples de TE. Absente : {0, 0} si optional, sinon une erreur. */
+static bool read_cell(const cJSON *frame, const char *key, bool optional, fixed_code_cell_t *out) {
+    const cJSON *c = cJSON_GetObjectItemCaseSensitive(frame, key);
+    *out = (fixed_code_cell_t){ 0, 0 };
+    if (!c) return optional;
+    const cJSON *h = cJSON_GetArrayItem(c, 0), *l = cJSON_GetArrayItem(c, 1);
+    if (cJSON_GetArraySize(c) != 2 || !cJSON_IsNumber(h) || !cJSON_IsNumber(l)) return false;
+    if (h->valuedouble < 1 || h->valuedouble > FIXED_CODE_UNITS_MAX || l->valuedouble < 1 || l->valuedouble > FIXED_CODE_UNITS_MAX) return false;
+    if (h->valuedouble != (double)(int)h->valuedouble || l->valuedouble != (double)(int)l->valuedouble) return false;
+    *out = (fixed_code_cell_t){ (uint8_t)h->valuedouble, (uint8_t)l->valuedouble };
+    return true;
+}
+/* La forme de la trame d'un encodeur a code fixe (protocols.<p>.frame). */
+static int read_frame(const cJSON *p, fixed_code_frame_t *out, char *err, size_t errlen) {
+    const char *key = p->string;
+    const cJSON *frame = cJSON_GetObjectItemCaseSensitive(p, "frame");
+    static const char *const ORDER[] = { FIXED_CODE_ORDERS };
+    if (!frame) return fail(err, errlen, "frame exige par cet encodeur", key);
+    long te = int_in(frame, "te_us", FIXED_CODE_TE_MIN_US, FIXED_CODE_TE_MAX_US), bits = int_in(frame, "bits", 1, FIXED_CODE_BITS_MAX);
+    if (te < 0 || bits < 0) return fail(err, errlen, "frame : te_us ou bits hors bornes", key);
+    out->te_us = (uint16_t)te;
+    out->bits = (uint8_t)bits;
+    if (!read_cell(frame, "start", true, &out->start) || !read_cell(frame, "zero", false, &out->zero) || !read_cell(frame, "one", false, &out->one))
+        return fail(err, errlen, "frame : cellule [haut, bas] attendue, en TE de 1 a 8", key);
+    const char *order = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(frame, "order"));
+    if (!order || (strcmp(order, ORDER[0]) && strcmp(order, ORDER[1]))) return fail(err, errlen, "frame.order inconnu", key);
+    out->lsb_first = !strcmp(order, ORDER[1]);
+    if (!fixed_code_frame_ok(out)) return fail(err, errlen, "frame : un 0 et un 1 identiques", key);
+    return 0;
+}
+
 static int read_protocol(const cJSON *p, char *err, size_t errlen) {
     const char *key = p->string;
     int enc = encoder_of(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "encoder")));
@@ -96,8 +138,7 @@ static int read_protocol(const cJSON *p, char *err, size_t errlen) {
     }
 
     static const char *const GAP_REQUIRED[] = { CATALOG_GAP_REQUIRED_ENCODERS };
-    bool gap_required = false;
-    for (size_t i = 0; i < sizeof GAP_REQUIRED / sizeof *GAP_REQUIRED; i++) if (!strcmp(ENCODER_NAME[enc], GAP_REQUIRED[i])) gap_required = true;
+    const bool gap_required = encoder_in(enc, GAP_REQUIRED, sizeof GAP_REQUIRED / sizeof *GAP_REQUIRED);
     const cJSON *press = cJSON_GetObjectItemCaseSensitive(p, "press");
     long frames = int_in(press, "frames", 1, CATALOG_FRAMES_MAX);
     if (frames < 0) return fail(err, errlen, "press.frames absent ou hors 1..255", key);
@@ -110,7 +151,9 @@ static int read_protocol(const cJSON *p, char *err, size_t errlen) {
 
     /* La modulation : imposee par un protocole natif, choisie par le profil d'une copie (CATALOG_PROFILE_MODULATION_ENCODERS). */
     static const char *const PROFILE_MOD[] = { CATALOG_PROFILE_MODULATION_ENCODERS };
-    for (size_t i = 0; i < sizeof PROFILE_MOD / sizeof *PROFILE_MOD; i++) if (!strcmp(ENCODER_NAME[enc], PROFILE_MOD[i])) out->profile_modulation = true;
+    out->profile_modulation = encoder_in(enc, PROFILE_MOD, sizeof PROFILE_MOD / sizeof *PROFILE_MOD);
+    static const char *const FRAME[] = { CATALOG_FRAME_ENCODERS };
+    if (encoder_in(enc, FRAME, sizeof FRAME / sizeof *FRAME) && read_frame(p, &out->frame, err, errlen) != 0) return -1;
     const cJSON *mod = cJSON_GetObjectItemCaseSensitive(p, "modulation");
     if (out->profile_modulation && mod) return fail(err, errlen, "modulation : c'est le profil qui la choisit, pas ce protocole", key);
     if (!out->profile_modulation) {
@@ -362,7 +405,7 @@ static bool profile_id_ok(const char *id) {
 static bool type_fits(const catalog_type_t *t, catalog_encoder_t enc) {
     for (int c = 0; c < CAT_CMD_COUNT; c++) {
         if (t->slot[c] == CATALOG_NO_SLOT) continue;
-        if (enc == CAT_ENC_RAW_REPLAY) { if (c == CAT_CMD_PROG) return false; continue; }
+        if (catalog_encoder_captures(enc)) { if (c == CAT_CMD_PROG) return false; continue; }
         if (t->step.len || catalog_code(enc, (catalog_cmd_t)c) == CATALOG_NO_CODE) return false;
     }
     return true;

@@ -13,12 +13,13 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "modulation.h"
+#include "fixed_code.h"
 
 /* Commandes d'un appareil (catalogue « commands »). */
 typedef enum { CAT_CMD_UP, CAT_CMD_STOP, CAT_CMD_DOWN, CAT_CMD_PROG, CAT_CMD_COUNT } catalog_cmd_t;
 /* Encodeurs de ce firmware (catalogue « encoder ») : un protocole au plus par encodeur, tant que la
  * fiche d'un appareil ne designe pas son profil (#134, etape 3). */
-typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_COUNT } catalog_encoder_t;
+typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_FIXED_CODE, CAT_ENC_COUNT } catalog_encoder_t;
 /* Aucun encodeur : une fiche qui n'a rien a emettre, ou d'un protocole que ce firmware ne connait pas.
  * Aucun profil ne le porte. */
 #define CAT_ENC_NONE CAT_ENC_COUNT
@@ -46,11 +47,17 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_CO
 /* Encodeurs sans ecart entre trames qui leur soit propre : leur protocole doit declarer press.gap_us. Le rejeu brut
  * rejoue une capture, il n'a pas de norme qui fixe ce silence. Le lecteur refuse un tel protocole sans ecart, et le
  * generateur avant lui (sinon chaque emission de ce protocole serait refusee). */
-#define CATALOG_GAP_REQUIRED_ENCODERS "raw-replay"
+#define CATALOG_GAP_REQUIRED_ENCODERS "raw-replay", "fixed-code"
 /* Encodeurs qui laissent le PROFIL choisir sa modulation (radio.modulation, et radio.deviation_khz en FSK) : le rejeu
  * rejoue ce qu'il a capte, dans la modulation ou il l'a capte. Les autres sont natifs : leur protocole declare la
  * modulation que l'encodeur emet, et un profil ne la porte pas. Le lecteur et le generateur appliquent la meme regle. */
 #define CATALOG_PROFILE_MODULATION_ENCODERS "raw-replay"
+/* Encodeurs qui emettent depuis une CAPTURE de la telecommande (methode copie, boutons libres) : le rejeu brut la
+ * rejoue telle quelle, le code fixe la decode et reemet une trame propre. Un appareil copie peut passer de l'un a
+ * l'autre en changeant de profil : sa capture sert aux deux. */
+#define CATALOG_CAPTURE_ENCODERS "raw-replay", "fixed-code"
+/* Encodeurs dont le protocole declare la forme de sa trame (protocols.<p>.frame, fixed_code.h). */
+#define CATALOG_FRAME_ENCODERS "fixed-code"
 
 /* Ce qu'un profil DERIVE (ecrit sur le boitier, ou propose dans profiles/<id>.json) peut porter : catalog_load_user les
  * lit, et refuse tout autre champ. Le generateur de l'interface relit ces listes ici, leur seule definition, pour
@@ -74,6 +81,7 @@ typedef struct {
     uint8_t  press_frames;          /* trames emises pour un appui */
     uint32_t press_gap_us;          /* silence entre deux trames ; 0 = celui de l'encodeur */
     bool     profile_modulation;    /* le profil choisit sa modulation (copie) ; sinon modulation l'impose */
+    fixed_code_frame_t frame;       /* la forme de sa trame (encodeur a code fixe) ; te_us 0 sinon */
     modulation_t modulation;        /* celle qu'emet l'encodeur natif */
     struct {
         int8_t   code;              /* code de la trame d'enrolement (KeeLoq) ; CATALOG_NO_CODE sinon */
@@ -139,6 +147,8 @@ int catalog_load(const char *json, char *err, size_t errlen);
 int catalog_load_user(const char *json, bool strict, char *err, size_t errlen);
 /* Nombre de profils livres : ceux d'indice superieur sont ceux de l'utilisateur. */
 int catalog_builtin_count(void);
+/* Vrai si l'encodeur emet depuis une capture (CATALOG_CAPTURE_ENCODERS). */
+bool catalog_encoder_captures(catalog_encoder_t enc);
 /* Le protocole d'un encodeur, NULL si le catalogue n'est pas lu ou ne le declare pas. */
 const catalog_protocol_t *catalog_protocol(catalog_encoder_t enc);
 /* Code d'une commande pour un encodeur, CATALOG_NO_CODE si aucun. */

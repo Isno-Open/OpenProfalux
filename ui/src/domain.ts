@@ -27,7 +27,7 @@ export const NEW_DEVICE = '__new';
 export const DEVICE_TYPE = { shutter: 'volet', gate: 'portail' } as const;
 export type DeviceType = ValueOf<typeof DEVICE_TYPE>;
 /* Encodeurs du firmware (catalogue, protocols[].encoder) : du code, que l'interface nomme pour choisir un parcours. */
-export const ENCODER = { keeloq: 'keeloq', somfyRts: 'somfy-rts', rawReplay: 'raw-replay' } as const satisfies Record<string, Encoder>;
+export const ENCODER = { keeloq: 'keeloq', somfyRts: 'somfy-rts', rawReplay: 'raw-replay', fixedCode: 'fixed-code' } as const satisfies Record<string, Encoder>;
 
 /* Protocole d'un appareil virtuel (champ proto). */
 export const PROTOCOL = { somfy: 'somfy', profalux: 'profalux' } as const;
@@ -85,6 +85,7 @@ export const FAILURE = {
   start: 'start',              // l'operation n'a pas demarre
   refused: 'refused',          // refus metier sans raison
   backupFull: 'backupFull',    // la sauvegarde deborderait : capture refusee
+  undecoded: 'undecoded',      // code fixe : la capture ne contient aucune trame du protocole
 } as const;
 export type Failure = ValueOf<typeof FAILURE>;
 export const HTTP_UNAUTHORIZED = 401;

@@ -622,7 +622,9 @@ static bool emit_press(const volet_t *v, const char *bits) {
 /* Trames par appui et silence inter-trame : catalogue, protocole de l'encodeur de rejeu (press.frames,
  * press.gap_us ; 12 ms couvrent le CAME, ~11,5 ms). */
 
-/* Rejoue la commande `cmd` ("up"/"stop"/"down") d'un volet a rejeu brut. true si emis. */
+/* Rejoue la commande `cmd` ("up"/"stop"/"down") d'un appareil copie. true si emis. L'encodeur est celui de son profil
+ * (cfg_device_encoder) : le rejeu brut reemet la capture telle quelle ; le code fixe la decode et reemet une trame
+ * PROPRE, construite par la forme que son protocole declare (fixed_code.h). */
 static bool rejeu_emit(volet_t *v, const char *cmd) {
     if (!v->rejeu) return false;
     cJSON *j = cJSON_Parse(v->rejeu);
@@ -637,9 +639,10 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
     bool ok = false;
     /* La modulation est celle de la capture : la forme rangee n'a de sens que dans celle ou elle a ete demodulee. */
     modem_t modem;
-    const catalog_protocol_t *proto = catalog_protocol(CAT_ENC_RAW_REPLAY);
+    const catalog_encoder_t enc = cfg_device_encoder(v);
+    const catalog_protocol_t *proto = catalog_protocol(enc);
     if (!proto || !proto->press_frames || !proto->press_gap_us)
-        ESP_LOGE(TAG, "catalogue sans press.frames ni press.gap_us pour le rejeu : rien emis");
+        ESP_LOGE(TAG, "catalogue sans press.frames ni press.gap_us pour l'encodeur de '%s' : rien emis", v->id);
     else if (!cfg_replay_modem(j, &modem))
         ESP_LOGE(TAG, "REJEU '%s' : modulation de la capture illisible par ce firmware, rien emis", v->id);
     else if (csv && *csv && freq) {
@@ -652,13 +655,22 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
             lvl[n] = d >= 0 ? 1 : 0; us[n] = (uint32_t)(d >= 0 ? d : -d); n++;
             p = end; if (*p == ',') p++;
         }
+        uint32_t code = 0;
+        const bool fixed = enc == CAT_ENC_FIXED_CODE;
+        if (fixed && (fixed_code_decode(&proto->frame, lvl, us, n, &code) != 0
+                      || (n = fixed_code_build(&proto->frame, code, lvl, us, REJEU_MAX_PULSES)) == 0)) {
+            ESP_LOGE(TAG, "CODE FIXE '%s' cmd=%s : la capture ne se decode pas avec la trame du protocole, rien emis", v->id, cmd);
+            n = 0;
+        }
         if (n >= 2) {
             lvl[n] = 0; us[n] = proto->press_gap_us; n++;   /* silence inter-trame */
             int r = 0;
             for (int k = 0; k < proto->press_frames && r == 0; k++)
                 r = radio_tx_pulses(freq, modem, lvl, us, n);
-            ESP_LOGW(TAG, "REJEU brut '%s' cmd=%s : %d impulsions a %u kHz en %s, rc=%d",
-                     v->id, cmd, n - 1, (unsigned)freq, modulation_name(modem.mod), r);
+            if (fixed) ESP_LOGW(TAG, "CODE FIXE '%s' cmd=%s : code 0x%lX (%u bits) a %u kHz, rc=%d",
+                                v->id, cmd, (unsigned long)code, (unsigned)proto->frame.bits, (unsigned)freq, r);
+            else ESP_LOGW(TAG, "REJEU brut '%s' cmd=%s : %d impulsions a %u kHz en %s, rc=%d",
+                          v->id, cmd, n - 1, (unsigned)freq, modulation_name(modem.mod), r);
             ok = (r == 0);
         }
     }
@@ -1778,9 +1790,22 @@ int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t 
     const volet_t *dev = find_volet(id);
     const catalog_profile_t *prof = dev ? catalog_profile(dev->profile) : NULL;
     if (prof) modem = prof->modem;
+    const catalog_protocol_t *fixed = prof && prof->encoder == CAT_ENC_FIXED_CODE ? catalog_protocol(prof->encoder) : NULL;
     UNLOCK();
     int n = radio_capture_raw_on_freq(radio, freq_khz, modem, 15000, lvl, us, REJEU_MAX_PULSES, &rssi);
     if (n < 2) { ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : rien (rc=%d)", id, cmd, n); return n <= 0 ? n : -1; }
+    /* Code fixe : la capture n'est gardee que si elle se decode avec la trame du protocole ; sinon l'emission ne
+     * saurait rien en tirer. On redemande l'appui plutot que de ranger une capture inutilisable. */
+    if (fixed) {
+        static uint32_t us32[REJEU_MAX_PULSES];
+        for (int i = 0; i < n; i++) us32[i] = us[i];
+        uint32_t code = 0;
+        if (fixed_code_decode(&fixed->frame, lvl, us32, n, &code) != 0) {
+            ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : %d impulsions, aucune trame du protocole", id, cmd, n);
+            return SHUTTERS_CAPTURE_UNDECODED;
+        }
+        ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : code 0x%lX", id, cmd, (unsigned long)code);
+    }
     const char *band = NULL; uint32_t carrier = 0, cur = 0, low = 0, high = 0; uint8_t pn = 0, ver = 0;
     cc1101_radio_info(radio, &band, &carrier, &cur, &low, &high, &pn, &ver);
     uint32_t freq = freq_khz ? freq_khz : (cur ? cur : carrier);   /* freq du profil de marque si fournie, sinon porteuse de la radio */

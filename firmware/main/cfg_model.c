@@ -599,7 +599,11 @@ bool cfg_device_is_blank(const volet_t *v) {
 
 catalog_encoder_t cfg_device_encoder(const volet_t *v) {
     if (!v->virt) {
-        if (cfg_device_is_replay(v)) return CAT_ENC_RAW_REPLAY;
+        /* Une capture sert a tous les encodeurs de capture : celui du profil choisi, sinon le rejeu brut. */
+        if (cfg_device_is_replay(v)) {
+            const catalog_profile_t *p = catalog_profile(v->profile);
+            return p && catalog_encoder_captures(p->encoder) ? p->encoder : CAT_ENC_RAW_REPLAY;
+        }
         return cfg_device_is_blank(v) ? CAT_ENC_NONE : CAT_ENC_KEELOQ;
     }
     switch ((volet_proto_t)v->proto) {
@@ -613,7 +617,9 @@ const catalog_profile_t *cfg_device_assign_profile(volet_t *v, const char *wante
     if (v->central) return NULL;
     const catalog_encoder_t enc = cfg_device_encoder(v);
     const catalog_profile_t *p = catalog_profile(wanted);
-    if (p && (p->encoder != enc || p->enrol != v->virt)) {
+    /* un appareil copie passe d'un encodeur de capture a l'autre : sa capture sert aux deux */
+    const bool fits = p && (p->encoder == enc || (cfg_device_is_replay(v) && catalog_encoder_captures(p->encoder)));
+    if (p && (!fits || p->enrol != v->virt)) {
         ESP_LOGW(TAG, "'%s' : profil %s refuse (autre encodeur ou autre methode)", v->id, wanted);
         p = NULL;
     }
