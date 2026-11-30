@@ -147,6 +147,8 @@ bool catalog_key_ok(const char *key);
 const char *catalog_type_of_legacy(int code);
 /* Le profil d'un identifiant, NULL s'il n'existe pas. */
 const catalog_profile_t *catalog_profile(const char *id);
+/* Le profil d'indice i (livres d'abord, puis ceux de l'utilisateur), NULL hors borne. */
+const catalog_profile_t *catalog_profile_at(int i);
 /* Le profil d'une fiche ecrite avant les profils (v0.2.16), d'apres ce qu'elle dit d'elle-meme : son
  * encodeur, enrolee ou copiee, et sa marque. Parmi les profils de cet encodeur et de cette methode, le
  * premier de cette marque, sinon le premier tout court ; NULL s'il n'y en a aucun. Meme regle que

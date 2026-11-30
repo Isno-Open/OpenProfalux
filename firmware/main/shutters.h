@@ -168,6 +168,15 @@ bool shutters_update_checking(void);
 /* La verification attend la fin de la pointe de connexion du cloud, GitHub pas encore interroge. */
 bool shutters_update_waiting(void);
 
+/* ── Profils de l'utilisateur (docs/PROFILES.md, section 5) ── */
+/* La liste des profils de l'utilisateur, en JSON, allouee : a liberer par l'appelant ("[]" s'il n'en a aucun). */
+char *shutters_user_profiles_json(void);
+/* Enregistre (ajoute, ou remplace par son id) un profil derive. 0 si enregistre ; -1 sinon, *why dit pourquoi
+ * (champ non modifiable, base absente, hors des bandes de la carte...). Sans statut de test, il part « non teste ». */
+int  shutters_user_profile_save(const char *profile_json, const char **why);
+/* Supprime un profil utilisateur. Refuse (-1, *why) s'il est utilise par un appareil ou par un profil qui en derive. */
+int  shutters_user_profile_delete(const char *id, const char **why);
+
 /* ── Sauvegarde / restauration ── */
 /* Exporte toute la config (telecommandes + noms + trames de reference + calibration) en
  * JSON, alloue a sa taille : a liberer par l'appelant (NULL si plus de memoire). */

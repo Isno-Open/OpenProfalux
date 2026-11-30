@@ -664,13 +664,21 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
 
 /* Ce que la sauvegarde porte hors du modele : la table d'enrolement (cle "pfx_enrol", shutters_export_json). */
 #define BACKUP_KEY_PFX_ENROL "pfx_enrol"
+/* Les profils de l'utilisateur : leur fichier (SPIFFS), son plafond, et leur cle dans la sauvegarde. */
+#define USER_PROFILES_FILE SPIFFS_BASE "/profiles-user.json"
+#define USER_PROFILES_MAX  8192   /* plafond du fichier, et de la place qu'il prend dans la sauvegarde */
+#define BACKUP_KEY_USER_PROFILES "user_profiles"
 static size_t backup_reserved(void) {
     cJSON *t = pfx_enrol_export();
     char *e = t ? cJSON_PrintUnformatted(t) : NULL;
     cJSON_Delete(t);
     size_t n = e ? strlen(e) + strlen(",\"" BACKUP_KEY_PFX_ENROL "\":") : 0;
     free(e);
-    return n;
+    /* + les profils de l'utilisateur, au plus USER_PROFILES_MAX (shutters_export_json) */
+    size_t up = 0;
+    char *u = cfg_read_file(USER_PROFILES_FILE, USER_PROFILES_MAX, &up);
+    free(u);
+    return n + (up ? up + strlen(",\"" BACKUP_KEY_USER_PROFILES "\":") : 0);
 }
 /* Rejoue TELLE QUELLE une trame captee (identifiee par serial+hop dans l'anneau RF).
  * Sert au bouton "rejouer" du debug RF : on renvoie la trame brute, sans passer par un volet. */
@@ -2570,6 +2578,117 @@ esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
     return e;
 }
 
+/* ── Profils de l'utilisateur (docs/PROFILES.md, section 5 ; issue #134, section 9) ──
+ * Des profils DERIVES, ecrits par l'utilisateur, dans un fichier du SPIFFS : ils survivent a la mise a jour et ne
+ * prennent rien a la NVS. Le lecteur du catalogue les controle champ par champ (catalog_load_user) ; ici s'ajoutent
+ * ce qu'il ne sait pas : la bande de la carte, et les appareils qui les utilisent. Tout passe SOUS LOCK : le catalogue
+ * est lu par l'emission et le suivi. */
+#define PROFILE_KEY_TEST   "test"
+#define TEST_KEY_STATUS    "status"
+#define TEST_UNTESTED      "untested"
+static char s_uprof_err[CATALOG_ERR_MAX];   /* raison du dernier refus, rendue a l'interface */
+
+static char *user_profiles_read(void) {
+    char *js = cfg_read_file(USER_PROFILES_FILE, USER_PROFILES_MAX, NULL);
+    return js ? js : strdup("[]");
+}
+/* Profil utilisateur dont la porteuse n'est couverte par aucune radio de la carte, NULL sinon. */
+static const catalog_profile_t *user_profile_out_of_band(void) {
+    for (int i = catalog_builtin_count(); ; i++) {
+        const catalog_profile_t *p = catalog_profile_at(i);
+        if (!p) return NULL;
+        if (cc1101_radio_for_khz(p->freq_khz) < 0) return p;
+    }
+}
+/* Au demarrage, avant la configuration (ses fiches les designent) : un profil que le lecteur refuse (sa base a
+ * disparu a la mise a jour) est saute, et ses appareils gardent son nom (cfg_device_assign_profile). */
+static void user_profiles_load(void) {
+    char *js = user_profiles_read();
+    char err[CATALOG_ERR_MAX];
+    const int skipped = js ? catalog_load_user(js, false, err, sizeof err) : 0;
+    if (skipped) ESP_LOGE(TAG, "profils utilisateur : %d refuse(s) au demarrage (%s)", skipped, err);
+    const catalog_profile_t *oob = user_profile_out_of_band();
+    if (oob) ESP_LOGE(TAG, "profil '%s' : porteuse %u kHz hors des bandes de la carte ; ses appareils n'emettront rien",
+                      oob->id, (unsigned)oob->freq_khz);
+    free(js);
+}
+char *shutters_user_profiles_json(void) {
+    LOCK(); char *js = user_profiles_read(); UNLOCK();
+    return js;
+}
+/* Remplace la liste : controlee entiere (lecteur, puis bande), puis ecrite. Refusee, l'ancienne est remise. LOCK pris. */
+static int user_profiles_replace(cJSON *list, const char *old) {
+    char *js = cJSON_PrintUnformatted(list);
+    if (!js) { snprintf(s_uprof_err, sizeof s_uprof_err, "plus de memoire"); return -1; }
+    int rc = 0;
+    const catalog_profile_t *oob = NULL;
+    if (strlen(js) >= USER_PROFILES_MAX) { snprintf(s_uprof_err, sizeof s_uprof_err, "trop de profils (plafond %u o)", USER_PROFILES_MAX); rc = -1; }
+    else if (catalog_load_user(js, true, s_uprof_err, sizeof s_uprof_err) != 0) rc = -1;
+    else if ((oob = user_profile_out_of_band())) {
+        snprintf(s_uprof_err, sizeof s_uprof_err, "%u kHz : hors des bandes de cette carte", (unsigned)oob->freq_khz);
+        rc = -1;
+    }
+    else if (!cfg_write_file(USER_PROFILES_FILE, js, strlen(js))) { snprintf(s_uprof_err, sizeof s_uprof_err, "ecriture impossible"); rc = -1; }
+    if (rc) { char e[CATALOG_ERR_MAX]; catalog_load_user(old, false, e, sizeof e); }   /* la liste d'avant, deja validee */
+    free(js);
+    return rc;
+}
+int shutters_user_profile_save(const char *profile_json, const char **why) {
+    *why = s_uprof_err; s_uprof_err[0] = 0;
+    cJSON *prof = profile_json ? cJSON_Parse(profile_json) : NULL;
+    const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(prof, "id"));
+    if (!cJSON_IsObject(prof) || !id) { cJSON_Delete(prof); snprintf(s_uprof_err, sizeof s_uprof_err, "profil illisible"); return -1; }
+    /* Un profil ecrit ou modifie part « non teste », sauf s'il dit lui-meme qu'il l'est (docs/PROFILES.md, section 7). */
+    if (!cJSON_GetObjectItemCaseSensitive(prof, PROFILE_KEY_TEST)) {
+        cJSON *t = cJSON_AddObjectToObject(prof, PROFILE_KEY_TEST);
+        if (t) cJSON_AddStringToObject(t, TEST_KEY_STATUS, TEST_UNTESTED);
+    }
+    LOCK();
+    char *old = user_profiles_read();
+    cJSON *list = old ? cJSON_Parse(old) : NULL;
+    int rc = -1;
+    if (!cJSON_IsArray(list)) snprintf(s_uprof_err, sizeof s_uprof_err, "liste des profils illisible");
+    else {
+        int at = -1, i = 0;
+        const cJSON *e;
+        cJSON_ArrayForEach(e, list) { if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id")) ?: "", id)) at = i; i++; }
+        if (at >= 0) cJSON_ReplaceItemInArray(list, at, prof); else cJSON_AddItemToArray(list, prof);
+        prof = NULL;   /* appartient a la liste */
+        rc = user_profiles_replace(list, old);
+        if (rc == 0) for (int k = 0; k < s_nvolets; k++) if (!strcmp(s_volets[k].profile, id)) announce_one(&s_volets[k]);   /* il suit son profil */
+    }
+    UNLOCK();
+    pub_flush();
+    cJSON_Delete(prof); cJSON_Delete(list); free(old);
+    if (rc == 0) ESP_LOGI(TAG, "profil utilisateur '%s' enregistre", id);
+    return rc;
+}
+/* Supprime un profil utilisateur. Refuse s'il est utilise : par un appareil, ou par un profil qui en derive. */
+int shutters_user_profile_delete(const char *id, const char **why) {
+    *why = s_uprof_err; s_uprof_err[0] = 0;
+    if (!id || !id[0]) { snprintf(s_uprof_err, sizeof s_uprof_err, "profil absent"); return -1; }
+    LOCK();
+    char *old = user_profiles_read();
+    cJSON *list = old ? cJSON_Parse(old) : NULL;
+    int rc = -1, at = -1, i = 0, users = 0;
+    for (int k = 0; k < s_nvolets; k++) users += !strcmp(s_volets[k].profile, id);
+    const cJSON *e;
+    const char *child = NULL;
+    cJSON_ArrayForEach(e, list) {
+        if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id")) ?: "", id)) at = i;
+        if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "inherits")) ?: "", id)) child = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id"));
+        i++;
+    }
+    if (at < 0) snprintf(s_uprof_err, sizeof s_uprof_err, "%s n'est pas un profil utilisateur", id);
+    else if (users) snprintf(s_uprof_err, sizeof s_uprof_err, "utilise par %d appareil(s)", users);
+    else if (child) snprintf(s_uprof_err, sizeof s_uprof_err, "le profil %s en derive", child);
+    else { cJSON_DeleteItemFromArray(list, at); rc = user_profiles_replace(list, old); }
+    UNLOCK();
+    cJSON_Delete(list); free(old);
+    if (rc == 0) ESP_LOGI(TAG, "profil utilisateur '%s' supprime", id);
+    return rc;
+}
+
 /* ── Sauvegarde / restauration (telecommandes + noms + trames de reference + calibration) ── */
 char *shutters_export_json(void) {
     LOCK();
@@ -2580,6 +2699,11 @@ char *shutters_export_json(void) {
     if (!root) return js;
     free(js);
     cJSON_AddItemToObject(root, BACKUP_KEY_PFX_ENROL, pfx_enrol_export());
+    /* + les profils de l'utilisateur : ses appareils les designent, ils se restaurent avec eux */
+    char *up = shutters_user_profiles_json();
+    cJSON *ul = up ? cJSON_Parse(up) : NULL;
+    free(up);
+    if (cJSON_GetArraySize(ul) > 0) cJSON_AddItemToObject(root, BACKUP_KEY_USER_PROFILES, ul); else cJSON_Delete(ul);
     js = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return js;
@@ -2611,6 +2735,18 @@ int shutters_import_json(const char *js, const char **err) {
         vc[nvc].proto = s_volets[i].proto; nvc++;
     }
     reset_state();
+    /* Les profils de l'utilisateur AVANT les fiches, qui les designent. Une sauvegarde sans eux (d'avant les profils
+     * utilisateur) garde ceux du boitier ; un profil que ce firmware refuse est saute, comme au demarrage. */
+    const cJSON *ul = cJSON_GetObjectItem(root, BACKUP_KEY_USER_PROFILES);
+    if (cJSON_IsArray(ul)) {
+        char *uj = cJSON_PrintUnformatted(ul);
+        char uerr[CATALOG_ERR_MAX];
+        if (uj && strlen(uj) < USER_PROFILES_MAX && cfg_write_file(USER_PROFILES_FILE, uj, strlen(uj))) {
+            const int skipped = catalog_load_user(uj, false, uerr, sizeof uerr);
+            if (skipped) ESP_LOGE(TAG, "restauration : %d profil(s) utilisateur refuse(s) (%s)", skipped, uerr);
+        } else ESP_LOGE(TAG, "restauration : profils utilisateur non ecrits, ceux du boitier restent");
+        free(uj);
+    }
     cfg_model_import(&s_model, root);
     warn_out_of_band();   /* une sauvegarde peut porter une porteuse hors bande : gardee, jamais emise */
     for (int i = 0; i < s_nvolets; i++) {
@@ -3232,6 +3368,7 @@ void shutters_init(void) {
      * quitter la NVS (load_frames) AVANT que la migration de la config ait besoin
      * de cette place pour ecrire ses cles par volet. */
     spiffs_mount();  /* EN PREMIER : dataset de trames et ring RF y vivent */
+    user_profiles_load();   /* avant la config : ses fiches designent ces profils */
     cfg_layout_t lay = load_cfg();
     bool frames_stored = load_frames();   /* restaure le dataset borne ; reprend l'ancienne copie NVS si besoin */
     /* Ancien rangement -> nouveau : l'ordre et la regle d'effacement sont dans

@@ -399,6 +399,7 @@ const catalog_profile_t *catalog_profile(const char *id) {
     for (int i = 0; id && i < s_n_profiles; i++) if (!strcmp(s_profiles[i].id, id)) return &s_profiles[i];
     return NULL;
 }
+const catalog_profile_t *catalog_profile_at(int i) { return (i >= 0 && i < s_n_profiles) ? &s_profiles[i] : NULL; }
 const catalog_profile_t *catalog_profile_infer(catalog_encoder_t enc, bool enrol, const char *brand) {
     const catalog_profile_t *first = NULL;
     for (int i = 0; i < s_n_profiles; i++) {

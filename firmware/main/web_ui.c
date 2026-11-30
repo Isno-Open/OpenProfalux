@@ -369,6 +369,45 @@ static esp_err_t h_volet_delete(httpd_req_t *r) {
     return ESP_OK;
 }
 
+/* ── /api/profiles/user : les profils de l'utilisateur (docs/PROFILES.md, section 5) ──
+ * GET : la liste. POST : un profil derive a enregistrer (ajoute, ou remplace par son id). POST .../delete {"id"} :
+ * le supprimer. Reponse {"ok":1} ou {"ok":0,"err":"<raison>"} : c'est le boitier qui decide, l'ecran le dit. */
+static esp_err_t send_verdict(httpd_req_t *r, int rc, const char *why) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "ok", rc == 0 ? 1 : 0);
+    if (rc != 0) cJSON_AddStringToObject(o, "err", why && why[0] ? why : "refuse");
+    char *js = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = js ? httpd_resp_sendstr(r, js) : httpd_resp_send_500(r);
+    free(js);
+    return e;
+}
+static esp_err_t h_user_profiles(httpd_req_t *r) {
+    char *js = shutters_user_profiles_json();
+    if (!js) return httpd_resp_send_500(r);
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = httpd_resp_sendstr(r, js);
+    free(js);
+    return e;
+}
+static esp_err_t h_user_profile_save(httpd_req_t *r) {
+    char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    const char *why = NULL;
+    int rc = shutters_user_profile_save(body, &why);
+    free(body);
+    return send_verdict(r, rc, why);
+}
+static esp_err_t h_user_profile_delete(httpd_req_t *r) {
+    char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    cJSON *j = cJSON_Parse(body); free(body);
+    if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
+    const char *why = NULL;
+    int rc = shutters_user_profile_delete(jstr(j, "id"), &why);
+    cJSON_Delete(j);
+    return send_verdict(r, rc, why);
+}
+
 /* ── /api/volet/rename : {"id":"ancien","name":"nouveau"} -> change l'id + met a jour les references.
  * -4 = nom deja pris (on le signale pour un message clair cote UI). ── */
 static esp_err_t h_volet_rename(httpd_req_t *r) {
@@ -2175,6 +2214,9 @@ void web_ui_start(void) {
     reg(s, "/api/backup",       HTTP_GET,  h_backup);
     reg(s, "/api/log",          HTTP_GET,  h_log);
     reg(s, "/api/restore",      HTTP_POST, h_restore);
+    reg(s, "/api/profiles/user",        HTTP_GET,  h_user_profiles);
+    reg(s, "/api/profiles/user",        HTTP_POST, h_user_profile_save);
+    reg(s, "/api/profiles/user/delete", HTTP_POST, h_user_profile_delete);
     reg(s, "/api/restore/undo", HTTP_GET,  h_restore_undo_get);
     reg(s, "/api/restore/undo", HTTP_POST, h_restore_undo);
     reg(s, "/api/mqtt/discover", HTTP_GET, h_mqtt_discover);
