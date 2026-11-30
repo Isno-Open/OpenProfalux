@@ -7,11 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, REGION_CHIP, assembled, boardBands, boardProfiles, checkBoardProfiles, checkCatalog, checkContributed, chipBands, contributedProfiles, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
+import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, REGION_CHIP, assembled, boardBands, checkCatalog, checkContributed, chipBands, contributedProfiles, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
 
 /* Les profils du vrai catalogue que ce banc casse, par leur identifiant. */
 const PROFILE = { cameReplay: 'came-replay', eveno: 'eveno-enrol', neosol: 'neosol-enrol', profaluxEnrol: 'profalux-enrol', somfy: 'somfy-rts-enrol' } as const;
@@ -419,60 +419,4 @@ test('appel : un profil propose qui change son protocole fait echouer le generat
   assert.equal(r.status, 1);
   assert.match(r.stderr, /champ non modifiable/);
   assert.equal(existsSync(output), false);
-});
-
-/* Les profils declares par une carte (champ profiles de boards/<carte>.json) : derives, dans la bande de CETTE carte. */
-const BOARDS_DIR = fileURLToPath(new URL('../../boards', import.meta.url));
-const BAND_433 = '433';
-const BOARD_TEST = 'essai-868.json';
-/* Une carte qui ne cable que la radio 868, avec ses profils, a cote des vraies cartes (qui, elles, autorisent le 433). */
-function boardsWith(profiles: Json[]): string {
-  const dir = mkdtempSync(join(tmpdir(), 'boards-'));
-  for (const f of readdirSync(BOARDS_DIR).filter(f => f.endsWith('.json'))) copyFileSync(join(BOARDS_DIR, f), join(dir, f));
-  writeFileSync(join(dir, BOARD_TEST), JSON.stringify({ region: REGION_CHIP, bands_allowed_khz: [{ radio: BAND_868 }], profiles }));
-  return dir;
-}
-const boardOf = (dir: string) => {
-  const b = boardProfiles(dir).find(x => x.file === BOARD_TEST);
-  assert.ok(b);
-  return b;
-};
-const emptyContrib = (): string => contribDir([]);
-
-test('carte : seules les cartes qui declarent des profils sont lues ; aucune carte du depot ne le fait', () => {
-  assert.deepEqual(boardProfiles().map(b => b.file), []);
-  assert.deepEqual(boardProfiles(boardsWith([])).map(b => b.file), [BOARD_TEST]);
-});
-
-test('carte : un profil de carte suit les regles d\'un profil derive et la bande de SA carte', () => {
-  assert.equal(profile(real(), PROFILE.somfy).radio.band, BAND_433);
-  const ok = boardOf(boardsWith([derived(CONTRIB.base, PROFILE.eveno)]));
-  assert.deepEqual(checkBoardProfiles(ok, assembled(CATALOG_PATH, emptyContrib(), ok.path).doc, limits), []);
-  const off = boardOf(boardsWith([derived(CONTRIB.base, PROFILE.somfy)]));
-  assert.match(checkBoardProfiles(off, assembled(CATALOG_PATH, emptyContrib(), off.path).doc, limits).join(), /hors des bandes que la carte autorise/);
-  const rule = boardOf(boardsWith([{ ...derived(CONTRIB.base, PROFILE.eveno), protocol: 'rts' }]));
-  assert.match(checkBoardProfiles(rule, null, limits).join(), /profiles\[0\] : champ non modifiable dans un profil derive \(protocol\)/);
-});
-
-test('carte : ses profils ne vont que dans le firmware de cette carte, apres les profils proposes dont ils peuvent deriver', () => {
-  const contrib = contribDir([derived(CONTRIB.base, PROFILE.eveno)]);
-  const b = boardOf(boardsWith([derived(CONTRIB.child, CONTRIB.base)]));
-  const ids = (doc: unknown): string[] => (doc && typeof doc === 'object' && 'profiles' in doc && Array.isArray(doc.profiles) ? doc.profiles.map((p: Json) => p.id) : []);
-  const withBoard = ids(assembled(CATALOG_PATH, contrib, b.path).doc);
-  assert.ok(withBoard.indexOf(CONTRIB.base) >= 0 && withBoard.indexOf(CONTRIB.base) < withBoard.indexOf(CONTRIB.child));
-  assert.equal(ids(assembled(CATALOG_PATH, contrib).doc).includes(CONTRIB.child), false);
-  assert.match(assembled(CATALOG_PATH, contrib, boardOf(boardsWith([derived(CONTRIB.base, PROFILE.eveno)])).path).error, /deja pris/);
-});
-
-test('appel : un profil de carte hors de la bande de sa carte fait echouer le generateur', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'catalog-'));
-  const input = join(dir, 'profiles.json'), output = join(dir, 'catalog.generated.ts'), schemaPath = join(dir, 'profiles.schema.json');
-  writeFileSync(input, JSON.stringify(real()));
-  writeFileSync(schemaPath, JSON.stringify(schema));
-  const go = (boards: string) => spawnSync(process.execPath, [script, input, output, schemaPath, emptyContrib(), boards], { encoding: 'utf8' });
-  const good = go(boardsWith([derived(CONTRIB.base, PROFILE.eveno)]));
-  assert.equal(good.status, 0, good.stderr);
-  const bad = go(boardsWith([derived(CONTRIB.base, PROFILE.somfy)]));
-  assert.equal(bad.status, 1);
-  assert.match(bad.stderr, new RegExp(`${BOARD_TEST} : .*hors des bandes que la carte autorise`));
 });

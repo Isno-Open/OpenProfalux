@@ -38,13 +38,12 @@ endif()
 # manifeste restent des sources dans web/.
 set(UI_DIST "${CMAKE_CURRENT_LIST_DIR}/../../ui/dist")
 # Le catalogue embarque : celui du projet (web/profiles.json) plus les profils proposes, un par fichier dans
-# profiles/ a la racine du depot, plus ceux que la carte declare (champ profiles de ${BOARD_JSON}) :
-# tools/assemble_profiles.py, docs/PROFILES.md section 8. Engendre ici, jamais commis.
+# profiles/ a la racine du depot (tools/assemble_profiles.py, docs/PROFILES.md section 8). Engendre ici, jamais commis.
 set(CATALOG_SRC "${CMAKE_CURRENT_LIST_DIR}/web/profiles.json")
 set(CONTRIB_DIR "${CMAKE_CURRENT_LIST_DIR}/../../profiles")
 set(CATALOG_OUT "${CMAKE_BINARY_DIR}/catalog/profiles.json")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
-    execute_process(COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/../../tools/assemble_profiles.py" "${CATALOG_SRC}" "${CONTRIB_DIR}" "${CATALOG_OUT}" "${BOARD_JSON}"
+    execute_process(COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/../../tools/assemble_profiles.py" "${CATALOG_SRC}" "${CONTRIB_DIR}" "${CATALOG_OUT}"
                     RESULT_VARIABLE r)
     if(NOT r EQUAL 0)
         message(FATAL_ERROR "assemble_profiles.py n'a pas pu assembler le catalogue")
