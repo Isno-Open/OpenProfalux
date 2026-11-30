@@ -1701,7 +1701,7 @@ static esp_err_t h_io_sniff(httpd_req_t *r) {
  * (les codes d'action vivent dans profiles.json). Corps JSON :
  *   { "index":N, "tx":0|1, "rolling":N, "freq_khz":N,
  *     "cmd":"<hex 0x00 d'un bouton quelconque>",
- *     "overlay":{ "up":[[2,"0x00"],[5,"0xD3"]], "stop":[[2,"0xD2"],[5,"0xD2"]], "down":[[2,"0xC8"],[5,"0xD3"]] } }
+ *     "overlay":{ "up":[[2,"0x00"]], "stop":[[2,"0xD2"]], "down":[[2,"0xC8"]] } }
  * "enroll" contient le 0x30 deja capture. Sans ce champ, l'ancien flux fusionne reste accepte.
  * (tx=0, reprise sans emission : rolling et enroll obligatoires.)
  * La commande 0x00 donne cmd_target + le gabarit de charge utile + basse conso (variable de l'appareil) ;
