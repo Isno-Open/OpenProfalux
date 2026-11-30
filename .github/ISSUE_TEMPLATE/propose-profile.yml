@@ -9,6 +9,10 @@ body:
         Merci ! Un profil dit comment piloter une famille d'appareils : son protocole, son type, sa radio et sa méthode
         d'ajout. Le modèle est décrit dans [docs/PROFILES.md](https://github.com/Isno-Open/OpenProfalux/blob/main/docs/PROFILES.md).
 
+        **Le plus simple, si ton profil marche déjà sur ton boîtier** : Appareils › Profils › Modifier, puis
+        « Ajouter à OpenProfalux ». GitHub ouvre la proposition qui ajoute `profiles/<id>.json`, sans rien à remplir
+        ici. Ce modèle est le repli sans boîtier, ou pour décrire ce qu'un profil ne sait pas encore dire.
+
         **N'écris jamais ici une clé, un numéro de série ou une identité de télécommande.** Le catalogue est public :
         il ne porte que ce qui décrit une famille d'appareils, jamais un appareil. Les captures radio passent par le
         modèle « Capture radio », clé masquée.
@@ -44,8 +48,17 @@ body:
     attributes:
       label: Protocole
       description: Si tu ne le connais pas, choisis « Je ne sais pas » et joins une capture radio.
-      options: ["Profalux (KeeLoq)", "Somfy RTS", "CAME (code fixe, rejeu)", "Autre code fixe", "Je ne sais pas"]
+      options: ["Profalux (KeeLoq)", "Somfy RTS", "CAME TOP-432 (code fixe 12 bits)", "Autre code fixe (trame décrite plus bas)", "Copie brute du signal (rejeu)", "Je ne sais pas"]
     validations: { required: true }
+  - type: textarea
+    id: frame
+    attributes:
+      label: Trame d'un autre code fixe (seulement si « Autre code fixe »)
+      description: |
+        La durée de base (TE, en µs), le nombre de bits, la forme d'un 0 et d'un 1 (impulsion haute puis creux, en
+        multiples de TE), une éventuelle cellule de départ, poids fort ou faible d'abord (docs/PROFILES.md, 2.1).
+        Le nom du décodeur rtl_433 qui la lit, si tu le connais.
+      placeholder: "TE 320 µs, 12 bits, départ [1, 1], 0 = [2, 1], 1 = [1, 2], poids fort d'abord (rtl_433 : CAME-TOP432)"
   - type: dropdown
     id: method
     attributes:
@@ -67,6 +80,12 @@ body:
       label: Radio
       description: Bande et fréquence, si tu les connais (« Caler sur ma télécommande » dans les réglages avancés la mesure).
       placeholder: "868 MHz, 868,330 MHz"
+  - type: dropdown
+    id: modulation
+    attributes:
+      label: Modulation (copie seulement)
+      description: Un protocole natif impose la sienne. Pour une copie, celle de ta télécommande ; en FSK, donne la déviation dans les remarques.
+      options: ["OOK (la plupart des télécommandes 433)", "2-FSK", "GFSK", "Je ne sais pas"]
   - type: input
     id: models
     attributes:
@@ -94,7 +113,9 @@ body:
     id: json
     attributes:
       label: Le profil en JSON (facultatif)
-      description: Si tu l'as écrit, au format de firmware/main/web/profiles.json (schéma profiles.schema.json).
+      description: |
+        Copié depuis le boîtier (Appareils › Profils › Modifier › JSON), ou écrit à la main : un profil dérivé (id,
+        inherits, name et seulement ce qu'il change), comme dans profiles/README.md.
       render: json
   - type: textarea
     id: notes
