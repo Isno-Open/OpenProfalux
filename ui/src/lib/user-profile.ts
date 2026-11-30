@@ -1,0 +1,107 @@
+// Un profil de l'utilisateur (docs/PROFILES.md, section 5) : il DERIVE d'un profil existant et ne porte que ce qu'il
+// change. L'editeur tient un brouillon a plat ; ce module en tire le profil a enregistrer (sans les valeurs egales a la
+// base, qui restent heritees) et dit, champ par champ, s'il est herite ou remplace. Module pur : essaye sous node
+// (scripts/user-profile.test.ts).
+import type { Profile } from '../api/catalog.generated';
+type Tx = NonNullable<Profile['tx']>;
+type Gestures = NonNullable<Profile['instructions']>['gestures'];
+
+/* Statut de test d'un profil (catalogue, test.status). */
+export const TEST_STATUS = { tested: 'tested', untested: 'untested' } as const satisfies Record<string, NonNullable<Profile['test']>['status']>;
+
+/* Ce qu'un profil derive peut changer : le boitier refuse tout autre champ (catalog_load_user). */
+export interface Draft {
+  id: string;
+  inherits: string;
+  name: string;
+  description?: string;
+  brand?: string;
+  type?: string;
+  freq_khz?: number;
+  te_us?: number;
+  repeat_bit?: boolean;
+  rmt?: boolean;
+  frame_bits?: Tx['frame_bits'];
+  before?: string;
+  gestures?: Gestures;
+  tested: boolean;
+}
+/* Les champs du brouillon qui s'heritent (tous sauf l'identite du profil et son statut). */
+export type DraftField = Exclude<keyof Draft, 'id' | 'inherits' | 'name' | 'tested'>;
+
+/* La base, resolue (heritage applique) : ce que le derive prend quand il ne dit rien. */
+export interface BaseValues {
+  id: string;
+  name: string;
+  description?: string;
+  brand?: string;
+  type: string;
+  freq_khz: number;
+  te_us?: number;
+  repeat_bit?: boolean;
+  rmt?: boolean;
+  frame_bits?: Tx['frame_bits'];
+  before?: string;
+  gestures?: Gestures;
+}
+export const baseValues = (p: Profile): BaseValues => ({
+  id: p.id, name: p.name, description: p.description, brand: p.brand, type: p.types?.[0] ?? '', freq_khz: p.radio?.freq_khz ?? 0,
+  te_us: p.tx?.te_us, repeat_bit: p.tx?.repeat_bit, rmt: p.tx?.rmt, frame_bits: p.tx?.frame_bits,
+  before: p.instructions?.before, gestures: p.instructions?.gestures,
+});
+
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/* Une valeur du brouillon est REMPLACEE si elle est dite et differe de la base ; sinon elle s'herite. */
+export const isReplaced = (draft: Draft, base: BaseValues, field: DraftField): boolean =>
+  draft[field] !== undefined && !same(draft[field], base[field]);
+
+/* Le profil a enregistrer : son identite, son nom, et seulement ce qui differe de la base. */
+export function toProfile(draft: Draft, base: BaseValues): Profile {
+  const keep = <F extends DraftField>(f: F): Draft[F] | undefined => (isReplaced(draft, base, f) ? draft[f] : undefined);
+  const profile: Profile = { id: draft.id, inherits: draft.inherits, name: draft.name };
+  const description = keep('description'), brand = keep('brand'), type = keep('type'), freq = keep('freq_khz');
+  if (description !== undefined) profile.description = description;
+  if (brand !== undefined) profile.brand = brand;
+  if (type !== undefined) profile.types = [type];
+  if (freq !== undefined) profile.radio = { freq_khz: freq };
+  const tx: Tx = {};
+  const te = keep('te_us'), repeat = keep('repeat_bit'), rmt = keep('rmt'), bits = keep('frame_bits');
+  if (te !== undefined) tx.te_us = te;
+  if (repeat !== undefined) tx.repeat_bit = repeat;
+  if (rmt !== undefined) tx.rmt = rmt;
+  if (bits !== undefined) tx.frame_bits = bits;
+  if (Object.keys(tx).length) profile.tx = tx;
+  const instructions: NonNullable<Profile['instructions']> = {};
+  const before = keep('before'), gestures = keep('gestures');
+  if (before !== undefined) instructions.before = before;
+  if (gestures !== undefined) instructions.gestures = gestures;
+  if (Object.keys(instructions).length) profile.instructions = instructions;
+  profile.test = { status: draft.tested ? TEST_STATUS.tested : TEST_STATUS.untested };
+  return profile;
+}
+
+/* Le brouillon d'un profil derive : neuf (tout herite de la base), ou relu d'un profil deja enregistre. */
+export function toDraft(base: BaseValues, saved?: Profile, id = ''): Draft {
+  if (!saved) return { id, inherits: base.id, name: base.name, tested: false };
+  return {
+    id: saved.id, inherits: saved.inherits ?? base.id, name: saved.name,
+    description: saved.description, brand: saved.brand, type: saved.types?.[0], freq_khz: saved.radio?.freq_khz,
+    te_us: saved.tx?.te_us, repeat_bit: saved.tx?.repeat_bit, rmt: saved.tx?.rmt, frame_bits: saved.tx?.frame_bits,
+    before: saved.instructions?.before, gestures: saved.instructions?.gestures,
+    tested: saved.test?.status === TEST_STATUS.tested,
+  };
+}
+
+/* Identifiant d'un profil : le motif du schema (Profile.id), que le boitier controle aussi. */
+export const PROFILE_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+/* Un identifiant tire d'un nom : minuscules sans accents, tirets entre les mots. */
+export const idFromName = (name: string): string =>
+  name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+/* Un JSON colle (mode expert, import) a-t-il la forme d'un profil ? Seulement ce qu'il faut pour l'envoyer : le boitier
+   le controle en entier (catalog_load_user) et dit pourquoi il le refuse. */
+export function isProfileShape(p: unknown): p is Profile {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return false;
+  const id: unknown = Reflect.get(p, 'id'), name: unknown = Reflect.get(p, 'name');
+  return typeof id === 'string' && typeof name === 'string';
+}

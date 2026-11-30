@@ -10,7 +10,8 @@ defineEmits<{ choose: [profile: ProfileView] }>();
 
 <template>
   <button type="button" class="choice" :class="{ proposed }" @click="$emit('choose', profile)">
-    <span class="top"><b>{{ profile.name }}</b><OpBadge v-if="profile.band">{{ bandLabel(profile.band) }}</OpBadge><OpBadge v-if="proposed" :tone="TONE.accent">proposé</OpBadge></span>
+    <span class="top"><b>{{ profile.name }}</b><OpBadge v-if="profile.band">{{ bandLabel(profile.band) }}</OpBadge><OpBadge v-if="proposed" :tone="TONE.accent">proposé</OpBadge>
+      <OpBadge v-if="profile.user" :tone="TONE.neutral">mon profil</OpBadge><OpBadge v-if="!profile.tested" :tone="TONE.warning">non testé</OpBadge></span>
     <span class="sentence">{{ profile.description || METHOD_SENTENCE[profile.flow] }}</span>
     <span class="chevron" aria-hidden="true">›</span>
   </button>

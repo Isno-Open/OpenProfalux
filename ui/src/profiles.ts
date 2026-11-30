@@ -9,6 +9,7 @@ import {
 } from './domain';
 import { resolveProfiles } from './lib/detection';
 import { resolveProcedure, type ProcedureStep } from './lib/procedure';
+import { TEST_STATUS } from './lib/user-profile';
 import { ICON, type IconName } from './icons';
 import { state } from './store';
 
@@ -38,6 +39,8 @@ export interface ProfileView {
   models: string[];
   instructions: NonNullable<Profile['instructions']>;
   procedure: ProcedureStep[];   // la procedure du protocole pour cette methode, avec les textes du profil
+  user: boolean;                // ecrit par l'utilisateur (derive), pas livre
+  tested: boolean;              // son statut de test, le sien : il ne s'herite pas (docs/PROFILES.md, section 7)
 }
 
 export const catalog = (): Catalog | null => state.profiles;
@@ -53,6 +56,8 @@ const mechanismOf = (add: AddMethod, protocol: Protocol | undefined): Mechanism 
 const ENROL_FLOW: Partial<Record<Encoder, Flow>> = { [ENCODER.keeloq]: FLOW.enrolPfx, [ENCODER.somfyRts]: FLOW.createSomfy };
 const COPY_FLOW: Record<Mechanism, Flow> = { [MECHANISM.replay]: FLOW.replay, [MECHANISM.clone]: FLOW.learn, [MECHANISM.enrolment]: FLOW.learn };
 
+/* Le profil tel qu'il est ecrit (avant heritage) : son statut de test est le sien. */
+const ownProfile = (id: string): Profile | undefined => state.profiles?.profiles.find(p => p.id === id);
 function view(p: Profile): ProfileView | null {
   const protocol = protocols()[p.protocol ?? ''];
   const radio = p.radio ?? {};
@@ -65,6 +70,8 @@ function view(p: Profile): ProfileView | null {
     encoder: protocol.encoder, add: p.add, mechanism, flow, band: radio.band, freq_khz: radio.freq_khz, rx: radio.rx,
     tx: p.tx ?? {}, models: p.models ?? [], instructions: p.instructions ?? {},
     procedure: resolveProcedure(protocol.procedures[p.add], p.instructions ?? {}),
+    user: state.userProfiles.some(u => u.id === p.id),
+    tested: ownProfile(p.id)?.test?.status === TEST_STATUS.tested,
   };
 }
 
@@ -168,6 +175,10 @@ export interface TxField {
 
 /* Les champs reglables d'un profil, derives des cles de son bloc tx (jamais une liste en dur). La porteuse de Somfy
    RTS est celle de la norme : on la montre, on ne la regle pas. */
+/* Les formats de trame Somfy RTS (catalogue, tx.frame_bits) : le schema les enumere, le compilateur verifie la liste. */
+type FrameBits = NonNullable<NonNullable<Profile['tx']>['frame_bits']>;
+export const FRAME_FORMATS = [{ value: 56, label: '56 bits (standard)' }, { value: 80, label: '80 bits (étendu)' }] as const satisfies readonly { value: FrameBits; label: string }[];
+export const frameBitsOf = (v: unknown): FrameBits | undefined => FRAME_FORMATS.find(f => f.value === v)?.value;
 export function txFields(profile: ProfileView | null | undefined): TxField[] {
   if (!profile) return [];
   const tx = profile.tx, fields: TxField[] = [];
@@ -175,7 +186,7 @@ export function txFields(profile: ProfileView | null | undefined): TxField[] {
   if (tx.te_us !== undefined) fields.push({ name: TX_FIELD.te, label: "TE d'émission (µs)", kind: FIELD_KIND.number, defaultValue: tx.te_us });
   if (tx.repeat_bit !== undefined) fields.push({ name: TX_FIELD.repeat, label: 'Bit de répétition', help: 'Émettre comme la télécommande d\'origine.', kind: FIELD_KIND.toggle, defaultValue: tx.repeat_bit });
   if (tx.rmt !== undefined) fields.push({ name: TX_FIELD.rmt, label: 'Émission matérielle (RMT)', kind: FIELD_KIND.toggle, defaultValue: tx.rmt });
-  if (tx.frame_bits !== undefined) fields.push({ name: TX_FIELD.frameBits, label: 'Format de trame', kind: FIELD_KIND.choice, defaultValue: tx.frame_bits, options: [{ value: 56, label: '56 bits (standard)' }, { value: 80, label: '80 bits (étendu)' }] });
+  if (tx.frame_bits !== undefined) fields.push({ name: TX_FIELD.frameBits, label: 'Format de trame', kind: FIELD_KIND.choice, defaultValue: tx.frame_bits, options: FRAME_FORMATS.map(f => ({ ...f })) });
   return fields;
 }
 

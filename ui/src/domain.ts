@@ -106,11 +106,15 @@ export const TAB = {
 export type TabId = ValueOf<typeof TAB>;
 export const SECTION = {
   add: 'add', devices: 'devices', central: 'central', calibration: 'calib', captured: 'list',
-  learn: 'learn', replay: 'rejeu', procedure: 'ajout',
+  learn: 'learn', replay: 'rejeu', procedure: 'ajout', profiles: 'profils',
   wifi: 'wifi', mqtt: 'mqtt', cloud: 'cloud',
   device: 'device', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;
 export type SectionId = ValueOf<typeof SECTION>;
+/* Ce que fait l'ecran des profils, d'apres la suite de l'adresse : #remotes/profils/deriver/<base>,
+   #remotes/profils/modifier/<profil>, #remotes/profils/importer. Sans suite : la liste. */
+export const PROFILE_ACTION = { derive: 'deriver', edit: 'modifier', import: 'importer' } as const;
+export type ProfileAction = ValueOf<typeof PROFILE_ACTION>;
 /* Suite d'adresse qui ouvre la capture sur un appareil existant (#remotes/learn/-/<nom>). */
 export const EXISTING_DEVICE = '-';
 

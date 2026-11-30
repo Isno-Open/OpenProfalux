@@ -10,6 +10,7 @@ import DeviceListSection from './devices/DeviceListSection.vue';
 import CentralSection from './devices/CentralSection.vue';
 import CalibrationSection from './devices/CalibrationSection.vue';
 import CapturedSection from './devices/CapturedSection.vue';
+import ProfilesSection from './devices/ProfilesSection.vue';
 </script>
 
 <template>
@@ -19,5 +20,6 @@ import CapturedSection from './devices/CapturedSection.vue';
   <CentralSection v-else-if="route.section === SECTION.central" />
   <CalibrationSection v-else-if="route.section === SECTION.calibration" />
   <CapturedSection v-else-if="route.section === SECTION.captured" />
+  <ProfilesSection v-else-if="route.section === SECTION.profiles" :key="`prof-${route.rest.join('/')}`" />
   <AddDevice v-else />
 </template>

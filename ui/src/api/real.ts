@@ -2,7 +2,7 @@
 // corps que l'interface d'avant (app.js) : le firmware n'a rien a changer.
 import { FAILURE, HTTP_UNAUTHORIZED, OUT_OF_BAND, SCAN_STATE, type Command } from '../domain';
 import { json, post, requireOk, poll } from './http';
-import type { Catalog } from './catalog.generated';
+import type { Catalog, Profile } from './catalog.generated';
 import type {
   CaptureLast, DeviceFromRemoteReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxState, RadioSummary,
   ReplayCaptureReply, Session, ShutterOrder, ShutterReply, Status, Sweep,
@@ -48,6 +48,10 @@ export default {
   logout: (): Promise<unknown> => fetch('/api/logout', { method: 'POST' }),
   status: (signal?: AbortSignal) => json<Status>('/api/status', { signal }),
   profiles: (signal?: AbortSignal) => json<Catalog>('/profiles.json', { signal }),
+  /* Les profils de l'utilisateur (derives), enregistres sur le boitier ; il les controle et dit pourquoi il refuse. */
+  userProfiles: (signal?: AbortSignal) => json<Profile[]>('/api/profiles/user', { signal }),
+  saveUserProfile: (profile: Profile) => post<OkReply>('/api/profiles/user', profile),
+  deleteUserProfile: (id: string) => post<OkReply>('/api/profiles/user/delete', { id }),
   sendShutter: (order: ShutterOrder) => post<ShutterReply>('/api/shutter', order),
   saveDisplayOrder: (ids: string[]) => requireOk(post('/api/volet/order', { ids })),
 

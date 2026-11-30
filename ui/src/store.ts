@@ -4,7 +4,7 @@ import { reactive } from 'vue';
 import api from './api/index';
 import { whenUnauthorized } from './api/http';
 import type { OtaStatus, RadioSummary, ShutterOrder, Status } from './api/types';
-import type { Catalog } from './api/catalog.generated';
+import type { Catalog, Profile } from './api/catalog.generated';
 import { FAILURE, HTTP_UNAUTHORIZED, type Command } from './domain';
 import { updateAvailable } from './versions';
 
@@ -19,7 +19,8 @@ interface AppState {
   ready: boolean;                       // la session est connue (sinon on n'affiche rien)
   status: Status | null;                // /api/status
   statusOkAt: number | null;            // heure du dernier statut recu
-  profiles: Catalog | null;             // profiles.json, le catalogue (route protegee : lu apres la connexion)
+  profiles: Catalog | null;             // le catalogue : profiles.json, plus les profils de l'utilisateur (route protegee : lu apres la connexion)
+  userProfiles: Profile[];              // les profils de l'utilisateur, tels qu'enregistres sur le boitier (/api/profiles/user)
   isProtected: boolean;                 // /api/session : interface protegee par mot de passe
   loggedIn: boolean;
   offline: boolean;                     // le boitier ne repond plus
@@ -30,7 +31,7 @@ interface AppState {
 }
 
 export const state = reactive<AppState>({
-  ready: false, status: null, statusOkAt: null, profiles: null, isProtected: false, loggedIn: false, offline: false,
+  ready: false, status: null, statusOkAt: null, profiles: null, userProfiles: [], isProtected: false, loggedIn: false, offline: false,
   radioBusy: false, sending: null, updateAvailable: false, toast: null,
 });
 
@@ -57,11 +58,30 @@ whenUnauthorized(async () => {
    demarrage) : sans lui, Ajouter un appareil et les reglages d'emission n'ont rien a montrer. L'ancienne
    interface le redemandait de meme a chaque ecran qui en avait besoin. La requete est bornee comme celle du
    statut : un fichier qui ne vient pas ne retient ni le lancement ni les relectures, et se redemande ensuite. */
+/* Le catalogue livre, tel que lu : la base sur laquelle on remet les profils de l'utilisateur apres un changement. */
+let builtin: Catalog | null = null;
+const merged = (): Catalog | null => (builtin ? { ...builtin, profiles: [...builtin.profiles, ...state.userProfiles] } : null);
+/* Relit les profils de l'utilisateur apres un enregistrement ou une suppression : le boitier fait foi. */
+/* Les profils de l'utilisateur, ou aucun : un firmware d'avant (route absente) ou une reponse qui n'est pas une liste
+   ne doivent pas empecher de lire le catalogue. */
+const readUserProfiles = (signal?: AbortSignal): Promise<Profile[]> =>
+  api.userProfiles(signal).then(list => (Array.isArray(list) ? list : []), () => []);
+export async function reloadUserProfiles(): Promise<void> {
+  state.userProfiles = await readUserProfiles();
+  state.profiles = merged();
+}
+
 function loadProfiles(): Promise<void> {
   if (state.profiles) return Promise.resolve();
   if (!loadingProfiles) {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), PROFILES_TIMEOUT_MS);
-    loadingProfiles = api.profiles(controller.signal).then(p => { state.profiles = p; }, () => {})
+    loadingProfiles = api.profiles(controller.signal).then(async p => {
+      builtin = p;
+      /* Les profils de l'utilisateur derivent des profils livres : ajoutes a la suite, l'heritage les resout comme les
+         autres. Illisibles (firmware d'avant), le catalogue reste celui du projet. */
+      state.userProfiles = await readUserProfiles(controller.signal);
+      state.profiles = merged();
+    }, () => {})
       .finally(() => { clearTimeout(timer); loadingProfiles = null; });
   }
   return loadingProfiles;

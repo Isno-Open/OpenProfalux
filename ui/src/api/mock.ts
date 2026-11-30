@@ -9,7 +9,8 @@ import { BAND, BRAND, COMMAND, DEVICE_TYPE, FLAG, PROTOCOL, TRISTATE, TX_FIELD, 
 const MOCK_PROFILE = { copy: 'profalux-copy', enrol: 'profalux-enrol', replay: 'came-replay' } as const;
 import type realApi from './real';
 import type { CaptureRequest, CaptureResult } from './real';
-import type { Catalog } from './catalog.generated';
+import type { Catalog, Profile } from './catalog.generated';
+import { TEST_STATUS } from '../lib/user-profile';
 import type { Device, LearnedCommand, OkReply, PfxModel, PfxState, RadioSummary, RfFrame, Session, ShutterOrder, Status } from './types';
 
 const WRONG_PASSWORD = 'faux';   // le seul mot de passe refuse en mode mock (essai de l'ecran de connexion)
@@ -117,6 +118,8 @@ const okWith = <T extends object>(extra: T): OkReply & T => ({ ok: 1, ...extra }
 /* La meme frontiere que la vraie route (real.ts, json<Catalog>) : le texte du catalogue, que le generateur a valide
    contre son schema (scripts/gen-catalog.ts). Importe tel quel, le JSON n'aurait que des chaines, pas ses enumerations. */
 const PROFILES: Catalog = JSON.parse(JSON.stringify(profilesTable));
+/* Un profil de l'utilisateur deja enregistre, pour que l'ecran des profils montre les deux sortes. */
+let userProfiles: Profile[] = [{ id: 'franciaflex-enrol', inherits: 'profalux-enrol', name: 'Nouvelle télécommande Franciaflex', brand: 'Franciaflex', radio: { freq_khz: 868330 }, test: { status: TEST_STATUS.untested } }];
 /* Les modeles reconnus, comme le firmware les lit dans le catalogue (catalog.c) : dans l'ordre des profils. */
 const pfxModels = (): PfxModel[] => PROFILES.profiles.flatMap(p => (p.models ?? []).map(name => ({ name, profile: p.id })));
 
@@ -130,6 +133,28 @@ export default {
   },
   async logout(): Promise<unknown> { session.authed = false; return null; },
   async profiles(): Promise<Catalog> { return copy(PROFILES); },
+  /* Profils de l'utilisateur : la maquette refuse comme le boitier ce que l'ecran doit savoir montrer (base absente,
+     identifiant pris, profil utilise) ; les autres controles du boitier (champs, bande) ne sont pas imites. */
+  async userProfiles(): Promise<Profile[]> { return copy(userProfiles); },
+  async saveUserProfile(profile: Profile): Promise<OkReply> {
+    await wait(300);
+    const known = [...PROFILES.profiles, ...userProfiles].some(p => p.id === profile.inherits);
+    if (!known) return { ok: 0, err: `catalogue : base absente ou declaree apres (${profile.id})` };
+    if (PROFILES.profiles.some(p => p.id === profile.id)) return { ok: 0, err: `catalogue : identifiant deja pris (${profile.id})` };
+    const saved: Profile = { ...copy(profile), test: profile.test ?? { status: 'untested' } };
+    const at = userProfiles.findIndex(p => p.id === profile.id);
+    if (at >= 0) userProfiles[at] = saved; else userProfiles.push(saved);
+    return { ok: 1 };
+  },
+  async deleteUserProfile(id: string): Promise<OkReply> {
+    await wait(300);
+    const users = devices.filter(d => d.profile === id).length;
+    if (users) return { ok: 0, err: `utilise par ${users} appareil(s)` };
+    const child = userProfiles.find(p => p.inherits === id);
+    if (child) return { ok: 0, err: `le profil ${child.id} en derive` };
+    userProfiles = userProfiles.filter(p => p.id !== id);
+    return { ok: 1 };
+  },
   async status(): Promise<Status> {
     advance();
     return copy({
