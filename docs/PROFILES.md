@@ -260,8 +260,14 @@ type, la porteuse, les réglages d'émission, les textes de la procédure et le 
 et la bande ne se changent pas, et un profil ne porte jamais d'identité d'appareil. Ce profil reste sur le boîtier ; il
 se copie en JSON et s'importe sur un autre.
 
-Pour qu'un profil arrive chez tout le monde, il entre dans le catalogue du projet, `firmware/main/web/profiles.json`,
-par une issue ou une PR :
+Pour qu'un profil arrive chez tout le monde, le plus simple est le bouton **« Ajouter à OpenProfalux »** de l'éditeur :
+il montre le fichier tel qu'il partira, puis ouvre sur GitHub, depuis le compte de l'utilisateur, la proposition (PR)
+qui ajoute `profiles/<id>.json`. Aucun serveur du projet n'intervient. Les profils proposés vivent un par fichier dans
+`profiles/` : une proposition ne touche qu'un fichier. La CI les contrôle avec les règles d'un profil dérivé, et
+`tools/assemble_profiles.py` les ajoute au catalogue embarqué à la construction du firmware.
+
+Un profil qui change davantage (un protocole, un type, un modèle reconnu) entre dans le catalogue du projet,
+`firmware/main/web/profiles.json`, par une issue ou une PR :
 
 1. Choisir le type. Un type nouveau d'une famille que le firmware sait annoncer (`cover`, avec ou sans position) se
    déclare aussi : sa classe Home Assistant, ses commandes, ses boutons.
@@ -293,4 +299,5 @@ passent par le modèle « Capture radio ».
 | portail pas à pas | cycle déclaré par le type, suivi par le boîtier, plusieurs appuis espacés pour atteindre l'état demandé |
 | bande par appareil | contrôlée à l'enregistrement, à la capture et à l'émission (section 7) |
 | puissance | `max_dbm` est déclaré par chaque carte mais lu par aucun code |
-| profil écrit par l'utilisateur | enregistré sur le boîtier (Appareils › Profils) : il dérive d'un profil existant et ne garde que ce qu'il change. Le lecteur du catalogue le contrôle champ par champ (`catalog_load_user`), le boîtier contrôle la bande de sa carte et refuse de supprimer un profil utilisé. Fichier `profiles-user.json` du SPIFFS (survit à la mise à jour), compris dans la sauvegarde. Éditeur en champs ou en JSON, import et copie du JSON. Pas encore de bouton « Ajouter à OpenProfalux » |
+| profil écrit par l'utilisateur | enregistré sur le boîtier (Appareils › Profils) : il dérive d'un profil existant et ne garde que ce qu'il change. Le lecteur du catalogue le contrôle champ par champ (`catalog_load_user`), le boîtier contrôle la bande de sa carte et refuse de supprimer un profil utilisé. Fichier `profiles-user.json` du SPIFFS (survit à la mise à jour), compris dans la sauvegarde. Éditeur en champs ou en JSON, import et copie du JSON. « Ajouter à OpenProfalux » ouvre sur GitHub la proposition qui crée `profiles/<id>.json` |
+| profils proposés | un fichier par profil dans `profiles/` (même forme qu'un profil du boîtier), assemblés au catalogue embarqué par `tools/assemble_profiles.py` ; le générateur les contrôle en CI avec les règles d'un profil dérivé, lues dans `catalog.h` |

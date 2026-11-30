@@ -15,8 +15,8 @@ import api from '../../api/index';
 import { state, reloadUserProfiles, toast } from '../../store';
 import { frameBitsOf, profileById, txFields, types, typeView, mhz, type TxField } from '../../profiles';
 import { resolveProfiles } from '../../lib/detection';
-import { PROFILE_ID, isProfileShape, baseValues, idFromName, toDraft, toProfile, type BaseValues, type Draft } from '../../lib/user-profile';
-import { BUTTON, PROFILE_ACTION, TONE, TX_FIELD, type ProfileAction, type TxFieldName } from '../../domain';
+import { PROFILE_ID, TEST_STATUS, contributionText, contributionUrl, isProfileShape, baseValues, idFromName, toDraft, toProfile, type BaseValues, type Draft } from '../../lib/user-profile';
+import { BUTTON, CONTRIB_DIR, PROFILE_ACTION, PROJECT_BRANCH, PROJECT_REPO, TONE, TX_FIELD, type ProfileAction, type TxFieldName } from '../../domain';
 import type { Profile } from '../../api/catalog.generated';
 
 const props = defineProps<{ action: ProfileAction; target: string }>();
@@ -126,6 +126,10 @@ async function copyJson(): Promise<void> {
 }
 const usedBy = computed(() => (saved ? (state.status?.volets ?? []).filter(d => d.profile === saved.id).length : 0));
 const placeholder = (v: unknown): string => (v === undefined ? '' : String(v));
+/* Proposer au projet : le profil ENREGISTRE (celui que le boitier a accepte), montre tel qu'il partira. */
+const proposing = ref(false);
+const contribFile = (p: Profile): string => `${CONTRIB_DIR}/${p.id}.json`;
+const CONTRIBUTION = { repo: PROJECT_REPO, branch: PROJECT_BRANCH, dir: CONTRIB_DIR };
 </script>
 
 <template>
@@ -168,6 +172,19 @@ const placeholder = (v: unknown): string => (v === undefined ? '' : String(v));
       </OpField>
 
       <OpStatline v-if="refusal" :tone="TONE.danger">{{ refusal }}</OpStatline>
+      <div v-if="saved" class="propose">
+        <OpButton v-if="!proposing" @click="proposing = true">Ajouter à OpenProfalux</OpButton>
+        <template v-else>
+          <p class="hint">GitHub va ouvrir, depuis ton compte, une proposition (PR) qui ajoute ce fichier au projet. Les mainteneurs la relisent ;
+            acceptée, ton profil arrive chez tout le monde à la mise à jour suivante. Voici exactement ce qui part : <b>{{ contribFile(saved) }}</b></p>
+          <OpStatline v-if="saved.test?.status !== TEST_STATUS.tested" :tone="TONE.warning">Ce profil est « non testé » : il sera proposé comme tel. Teste-le sur ton appareil avant, si tu peux.</OpStatline>
+          <pre class="json">{{ contributionText(saved) }}</pre>
+          <div class="row end">
+            <OpButton :variant="BUTTON.ghost" @click="proposing = false">Fermer</OpButton>
+            <OpButton :variant="BUTTON.primary" :href="contributionUrl(saved, CONTRIBUTION)">Ouvrir la proposition sur GitHub</OpButton>
+          </div>
+        </template>
+      </div>
       <div class="row end">
         <OpButton :variant="BUTTON.ghost" @click="emit('done')">Annuler</OpButton>
         <OpButton @click="copyJson">Copier le JSON</OpButton>
@@ -184,4 +201,7 @@ const placeholder = (v: unknown): string => (v === undefined ? '' : String(v));
 .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 textarea.op-input{resize:vertical;min-height:2.5em}
 .row.end{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.propose{display:grid;gap:10px;border-top:1px solid var(--border);padding-top:14px}
+.hint{margin:0;font-size:.85rem;color:var(--muted)}
+.json{margin:0;padding:10px 12px;max-height:16em;overflow:auto;font-family:var(--mono);font-size:.8rem;background:color-mix(in srgb,var(--muted) 10%,transparent);border-radius:var(--radius-sm)}
 </style>

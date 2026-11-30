@@ -105,3 +105,12 @@ export function isProfileShape(p: unknown): p is Profile {
   const id: unknown = Reflect.get(p, 'id'), name: unknown = Reflect.get(p, 'name');
   return typeof id === 'string' && typeof name === 'string';
 }
+
+/* Le fichier d'un profil propose, tel qu'il part : le profil, en JSON lisible, termine par un saut de ligne. */
+export const contributionText = (p: Profile): string => `${JSON.stringify(p, null, 2)}\n`;
+/* « Ajouter a OpenProfalux » : la page de GitHub qui cree profiles/<id>.json, preremplie. Pour qui n'a pas les droits
+   sur le depot, GitHub cree lui-meme le fork et la PR, depuis le compte de l'utilisateur ; aucun serveur du projet
+   n'intervient (issue #134, section 9). */
+export interface ContributionTarget { repo: string; branch: string; dir: string }
+export const contributionUrl = (p: Profile, t: ContributionTarget): string =>
+  `${t.repo}/new/${t.branch}/${t.dir}?filename=${encodeURIComponent(`${p.id}.json`)}&value=${encodeURIComponent(contributionText(p))}`;

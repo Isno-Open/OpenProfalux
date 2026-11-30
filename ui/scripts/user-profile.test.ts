@@ -5,9 +5,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { CATALOG_PATH } from './gen-catalog.ts';
-import { PROFILE_ID, TEST_STATUS, baseValues, idFromName, isReplaced, toDraft, toProfile, type Draft } from '../src/lib/user-profile.ts';
+import { basename } from 'node:path';
+import { CATALOG_PATH, CONTRIB_DIR } from './gen-catalog.ts';
+import { PROFILE_ID, TEST_STATUS, baseValues, contributionText, contributionUrl, idFromName, isReplaced, toDraft, toProfile, type Draft } from '../src/lib/user-profile.ts';
 import type { Catalog, Profile } from '../src/api/catalog.generated.ts';
+import { CONTRIB_DIR as UI_CONTRIB_DIR, PROJECT_BRANCH, PROJECT_REPO } from '../src/domain.ts';
 
 const doc: Catalog = JSON.parse(readFileSync(CATALOG_PATH, 'utf8'));
 const detect = createRequire(import.meta.url)(fileURLToPath(new URL('../../firmware/main/web/pyramid-detect.js', import.meta.url)));
@@ -50,4 +52,15 @@ test('un identifiant tire d\'un nom suit le motif du schema', () => {
   for (const name of ['Volet Franciaflex', '  Été 2026 !', 'a--b']) assert.match(idFromName(name), PROFILE_ID, name);
   const schema = JSON.parse(readFileSync(new URL('../../firmware/main/web/profiles.schema.json', import.meta.url), 'utf8'));
   assert.equal(PROFILE_ID.source, schema.$defs.Profile.properties.id.pattern);
+});
+
+test('proposer : la page de GitHub cree <id>.json dans le dossier que le generateur assemble, avec le profil tel quel', () => {
+  assert.ok(base);
+  const b = baseValues(base);
+  const p = toProfile({ ...toDraft(b, undefined, USER_ID), freq_khz: OTHER_FREQ }, b);
+  const url = new URL(contributionUrl(p, { repo: PROJECT_REPO, branch: PROJECT_BRANCH, dir: UI_CONTRIB_DIR }));
+  assert.ok(url.pathname.endsWith(`/${basename(CONTRIB_DIR)}`), url.pathname);
+  assert.equal(url.searchParams.get('filename'), `${USER_ID}.json`);
+  assert.equal(url.searchParams.get('value'), contributionText(p));
+  assert.deepEqual(JSON.parse(url.searchParams.get('value') ?? ''), p);
 });

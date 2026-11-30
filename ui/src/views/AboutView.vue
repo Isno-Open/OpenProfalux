@@ -4,13 +4,14 @@ import { onMounted, ref } from 'vue';
 import api from '../api/index';
 import OpCard from '../components/base/OpCard.vue';
 import AppLogo from '../components/domain/AppLogo.vue';
+import { PROJECT_REPO } from '../domain';
 const version = ref('');
 onMounted(async () => { const s = await api.otaStatus().catch(() => null); version.value = s ? s.version : ''; });
 const LINKS = [
   { href: 'https://www.isno.fr/projets/openprofalux', text: 'Projet et guide sur isno.fr' },
   { href: 'https://www.isno.fr/boutique/isno-super', text: 'Carte ISNO Super, toute faite et sans câblage (en précommande)' },
-  { href: 'https://github.com/Isno-Open/OpenProfalux', text: 'Code source sur GitHub' },
-  { href: 'https://github.com/Isno-Open/OpenProfalux/releases', text: 'Dernières versions' },
+  { href: PROJECT_REPO, text: 'Code source sur GitHub' },
+  { href: `${PROJECT_REPO}/releases`, text: 'Dernières versions' },
 ];
 </script>
 

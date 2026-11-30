@@ -34,7 +34,8 @@ async function remove(p: ProfileView): Promise<void> {
 </script>
 
 <template>
-  <ProfileEditor v-if="action" :action="action" :target="target" @done="navigate(base())" />
+  <!-- L'editeur lit le catalogue et les profils de l'utilisateur a son ouverture : il attend qu'ils soient lus (F5). -->
+  <template v-if="action"><ProfileEditor v-if="state.profiles" :action="action" :target="target" @done="navigate(base())" /></template>
   <div v-else class="profiles">
     <OpCard title="Mes profils" sub="Un profil à toi dérive d'un profil existant et ne garde que ce qu'il change. Le modifier change tous les appareils qui le suivent.">
       <OpStatline v-if="refusal" :tone="TONE.danger">{{ refusal }}</OpStatline>

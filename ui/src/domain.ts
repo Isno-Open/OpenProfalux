@@ -111,6 +111,11 @@ export const SECTION = {
   device: 'device', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;
 export type SectionId = ValueOf<typeof SECTION>;
+/* Le depot du projet sur GitHub, sa branche principale, et le dossier des profils proposes (un fichier par profil,
+   assemble au catalogue a la construction : tools/assemble_profiles.py). */
+export const PROJECT_REPO = 'https://github.com/Isno-Open/OpenProfalux';
+export const PROJECT_BRANCH = 'main';
+export const CONTRIB_DIR = 'profiles';
 /* Ce que fait l'ecran des profils, d'apres la suite de l'adresse : #remotes/profils/deriver/<base>,
    #remotes/profils/modifier/<profil>, #remotes/profils/importer. Sans suite : la liste. */
 export const PROFILE_ACTION = { derive: 'deriver', edit: 'modifier', import: 'importer' } as const;
