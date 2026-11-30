@@ -137,16 +137,20 @@ export function protectionRemoved(): void {
   launch();
 }
 
-/* Une commande a la fois : pendant qu'elle part, les autres boutons sont grises (pas de matraquage). */
-export async function sendCommand(order: ShutterOrder): Promise<void> {
-  if (state.radioBusy) return;
+/* Une commande a la fois : pendant qu'elle part, les autres boutons sont grises (pas de matraquage). true : le
+   boitier l'a emise ; false : rien n'est parti (radio occupee, refus, garde de bande, erreur), et un message le dit. */
+export async function sendCommand(order: ShutterOrder): Promise<boolean> {
+  if (state.radioBusy) { toast('Radio occupée, réessaie dans un instant'); return false; }
   state.radioBusy = true;
   state.sending = { id: order.id, cmd: order.cmd };
   try {
     const r = await api.sendShutter(order);
+    if (r && r.ok === 1) return true;
     if (r && r.busy) toast('Émission déjà en cours sur une autre carte, réessaie');
     else if (r && r.refused) toast('Rien émis : cet appareil n\'a pas de bouton pour cette commande, ou sa trame n\'a pas été captée');
-  } catch { toast('Radio occupée, réessaie dans un instant'); }
+    else toast('Rien émis : le boîtier a refusé la commande');
+    return false;
+  } catch { toast('Radio occupée, réessaie dans un instant'); return false; }
   finally { state.radioBusy = false; state.sending = null; refresh(); }
 }
 

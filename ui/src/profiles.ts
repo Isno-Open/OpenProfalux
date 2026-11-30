@@ -98,6 +98,7 @@ export interface TypeView {
   dpad: Record<MoveCommand, string>;          // libelles des commandes (pave, Home Assistant, cloud)
   capture: { cmd: Command; label: string }[]; // un creneau de capture par bouton
   stepLabel: string | null;                   // le bouton pas a pas du type (portail), null s'il n'en a pas
+  timed: boolean;                             // le boitier suit sa course (volet positionnel, portail pas a pas) : il s'etalonne
   buttons: PadButton[];                       // les boutons declares, dans l'ordre de leur place (rangee, puis colonne) : le pave
 }
 /** Un bouton du pave d'un appareil : la commande qu'il envoie, et son libelle. */
@@ -105,7 +106,7 @@ export interface PadButton { cmd: Command; label: string }
 const DEFAULT_DPAD: Record<MoveCommand, string> = { [COMMAND.up]: 'Montée', [COMMAND.stop]: 'Stop', [COMMAND.down]: 'Descente' };
 export function typeView(key: string): TypeView {
   const t = types()[key];
-  if (!t) return { key, label: 'Volet', positional: true, dpad: DEFAULT_DPAD, capture: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })), stepLabel: null, buttons: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })) };
+  if (!t) return { key, label: 'Volet', positional: true, dpad: DEFAULT_DPAD, capture: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })), stepLabel: null, timed: true, buttons: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })) };
   const dpad = { [COMMAND.up]: t.commands.up.label, [COMMAND.stop]: t.commands.stop.label, [COMMAND.down]: t.commands.down.label };
   const capture = t.buttons.map(b => ({
     cmd: captureSlot(b.command),
@@ -114,7 +115,7 @@ export function typeView(key: string): TypeView {
   const step = t.buttons.find(b => b.command === STEP);
   const buttons = [...t.buttons].sort((a, b) => a.position.row - b.position.row || a.position.col - b.position.col)
     .flatMap(b => (isCommand(b.command) ? [{ cmd: b.command, label: b.label ?? (isMoveCommand(b.command) ? dpad[b.command] : t.label) }] : []));
-  return { key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture, stepLabel: step ? step.label ?? t.label : null, buttons };
+  return { key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture, stepLabel: step ? step.label ?? t.label : null, timed: t.positional || !!step, buttons };
 }
 
 /* Le type d'un appareil : la cle que porte sa fiche (le firmware traduit l'ancien numero, mode legacy). Une cle que

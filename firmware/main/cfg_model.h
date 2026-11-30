@@ -21,6 +21,8 @@
 #define SH_MAX_REMOTES 16
 /* Nom du fichier d'une capture de rejeu : "rj" + 8 chiffres hexadecimaux + ".json", zero final compris. */
 #define CFG_REPLAY_NAME_LEN 16
+/* Cle de la porteuse (kHz) dans le document d'une capture de rejeu : {"f":freq_khz,"up":"<csv>",...}. */
+#define REPLAY_KEY_FREQ "f"
 
 /* Protocole d'emission d'un volet VIRTUEL (qui GENERE sa trame). Profalux/KeeLoq est le
  * seul cable aujourd'hui, et vaut 0 : les volets deja persistes, sans ce champ, le

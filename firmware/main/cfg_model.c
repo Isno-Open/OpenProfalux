@@ -334,7 +334,7 @@ cfg_capture_rc_t cfg_device_store_capture(const cfg_model_t *m, volet_t *v, cons
         p += (size_t)snprintf(csv + p, cap - p, "%s%d", i ? "," : "", lvl[i] ? (int)us[i] : -(int)us[i]);
     cJSON *j = v->rejeu ? cJSON_Parse(v->rejeu) : NULL;
     if (!j) j = cJSON_CreateObject();
-    cJSON_DeleteItemFromObject(j, "f");   cJSON_AddNumberToObject(j, "f", freq);
+    cJSON_DeleteItemFromObject(j, REPLAY_KEY_FREQ);   cJSON_AddNumberToObject(j, REPLAY_KEY_FREQ, freq);
     cJSON_DeleteItemFromObject(j, cmd);   cJSON_AddStringToObject(j, cmd, csv);
     char *out = cJSON_PrintUnformatted(j);
     cJSON_Delete(j); free(csv);
@@ -599,6 +599,15 @@ const catalog_profile_t *cfg_device_assign_profile(volet_t *v, const char *wante
     if (p && (p->encoder != enc || p->enrol != v->virt)) {
         ESP_LOGW(TAG, "'%s' : profil %s refuse (autre encodeur ou autre methode)", v->id, wanted);
         p = NULL;
+    }
+    /* Le profil deja pose ne vaut que s'il correspond encore a l'appareil : une copie KeeLoq reprise en rejeu brut,
+     * ou un clone devenu virtuel, change d'encodeur ou de methode et doit changer de profil (porteuse, boutons,
+     * garde de bande raisonnent sur lui). Un profil que ce catalogue ne connait pas est garde (il vient d'une autre
+     * version) ; une fiche encore vide garde le profil choisi a l'ajout, qui la typera a sa premiere trame. */
+    const catalog_profile_t *had = catalog_profile(v->profile);
+    if (had && enc != CAT_ENC_NONE && (had->encoder != enc || had->enrol != v->virt)) {
+        ESP_LOGW(TAG, "'%s' : profil %s abandonne, il ne correspond plus a l'appareil", v->id, v->profile);
+        v->profile[0] = 0;
     }
     if (!p && !v->profile[0] && enc != CAT_ENC_NONE) p = catalog_profile_infer(enc, v->virt, v->marque);
     if (p) strlcpy(v->profile, p->id, sizeof v->profile);

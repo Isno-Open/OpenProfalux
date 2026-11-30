@@ -629,7 +629,7 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
     if (!j) return false;
     /* Frequence d'emission : la fiche (editable dans Modifier, par appareil) prime sur la frequence
      * captee. Permet de faire cohabiter CAME, Profalux et Eveno sur des frequences differentes. */
-    uint32_t freq = v->freq_khz ? v->freq_khz : (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItem(j, "f"));
+    uint32_t freq = v->freq_khz ? v->freq_khz : (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItem(j, REPLAY_KEY_FREQ));
     /* `cmd` est le creneau du bouton qui porte la commande (cfg_device_slot) : un portail a bouton unique
      * rejoue sa trame unique pour Ouvrir, Stop et Fermer parce que son type le declare (cycle du bouton
      * pas a pas), plus par un repli sur la premiere trame venue. Creneau sans capture : rien emis. */
@@ -765,9 +765,19 @@ static tx_params_t tx_params_of(const volet_t *v) {
 /* Garde de bande sur une fiche (#134, etape 7) : sa porteuse, celle de la fiche ou de son profil, n'est couverte par
  * aucune radio de la carte. La fiche GARDE sa valeur (une sauvegarde ou une migration ne la change pas en silence) ;
  * la garde d'emission (cc1101.c) refuse chaque trame, et l'interface montre l'appareil en erreur. */
+/* La porteuse sur laquelle l'appareil emet vraiment : un rejeu prend celle de la fiche, sinon celle de SA CAPTURE
+ * (rejeu_emit), jamais celle du profil. Capture pas encore relue : inconnue (0). */
+static uint32_t emitted_freq_khz(const volet_t *v) {
+    if (!cfg_device_is_replay(v)) return tx_params_of(v).freq_khz;
+    if (v->freq_khz) return v->freq_khz;
+    cJSON *j = v->rejeu ? cJSON_Parse(v->rejeu) : NULL;
+    const uint32_t f = j ? (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItem(j, REPLAY_KEY_FREQ)) : 0;
+    cJSON_Delete(j);
+    return f;
+}
 static bool out_of_band(const volet_t *v) {
     if (v->central || is_zone(v)) return false;   /* n'emet rien par lui-meme */
-    const uint32_t f = tx_params_of(v).freq_khz;
+    const uint32_t f = emitted_freq_khz(v);
     return f && cc1101_radio_for_khz(f) < 0;
 }
 /* Au chargement et a la restauration : chaque fiche hors bande est dite, sans etre modifiee. */
@@ -775,7 +785,7 @@ static void warn_out_of_band(void) {
     for (int i = 0; i < s_nvolets; i++)
         if (out_of_band(&s_volets[i]))
             ESP_LOGE(TAG, "'%s' : porteuse %u kHz hors des bandes de la carte, gardee ; le boitier n'emettra rien pour cet appareil",
-                     s_volets[i].id, (unsigned)tx_params_of(&s_volets[i]).freq_khz);
+                     s_volets[i].id, (unsigned)emitted_freq_khz(&s_volets[i]));
 }
 
 static bool emit_virt_profalux(volet_t *v, catalog_cmd_t cmd) {
@@ -952,10 +962,12 @@ static const catalog_cycle_t *step_cycle_of(const volet_t *v) {
 static step_state_t step_state(const volet_t *v) {
     return (step_state_t){ .dir = v->dir, .at_open = v->dir == 0 && v->position <= 1, .at_closed = v->dir == 0 && v->position >= 99 };
 }
-/* Position du cycle : celle suivie, ou, pour une fiche qui ne l'a jamais suivie, celle d'un portail au repos. */
+/* Position du cycle : celle suivie, ou, pour une fiche qui ne l'a jamais suivie, celle d'un portail au repos. Ferme,
+ * sauf s'il est connu ouvert : un appareil neuf est cree a mi-course (50), et un portail neuf est presque toujours
+ * ferme ; le croire ouvert ferait annoncer « fermeture » au premier appui, qui l'ouvre. */
 static uint8_t step_next_of(volet_t *v, const catalog_cycle_t *c) {
     if (!v->step_known || v->step_next >= c->len) {
-        v->step_next = step_next_at_rest(c, v->position >= 99);
+        v->step_next = step_next_at_rest(c, v->position > 1);
         v->step_known = true;
     }
     return v->step_next;
@@ -1026,6 +1038,7 @@ static int step_command(volet_t *v, const catalog_cycle_t *c, catalog_cmd_t want
  * chaque appui : pendant l'attente, le portail peut atteindre une butee, et la carte saute alors le stop prevu ; un
  * nombre d'appuis fige d'avance finirait par un appui de trop. */
 static void publish_volet_state(volet_t *v);   /* defini plus bas */
+static void sync_defer_counter(uint32_t serial, uint16_t cnt);   /* defini plus bas, avec la synchro inter-cartes */
 /* true : un appui est parti (la rafale a pris du temps, l'heure d'avant n'est plus la bonne). */
 static bool step_tick(volet_t *v, int64_t now) {
     if (!v->step_planned || now < v->step_due_us) return false;
@@ -1041,9 +1054,14 @@ static bool step_tick(volet_t *v, int64_t now) {
     }
     if (!step_press_once(v, c)) return false;
     publish_volet_state(v);
+    /* Un appui planifie part hors de shutters_cmd_synced : l'identite virtuelle partagee avec une autre carte doit
+     * quand meme apprendre le compteur consomme, sinon l'autre carte reemettrait des compteurs deja vus. */
+    if (v->virt) sync_defer_counter(v->virt_serial, v->virt_counter);
     if (step_remaining(v, c, want) > 0 && v->step_left > 1) {
         v->step_planned = true; v->step_left--;
-        v->step_due_us = now + (int64_t)c->press_gap_ms * 1000;
+        /* depuis la fin de la rafale, pas depuis `now` (pris avant) : sinon l'ecart reel entre deux appuis serait
+         * press_gap_ms moins la duree de la rafale, et le moteur pourrait ignorer l'appui */
+        v->step_due_us = esp_timer_get_time() + (int64_t)c->press_gap_ms * 1000;
     }
     return true;
 }
@@ -1415,6 +1433,12 @@ static void sync_pub_counter(uint32_t serial, uint16_t cnt) {
     char t[48], p[8]; sync_topic(t, sizeof t, "counter", serial);
     snprintf(p, sizeof p, "%u", cnt);
     mqtt_pub_raw(t, p, 0, 1);              /* retained : une carte au boot reprend le niveau */
+}
+/* Meme publication, SOUS LOCK (boucle de suivi) : differee jusqu'a sa liberation. */
+static void sync_defer_counter(uint32_t serial, uint16_t cnt) {
+    char t[48], p[8]; sync_topic(t, sizeof t, "counter", serial);
+    snprintf(p, sizeof p, "%u", cnt);
+    pub_defer(t, p, 0, 1);
 }
 static void sync_pub_busy(uint32_t serial, bool on) {
     char t[48]; sync_topic(t, sizeof t, "busy", serial);
@@ -1899,9 +1923,9 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
 static int assign_from_journal(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
     /* Codes des boutons d'une telecommande KeeLoq : catalogue (protocole de l'encodeur KeeLoq). */
     const struct { const char *action; int btn; } CMD[] = {
-        { "up",   catalog_code(CAT_ENC_KEELOQ, CAT_CMD_UP) },
-        { "stop", catalog_code(CAT_ENC_KEELOQ, CAT_CMD_STOP) },
-        { "down", catalog_code(CAT_ENC_KEELOQ, CAT_CMD_DOWN) } };
+        { catalog_cmd_name(CAT_CMD_UP),   catalog_code(CAT_ENC_KEELOQ, CAT_CMD_UP) },
+        { catalog_cmd_name(CAT_CMD_STOP), catalog_code(CAT_ENC_KEELOQ, CAT_CMD_STOP) },
+        { catalog_cmd_name(CAT_CMD_DOWN), catalog_code(CAT_ENC_KEELOQ, CAT_CMD_DOWN) } };
     char bits[3][SH_BITS_LEN] = {{0}};
     LOCK();
     /* du plus recent au plus ancien : s_rfhead est la prochaine place libre de l'anneau */

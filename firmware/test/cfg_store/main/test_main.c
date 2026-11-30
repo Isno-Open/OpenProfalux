@@ -560,6 +560,16 @@ int main(void) {
             unread.freq_khz = came ? came->freq_khz : 0;
             cfg_device_inherit_equal(&unread, came);
             CHECK(came && unread.freq_khz == came->freq_khz, "rejeu non relu : la porteuse egale au profil reste ecrite");
+            /* Une copie KeeLoq reprise en rejeu brut change de profil ; une fiche vide garde celui choisi a l'ajout. */
+            volet_t moved; memset(&moved, 0, sizeof moved);
+            strlcpy(moved.profile, PROFALUX_COPY, sizeof moved.profile);
+            moved.rejeu = capture;
+            const catalog_profile_t *now_p = cfg_device_assign_profile(&moved, NULL);
+            CHECK(now_p && now_p->encoder == CAT_ENC_RAW_REPLAY, "copie reprise en rejeu : profil de rejeu (%s)", moved.profile);
+            volet_t fresh_add; memset(&fresh_add, 0, sizeof fresh_add);
+            strlcpy(fresh_add.profile, PROFALUX_COPY, sizeof fresh_add.profile);
+            cfg_device_assign_profile(&fresh_add, NULL);
+            CHECK(!strcmp(fresh_add.profile, PROFALUX_COPY), "fiche vide : le profil choisi a l'ajout est garde (%s)", fresh_add.profile);
         }
 
         /* Fiche vide, rejeu sans capture, copie : leur encodeur, et le profil que leur donne la migration.

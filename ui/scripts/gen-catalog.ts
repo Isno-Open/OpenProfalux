@@ -9,6 +9,7 @@
 //   2. les regles qui relient les parties (docs/PROFILES.md, section 7) : checkCatalog.
 // Une seule erreur suffit a refuser : rien n'est engendre, et le code de sortie vaut 1.
 import { createRequire } from 'node:module';
+import { COMMAND, MOVE_COMMANDS } from '../src/domain.ts';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,12 +39,12 @@ const entries = (x: unknown): [string, Json][] => Object.entries(obj(x)).filter(
 
 /* Valeurs du catalogue que les regles nomment (les memes que le schema enumere). */
 const BUTTONS = { fixed: 'fixed', free: 'free' } as const;
-const STEP_COMMAND = 'step';
+const STEP_COMMAND = COMMAND.step;
 const STEP_INSTRUCTION = 'instruction';
 /* Ce qu'une capture sait ranger pour un protocole a boutons libres (rejeu brut) : une trame par commande up, stop et
    down (rejeu_cmds du firmware), le bouton pas a pas sous up. Un autre bouton serait propose a la capture sans pouvoir
    y etre enregistre ni emis (revue de la PR #156). */
-export const CAPTURED_COMMANDS: readonly string[] = ['up', 'stop', 'down', STEP_COMMAND];
+export const CAPTURED_COMMANDS: readonly string[] = [...MOVE_COMMANDS, STEP_COMMAND];
 
 /** Bande autorisee d'une radio, telle qu'une carte la declare (boards/<carte>.json). */
 export interface BandAllowed { radio: string; low: number; high: number }

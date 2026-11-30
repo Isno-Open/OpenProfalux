@@ -14,10 +14,10 @@ export const somfyDriver: AddDriver = {
     seconds: 0,
     allowed: computed(() => !!created.value),
     async run() {
-      await sendCommand({ id: created.value, cmd: COMMAND.prog });
-      return { ok: true, tone: TONE.ok, text: 'Appairage émis.' };
+      if (await sendCommand({ id: created.value, cmd: COMMAND.prog })) return { ok: true, tone: TONE.ok, text: 'Appairage émis.' };
+      return { ok: false, tone: TONE.danger, text: 'Appairage non émis : rien n\'est parti, réessaie.' };
     },
   },
-  command: (cmd: Command) => sendCommand({ id: created.value, cmd }),
+  command: async (cmd: Command) => { await sendCommand({ id: created.value, cmd }); },
   sending: computed(() => (state.sending && state.sending.id === created.value ? state.sending.cmd : '')),
 };

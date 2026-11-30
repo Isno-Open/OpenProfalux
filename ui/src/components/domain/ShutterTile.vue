@@ -43,7 +43,7 @@ const signal = computed(() => {
   for (const f of status.value?.rf ?? []) if (props.device.serials.includes(f.serial)) return f.rssi;
   return null;
 });
-const send = (cmd: Command, value?: number): Promise<void> =>
+const send = (cmd: Command, value?: number): Promise<boolean> =>
   sendCommand(value == null ? { id: props.device.id, cmd } : { id: props.device.id, cmd, value });
 </script>
 
