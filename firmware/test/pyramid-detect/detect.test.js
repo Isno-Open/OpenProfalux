@@ -62,7 +62,8 @@ test('traits : certains filtrants, mais seule la bande est detectable', () => {
 test('bande 433 seule : CAME et Somfy proposes, utilisateur choisit', () => {
   const r = rankProfiles({ [TRAIT.band]: BAND.mhz433 }, DOC);
   assert.equal(r.ambiguous, true);
-  assert.deepEqual(brands(r), [BRAND.came, BRAND.somfy]);
+  /* une marque peut avoir plusieurs profils (CAME : rejeu brut et code fixe) : on compare les marques proposees */
+  assert.deepEqual([...new Set(brands(r))], [BRAND.came, BRAND.somfy]);
 });
 
 test('bande 433 + protocole came : CAME seul, Somfy ecarte', () => {
