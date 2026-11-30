@@ -7,6 +7,7 @@ import type { OtaStatus, RadioSummary, ShutterOrder, Status } from './api/types'
 import type { Catalog, Profile } from './api/catalog.generated';
 import { FAILURE, HTTP_UNAUTHORIZED, type Command } from './domain';
 import { updateAvailable } from './versions';
+import { catalogWithUser } from './lib/user-profile';
 
 const STATUS_PERIOD_MS = 3000;          // comme app.js
 const STATUS_TIMEOUT_MS = 4000;         // au-dela, la requete est abandonnee
@@ -21,6 +22,7 @@ interface AppState {
   statusOkAt: number | null;            // heure du dernier statut recu
   profiles: Catalog | null;             // le catalogue : profiles.json, plus les profils de l'utilisateur (route protegee : lu apres la connexion)
   userProfiles: Profile[];              // les profils de l'utilisateur, tels qu'enregistres sur le boitier (/api/profiles/user)
+  orphanProfiles: Profile[];            // ceux dont la base manque a ce firmware : hors du catalogue, a supprimer (splitUserProfiles)
   isProtected: boolean;                 // /api/session : interface protegee par mot de passe
   loggedIn: boolean;
   offline: boolean;                     // le boitier ne repond plus
@@ -31,7 +33,7 @@ interface AppState {
 }
 
 export const state = reactive<AppState>({
-  ready: false, status: null, statusOkAt: null, profiles: null, userProfiles: [], isProtected: false, loggedIn: false, offline: false,
+  ready: false, status: null, statusOkAt: null, profiles: null, userProfiles: [], orphanProfiles: [], isProtected: false, loggedIn: false, offline: false,
   radioBusy: false, sending: null, updateAvailable: false, toast: null,
 });
 
@@ -60,15 +62,20 @@ whenUnauthorized(async () => {
    statut : un fichier qui ne vient pas ne retient ni le lancement ni les relectures, et se redemande ensuite. */
 /* Le catalogue livre, tel que lu : la base sur laquelle on remet les profils de l'utilisateur apres un changement. */
 let builtin: Catalog | null = null;
-const merged = (): Catalog | null => (builtin ? { ...builtin, profiles: [...builtin.profiles, ...state.userProfiles] } : null);
+function applyProfiles(user: Profile[]): void {
+  state.userProfiles = user;
+  if (!builtin) { state.orphanProfiles = []; state.profiles = null; return; }
+  const { catalog, orphans } = catalogWithUser(builtin, user);
+  state.orphanProfiles = orphans;
+  state.profiles = catalog;
+}
 /* Relit les profils de l'utilisateur apres un enregistrement ou une suppression : le boitier fait foi. */
 /* Les profils de l'utilisateur, ou aucun : un firmware d'avant (route absente) ou une reponse qui n'est pas une liste
    ne doivent pas empecher de lire le catalogue. */
 const readUserProfiles = (signal?: AbortSignal): Promise<Profile[]> =>
   api.userProfiles(signal).then(list => (Array.isArray(list) ? list : []), () => []);
 export async function reloadUserProfiles(): Promise<void> {
-  state.userProfiles = await readUserProfiles();
-  state.profiles = merged();
+  applyProfiles(await readUserProfiles());
 }
 
 function loadProfiles(): Promise<void> {
@@ -79,8 +86,7 @@ function loadProfiles(): Promise<void> {
       builtin = p;
       /* Les profils de l'utilisateur derivent des profils livres : ajoutes a la suite, l'heritage les resout comme les
          autres. Illisibles (firmware d'avant), le catalogue reste celui du projet. */
-      state.userProfiles = await readUserProfiles(controller.signal);
-      state.profiles = merged();
+      applyProfiles(await readUserProfiles(controller.signal));
     }, () => {})
       .finally(() => { clearTimeout(timer); loadingProfiles = null; });
   }

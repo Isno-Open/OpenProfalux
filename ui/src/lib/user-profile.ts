@@ -2,7 +2,7 @@
 // change. L'editeur tient un brouillon a plat ; ce module en tire le profil a enregistrer (sans les valeurs egales a la
 // base, qui restent heritees) et dit, champ par champ, s'il est herite ou remplace. Module pur : essaye sous node
 // (scripts/user-profile.test.ts).
-import type { Profile } from '../api/catalog.generated';
+import type { Catalog, Profile } from '../api/catalog.generated';
 type Tx = NonNullable<Profile['tx']>;
 type Radio = NonNullable<Profile['radio']>;
 type Gestures = NonNullable<Profile['instructions']>['gestures'];
@@ -104,6 +104,20 @@ export function toDraft(base: BaseValues, saved?: Profile, id = ''): Draft {
     before: saved.instructions?.before, gestures: saved.instructions?.gestures,
     tested: saved.test?.status === TEST_STATUS.tested,
   };
+}
+
+/* Le catalogue livre, plus les profils de l'utilisateur qu'il peut resoudre ; et les autres, a part. Comme le boitier (catalog_load_user), on
+   les lit dans l'ordre : un profil entre si sa base est deja connue, livree ou entree avant lui. Les autres, dont la base
+   manque a ce firmware (une sauvegarde restauree), le boitier les a sautes : ils restent hors du catalogue, ou
+   l'heritage ne saurait pas les resoudre, et se montrent a part pour etre supprimes. */
+export function catalogWithUser(builtin: Catalog, user: readonly Profile[]): { catalog: Catalog; orphans: Profile[] } {
+  const known = new Set(builtin.profiles.map(p => p.id));
+  const loadable: Profile[] = [], orphans: Profile[] = [];
+  for (const p of user) {
+    if (p.inherits !== undefined && known.has(p.inherits)) { known.add(p.id); loadable.push(p); }
+    else orphans.push(p);
+  }
+  return { catalog: { ...builtin, profiles: [...builtin.profiles, ...loadable] }, orphans };
 }
 
 /* Identifiant d'un profil : le motif du schema (Profile.id), que le boitier controle aussi. */

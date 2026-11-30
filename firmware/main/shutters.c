@@ -684,6 +684,11 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
 #define USER_PROFILES_FILE SPIFFS_BASE "/profiles-user.json"
 #define USER_PROFILES_MAX  8192   /* plafond du fichier, et de la place qu'il prend dans la sauvegarde */
 #define BACKUP_KEY_USER_PROFILES "user_profiles"
+/* La liste des profils de l'utilisateur, telle qu'enregistree ; « [] » sans fichier. */
+static char *user_profiles_read(void) {
+    char *js = cfg_read_file(USER_PROFILES_FILE, USER_PROFILES_MAX, NULL);
+    return js ? js : strdup("[]");
+}
 static size_t backup_reserved(void) {
     cJSON *t = pfx_enrol_export();
     char *e = t ? cJSON_PrintUnformatted(t) : NULL;
@@ -691,8 +696,8 @@ static size_t backup_reserved(void) {
     size_t n = e ? strlen(e) + strlen(",\"" BACKUP_KEY_PFX_ENROL "\":") : 0;
     free(e);
     /* + les profils de l'utilisateur, au plus USER_PROFILES_MAX (shutters_export_json) */
-    size_t up = 0;
-    char *u = cfg_read_file(USER_PROFILES_FILE, USER_PROFILES_MAX, &up);
+    char *u = user_profiles_read();
+    const size_t up = u ? strlen(u) : 0;
     free(u);
     return n + (up ? up + strlen(",\"" BACKUP_KEY_USER_PROFILES "\":") : 0);
 }
@@ -2631,10 +2636,6 @@ esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
 #define TEST_UNTESTED      "untested"
 static char s_uprof_err[CATALOG_ERR_MAX];   /* raison du dernier refus, rendue a l'interface */
 
-static char *user_profiles_read(void) {
-    char *js = cfg_read_file(USER_PROFILES_FILE, USER_PROFILES_MAX, NULL);
-    return js ? js : strdup("[]");
-}
 /* Profil utilisateur dont la porteuse n'est couverte par aucune radio de la carte, NULL sinon. */
 static const catalog_profile_t *user_profile_out_of_band(void) {
     for (int i = catalog_builtin_count(); ; i++) {
@@ -2702,8 +2703,8 @@ int shutters_user_profile_save(const char *profile_json, const char **why) {
     }
     UNLOCK();
     pub_flush();
+    if (rc == 0) ESP_LOGI(TAG, "profil utilisateur '%s' enregistre", id);   /* avant la liberation : id vit dans la liste */
     cJSON_Delete(prof); cJSON_Delete(list); free(old);
-    if (rc == 0) ESP_LOGI(TAG, "profil utilisateur '%s' enregistre", id);
     return rc;
 }
 /* Supprime un profil utilisateur. Refuse s'il est utilise : par un appareil, ou par un profil qui en derive. */
@@ -2733,22 +2734,28 @@ int shutters_user_profile_delete(const char *id, const char **why) {
 }
 
 /* ── Sauvegarde / restauration (telecommandes + noms + trames de reference + calibration) ── */
-char *shutters_export_json(void) {
-    LOCK();
+/* La sauvegarde entiere, SOUS LOCK : elle sert aussi de copie de retour avant une restauration (shutters_import_json). */
+static char *export_locked(void) {
     char *js = cfg_model_export(&s_model);
-    UNLOCK();
     /* + la table d'enrolement des volets virtuels (cle a part, ignoree par cfg_model_import) */
     cJSON *root = js ? cJSON_Parse(js) : NULL;
     if (!root) return js;
     free(js);
     cJSON_AddItemToObject(root, BACKUP_KEY_PFX_ENROL, pfx_enrol_export());
-    /* + les profils de l'utilisateur : ses appareils les designent, ils se restaurent avec eux */
-    char *up = shutters_user_profiles_json();
+    /* + les profils de l'utilisateur : ses appareils les designent, ils se restaurent avec eux. La liste est la meme
+     * vide : restaurer une sauvegarde qui n'en a aucun les retire, et « Revenir » rend ceux d'avant, sans en garder. */
+    char *up = user_profiles_read();
     cJSON *ul = up ? cJSON_Parse(up) : NULL;
     free(up);
-    if (cJSON_GetArraySize(ul) > 0) cJSON_AddItemToObject(root, BACKUP_KEY_USER_PROFILES, ul); else cJSON_Delete(ul);
+    if (cJSON_IsArray(ul)) cJSON_AddItemToObject(root, BACKUP_KEY_USER_PROFILES, ul); else cJSON_Delete(ul);
     js = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
+    return js;
+}
+char *shutters_export_json(void) {
+    LOCK();
+    char *js = export_locked();
+    UNLOCK();
     return js;
 }
 /* Copie de la config d'avant la derniere restauration (Systeme > Sauvegarde, "Revenir"). */
@@ -2764,7 +2771,10 @@ int shutters_import_json(const char *js, const char **err) {
     LOCK();
     /* Copie de la config courante, pour pouvoir revenir en arriere. Sans copie, on ne
      * remplace pas une config qui a des volets ; sans volet, il n'y a rien a perdre. */
-    if (!cfg_model_save_copy(&s_model, PREV_CFG_FILE) && s_nvolets > 0) {
+    char *prev = export_locked();
+    const bool copied = prev && cfg_write_file(PREV_CFG_FILE, prev, strlen(prev));
+    free(prev);
+    if (!copied && s_nvolets > 0) {
         UNLOCK(); cJSON_Delete(root);
         ESP_LOGE(TAG, "restauration annulee : copie de la config actuelle impossible");
         *err = "copie"; return -1;
@@ -2807,7 +2817,7 @@ int shutters_import_json(const char *js, const char **err) {
     }
     /* Table d'enrolement, et compteurs-photo des volets virtuels restaures : non confirmes,
      * un re-enrolement sautera devant le moteur au lieu de repartir derriere (issue #45). */
-    pfx_enrol_import(cJSON_GetObjectItem(root, "pfx_enrol"));
+    pfx_enrol_import(cJSON_GetObjectItem(root, BACKUP_KEY_PFX_ENROL));
     for (int i = 0; i < s_nvolets; i++) if (is_pfx_virt(&s_volets[i])) pfx_enrol_unconfirm(s_volets[i].virt_serial);
     /* L'echec d'ecriture remonte a l'UI : une restauration repondait "ok" meme
      * quand la NVS pleine l'empechait de survivre au redemarrage. */

@@ -25,7 +25,7 @@ const usedBy = (id: string): number => (state.status?.volets ?? []).filter(d => 
 const summary = (p: ProfileView): string => [p.brand, typeView(p.type).label, mhz(p.freq_khz)].join(' · ');
 
 const refusal = ref('');
-async function remove(p: ProfileView): Promise<void> {
+async function remove(p: { id: string; name: string }): Promise<void> {
   refusal.value = '';
   const r = await api.deleteUserProfile(p.id).catch(() => null);
   if (r?.ok) { await reloadUserProfiles(); toast(`Profil « ${p.name} » supprimé`); }
@@ -39,7 +39,7 @@ async function remove(p: ProfileView): Promise<void> {
   <div v-else class="profiles">
     <OpCard title="Mes profils" sub="Un profil à toi dérive d'un profil existant et ne garde que ce qu'il change. Le modifier change tous les appareils qui le suivent.">
       <OpStatline v-if="refusal" :tone="TONE.danger">{{ refusal }}</OpStatline>
-      <p v-if="!mine.length" class="empty">Aucun profil à toi pour l'instant : dérive un des profils ci-dessous.</p>
+      <p v-if="!mine.length && !state.orphanProfiles.length" class="empty">Aucun profil à toi pour l'instant : dérive un des profils ci-dessous.</p>
       <ul class="list">
         <li v-for="p in mine" :key="p.id" class="item">
           <div class="text">
@@ -50,6 +50,17 @@ async function remove(p: ProfileView): Promise<void> {
           <div class="actions">
             <OpButton small @click="go(PROFILE_ACTION.edit, p.id)">Modifier</OpButton>
             <OpButton small @click="go(PROFILE_ACTION.derive, p.id)">Dériver</OpButton>
+            <OpButton small :variant="BUTTON.danger" :disabled="usedBy(p.id) > 0" @click="remove(p)">Supprimer</OpButton>
+          </div>
+        </li>
+        <!-- Sa base manque a ce firmware (une sauvegarde restauree) : le boitier l'a saute, il ne reste qu'a le supprimer. -->
+        <li v-for="p in state.orphanProfiles" :key="p.id" class="item">
+          <div class="text">
+            <span class="top"><b>{{ p.name }}</b><OpBadge :tone="TONE.danger">base absente</OpBadge>
+              <OpBadge v-if="usedBy(p.id)" :tone="TONE.neutral">{{ usedBy(p.id) }} appareil{{ usedBy(p.id) > 1 ? 's' : '' }}</OpBadge></span>
+            <span class="sub">Dérive de « {{ p.inherits }} », que ce firmware ne connaît pas : le boîtier l'ignore.</span>
+          </div>
+          <div class="actions">
             <OpButton small :variant="BUTTON.danger" :disabled="usedBy(p.id) > 0" @click="remove(p)">Supprimer</OpButton>
           </div>
         </li>

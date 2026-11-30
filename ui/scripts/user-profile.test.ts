@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { basename } from 'node:path';
 import { CATALOG_PATH, CONTRIB_DIR } from './gen-catalog.ts';
-import { PROFILE_ID, TEST_STATUS, baseValues, contributionText, contributionUrl, idFromName, isReplaced, toDraft, toProfile, type Draft } from '../src/lib/user-profile.ts';
+import { PROFILE_ID, TEST_STATUS, baseValues, catalogWithUser, contributionText, contributionUrl, idFromName, isReplaced, toDraft, toProfile, type Draft } from '../src/lib/user-profile.ts';
 import type { Catalog, Profile } from '../src/api/catalog.generated.ts';
 import { CONTRIB_DIR as UI_CONTRIB_DIR, MODULATION, PROJECT_BRANCH, PROJECT_REPO } from '../src/domain.ts';
 
@@ -85,4 +85,21 @@ test('modulation : changer de modulation redit la deviation, meme egale a celle 
   assert.deepEqual(p.radio, { modulation: MODULATION.gfsk, deviation_khz: DEVIATION_KHZ });
   const same = toProfile({ ...toDraft(fskBase, undefined, USER_ID), deviation_khz: DEVIATION_KHZ }, fskBase);
   assert.equal(same.radio, undefined);
+});
+
+test('profils sans base : ecartes du catalogue, avec ceux qui en derivent, dans l\'ordre comme le boitier', () => {
+  const builtin = doc.profiles, root = builtin[0];
+  assert.ok(root);
+  const absent = `${root.id}-absent`;
+  assert.ok(!builtin.some(p => p.id === absent));
+  const mine = (id: string, inherits: string): Profile => ({ id, name: id, inherits });
+  const ok = mine('mine-ok', root.id), child = mine('mine-child', 'mine-ok');
+  const orphan = mine('mine-orphan', absent), orphanChild = mine('mine-orphan-child', 'mine-orphan');
+  const early = mine('mine-early', 'mine-late'), late = mine('mine-late', root.id);   /* sa base vient apres lui */
+  const r = catalogWithUser(doc, [ok, child, orphan, orphanChild, early, late]);
+  assert.deepEqual(r.catalog.profiles.map(p => p.id), [...builtin.map(p => p.id), ok.id, child.id, late.id]);
+  assert.deepEqual(r.orphans.map(p => p.id), [orphan.id, orphanChild.id, early.id]);
+  /* Le catalogue rendu se resout : l'heritage ne leve plus rien. */
+  assert.doesNotThrow(() => detect.resolveProfiles(r.catalog));
+  assert.throws(() => detect.resolveProfiles({ ...doc, profiles: [...builtin, orphan] }));
 });

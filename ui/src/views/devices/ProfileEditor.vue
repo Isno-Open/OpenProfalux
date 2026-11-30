@@ -47,15 +47,24 @@ function setName(name: string): void {
   if (!idTouched.value) draft.id = idFromName(name);
 }
 
+/* Les champs du brouillon que remplissent les reglages d'emission, par genre de saisie : un nombre, oui / non, un choix. */
+const DRAFT_NUMBER = { frequency: 'freq_khz', te: 'te_us' } as const satisfies Record<string, keyof Draft>;
+const DRAFT_TOGGLE = { repeat: 'repeat_bit', rmt: 'rmt' } as const satisfies Record<string, keyof Draft>;
+const DRAFT_CHOICE = { frameBits: 'frame_bits' } as const satisfies Record<string, keyof Draft>;
+type DraftNumber = (typeof DRAFT_NUMBER)[keyof typeof DRAFT_NUMBER];
+type DraftToggle = (typeof DRAFT_TOGGLE)[keyof typeof DRAFT_TOGGLE];
+const isNumberField = (k: keyof Draft): k is DraftNumber => Object.values(DRAFT_NUMBER).some(x => x === k);
+const isToggleField = (k: keyof Draft): k is DraftToggle => Object.values(DRAFT_TOGGLE).some(x => x === k);
 /* Les reglages d'emission que la base declare (txFields), relies aux champs du brouillon. */
-const TX_DRAFT: Record<TxFieldName, 'freq_khz' | 'te_us' | 'repeat_bit' | 'rmt' | 'frame_bits'> = {
-  [TX_FIELD.frequency]: 'freq_khz', [TX_FIELD.te]: 'te_us', [TX_FIELD.repeat]: 'repeat_bit', [TX_FIELD.rmt]: 'rmt', [TX_FIELD.frameBits]: 'frame_bits',
-};
+const TX_DRAFT = {
+  [TX_FIELD.frequency]: DRAFT_NUMBER.frequency, [TX_FIELD.te]: DRAFT_NUMBER.te,
+  [TX_FIELD.repeat]: DRAFT_TOGGLE.repeat, [TX_FIELD.rmt]: DRAFT_TOGGLE.rmt, [TX_FIELD.frameBits]: DRAFT_CHOICE.frameBits,
+} as const satisfies Record<TxFieldName, keyof Draft>;
 const fields = computed<TxField[]>(() => txFields(baseView));
 const inputValue = (e: Event): string => (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement ? e.target.value : '');
 function setNumber(f: TxField, e: Event): void {
   const text = inputValue(e).trim(), n = Number(text), key = TX_DRAFT[f.name];
-  if (key === 'freq_khz' || key === 'te_us') draft[key] = text === '' || !Number.isFinite(n) ? undefined : n;
+  if (isNumberField(key)) draft[key] = text === '' || !Number.isFinite(n) ? undefined : n;
 }
 /* Oui / non / herite, pour un reglage booleen ; un choix parmi des valeurs, pour le format de trame. */
 const INHERIT = '';
@@ -64,7 +73,7 @@ const boolOptions = (f: TxField) => [{ value: INHERIT, label: `Hérité (${f.def
 const boolValue = (f: TxField): string => { const v = draft[TX_DRAFT[f.name]]; return v === undefined ? INHERIT : v ? YES : NO; };
 function setBool(f: TxField, v: string | number): void {
   const key = TX_DRAFT[f.name];
-  if (key === 'repeat_bit' || key === 'rmt') draft[key] = v === INHERIT ? undefined : v === YES;
+  if (isToggleField(key)) draft[key] = v === INHERIT ? undefined : v === YES;
 }
 const choiceOptions = (f: TxField) => [{ value: INHERIT, label: `Hérité (${f.options?.find(o => o.value === f.defaultValue)?.label ?? f.defaultValue})` },
   ...(f.options ?? []).map(o => ({ value: o.value, label: o.label }))];
