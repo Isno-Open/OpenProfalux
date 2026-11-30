@@ -70,7 +70,7 @@ int  shutters_create_rejeu(const char *id, const char *type);            /* appa
 int  shutters_set_type(const char *id, const char *type);                /* corrige le type (cle du catalogue) d'un appareil existant */
 /* La capture d'un appareil a code fixe ne contient aucune trame de son protocole : rien n'est range. */
 #define SHUTTERS_CAPTURE_UNDECODED (-10)
-int  shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz, bool *backup_full); /* capture le cadre brut d'une commande, a freq_khz (0 = porteuse radio) */
+int  shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz, const char *profile, bool *backup_full); /* capture le cadre brut d'une commande, a freq_khz (0 = porteuse radio), avec le profil choisi (NULL = le sien) */
 /* Cree une "centrale" virtuelle : une commande (ouvrir/fermer/stop) diffusee a un GROUPE de
  * volets. members_csv = ids de volets separes par des virgules. Apparait en cover HA. */
 int  shutters_create_central(const char *id, const char *members_csv);

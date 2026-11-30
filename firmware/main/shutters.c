@@ -1778,7 +1778,7 @@ int shutters_set_type(const char *id, const char *type) {
 /* Capture le cadre OOK brut d'UNE commande (cmd = "up"/"stop"/"down") sur la radio `radio` et
  * le range dans l'appareil. La capture (~15 s, mutex radio) se fait HORS du LOCK shutters ; le
  * rangement + sauvegarde sous LOCK. Rend le nombre d'impulsions (>0), <=0 si rien / erreur. */
-int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz, bool *backup_full) {
+int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz, const char *profile, bool *backup_full) {
     *backup_full = false;
     if (!id || !*id || !cmd || !*cmd) return -1;
     static uint8_t  lvl[REJEU_MAX_PULSES];
@@ -1787,11 +1787,18 @@ int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t 
     /* La modulation du profil de l'appareil (une copie la choisit, un protocole natif l'impose) ; sans profil, l'OOK. */
     modem_t modem = MODEM_OOK;
     LOCK();
-    const volet_t *dev = find_volet(id);
+    volet_t *dev = find_volet(id);
+    /* Le profil choisi a l'ajout se pose AVANT la capture : c'est lui qui dit la modulation, et si la capture doit se
+     * decoder. Pose apres, la premiere capture d'un appareil neuf se faisait avec le profil devine a sa creation. */
+    if (dev && profile && *profile && strcmp(dev->profile, profile)) {
+        assign_profile(dev, profile);
+        if (!strcmp(dev->profile, profile)) { save_cfg(); announce_one(dev); }
+    }
     const catalog_profile_t *prof = dev ? catalog_profile(dev->profile) : NULL;
     if (prof) modem = prof->modem;
     const catalog_protocol_t *fixed = prof && prof->encoder == CAT_ENC_FIXED_CODE ? catalog_protocol(prof->encoder) : NULL;
     UNLOCK();
+    pub_flush();
     int n = radio_capture_raw_on_freq(radio, freq_khz, modem, 15000, lvl, us, REJEU_MAX_PULSES, &rssi);
     if (n < 2) { ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : rien (rc=%d)", id, cmd, n); return n <= 0 ? n : -1; }
     /* Code fixe : la capture n'est gardee que si elle se decode avec la trame du protocole ; sinon l'emission ne

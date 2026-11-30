@@ -1762,7 +1762,8 @@ static esp_err_t h_rejeu_capture(httpd_req_t *r) {
     if (cJSON_IsNumber(drj) && cJSON_IsNumber(bwj))
         cc1101_set_capture_rx((uint32_t)drj->valuedouble, (uint32_t)bwj->valuedouble);
     bool backup_full = false;
-    int n = (id && cmd) ? shutters_rejeu_capture(id, cmd, radio, freq_khz, &backup_full) : -1;
+    const char *profile = jstr(j, "profile");   /* le profil choisi a l'ajout : il dit la modulation et le decodage */
+    int n = (id && cmd) ? shutters_rejeu_capture(id, cmd, radio, freq_khz, profile, &backup_full) : -1;
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "n", n);
     if (backup_full) cJSON_AddBoolToObject(o, "backup_full", true);   /* refusee : la sauvegarde deborderait */

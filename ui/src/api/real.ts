@@ -66,6 +66,7 @@ export default {
     if (replay) {
       if (!exists) await requireOk(post('/api/rejeu/create', { id, type })).catch(() => Promise.reject(FAILURE.nothing));
       const body: Record<string, unknown> = { id, cmd: action, radio };
+      if (profile) body.profile = profile;   /* pose avant la capture : sa modulation, et le decodage d'un code fixe */
       if (freq_khz) body.freq_khz = freq_khz;
       if (rx && typeof rx.datarate_baud === 'number' && typeof rx.bandwidth_khz === 'number') {
         body.datarate_baud = rx.datarate_baud;
