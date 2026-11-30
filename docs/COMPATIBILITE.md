@@ -18,6 +18,7 @@ Sur isno.fr, chaque article n'affiche que sa langue ; ici sur GitHub, les deux s
 | Profalux | JX02XE 10R-56 (Stella NeoSol, solaire) // JX02XE 10R-56 (Stella NeoSol, solar) |  | 868 MHz, bit de répétition // 868 MHz, repeat bit | NA | oui | #59 |
 | Profalux | NeoSol, télécommande murale NeoSol One (3 volets) // NeoSol, NeoSol One wall remote (3 shutters) |  | 868 MHz (profil NeoSol R8), bit de répétition // 868 MHz (NeoSol R8 profile), repeat bit | non | oui | XIAO ESP32C3 + CC1101 M115 |
 | Profalux | VISIO Monobloc (MAI-EMPX-B1) | ![Profalux MAI-EMPX-B1, photo @MaxFrakass](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/mai-empx-b1.webp) | 868,350 MHz, profil R6 // 868.350 MHz, R6 profile | non | oui | #35 |
+| Profalux | Monobloc E4 (vers 2010) : moteur filaire Somfy LT et platine radio séparée LF10-20 7175020 // E4 monobloc (around 2010): wired Somfy LT motor and separate LF10-20 7175020 radio board | ![Platine radio Profalux LF10-20 7175020, photo @X1334200](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/profalux-platine-lf10-20.webp) | 868,357 MHz, profil R7 (MAI-RDPX / RDTELPX), télécommande MAI-EMPX // 868.357 MHz, R7 profile (MAI-RDPX / RDTELPX), MAI-EMPX remote | non | oui | #137 |
 | Eveno | Zuni-R (OPY Zuni R) | ![Eveno Zuni-R, photo @azriek](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/eveno-zuni-r.webp) | 868,33 MHz (profil Eveno), à trouver au calage // 868.33 MHz (Eveno profile), found by auto-tuning | oui | NA | #3, #100 |
 | FranciaFlex | M4G | ![FranciaFlex M4g, photo @lecanard38](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/m4g.webp) | 868 MHz | NA | oui | forum HACF // HACF forum |
 | Somfy | récepteur Soliris RTS + moteur J4 WT (appairage PROG) // Soliris RTS receiver + J4 WT motor (PROG pairing) |  | 433,42 MHz (Somfy RTS) // 433.42 MHz (Somfy RTS) | NA | oui | #73 |
@@ -98,6 +99,19 @@ défaut ; le calage automatique a trouvé **868,320 MHz**, l'enrôlement a réus
 valeur, puis les quatre volets ont continué de répondre une fois revenu sur le profil
 Profalux. Le calage de fréquence (Système > Appareil) est donc le bon réflexe quand une
 télécommande ne se capte pas au défaut.
+
+**Volet à moteur filaire et platine radio séparée (issue #137).** Sur certains volets
+Profalux des années 2010, le moteur n'a pas de radio : c'est un moteur filaire Somfy LT, avec
+sa manœuvre de secours (boutons blanc et jaune sur la tête), et la radio est une platine
+Profalux à part dans le caisson. Chez X1334200 (monobloc E4, platine LF10-20 7175020), le
+rejeu ne fait rien, mais l'**enrôlement** réussit à **868,357 MHz** avec le profil R7
+(MAI-RDPX / RDTELPX), sur un ESP32-C3 SuperMini et un CC1101. Deux réflexes : caler d'abord
+la réception du boîtier sur la fréquence de la télécommande (Système > Appareil), et si un
+ordre ne passe pas toujours, activer le bit de répétition sur l'appareil.
+
+![Étiquette du volet monobloc E4, photo @X1334200](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/profalux-e4-etiquette-volet.webp)
+
+![Tête du moteur Somfy LT avec sa manœuvre de secours, photo @X1334200](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/somfy-lt-manoeuvre-secours.webp)
 
 ## À compléter
 
