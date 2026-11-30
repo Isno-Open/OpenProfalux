@@ -12,6 +12,7 @@
 #include "catalog.h"
 #include "tx_te.h"
 #include "somfy_rts.h"
+#include "modulation.h"
 
 /* Le profil du catalogue qui reconnait le modele NeoSol. */
 #define NEOSOL_PROFILE "neosol-enrol"
@@ -145,14 +146,14 @@ int main(int argc, char **argv) {
     refused("{", "JSON illisible", "R1 JSON illisible");
     refused(NULL, "JSON illisible", "R2 pas de texte");
     refused("{\"protocols\":{\"x\":{\"encoder\":\"nice\",\"press\":{\"frames\":1}}}}", "encodeur inconnu", "R3 encodeur inconnu de ce firmware");
-    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}},\"b\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}}}",
+    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}},\"b\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}}}",
             "deux protocoles", "R4 deux protocoles pour le meme encodeur");
-    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"commands\":{\"up\":{\"code\":16}},\"press\":{\"frames\":1}}}}", "code de commande", "R5 code hors 0..15");
-    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"commands\":{\"up\":{\"code\":2}},\"press\":{}}}}", "press.frames", "R6 press.frames absent");
-    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1.5}}}}", "press.frames", "R7 press.frames pas entier");
-    refused("{\"protocols\":{\"a\":{\"encoder\":\"somfy-rts\",\"press\":{\"frames\":2},\"enrol\":{\"command\":\"prog\"}}}}",
+    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"commands\":{\"up\":{\"code\":16}},\"press\":{\"frames\":1}}}}", "code de commande", "R5 code hors 0..15");
+    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"commands\":{\"up\":{\"code\":2}},\"press\":{}}}}", "press.frames", "R6 press.frames absent");
+    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1.5}}}}", "press.frames", "R7 press.frames pas entier");
+    refused("{\"protocols\":{\"a\":{\"encoder\":\"somfy-rts\",\"modulation\":\"OOK\",\"press\":{\"frames\":2},\"enrol\":{\"command\":\"prog\"}}}}",
             "enrol.command", "R8 enrol.command sans code dans commands");
-    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1},\"enrol\":{\"code\":5}}}}",
+    refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1},\"enrol\":{\"code\":5}}}}",
             "enrol : code", "R9 enrolement KeeLoq sans ses salves");
     refused("{\"protocols\":[]}", "objet protocols", "R10 protocols n'est pas un objet");
     refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"legacy\":{\"code\":0}},\"b\":{" ENT ",\"legacy\":{\"code\":0}}}}", "meme numero legacy", "R12 deux types avec le meme numero legacy");
@@ -165,7 +166,7 @@ int main(int argc, char **argv) {
     refused("{\"protocols\":{},\"types\":{\"a\":{\"entity\":{\"component\":\"light\",\"device_class\":\"shutter\"}}}}", "entity.component inconnu", "R21 famille d'entite que ce firmware n'annonce pas");
     refused("{\"protocols\":{},\"types\":{\"a\":{\"entity\":{\"component\":\"cover\",\"device_class\":\"lumiere\"}}}}", "entity.device_class inconnue", "R22 classe d'entite inconnue");
     refused("{\"protocols\":{},\"types\":{\"a\":{}}}", "entity.component inconnu", "R23 type sans entite");
-    refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "},\"w\":{" ENT "}},"
+    refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "},\"w\":{" ENT "}},"
             "\"profiles\":[{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\",\"w\"],\"radio\":{\"freq_khz\":868000}}]}",
             "plus de types que la fiche", "R24 profil a deux types, la fiche n'en retient qu'un");
     refused("{\"protocols\":{},\"types\":{\"garage door\":{" ENT "}}}", "cle de type hors", "R27 cle de type avec un espace (les attributs publies la refuseraient)");
@@ -174,19 +175,19 @@ int main(int argc, char **argv) {
             "press.gap_us exige", "R25 rejeu sans ecart entre trames");
     {   /* un TE de profil hors de la plage que la radio emet (tx_te.h) */
         char doc[512];
-        snprintf(doc, sizeof doc, "{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
+        snprintf(doc, sizeof doc, "{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
                  "\"profiles\":[{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000},\"tx\":{\"te_us\":%u}}]}",
                  (unsigned)(TX_TE_MAX_US + 1));
         refused(doc, "tx.te_us hors bornes", "R26 TE de profil au-dessus de la plage de la radio");
     }
-    refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
+    refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
             "\"profiles\":[{\"id\":\"b\",\"inherits\":\"a\"},{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000}}]}",
             "base absente", "R13 base declaree apres ce qui en herite");
-    refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
+    refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
             "\"profiles\":[{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\"]}]}",
             "sans protocole, type ou porteuse", "R14 profil sans porteuse");
     /* un modele de trop : CATALOG_MODELS_MAX + 1 noms */
-    char many[4096]; int n = snprintf(many, sizeof many, "{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
+    char many[4096]; int n = snprintf(many, sizeof many, "{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
                                "\"profiles\":[{\"id\":\"p\",\"protocol\":\"a\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000},\"models\":[");
     for (int i = 0; i <= CATALOG_MODELS_MAX; i++) n += snprintf(many + n, sizeof many - (size_t)n, "%s\"m%d\"", i ? "," : "", i);
     snprintf(many + n, sizeof many - (size_t)n, "]}]}");
@@ -213,7 +214,7 @@ int main(int argc, char **argv) {
         user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"protocol\":\"rts\"}]", "champ non modifiable", "U6 le protocole ne se change pas");
         user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"add\":\"copy\"}]", "champ non modifiable", "U7 la methode ne se change pas");
         user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"models\":[\"m\"]}]", "champ non modifiable", "U8 un derive n'ajoute pas de modele (leur ordre est un contrat)");
-        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"radio\":{\"band\":\"433\"}}]", "seule la porteuse", "U9 la bande ne se change pas");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"radio\":{\"band\":\"433\"}}]", "seules la porteuse", "U9 la bande ne se change pas");
         user_refused("[{\"id\":\"" PROFALUX_ENROL_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", "deja pris", "U10 un identifiant livre ne se reprend pas");
         user_refused("[{\"id\":\"" USER_PROFILE "\",\"name\":\"n\"}]", "inherits", "U11 un profil utilisateur derive toujours");
         user_refused("[{\"id\":\"Franciaflex\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", "identifiant invalide", "U12 identifiant hors motif");
@@ -227,6 +228,55 @@ int main(int argc, char **argv) {
         int skipped = catalog_load_user("[{\"id\":\"x-gone\",\"inherits\":\"absent\",\"name\":\"n\"},{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", false, err, sizeof err);
         CHECK(skipped == 1 && catalog_profile(USER_PROFILE) && !catalog_profile("x-gone"), "U18 au demarrage, un profil refuse est saute, les autres restent");
         catalog_load_user("[]", true, err, sizeof err);
+    }
+
+    printf("Modulation : imposee par un protocole natif, choisie par le profil d'une copie :\n");
+    {
+        const catalog_profile_t *pfx = catalog_profile(PROFALUX_ENROL_PROFILE), *rj = catalog_profile(REPLAY_PROFILE);
+        CHECK(pfx && pfx->modem.mod == MOD_OOK && pfx->modem.deviation_khz == 0 && catalog_protocol(CAT_ENC_KEELOQ)
+              && !catalog_protocol(CAT_ENC_KEELOQ)->profile_modulation, "M1 KeeLoq : l'OOK de son protocole");
+        CHECK(rj && rj->modem.mod == MOD_OOK && catalog_protocol(CAT_ENC_RAW_REPLAY) && catalog_protocol(CAT_ENC_RAW_REPLAY)->profile_modulation,
+              "M2 rejeu CAME : l'OOK de son profil, le protocole laisse choisir");
+        char doc[512];
+        snprintf(doc, sizeof doc, "[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"radio\":{\"modulation\":\"%s\",\"deviation_khz\":%u}},"
+                 "{\"id\":\"" USER_CHILD "\",\"inherits\":\"" USER_PROFILE "\",\"name\":\"n\",\"radio\":{\"modulation\":\"%s\"}}]",
+                 modulation_name(MOD_2FSK), MODULATION_DEVIATION_MIN_KHZ + 18, modulation_name(MOD_OOK));
+        CHECK(catalog_load_user(doc, true, err, sizeof err) == 0 && catalog_profile(USER_PROFILE)
+              && catalog_profile(USER_PROFILE)->modem.mod == MOD_2FSK && catalog_profile(USER_PROFILE)->modem.deviation_khz == MODULATION_DEVIATION_MIN_KHZ + 18,
+              "M3 une copie derivee passe en 2-FSK avec sa deviation");
+        CHECK(catalog_profile(USER_CHILD) && catalog_profile(USER_CHILD)->modem.mod == MOD_OOK && catalog_profile(USER_CHILD)->modem.deviation_khz == 0,
+              "M4 repasser en OOK n'herite pas la deviation de sa base");
+        if (!catalog_profile(USER_PROFILE)) printf("       raison : %s\n", err);
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"radio\":{\"modulation\":\"2-FSK\",\"deviation_khz\":20}}]",
+                     "imposee par le protocole", "M5 un profil natif ne change pas sa modulation");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"radio\":{\"modulation\":\"2-FSK\"}}]",
+                     "deviation", "M6 2-FSK sans deviation");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"radio\":{\"deviation_khz\":20}}]",
+                     "deviation", "M7 deviation en OOK");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"radio\":{\"modulation\":\"4-FSK\"}}]",
+                     "modulation inconnue", "M8 une modulation qu'une copie ne rejoue pas");
+        snprintf(doc, sizeof doc, "[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"radio\":{\"modulation\":\"GFSK\",\"deviation_khz\":%u}}]",
+                 MODULATION_DEVIATION_MAX_KHZ + 1);
+        user_refused(doc, "deviation_khz hors bornes", "M9 deviation au-dela du registre");
+        catalog_load_user("[]", true, err, sizeof err);
+        refused("{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"press\":{\"frames\":1}}}}", "modulation absente", "M10 protocole natif sans modulation");
+        refused("{\"protocols\":{\"c\":{\"encoder\":\"raw-replay\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":12000}}}}",
+                "c'est le profil qui la choisit", "M11 protocole de rejeu qui impose une modulation");
+        refused("{\"protocols\":{\"c\":{\"encoder\":\"raw-replay\",\"press\":{\"frames\":8,\"gap_us\":12000}}},\"types\":{\"v\":{" ENT "}},"
+                "\"profiles\":[{\"id\":\"a\",\"protocol\":\"c\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":433920}}]}",
+                "sans modulation", "M12 profil de copie sans modulation");
+        CHECK(catalog_load(real, err, sizeof err) == 0, "M13 relu entier");
+        /* Les registres : MOD_FORMAT de la fiche CC1101, et la deviation que DEVIATN pose a moins d'un pas pres. */
+        CHECK(modulation_mod_format(MOD_OOK) == 3 && modulation_mod_format(MOD_2FSK) == 0 && modulation_mod_format(MOD_GFSK) == 1, "M14 MOD_FORMAT de MDMCFG2");
+        bool close = true;
+        for (unsigned k = MODULATION_DEVIATION_MIN_KHZ; k <= MODULATION_DEVIATION_MAX_KHZ; k++) {
+            const uint8_t r = modulation_deviatn(k);
+            const double got = 26000.0 / 131072.0 * (8 + (r & 7)) * (double)(1u << ((r >> 4) & 7));
+            if (got < k * 0.9 - 1 || got > k * 1.1 + 1) { close = false; printf("       %u kHz -> 0x%02X = %.1f kHz\n", k, r, got); }
+        }
+        CHECK(close && modulation_deviatn(47) == 0x47, "M15 DEVIATN : 47,6 kHz s'ecrit 0x47 (defaut de la fiche), chaque deviation a 10 %% pres");
+        CHECK(modulation_of("2-FSK") == MOD_2FSK && modulation_of("FSK") == -1 && modulation_has_deviation(MOD_GFSK) && !modulation_has_deviation(MOD_OOK),
+              "M16 noms et deviation");
     }
 
     free(real);

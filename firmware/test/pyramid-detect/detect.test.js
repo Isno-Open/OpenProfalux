@@ -27,7 +27,7 @@ const DOC = JSON.parse(fs.readFileSync(path.join(__dirname, '../../main/web/prof
 /* Les valeurs du catalogue que ce banc nomme, declarees une fois (AGENTS.md : pas de texte compare a la
  * main). BAND.unknown est une bande qu'aucun profil ne declare. */
 const BAND = { mhz433: '433', mhz868: '868', unknown: '915' };
-const MODULATION = { ook: 'OOK', fsk: 'FSK' };
+const MODULATION = { ook: 'OOK', fsk: '2-FSK' };
 const PROTOCOL = { profalux: 'profalux', came: 'came' };
 const BRAND = { came: 'CAME', somfy: 'Somfy RTS' };
 const PROFILE = { eveno: 'eveno-enrol' };

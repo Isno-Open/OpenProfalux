@@ -9,7 +9,7 @@
 //   2. les regles qui relient les parties (docs/PROFILES.md, section 7) : checkCatalog.
 // Une seule erreur suffit a refuser : rien n'est engendre, et le code de sortie vaut 1.
 import { createRequire } from 'node:module';
-import { COMMAND, MOVE_COMMANDS } from '../src/domain.ts';
+import { COMMAND, MODULATION, MODULATIONS_WITH_DEVIATION, MOVE_COMMANDS } from '../src/domain.ts';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -24,6 +24,7 @@ const BOARDS = join(here, '../../boards');
 const SPRITE = join(here, '../src/assets/icons.svg.txt');
 const CATALOG_H = join(here, '../../firmware/main/catalog.h');
 const TX_TE_H = join(here, '../../firmware/main/tx_te.h');   // la plage de TE que la radio emet
+const MODULATION_H = join(here, '../../firmware/main/modulation.h');   // les modulations qu'une copie rejoue
 export const CATALOG_PATH = join(WEB, 'profiles.json');
 export const SCHEMA_PATH = join(WEB, 'profiles.schema.json');
 const OUT_PATH = join(here, '../src/api/catalog.generated.ts');
@@ -106,9 +107,11 @@ export interface FirmwareLimits {
   components: string[]; coverClasses: string[];
   /** ce qu'un profil derive peut porter (catalog_load_user) : ses champs, ceux de radio, ceux de tx */
   derivedKeys: string[]; derivedRadioKeys: string[]; derivedTxKeys: string[];
+  /** les modulations (modulation.h), celles qui ont une deviation et ses bornes, et les encodeurs ou le profil choisit */
+  modulations: string[]; withDeviation: string[]; deviationMinKhz: number; deviationMaxKhz: number; profileModulationEncoders: string[];
 }
-export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H): FirmwareLimits {
-  const text = readFileSync(path, 'utf8') + '\n' + readFileSync(tePath, 'utf8');
+export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H, modPath = MODULATION_H): FirmwareLimits {
+  const text = readFileSync(path, 'utf8') + '\n' + readFileSync(tePath, 'utf8') + '\n' + readFileSync(modPath, 'utf8');
   const value = (name: string): number => {
     const m = new RegExp(`#define\\s+${name}\\s+(\\d+)`).exec(text);
     if (!m?.[1]) throw new Error(`${path} : ${name} introuvable`);
@@ -125,7 +128,10 @@ export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H): FirmwareLimi
     code: value('CATALOG_CODE_MAX'), frames: value('CATALOG_FRAMES_MAX'), frameGapUs: value('CATALOG_FRAME_GAP_MAX_US'), burstGapMs: value('CATALOG_BURST_GAP_MAX_MS'),
     profileTypes: value('CATALOG_PROFILE_TYPES_MAX'), gapRequired: names('CATALOG_GAP_REQUIRED_ENCODERS'),
     teMinUs: value('TX_TE_MIN_US'), teMaxUs: value('TX_TE_MAX_US'),
-    derivedKeys: names('CATALOG_DERIVED_KEYS'), derivedRadioKeys: names('CATALOG_DERIVED_RADIO_KEYS'), derivedTxKeys: names('CATALOG_DERIVED_TX_KEYS') };
+    derivedKeys: names('CATALOG_DERIVED_KEYS'), derivedRadioKeys: names('CATALOG_DERIVED_RADIO_KEYS'), derivedTxKeys: names('CATALOG_DERIVED_TX_KEYS'),
+    modulations: names('MODULATION_NAMES'), withDeviation: names('MODULATION_WITH_DEVIATION'),
+    deviationMinKhz: value('MODULATION_DEVIATION_MIN_KHZ'), deviationMaxKhz: value('MODULATION_DEVIATION_MAX_KHZ'),
+    profileModulationEncoders: names('CATALOG_PROFILE_MODULATION_ENCODERS') };
 }
 
 /** Les profils proposes (profiles/<id>.json), dans l'ordre de leur nom de fichier, avec ce nom. */
@@ -143,7 +149,7 @@ export function checkContributed(list: { file: string; profile: unknown }[], lim
     if (`${String(p.id)}.json` !== file) errors.push(`${file} : le nom du fichier doit etre l'identifiant du profil`);
     if (typeof p.inherits !== 'string') errors.push(`${file} : un profil propose derive d'un profil existant (inherits)`);
     for (const k of outside(p, limits.derivedKeys)) errors.push(`${file} : champ non modifiable dans un profil derive (${k})`);
-    for (const k of outside(obj(p.radio), limits.derivedRadioKeys)) errors.push(`${file} : radio : seule la porteuse se change (${k})`);
+    for (const k of outside(obj(p.radio), limits.derivedRadioKeys)) errors.push(`${file} : radio : seules la porteuse et la modulation d'une copie se changent (${k})`);
     for (const k of outside(obj(p.tx), limits.derivedTxKeys)) errors.push(`${file} : tx : champ inconnu (${k})`);
   }
   return errors;
@@ -213,6 +219,29 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
     over('enrol.bursts', enrol.bursts, limits.frames);
     over('enrol.burst_gap_ms', enrol.burst_gap_ms, limits.burstGapMs);
   }
+  // la modulation (catalog.c) : un protocole natif l'impose, un profil de copie la choisit, avec sa deviation en FSK
+  const protocols = new Map(entries(root.protocols));
+  const choosesModulation = (p: Json): boolean => limits.profileModulationEncoders.includes(String(p.encoder));
+  for (const [key, p] of protocols) {
+    if (choosesModulation(p) && p.modulation !== undefined) errors.push(`firmware : protocole ${key}, modulation declaree alors que c'est le profil qui la choisit`);
+    if (!choosesModulation(p) && p.modulation === undefined) errors.push(`firmware : protocole ${key}, protocole natif sans modulation`);
+  }
+  let resolved: Json[] = [];
+  try { resolved = resolveProfiles(doc).map(obj); } catch { /* checkCatalog le dit deja */ }
+  for (const [i, p] of resolved.entries()) {
+    const id = String(p.id), own = obj((profiles[i] ?? {}).radio), radio = obj(p.radio);
+    const protocol = protocols.get(String(p.protocol));
+    if (!protocol) continue;
+    if (!choosesModulation(protocol)) {
+      if (own.modulation !== undefined || own.deviation_khz !== undefined) errors.push(`firmware : profil ${id}, modulation imposee par le protocole ${String(p.protocol)}`);
+      continue;
+    }
+    if (radio.modulation === undefined) { errors.push(`firmware : profil ${id}, profil de copie sans modulation`); continue; }
+    /* une autre modulation n'herite pas la deviation de sa base (catalog.c) */
+    const deviation = own.modulation !== undefined ? own.deviation_khz : radio.deviation_khz;
+    if (limits.withDeviation.includes(String(radio.modulation)) !== (deviation !== undefined))
+      errors.push(`firmware : profil ${id}, deviation exigee en FSK, interdite en OOK (${String(radio.modulation)})`);
+  }
   const encoders = entries(root.protocols).map(([, p]) => String(p.encoder));
   for (const e of new Set(encoders)) if (encoders.filter(x => x === e).length > 1) errors.push(`firmware : deux protocoles pour l'encodeur ${e}`);
   return errors;
@@ -230,6 +259,25 @@ export function checkSchemaFirmware(schema: unknown, limits: FirmwareLimits): st
     errors.push(`schema : entity.component enumere ${enumOf('component').join(', ')}, le firmware annonce ${limits.components.join(', ')}`);
   if (!same(enumOf('device_class'), limits.coverClasses))
     errors.push(`schema : entity.device_class enumere ${enumOf('device_class').join(', ')}, le firmware connait ${limits.coverClasses.join(', ')}`);
+  const defs = obj(obj(schema).$defs);
+  const modulations = list(obj(defs.Modulation).enum).map(String);
+  if (!same(modulations, limits.modulations))
+    errors.push(`schema : Modulation enumere ${modulations.join(', ')}, le firmware connait ${limits.modulations.join(', ')}`);
+  const dev = obj(obj(obj(defs.Radio).properties).deviation_khz);
+  if (dev.minimum !== limits.deviationMinKhz || dev.maximum !== limits.deviationMaxKhz)
+    errors.push(`schema : radio.deviation_khz de ${String(dev.minimum)} a ${String(dev.maximum)}, le firmware pose de ${limits.deviationMinKhz} a ${limits.deviationMaxKhz}`);
+  return errors;
+}
+
+/** L'interface nomme les modulations (src/domain.ts) pour l'editeur : les memes que le firmware, ni plus ni moins, et
+ *  la meme liste de celles qui ont une deviation. Sinon l'editeur proposerait ce que le boitier refuse, ou cacherait ce
+ *  qu'il sait rejouer. */
+interface UiModulations { modulations: readonly string[]; withDeviation: readonly string[] }
+export function checkUiFirmware(limits: FirmwareLimits, ui: UiModulations = { modulations: Object.values(MODULATION), withDeviation: MODULATIONS_WITH_DEVIATION }): string[] {
+  const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
+  const errors: string[] = [];
+  if (!same(ui.modulations, limits.modulations)) errors.push(`interface : MODULATION nomme ${ui.modulations.join(', ')}, le firmware connait ${limits.modulations.join(', ')}`);
+  if (!same(ui.withDeviation, limits.withDeviation)) errors.push(`interface : MODULATIONS_WITH_DEVIATION nomme ${ui.withDeviation.join(', ')}, le firmware ${limits.withDeviation.join(', ')}`);
   return errors;
 }
 
@@ -303,7 +351,7 @@ export function checkCatalog(doc: unknown, bands: readonly BandAllowed[], icons:
     const id = String(p.id), own = raw[i] ?? {};
     const radio = obj(p.radio);
     for (const field of ['types', 'protocol', 'add', 'test'] as const) if (p[field] === undefined) fail(`profil ${id} : ${field} manquant (ni declare ni herite)`);
-    for (const field of ['band', 'freq_khz', 'modulation'] as const) if (radio[field] === undefined) fail(`profil ${id} : radio.${field} manquant (ni declare ni herite)`);
+    for (const field of ['band', 'freq_khz'] as const) if (radio[field] === undefined) fail(`profil ${id} : radio.${field} manquant (ni declare ni herite)`);
 
     // une base ne change ni l'encodeur (le protocole) ni la bande ; elle precede ce qui en herite (le firmware
     // lit les profils dans l'ordre, catalog.c)
@@ -383,7 +431,7 @@ async function main(): Promise<void> {
   const doc: unknown = JSON.parse(readFileSync(catalogPath, 'utf8'));
   const schema: JSONSchema = JSON.parse(readFileSync(schemaPath, 'utf8'));
   const limits = firmwareLimits();
-  const mirror = checkSchemaFirmware(schema, limits);
+  const mirror = [...checkSchemaFirmware(schema, limits), ...checkUiFirmware(limits)];
   /* Les profils proposes se controlent avec le catalogue : un a un (regles d'un profil derive), puis assembles. */
   const contrib = contributedProfiles(contribDir);
   const own = checkContributed(contrib, limits);

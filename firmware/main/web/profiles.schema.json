@@ -281,6 +281,10 @@
         "encoder": {
           "$ref": "#/$defs/Encoder"
         },
+        "modulation": {
+          "description": "Protocole natif : la modulation que son encodeur emet, qu'un profil ne change pas. Absente pour un protocole de rejeu : c'est le profil qui la declare (catalog.h, CATALOG_PROFILE_MODULATION_ENCODERS).",
+          "$ref": "#/$defs/Modulation"
+        },
         "code": {
           "description": "rolling : code tournant, ne se rejoue pas. fixed : la meme trame a chaque appui.",
           "type": "string",
@@ -630,11 +634,14 @@
           "minimum": 1
         },
         "modulation": {
-          "type": "string",
-          "enum": [
-            "OOK",
-            "FSK"
-          ]
+          "description": "Profil de copie seulement : la modulation de la telecommande copiee. Un protocole natif impose la sienne.",
+          "$ref": "#/$defs/Modulation"
+        },
+        "deviation_khz": {
+          "description": "Deviation de frequence d'une modulation FSK (2-FSK, GFSK), exigee pour elles et interdite en OOK. Bornes : celles du registre DEVIATN (modulation.h).",
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 380
         },
         "rx": {
           "description": "Reglage de reception pour une capture.",
@@ -771,6 +778,15 @@
           "type": "string"
         }
       }
+    },
+    "Modulation": {
+      "description": "Ce que la radio emet. Les noms sont ceux de firmware/main/modulation.h (MODULATION_NAMES), que le generateur confronte a cette liste : celles que la puce demodule en sortie brute, donc qu'une copie sait capter et rejouer.",
+      "type": "string",
+      "enum": [
+        "OOK",
+        "2-FSK",
+        "GFSK"
+      ]
     }
   }
 }

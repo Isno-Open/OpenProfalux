@@ -321,7 +321,21 @@ size_t cfg_model_export_len(const cfg_model_t *m) {
     }
     return len;
 }
-cfg_capture_rc_t cfg_device_store_capture(const cfg_model_t *m, volet_t *v, const char *cmd, uint32_t freq,
+bool cfg_replay_modem(const cJSON *doc, modem_t *out) {
+    const cJSON *mod = cJSON_GetObjectItemCaseSensitive(doc, REPLAY_KEY_MOD);
+    *out = MODEM_OOK;
+    if (!mod) return true;
+    const int m = modulation_of(cJSON_GetStringValue(mod));
+    if (m < 0) return false;
+    out->mod = (modulation_t)m;
+    const double dv = cJSON_GetNumberValue(cJSON_GetObjectItemCaseSensitive(doc, REPLAY_KEY_DEVIATION));
+    if (modulation_has_deviation(out->mod)) {
+        if (!(dv >= MODULATION_DEVIATION_MIN_KHZ && dv <= MODULATION_DEVIATION_MAX_KHZ)) return false;
+        out->deviation_khz = (uint16_t)dv;
+    }
+    return true;
+}
+cfg_capture_rc_t cfg_device_store_capture(const cfg_model_t *m, volet_t *v, const char *cmd, uint32_t freq, modem_t modem,
                                           const uint8_t *lvl, const uint16_t *us, int n, size_t reserved) {
     if (n < 2) return CFG_CAPTURE_ERR;
     /* les autres boutons sont dans le fichier : partir d'un document vide les effacerait a la sauvegarde */
@@ -335,6 +349,9 @@ cfg_capture_rc_t cfg_device_store_capture(const cfg_model_t *m, volet_t *v, cons
     cJSON *j = v->rejeu ? cJSON_Parse(v->rejeu) : NULL;
     if (!j) j = cJSON_CreateObject();
     cJSON_DeleteItemFromObject(j, REPLAY_KEY_FREQ);   cJSON_AddNumberToObject(j, REPLAY_KEY_FREQ, freq);
+    cJSON_DeleteItemFromObject(j, REPLAY_KEY_MOD);    cJSON_DeleteItemFromObject(j, REPLAY_KEY_DEVIATION);
+    if (modem.mod != MOD_OOK) cJSON_AddStringToObject(j, REPLAY_KEY_MOD, modulation_name(modem.mod));
+    if (modulation_has_deviation(modem.mod)) cJSON_AddNumberToObject(j, REPLAY_KEY_DEVIATION, modem.deviation_khz);
     cJSON_DeleteItemFromObject(j, cmd);   cJSON_AddStringToObject(j, cmd, csv);
     char *out = cJSON_PrintUnformatted(j);
     cJSON_Delete(j); free(csv);

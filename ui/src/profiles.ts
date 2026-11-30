@@ -2,7 +2,7 @@
 // dur aucun type ni aucune marque : ils demandent ici. Les profils sont resolus (heritage) par la meme fonction que la
 // detection et le generateur (pyramid-detect.js), puis mis a plat dans une vue que les ecrans lisent.
 import type { Device } from './api/types';
-import type { AddMethod, Band, Catalog, Command as ButtonCommand, DeviceType, Encoder, Profile, Protocol, Radio } from './api/catalog.generated';
+import type { AddMethod, Band, Catalog, Command as ButtonCommand, DeviceType, Encoder, Modulation, Profile, Protocol, Radio } from './api/catalog.generated';
 import {
   BAND, BRAND, COMMAND, DEVICE_TYPE, ENCODER, FIELD_KIND, FLOW, MECHANISM, MOVE_COMMANDS, PROTOCOL, SECTION, TAB, TX_FIELD, isCommand, isMoveCommand,
   type Command, type FieldKind, type Flow, type Mechanism, type MoveCommand, type TxFieldName,
@@ -34,6 +34,9 @@ export interface ProfileView {
   flow: Flow;
   band: Band;
   freq_khz: number;
+  modulation: Modulation;     // celle que son protocole impose (natif), ou celle de son profil (copie)
+  modulationFree: boolean;    // le profil choisit sa modulation : son protocole n'en impose pas (rejeu)
+  deviation_khz?: number;     // en FSK
   rx?: Radio['rx'];
   tx: NonNullable<Profile['tx']>;
   models: string[];
@@ -61,13 +64,15 @@ const ownProfile = (id: string): Profile | undefined => state.profiles?.profiles
 function view(p: Profile): ProfileView | null {
   const protocol = protocols()[p.protocol ?? ''];
   const radio = p.radio ?? {};
-  if (!protocol || !p.add || !p.types?.[0] || !radio.band || !radio.freq_khz) return null;   // le generateur l'a refuse
+  const modulation = protocol?.modulation ?? radio.modulation;
+  if (!protocol || !p.add || !p.types?.[0] || !radio.band || !radio.freq_khz || !modulation) return null;   // le generateur l'a refuse
   const mechanism = mechanismOf(p.add, protocol);
   const flow = p.add === ADD.enrol ? ENROL_FLOW[protocol.encoder] : COPY_FLOW[mechanism];
   if (!flow) return null;
   return {
     id: p.id, name: p.name, description: p.description, brand: p.brand ?? p.name, type: p.types[0], protocol: p.protocol ?? '',
     encoder: protocol.encoder, add: p.add, mechanism, flow, band: radio.band, freq_khz: radio.freq_khz, rx: radio.rx,
+    modulation, modulationFree: protocol.modulation === undefined, deviation_khz: radio.deviation_khz,
     tx: p.tx ?? {}, models: p.models ?? [], instructions: p.instructions ?? {},
     procedure: resolveProcedure(protocol.procedures[p.add], p.instructions ?? {}),
     user: state.userProfiles.some(u => u.id === p.id),

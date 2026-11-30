@@ -635,9 +635,13 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
      * pas a pas), plus par un repli sur la premiere trame venue. Creneau sans capture : rien emis. */
     const char *csv = cJSON_GetStringValue(cJSON_GetObjectItem(j, cmd));
     bool ok = false;
+    /* La modulation est celle de la capture : la forme rangee n'a de sens que dans celle ou elle a ete demodulee. */
+    modem_t modem;
     const catalog_protocol_t *proto = catalog_protocol(CAT_ENC_RAW_REPLAY);
     if (!proto || !proto->press_frames || !proto->press_gap_us)
         ESP_LOGE(TAG, "catalogue sans press.frames ni press.gap_us pour le rejeu : rien emis");
+    else if (!cfg_replay_modem(j, &modem))
+        ESP_LOGE(TAG, "REJEU '%s' : modulation de la capture illisible par ce firmware, rien emis", v->id);
     else if (csv && *csv && freq) {
         static uint8_t  lvl[REJEU_MAX_PULSES + 1];
         static uint32_t us[REJEU_MAX_PULSES + 1];
@@ -652,9 +656,9 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
             lvl[n] = 0; us[n] = proto->press_gap_us; n++;   /* silence inter-trame */
             int r = 0;
             for (int k = 0; k < proto->press_frames && r == 0; k++)
-                r = radio_tx_ook_pulses(freq, lvl, us, n);
-            ESP_LOGW(TAG, "REJEU brut '%s' cmd=%s : %d impulsions a %u kHz, rc=%d",
-                     v->id, cmd, n - 1, (unsigned)freq, r);
+                r = radio_tx_pulses(freq, modem, lvl, us, n);
+            ESP_LOGW(TAG, "REJEU brut '%s' cmd=%s : %d impulsions a %u kHz en %s, rc=%d",
+                     v->id, cmd, n - 1, (unsigned)freq, modulation_name(modem.mod), r);
             ok = (r == 0);
         }
     }
@@ -1768,7 +1772,14 @@ int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t 
     static uint8_t  lvl[REJEU_MAX_PULSES];
     static uint16_t us[REJEU_MAX_PULSES];
     int8_t rssi = 0;
-    int n = radio_capture_raw_on_freq(radio, freq_khz, 15000, lvl, us, REJEU_MAX_PULSES, &rssi);
+    /* La modulation du profil de l'appareil (une copie la choisit, un protocole natif l'impose) ; sans profil, l'OOK. */
+    modem_t modem = MODEM_OOK;
+    LOCK();
+    const volet_t *dev = find_volet(id);
+    const catalog_profile_t *prof = dev ? catalog_profile(dev->profile) : NULL;
+    if (prof) modem = prof->modem;
+    UNLOCK();
+    int n = radio_capture_raw_on_freq(radio, freq_khz, modem, 15000, lvl, us, REJEU_MAX_PULSES, &rssi);
     if (n < 2) { ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : rien (rc=%d)", id, cmd, n); return n <= 0 ? n : -1; }
     const char *band = NULL; uint32_t carrier = 0, cur = 0, low = 0, high = 0; uint8_t pn = 0, ver = 0;
     cc1101_radio_info(radio, &band, &carrier, &cur, &low, &high, &pn, &ver);
@@ -1776,7 +1787,7 @@ int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t 
     LOCK();
     volet_t *v = find_volet(id);
     const size_t reserved = backup_reserved();
-    cfg_capture_rc_t rc = v ? cfg_device_store_capture(&s_model, v, cmd, freq, lvl, us, n, reserved) : CFG_CAPTURE_ERR;
+    cfg_capture_rc_t rc = v ? cfg_device_store_capture(&s_model, v, cmd, freq, modem, lvl, us, n, reserved) : CFG_CAPTURE_ERR;
     if (rc == CFG_CAPTURE_OK) save_cfg();
     UNLOCK();
     *backup_full = rc == CFG_CAPTURE_BACKUP_FULL;

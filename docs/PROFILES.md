@@ -100,6 +100,7 @@ Le protocole est la recette d'une famille de télécommandes, posée sur un enco
 | Il déclare | Exemple pour `profalux` |
 |---|---|
 | son encodeur | `keeloq` |
+| sa modulation, s'il est natif (voir 3.4) | `OOK` |
 | la structure de la trame | préambule, en-tête, codage des bits |
 | ses commandes et leur code | monter 2, stop 4, descendre 8, apprentissage 5 |
 | s'il impose ses boutons (`buttons`, voir 3.1) | `fixed` |
@@ -156,6 +157,21 @@ La **méthode** (`add`) dit comment l'appareil est ajouté :
 
 Un même encodeur peut servir les deux : `profalux` existe en copie et en enrôlement.
 
+### 3.4 La modulation
+
+Deux cas, et c'est encore le protocole qui décide :
+
+- **protocole natif** (son encodeur est dans le firmware : `profalux`, `rts`) : il **impose** sa modulation, déclarée
+  par `modulation`. C'est celle que son encodeur émet ; un profil ne la porte pas, et ne peut pas la changer.
+- **protocole de copie** (encodeur `raw-replay`, comme `came`) : il n'en déclare pas, c'est le **profil** qui la choisit
+  (`radio.modulation`), avec sa déviation en FSK (`radio.deviation_khz`). La capture se fait dans cette modulation, qui
+  est rangée avec elle, et le rejeu réémet dans celle de la capture.
+
+Une copie sait capter et rejouer ce que la puce démodule en sortie brute : `OOK`, `2-FSK` et `GFSK`
+(`firmware/main/modulation.h`, leur seule définition, que le schéma et l'interface reprennent et que le générateur
+confronte). Le 4-FSK et le MSK ne passent qu'en mode paquet : ils relèveront d'un encodeur natif. Une capture d'avant
+cette règle, sans modulation rangée, est en OOK.
+
 ## 4. Le type
 
 Le type est une famille d'appareils, partagée par tous les profils de cette famille. Il ne connaît aucune trame.
@@ -182,7 +198,7 @@ Le profil est ce que l'utilisateur crée et partage. Il déclare :
 - son **protocole** et sa **méthode** ;
 - le ou les **types** qu'il gère ;
 - une **marque**, facultative (sans marque, c'est un profil générique, par exemple « volet à code fixe ») ;
-- la **radio** : bande, fréquence, modulation, réglage de réception ;
+- la **radio** : bande, fréquence, réglage de réception, et, pour une copie seulement, la modulation et sa déviation (voir 3.4) ;
 - l'**émission** : répétitions, intervalle ;
 - ses **boutons** : libellé, place, commande et comportement, et ce que chacun émet ;
 - son **statut de test** ;
@@ -256,8 +272,8 @@ La bande se contrôle à trois endroits, et le dernier ne se contourne pas :
 ## 8. Créer un profil
 
 Sur le boîtier, **Appareils › Profils** crée un profil dérivé d'un profil existant : il change le nom, la marque, le
-type, la porteuse, les réglages d'émission, les textes de la procédure et le statut de test. Le protocole, la méthode
-et la bande ne se changent pas, et un profil ne porte jamais d'identité d'appareil. Ce profil reste sur le boîtier ; il
+type, la porteuse, la modulation d'une copie (section 3.4), les réglages d'émission, les textes de la procédure et le
+statut de test. Le protocole, la méthode, la bande et la modulation d'un protocole natif ne se changent pas, et un profil ne porte jamais d'identité d'appareil. Ce profil reste sur le boîtier ; il
 se copie en JSON et s'importe sur un autre.
 
 Pour qu'un profil arrive chez tout le monde, le plus simple est le bouton **« Ajouter à OpenProfalux »** de l'éditeur :

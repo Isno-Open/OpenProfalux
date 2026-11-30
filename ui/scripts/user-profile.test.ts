@@ -9,7 +9,7 @@ import { basename } from 'node:path';
 import { CATALOG_PATH, CONTRIB_DIR } from './gen-catalog.ts';
 import { PROFILE_ID, TEST_STATUS, baseValues, contributionText, contributionUrl, idFromName, isReplaced, toDraft, toProfile, type Draft } from '../src/lib/user-profile.ts';
 import type { Catalog, Profile } from '../src/api/catalog.generated.ts';
-import { CONTRIB_DIR as UI_CONTRIB_DIR, PROJECT_BRANCH, PROJECT_REPO } from '../src/domain.ts';
+import { CONTRIB_DIR as UI_CONTRIB_DIR, MODULATION, PROJECT_BRANCH, PROJECT_REPO } from '../src/domain.ts';
 
 const doc: Catalog = JSON.parse(readFileSync(CATALOG_PATH, 'utf8'));
 const detect = createRequire(import.meta.url)(fileURLToPath(new URL('../../firmware/main/web/pyramid-detect.js', import.meta.url)));
@@ -63,4 +63,26 @@ test('proposer : la page de GitHub cree <id>.json dans le dossier que le generat
   assert.equal(url.searchParams.get('filename'), `${USER_ID}.json`);
   assert.equal(url.searchParams.get('value'), contributionText(p));
   assert.deepEqual(JSON.parse(url.searchParams.get('value') ?? ''), p);
+});
+
+/* Une copie (son protocole laisse le profil choisir sa modulation) : le rejeu CAME livre, en OOK. */
+const copyBase = resolved.find(p => p.radio?.modulation !== undefined && !p.inherits);
+const DEVIATION_KHZ = 20;
+
+test('modulation : une copie passe en 2-FSK avec sa deviation, et se relit telle quelle', () => {
+  assert.ok(copyBase);
+  const b = baseValues(copyBase);
+  assert.equal(b.modulation, MODULATION.ook);
+  const p = toProfile({ ...toDraft(b, undefined, USER_ID), modulation: MODULATION.fsk2, deviation_khz: DEVIATION_KHZ }, b);
+  assert.deepEqual(p.radio, { modulation: MODULATION.fsk2, deviation_khz: DEVIATION_KHZ });
+  assert.deepEqual(toProfile(toDraft(b, p), b), p);
+});
+
+test('modulation : changer de modulation redit la deviation, meme egale a celle de la base', () => {
+  assert.ok(copyBase);
+  const fskBase = { ...baseValues(copyBase), modulation: MODULATION.fsk2, deviation_khz: DEVIATION_KHZ };
+  const p = toProfile({ ...toDraft(fskBase, undefined, USER_ID), modulation: MODULATION.gfsk, deviation_khz: DEVIATION_KHZ }, fskBase);
+  assert.deepEqual(p.radio, { modulation: MODULATION.gfsk, deviation_khz: DEVIATION_KHZ });
+  const same = toProfile({ ...toDraft(fskBase, undefined, USER_ID), deviation_khz: DEVIATION_KHZ }, fskBase);
+  assert.equal(same.radio, undefined);
 });

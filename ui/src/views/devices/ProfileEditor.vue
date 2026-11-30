@@ -16,8 +16,8 @@ import { state, reloadUserProfiles, toast } from '../../store';
 import { frameBitsOf, profileById, txFields, types, typeView, mhz, type TxField } from '../../profiles';
 import { resolveProfiles } from '../../lib/detection';
 import { PROFILE_ID, TEST_STATUS, contributionText, contributionUrl, isProfileShape, baseValues, idFromName, toDraft, toProfile, type BaseValues, type Draft } from '../../lib/user-profile';
-import { BUTTON, CONTRIB_DIR, PROFILE_ACTION, PROJECT_BRANCH, PROJECT_REPO, TONE, TX_FIELD, type ProfileAction, type TxFieldName } from '../../domain';
-import type { Profile } from '../../api/catalog.generated';
+import { BUTTON, CONTRIB_DIR, MODULATION, MODULATIONS_WITH_DEVIATION, PROFILE_ACTION, PROJECT_BRANCH, PROJECT_REPO, TONE, TX_FIELD, type ProfileAction, type TxFieldName } from '../../domain';
+import type { Modulation, Profile } from '../../api/catalog.generated';
 
 const props = defineProps<{ action: ProfileAction; target: string }>();
 const emit = defineEmits<{ done: [] }>();
@@ -75,6 +75,22 @@ const frameModel = computed<string | number>({
 const typeOptions = computed(() => [{ value: INHERIT, label: `Hérité (${typeView(base?.type ?? '').label})` },
   ...Object.keys(types()).map(k => ({ value: k, label: typeView(k).label }))]);
 const typeModel = computed<string | number>({ get: () => draft.type ?? INHERIT, set: v => { draft.type = v === INHERIT ? undefined : String(v); } });
+/* La modulation : seul un profil de copie la choisit (son protocole n'en impose pas). Une FSK declare sa deviation. */
+const modulationOptions = computed(() => [{ value: INHERIT, label: `Héritée (${baseView?.modulation ?? ''})` },
+  ...Object.values(MODULATION).map(m => ({ value: m, label: m }))]);
+const isModulation = (v: string | number): v is Modulation => Object.values(MODULATION).some(m => m === v);
+const modulationModel = computed<string | number>({
+  get: () => draft.modulation ?? INHERIT,
+  set: v => {
+    draft.modulation = isModulation(v) ? v : undefined;
+    if (!withDeviation.value) draft.deviation_khz = undefined;   /* l'OOK n'en a pas : le boitier la refuserait */
+  },
+});
+const withDeviation = computed(() => MODULATIONS_WITH_DEVIATION.includes(draft.modulation ?? baseView?.modulation ?? MODULATION.ook));
+function setDeviation(e: Event): void {
+  const text = inputValue(e).trim(), n = Number(text);
+  draft.deviation_khz = text === '' || !Number.isFinite(n) ? undefined : n;
+}
 const gesturesText = computed(() => (draft.gestures ?? []).join('\n'));
 function setGestures(e: Event): void {
   const lines = inputValue(e).split('\n').map(l => l.trim()).filter(Boolean);
@@ -157,6 +173,15 @@ const CONTRIBUTION = { repo: PROJECT_REPO, branch: PROJECT_BRANCH, dir: CONTRIB_
                    :disabled="f.fixed" @input="setNumber(f, $event)">
             <OpSelect v-else-if="f.name === TX_FIELD.frameBits" :id="`up-${f.name}`" v-model="frameModel" :options="choiceOptions(f)" />
             <OpSelect v-else :id="`up-${f.name}`" :model-value="boolValue(f)" :options="boolOptions(f)" @update:model-value="setBool(f, $event)" />
+          </OpField>
+        </div>
+
+        <div v-if="baseView?.modulationFree" class="grid">
+          <OpField label="Modulation" control="up-modulation" hint="Celle de ta télécommande : la capture et le rejeu se font dans celle-ci.">
+            <OpSelect id="up-modulation" v-model="modulationModel" :options="modulationOptions" />
+          </OpField>
+          <OpField v-if="withDeviation" label="Déviation (kHz)" control="up-deviation" hint="L'écart de fréquence entre un 0 et un 1.">
+            <input id="up-deviation" class="op-input mono" type="number" :value="draft.deviation_khz ?? ''" :placeholder="placeholder(baseView?.deviation_khz)" @input="setDeviation">
           </OpField>
         </div>
 

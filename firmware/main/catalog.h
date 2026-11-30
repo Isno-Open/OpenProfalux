@@ -12,6 +12,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "modulation.h"
 
 /* Commandes d'un appareil (catalogue « commands »). */
 typedef enum { CAT_CMD_UP, CAT_CMD_STOP, CAT_CMD_DOWN, CAT_CMD_PROG, CAT_CMD_COUNT } catalog_cmd_t;
@@ -46,12 +47,16 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_CO
  * rejoue une capture, il n'a pas de norme qui fixe ce silence. Le lecteur refuse un tel protocole sans ecart, et le
  * generateur avant lui (sinon chaque emission de ce protocole serait refusee). */
 #define CATALOG_GAP_REQUIRED_ENCODERS "raw-replay"
+/* Encodeurs qui laissent le PROFIL choisir sa modulation (radio.modulation, et radio.deviation_khz en FSK) : le rejeu
+ * rejoue ce qu'il a capte, dans la modulation ou il l'a capte. Les autres sont natifs : leur protocole declare la
+ * modulation que l'encodeur emet, et un profil ne la porte pas. Le lecteur et le generateur appliquent la meme regle. */
+#define CATALOG_PROFILE_MODULATION_ENCODERS "raw-replay"
 
 /* Ce qu'un profil DERIVE (ecrit sur le boitier, ou propose dans profiles/<id>.json) peut porter : catalog_load_user les
  * lit, et refuse tout autre champ. Le generateur de l'interface relit ces listes ici, leur seule definition, pour
  * controler les profils proposes avec les memes regles. */
 #define CATALOG_DERIVED_KEYS       "id", "inherits", "name", "description", "brand", "types", "radio", "tx", "instructions", "test", "note"
-#define CATALOG_DERIVED_RADIO_KEYS "freq_khz"
+#define CATALOG_DERIVED_RADIO_KEYS "freq_khz", "modulation", "deviation_khz"
 #define CATALOG_DERIVED_TX_KEYS    "te_us", "repeat_bit", "rmt", "frame_bits"
 
 /* L'entite Home Assistant d'un type (types[].entity). La FAMILLE (component) est du code : le firmware sait
@@ -68,6 +73,8 @@ typedef struct {
     int8_t   code[CAT_CMD_COUNT];   /* code de chaque commande ; CATALOG_NO_CODE si le protocole ne l'a pas */
     uint8_t  press_frames;          /* trames emises pour un appui */
     uint32_t press_gap_us;          /* silence entre deux trames ; 0 = celui de l'encodeur */
+    bool     profile_modulation;    /* le profil choisit sa modulation (copie) ; sinon modulation l'impose */
+    modulation_t modulation;        /* celle qu'emet l'encodeur natif */
     struct {
         int8_t   code;              /* code de la trame d'enrolement (KeeLoq) ; CATALOG_NO_CODE sinon */
         int8_t   command;           /* commande d'enrolement (Somfy PROG) ; -1 sinon */
@@ -112,6 +119,8 @@ typedef struct {
     catalog_encoder_t encoder;                   /* celui de son protocole */
     bool              enrol;                     /* add = enrol (sinon copy) */
     uint32_t          freq_khz;
+    modem_t           modem;                     /* modulation : celle du protocole natif, ou celle du profil (copie) */
+    bool              has_modulation;            /* copie : le profil (ou sa base) l'a declaree */
     uint16_t          te_us;                     /* 0 = le profil n'en dit rien */
     int8_t            repeat_bit, rmt;           /* -1 = le profil n'en dit rien */
     uint8_t           frame_bits;                /* 0 = le profil n'en dit rien */

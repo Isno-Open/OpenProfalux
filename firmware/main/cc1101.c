@@ -716,15 +716,35 @@ int cc1101_tx_raw_bits(const char *bits, int n, int repeats) {
     return 0;
 }
 
-/* Train d'impulsions OOK brut (voir cc1101.h). Memes precautions que cc1101_tx_raw_bits :
+/* La modulation d'une copie, posee le temps d'une capture ou d'un rejeu : MDMCFG2.MOD_FORMAT et, en FSK, DEVIATN. Rend
+ * les registres a restaurer ; le reste de la configuration (asynchrone, sans preambule) ne change pas. En FSK la
+ * puissance est PATABLE[PA_POWER], soit la meme entree que le '1' de l'OOK (FREND0, PATABLE de l'init). */
+typedef struct { uint8_t mdmcfg2, deviatn; } modem_regs_t;
+#define MDMCFG2_MOD_FORMAT_SHIFT 4
+#define MDMCFG2_MOD_FORMAT_MASK  0x70
+static modem_regs_t modem_apply(modem_t m) {
+    const modem_regs_t was = { cc1101_read_reg(CC_MDMCFG2), cc1101_read_reg(CC_DEVIATN) };
+    cc1101_write_reg(CC_MDMCFG2, (uint8_t)((was.mdmcfg2 & ~MDMCFG2_MOD_FORMAT_MASK) | (modulation_mod_format(m.mod) << MDMCFG2_MOD_FORMAT_SHIFT)));
+    if (modulation_has_deviation(m.mod)) cc1101_write_reg(CC_DEVIATN, modulation_deviatn(m.deviation_khz));
+    if (m.mod != MOD_OOK) ESP_LOGW(TAG, "modulation %s, deviation %u kHz", modulation_name(m.mod), (unsigned)m.deviation_khz);
+    return was;
+}
+static void modem_restore(modem_regs_t was) {
+    cc1101_write_reg(CC_MDMCFG2, was.mdmcfg2);
+    cc1101_write_reg(CC_DEVIATN, was.deviatn);
+}
+
+/* Train d'impulsions brut (voir cc1101.h). Memes precautions que cc1101_tx_raw_bits :
  * capture RMT coupee pendant le bit-bang (sinon son ISR preempte le timing et le deforme),
  * GDO0 en sortie, un seul STX, capture re-armee au SIDLE. Le TX n'a pas besoin de la bande
  * RX : seule la frequence porteuse compte, et l'appelant l'a deja posee. */
-int cc1101_tx_ook_pulses(const uint8_t *levels, const uint32_t *us, int n) {
+int cc1101_tx_pulses(modem_t modem, const uint8_t *levels, const uint32_t *us, int n) {
     if (!levels || !us || n <= 0) return -1;
     if (tx_band_guard() != 0) return -1;
     if (s_cap) rmt_disable(s_cap);
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);
+    strobe(CC_SIDLE);
+    const modem_regs_t modem_was = modem_apply(modem);
     strobe(CC_STX);
     esp_rom_delay_us(800);   /* laisse le PLL se caler + la PA monter avant de moduler */
     for (int i = 0; i < n; i++) {
@@ -733,6 +753,7 @@ int cc1101_tx_ook_pulses(const uint8_t *levels, const uint32_t *us, int n) {
     }
     gpio_set_level(CC1101_PIN_GDO0, 0);
     strobe(CC_SIDLE);
+    modem_restore(modem_was);
     if (s_cap) rmt_enable(s_cap);
     return 0;
 }
@@ -1015,7 +1036,7 @@ static void cc1101_ook_rx_regs(uint32_t drate_baud, uint32_t bw_khz, uint8_t *md
  * levels[i]=0|1, us[i]=duree us (resolution RMT = 1 MHz). Rend le nb d'impulsions (>0), <0 si
  * rien/erreur. Code FIXE uniquement : rejouer une trame a code tournant est rejete (il change a
  * chaque appui), ca reste l'affaire des decodeurs dedies (Profalux, io). */
-int cc1101_rx_capture_pulses(uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out) {
+int cc1101_rx_capture_pulses(uint32_t timeout_ms, modem_t modem, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out) {
     if (!levels || !us || max < 2) return -1;
     if (!s_cap && cc1101_capture_init() != 0) return -1;
     /* Profil RX du protocole (depuis profiles.json, via cc1101_set_capture_rx) : regle le debit
@@ -1052,6 +1073,7 @@ int cc1101_rx_capture_pulses(uint32_t timeout_ms, uint8_t *levels, uint16_t *us,
      * But : restaurer le 320/640 propre (le registre n'offre que 8/12/16 dB, pas de 10). #102. */
     cc1101_write_reg(0x1D, 0xD1);
     strobe(CC_SIDLE); esp_rom_delay_us(200);
+    const modem_regs_t modem_was = modem_apply(modem);   /* au repos : la puce ne prend MDMCFG2 qu'hors RX/TX */
     strobe(0x33); vTaskDelay(pdMS_TO_TICKS(3));
     strobe(0x3A); strobe(0x34);
     for (int i = 0; i < 50; i++) { if ((cc1101_read_reg(CC_MARCSTATE | 0x40) & 0x1F) == 0x0D) break; vTaskDelay(pdMS_TO_TICKS(1)); }
@@ -1085,6 +1107,7 @@ int cc1101_rx_capture_pulses(uint32_t timeout_ms, uint8_t *levels, uint16_t *us,
     } else n = -2;
     if (mdm_over) { cc1101_write_reg(CC_MDMCFG4, mdm4_save); cc1101_write_reg(CC_MDMCFG3, mdm3_save); }
     strobe(CC_SIDLE);
+    modem_restore(modem_was);
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);   /* restaure pour le TX bit-bang */
     return n;
 }

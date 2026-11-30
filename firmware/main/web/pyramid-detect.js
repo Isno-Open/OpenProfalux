@@ -53,6 +53,10 @@
         }
         delete out.inherits;
       }
+      /* Un protocole natif impose sa modulation (docs/PROFILES.md, section 3.4) : le profil resolu la porte, comme
+       * s'il l'avait declaree. Un profil de copie garde la sienne. */
+      const protocol = doc && doc.protocols && out.protocol !== undefined ? doc.protocols[out.protocol] : undefined;
+      if (protocol && protocol.modulation !== undefined) out.radio = { ...(out.radio || {}), modulation: protocol.modulation };
       done.set(p.id, out);
       return out;
     }

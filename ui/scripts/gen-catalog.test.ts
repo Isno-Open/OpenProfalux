@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, REGION_CHIP, assembled, boardBands, checkCatalog, checkContributed, chipBands, contributedProfiles, checkFirmware, checkSchemaFirmware, checkShape, firmwareLimits, spriteIcons } from './gen-catalog.ts';
+import { CAPTURED_COMMANDS, CATALOG_PATH, ENROL_BURST_FIELDS, SCHEMA_PATH, REGION_CHIP, assembled, boardBands, checkCatalog, checkContributed, chipBands, contributedProfiles, checkFirmware, checkSchemaFirmware, checkShape, checkUiFirmware, firmwareLimits, spriteIcons } from './gen-catalog.ts';
 
 /* Les profils du vrai catalogue que ce banc casse, par leur identifiant. */
 const PROFILE = { cameReplay: 'came-replay', eveno: 'eveno-enrol', neosol: 'neosol-enrol', profaluxEnrol: 'profalux-enrol', somfy: 'somfy-rts-enrol' } as const;
@@ -138,8 +138,8 @@ test('carte : une carte de region chip prend la plage de la puce ; aucune ne la 
 });
 
 test('profil : un champ ni declare ni herite est refuse', () => {
-  const doc = real(); delete profile(doc, PROFILE.somfy).radio.modulation;
-  refuses(doc, /profil somfy-rts-enrol : radio\.modulation manquant/);
+  const doc = real(); delete profile(doc, PROFILE.somfy).radio.freq_khz;
+  refuses(doc, /profil somfy-rts-enrol : radio\.freq_khz manquant/);
 });
 
 test('heritage : une base absente est refusee', () => {
@@ -380,7 +380,7 @@ test('propose : les regles d\'un profil derive, lues dans catalog.h', () => {
   assert.deepEqual(bad(derived(CONTRIB.base, PROFILE.profaluxEnrol)), []);
   assert.match(bad({ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), protocol: 'rts' }).join(), /champ non modifiable dans un profil derive \(protocol\)/);
   assert.match(bad({ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), models: ['m'] }).join(), /\(models\)/);
-  assert.match(bad({ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), radio: { band: '433' } }).join(), /seule la porteuse/);
+  assert.match(bad({ ...derived(CONTRIB.base, PROFILE.profaluxEnrol), radio: { band: '433' } }).join(), /seules la porteuse/);
   assert.match(bad({ id: CONTRIB.base, name: 'n' }).join(), /inherits/);
   assert.match(bad(derived(CONTRIB.base, PROFILE.profaluxEnrol), 'autre.json').join(), /nom du fichier/);
 });
@@ -419,4 +419,59 @@ test('appel : un profil propose qui change son protocole fait echouer le generat
   assert.equal(r.status, 1);
   assert.match(r.stderr, /champ non modifiable/);
   assert.equal(existsSync(output), false);
+});
+
+/* La modulation (modulation.h, catalog.c) : un protocole natif l'impose, un profil de copie la choisit. */
+const MOD = { ook: 'OOK', fsk: '2-FSK', unknown: '4-FSK' } as const;
+const PROTO = { profalux: 'profalux', came: 'came' } as const;
+const firmwareRefuses = (doc: Json, pattern: RegExp): void => {
+  const errors = checkFirmware(doc, limits);
+  assert.ok(errors.some(e => pattern.test(e)), `attendu ${pattern}, obtenu :\n${errors.join('\n') || '(rien)'}`);
+};
+
+test('modulation : le vrai catalogue, natif par son protocole, copie par son profil', () => {
+  assert.deepEqual(checkFirmware(real(), limits), []);
+  assert.ok(limits.modulations.includes(MOD.ook) && limits.modulations.includes(MOD.fsk) && !limits.modulations.includes(MOD.unknown));
+});
+
+test('modulation : un protocole natif sans modulation, ou un protocole de copie qui en impose une, est refuse', () => {
+  const a = real(); delete a.protocols[PROTO.profalux].modulation;
+  firmwareRefuses(a, /protocole profalux, protocole natif sans modulation/);
+  const b = real(); b.protocols[PROTO.came].modulation = MOD.ook;
+  firmwareRefuses(b, /protocole came, modulation declaree alors que c'est le profil/);
+});
+
+test('modulation : un profil natif ne la porte pas, un profil de copie la porte, avec sa deviation en FSK seulement', () => {
+  const a = real(); profile(a, PROFILE.profaluxEnrol).radio.modulation = MOD.ook;
+  firmwareRefuses(a, /profil profalux-enrol, modulation imposee par le protocole/);
+  const b = real(); delete profile(b, PROFILE.cameReplay).radio.modulation;
+  firmwareRefuses(b, /profil came-replay, profil de copie sans modulation/);
+  const c = real(); profile(c, PROFILE.cameReplay).radio.modulation = MOD.fsk;
+  firmwareRefuses(c, /profil came-replay, deviation exigee en FSK/);
+  const d = real(); profile(d, PROFILE.cameReplay).radio.deviation_khz = limits.deviationMinKhz;
+  firmwareRefuses(d, /profil came-replay, deviation exigee en FSK, interdite en OOK/);
+  const e = real(); Object.assign(profile(e, PROFILE.cameReplay).radio, { modulation: MOD.fsk, deviation_khz: limits.deviationMinKhz });
+  assert.deepEqual(checkFirmware(e, limits), []);
+});
+
+test('modulation : un derive qui change de modulation n\'herite pas la deviation de sa base', () => {
+  const doc = real();
+  Object.assign(profile(doc, PROFILE.cameReplay).radio, { modulation: MOD.fsk, deviation_khz: limits.deviationMinKhz });
+  doc.profiles.push({ ...derived(CONTRIB.child, PROFILE.cameReplay), radio: { modulation: MOD.ook } });
+  assert.deepEqual(checkFirmware(doc, limits), []);
+  doc.profiles.push({ ...derived(CONTRIB.base, PROFILE.cameReplay), radio: { modulation: MOD.fsk } });
+  firmwareRefuses(doc, new RegExp(`profil ${CONTRIB.base}, deviation exigee en FSK`));
+});
+
+test('modulation : le schema enumere exactement celles du firmware, et ses bornes de deviation', () => {
+  const sc = schemaCopy(); sc.$defs.Modulation.enum.push(MOD.unknown);
+  assert.match(checkSchemaFirmware(sc, limits).join('\n'), /Modulation enumere .*4-FSK/);
+  const sd = schemaCopy(); sd.$defs.Radio.properties.deviation_khz.maximum = limits.deviationMaxKhz + 1;
+  assert.match(checkSchemaFirmware(sd, limits).join('\n'), /radio\.deviation_khz/);
+});
+
+test("modulation : l'interface nomme exactement celles du firmware", () => {
+  assert.deepEqual(checkUiFirmware(limits), []);
+  assert.match(checkUiFirmware(limits, { modulations: [...limits.modulations, MOD.unknown], withDeviation: limits.withDeviation }).join(), /MODULATION nomme/);
+  assert.match(checkUiFirmware(limits, { modulations: limits.modulations, withDeviation: [] }).join(), /MODULATIONS_WITH_DEVIATION/);
 });

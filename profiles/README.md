@@ -8,8 +8,8 @@ ce fichier.
 Les règles, contrôlées par la CI (`ui/scripts/gen-catalog.ts`) comme par le boîtier :
 
 - le nom du fichier est l'identifiant du profil ;
-- seuls changent le nom, la description, la marque, le type, la porteuse (`radio.freq_khz`), les réglages d'émission
-  (`tx`), les textes de la procédure (`instructions`) et le statut de test ; le protocole, la méthode, la bande et les
+- seuls changent le nom, la description, la marque, le type, la porteuse (`radio.freq_khz`), la modulation d'une
+  copie (`radio.modulation`, `radio.deviation_khz`), les réglages d'émission (`tx`), les textes de la procédure (`instructions`) et le statut de test ; le protocole, la méthode, la bande et les
   modèles ne se changent pas ;
 - la porteuse est dans une bande qu'une carte du dépôt autorise ;
 - jamais d'identité d'appareil : ni adresse, ni numéro de série, ni compteur, ni code capturé, ni nom de pièce.

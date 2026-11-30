@@ -13,6 +13,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include "modulation.h"
 
 /* Callback appele (hors mutex) pour chaque trame recue. bits = chaine '0'/'1' ordre du fil. */
 typedef void (*radio_frame_cb_t)(const char *bits, uint32_t serial, uint8_t button,
@@ -35,6 +36,8 @@ int radio_tx_device(const char *bits, int repeats, const tx_params_t *p);
  * puis RETABLIT la porteuse Profalux, meme si l'emission echoue. Sous mutex + ecoute en
  * pause, comme radio_tx : l'unique CC1101 est a nous le temps de la rafale. 0=emis, -1=non. */
 int  radio_tx_ook_pulses(uint32_t freq_khz, const uint8_t *levels, const uint32_t *us, int n);
+/* Idem dans la modulation d'une copie (OOK, 2-FSK, GFSK : modulation.h), posee le temps de la rafale. */
+int  radio_tx_pulses(uint32_t freq_khz, modem_t modem, const uint8_t *levels, const uint32_t *us, int n);
 /* Ecoute dediee (apprentissage, capture d'enrolement), meme ecoute permanente coupee. Rend la
  * 1re trame CONFIRMEE par une seconde identique (rx_confirm.h) ; full = exiger une trame complete
  * de 66 bits. max >= 67. Rend le nombre de bits, ou <0 si rien de confirme avant timeout_ms. */
@@ -42,7 +45,7 @@ int  radio_listen_confirmed(uint32_t timeout_ms, char *buf, int max, bool full);
 int  radio_listen_confirmed_on(int idx, uint32_t timeout_ms, char *buf, int max, bool full); /* ecoute sur la radio idx (issue #95) */
 int  radio_listen_confirmed_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, char *buf, int max, bool full); /* idem, cale idx sur freq_khz (0 = garder) : capture a la frequence du profil de marque */
 int  radio_capture_raw_on(int idx, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out); /* capture OOK brute sur la radio idx (issue #95) */
-int  radio_capture_raw_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out); /* idem, cale idx sur freq_khz (0 = garder) */
+int  radio_capture_raw_on_freq(int idx, uint32_t freq_khz, modem_t modem, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out); /* idem, cale idx sur freq_khz (0 = garder), dans la modulation du profil de copie */
 void radio_pause_rx(bool pause);       /* pause TEMPORAIRE pendant nos TX (stream maintien) */
 void radio_set_listening(bool on);     /* interrupteur MAITRE : l'ecoute permanente (case UI "capture") */
 

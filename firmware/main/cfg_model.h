@@ -23,6 +23,10 @@
 #define CFG_REPLAY_NAME_LEN 16
 /* Cle de la porteuse (kHz) dans le document d'une capture de rejeu : {"f":freq_khz,"up":"<csv>",...}. */
 #define REPLAY_KEY_FREQ "f"
+/* La modulation de la capture et sa deviation (kHz), rangees avec elle : la forme captee n'a de sens que dans la
+ * modulation ou elle a ete demodulee. Absentes : OOK, comme toutes les captures d'avant (rien a migrer). */
+#define REPLAY_KEY_MOD "m"
+#define REPLAY_KEY_DEVIATION "dv"
 
 /* Protocole d'emission d'un volet VIRTUEL (qui GENERE sa trame). Profalux/KeeLoq est le
  * seul cable aujourd'hui, et vaut 0 : les volets deja persistes, sans ce champ, le
@@ -218,10 +222,13 @@ typedef enum {
     CFG_CAPTURE_BACKUP_FULL = -2,   /* la sauvegarde depasserait CFG_BACKUP_MAX : rien n'est change */
 } cfg_capture_rc_t;
 /* Range une trame captee (n impulsions : niveau lvl[i], duree us[i]) comme commande `cmd` du rejeu de v,
- * a la porteuse freq (kHz). `reserved` : ce que la sauvegarde porte hors de ce modele (table d'enrolement).
+ * a la porteuse freq (kHz), dans la modulation modem. `reserved` : ce que la sauvegarde porte hors de ce modele (table d'enrolement).
  * Si la sauvegarde depasserait alors CFG_BACKUP_MAX, la capture d'avant reste et rien n'est change. */
-cfg_capture_rc_t cfg_device_store_capture(const cfg_model_t *m, volet_t *v, const char *cmd, uint32_t freq,
+cfg_capture_rc_t cfg_device_store_capture(const cfg_model_t *m, volet_t *v, const char *cmd, uint32_t freq, modem_t modem,
                                           const uint8_t *lvl, const uint16_t *us, int n, size_t reserved);
+/* La modulation d'un document de capture (REPLAY_KEY_MOD, REPLAY_KEY_DEVIATION). false si elle est illisible : une
+ * modulation inconnue de ce firmware, ou une FSK sans deviation. Rien ne s'emet alors. */
+bool cfg_replay_modem(const cJSON *doc, modem_t *out);
 /* Ajoute au modele le contenu d'un tel document. Le modele doit avoir ete remis
  * a zero avant. Un identifiant de volet deja present est ignore. */
 void  cfg_model_import(const cfg_model_t *m, cJSON *root);

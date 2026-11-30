@@ -108,6 +108,17 @@ static int read_protocol(const cJSON *p, char *err, size_t errlen) {
         out->press_gap_us = (uint32_t)gap;
     } else if (gap_required) return fail(err, errlen, "press.gap_us exige par cet encodeur", key);
 
+    /* La modulation : imposee par un protocole natif, choisie par le profil d'une copie (CATALOG_PROFILE_MODULATION_ENCODERS). */
+    static const char *const PROFILE_MOD[] = { CATALOG_PROFILE_MODULATION_ENCODERS };
+    for (size_t i = 0; i < sizeof PROFILE_MOD / sizeof *PROFILE_MOD; i++) if (!strcmp(ENCODER_NAME[enc], PROFILE_MOD[i])) out->profile_modulation = true;
+    const cJSON *mod = cJSON_GetObjectItemCaseSensitive(p, "modulation");
+    if (out->profile_modulation && mod) return fail(err, errlen, "modulation : c'est le profil qui la choisit, pas ce protocole", key);
+    if (!out->profile_modulation) {
+        int m = modulation_of(cJSON_GetStringValue(mod));
+        if (m < 0) return fail(err, errlen, "modulation absente ou inconnue (protocole natif)", key);
+        out->modulation = (modulation_t)m;
+    }
+
     const cJSON *enrol = cJSON_GetObjectItemCaseSensitive(p, "enrol");
     if (enrol) {
         if (cJSON_GetObjectItemCaseSensitive(enrol, "code")) {
@@ -225,6 +236,30 @@ static int read_profile(const cJSON *p, const cJSON *protocols, char *err, size_
         long f = int_in(radio, "freq_khz", 1, 10000000);
         if (f < 0) return fail(err, errlen, "radio.freq_khz hors bornes", id);
         out->freq_khz = (uint32_t)f;
+    }
+    /* La modulation : un profil de copie la declare (ou l'herite), un profil natif prend celle de son protocole. */
+    const catalog_protocol_t *pr = catalog_protocol(out->encoder);
+    const cJSON *mod = cJSON_GetObjectItemCaseSensitive(radio, "modulation"), *dev = cJSON_GetObjectItemCaseSensitive(radio, "deviation_khz");
+    if (!pr) return fail(err, errlen, "profil sans protocole connu", id);
+    if (!pr->profile_modulation) {
+        if (mod || dev) return fail(err, errlen, "modulation imposee par le protocole", id);
+        out->modem = (modem_t){ pr->modulation, 0 };
+    } else {
+        if (mod) {
+            int m = modulation_of(cJSON_GetStringValue(mod));
+            if (m < 0) return fail(err, errlen, "modulation inconnue", id);
+            out->modem.mod = (modulation_t)m;
+            out->modem.deviation_khz = 0;   /* une autre modulation n'herite pas la deviation de sa base */
+            out->has_modulation = true;
+        }
+        if (dev) {
+            long d = int_in(radio, "deviation_khz", MODULATION_DEVIATION_MIN_KHZ, MODULATION_DEVIATION_MAX_KHZ);
+            if (d < 0) return fail(err, errlen, "radio.deviation_khz hors bornes", id);
+            out->modem.deviation_khz = (uint16_t)d;
+        }
+        if (!out->has_modulation) return fail(err, errlen, "profil de copie sans modulation", id);
+        if (modulation_has_deviation(out->modem.mod) != (out->modem.deviation_khz != 0))
+            return fail(err, errlen, "deviation : exigee en FSK, interdite en OOK", id);
     }
     const cJSON *tx = cJSON_GetObjectItemCaseSensitive(p, "tx");
     if (cJSON_GetObjectItemCaseSensitive(tx, "te_us")) {
@@ -344,7 +379,7 @@ static int read_user_profile(const cJSON *p, char *err, size_t errlen) {
     if (!name || !name[0]) return fail(err, errlen, "nom absent", id);
     if (!only_keys(p, USER_KEYS, COUNT_OF(USER_KEYS), &bad)) return fail(err, errlen, "champ non modifiable dans un profil derive", bad);
     const cJSON *radio = cJSON_GetObjectItemCaseSensitive(p, "radio"), *tx = cJSON_GetObjectItemCaseSensitive(p, "tx");
-    if (radio && !only_keys(radio, USER_RADIO_KEYS, COUNT_OF(USER_RADIO_KEYS), &bad)) return fail(err, errlen, "radio : seule la porteuse se change", bad);
+    if (radio && !only_keys(radio, USER_RADIO_KEYS, COUNT_OF(USER_RADIO_KEYS), &bad)) return fail(err, errlen, "radio : seules la porteuse et la modulation d'une copie se changent", bad);
     if (tx && !only_keys(tx, USER_TX_KEYS, COUNT_OF(USER_TX_KEYS), &bad)) return fail(err, errlen, "tx : champ inconnu", bad);
     const int before = s_n_profiles;
     if (read_profile(p, NULL, err, errlen) != 0) return -1;   /* sans protocole : il herite le sien */

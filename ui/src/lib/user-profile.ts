@@ -4,6 +4,7 @@
 // (scripts/user-profile.test.ts).
 import type { Profile } from '../api/catalog.generated';
 type Tx = NonNullable<Profile['tx']>;
+type Radio = NonNullable<Profile['radio']>;
 type Gestures = NonNullable<Profile['instructions']>['gestures'];
 
 /* Statut de test d'un profil (catalogue, test.status). */
@@ -18,6 +19,8 @@ export interface Draft {
   brand?: string;
   type?: string;
   freq_khz?: number;
+  modulation?: Radio['modulation'];
+  deviation_khz?: number;
   te_us?: number;
   repeat_bit?: boolean;
   rmt?: boolean;
@@ -37,6 +40,8 @@ export interface BaseValues {
   brand?: string;
   type: string;
   freq_khz: number;
+  modulation?: Radio['modulation'];
+  deviation_khz?: number;
   te_us?: number;
   repeat_bit?: boolean;
   rmt?: boolean;
@@ -46,6 +51,7 @@ export interface BaseValues {
 }
 export const baseValues = (p: Profile): BaseValues => ({
   id: p.id, name: p.name, description: p.description, brand: p.brand, type: p.types?.[0] ?? '', freq_khz: p.radio?.freq_khz ?? 0,
+  modulation: p.radio?.modulation, deviation_khz: p.radio?.deviation_khz,
   te_us: p.tx?.te_us, repeat_bit: p.tx?.repeat_bit, rmt: p.tx?.rmt, frame_bits: p.tx?.frame_bits,
   before: p.instructions?.before, gestures: p.instructions?.gestures,
 });
@@ -63,7 +69,14 @@ export function toProfile(draft: Draft, base: BaseValues): Profile {
   if (description !== undefined) profile.description = description;
   if (brand !== undefined) profile.brand = brand;
   if (type !== undefined) profile.types = [type];
-  if (freq !== undefined) profile.radio = { freq_khz: freq };
+  /* Changer de modulation n'herite pas la deviation de la base (catalog.c) : elle se redit avec la modulation. */
+  const modulation = keep('modulation');
+  const deviation = modulation !== undefined ? draft.deviation_khz : keep('deviation_khz');
+  const radio: Radio = {};
+  if (freq !== undefined) radio.freq_khz = freq;
+  if (modulation !== undefined) radio.modulation = modulation;
+  if (deviation !== undefined) radio.deviation_khz = deviation;
+  if (Object.keys(radio).length) profile.radio = radio;
   const tx: Tx = {};
   const te = keep('te_us'), repeat = keep('repeat_bit'), rmt = keep('rmt'), bits = keep('frame_bits');
   if (te !== undefined) tx.te_us = te;
@@ -86,6 +99,7 @@ export function toDraft(base: BaseValues, saved?: Profile, id = ''): Draft {
   return {
     id: saved.id, inherits: saved.inherits ?? base.id, name: saved.name,
     description: saved.description, brand: saved.brand, type: saved.types?.[0], freq_khz: saved.radio?.freq_khz,
+    modulation: saved.radio?.modulation, deviation_khz: saved.radio?.deviation_khz,
     te_us: saved.tx?.te_us, repeat_bit: saved.tx?.repeat_bit, rmt: saved.tx?.rmt, frame_bits: saved.tx?.frame_bits,
     before: saved.instructions?.before, gestures: saved.instructions?.gestures,
     tested: saved.test?.status === TEST_STATUS.tested,

@@ -2,7 +2,7 @@
 // s'y refere par leur nom. Les valeurs qui partent sur le fil (firmware, profiles.json, adresses) gardent la
 // forme que le firmware attend : seul le nom, cote interface, est en anglais.
 
-import type { Encoder } from './api/catalog.generated';
+import type { Encoder, Modulation } from './api/catalog.generated';
 
 type ValueOf<T> = T[keyof T];
 
@@ -124,6 +124,12 @@ export type ProfileAction = ValueOf<typeof PROFILE_ACTION>;
 export const EXISTING_DEVICE = '-';
 
 /* Champs d'emission reglables (cles de /api/volet/txparams). */
+/* Modulations d'une copie (firmware/main/modulation.h, MODULATION_NAMES ; le schema les enumere a l'identique) et celles
+   qui decalent la frequence, donc qui declarent une deviation (MODULATION_WITH_DEVIATION). Un protocole natif impose la
+   sienne : il la declare (protocols.<p>.modulation), et le profil ne la porte pas. */
+export const MODULATION = { ook: 'OOK', fsk2: '2-FSK', gfsk: 'GFSK' } as const satisfies Record<string, Modulation>;
+export const MODULATIONS_WITH_DEVIATION: readonly Modulation[] = [MODULATION.fsk2, MODULATION.gfsk];
+
 export const TX_FIELD = { frequency: 'freq_khz', te: 'te_us', repeat: 'tx_rpt', rmt: 'tx_rmt', frameBits: 'frame_bits' } as const;
 export type TxFieldName = ValueOf<typeof TX_FIELD>;
 /* Genre d'un champ d'emission, pour le controle qui le saisit. */

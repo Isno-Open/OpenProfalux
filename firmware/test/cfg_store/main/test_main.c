@@ -1382,7 +1382,7 @@ int main(void) {
         static const uint8_t lvl2[] = { 1, 0 }; static const uint16_t us2[] = { 400, 800 };
         const char *recap_cmd = catalog_cmd_name(CAT_CMD_STOP);   /* le bouton recapture ; les autres doivent rester */
         volet_t *wv = &g_seen.volets[g_seen.nvolets - 1];
-        bool recap_refused = cfg_device_store_capture(&g_seen.m, wv, recap_cmd, 433920, lvl2, us2, 2, 0) == CFG_CAPTURE_ERR && !wv->rejeu;
+        bool recap_refused = cfg_device_store_capture(&g_seen.m, wv, recap_cmd, 433920, MODEM_OOK, lvl2, us2, 2, 0) == CFG_CAPTURE_ERR && !wv->rejeu;
         CHECK(recap_refused, "recapture sur une capture illisible : acceptee");
         printf("  recapture sur une capture illisible : refusee -> %s\n", recap_refused ? "OK" : "KO");
         esp_err_t es = cfg_model_save(&g_seen.m, NULL);
@@ -1402,7 +1402,7 @@ int main(void) {
         /* fichier lisible de nouveau : la recapture d'un bouton le relit et garde les autres */
         {
             cJSON *before = saved ? cJSON_Parse(saved) : NULL;
-            bool ok = before && cfg_device_store_capture(&g_seen.m, wv, recap_cmd, 433920, lvl2, us2, 2, 0) == CFG_CAPTURE_OK;
+            bool ok = before && cfg_device_store_capture(&g_seen.m, wv, recap_cmd, 433920, MODEM_OOK, lvl2, us2, 2, 0) == CFG_CAPTURE_OK;
             cJSON *after = ok && wv->rejeu ? cJSON_Parse(wv->rejeu) : NULL;
             int kept_cmds = 0, other_cmds = 0;
             for (const cJSON *c = before ? before->child : NULL; c; c = c->next)
@@ -1454,7 +1454,7 @@ int main(void) {
         while (g_ref.nvolets < SH_MAX_VOLETS) {
             add_replay(&g_ref, "{}");
             volet_t *v = &g_ref.volets[g_ref.nvolets - 1];
-            rc = cfg_device_store_capture(&g_ref.m, v, "up", 433920, lvl, us, PULSES, reserved);
+            rc = cfg_device_store_capture(&g_ref.m, v, "up", 433920, MODEM_OOK, lvl, us, PULSES, reserved);
             char *ex = cfg_model_export(&g_ref.m);
             if (ex) { over |= strlen(ex) + reserved > CFG_BACKUP_MAX; len_track &= strlen(ex) == cfg_model_export_len(&g_ref.m); }
             free(ex);
@@ -1468,6 +1468,34 @@ int main(void) {
               "plafond : %d captures acceptees, refus %d, depassement %d, capture refusee laissee intacte %d", accepted, rc, over, unchanged);
         printf("  %d portails captes, le suivant refuse (%s), aucune sauvegarde au-dela du plafond -> %s\n",
                accepted, rc == CFG_CAPTURE_BACKUP_FULL ? "sauvegarde pleine" : "AUTRE", !over && unchanged ? "OK" : "KO");
+        s_capture_dir = NULL; clear_captures();
+    }
+
+    /* ── T16b. La modulation d'une capture est rangee avec elle, et relue telle quelle ── */
+    printf("\n[T16b] Capture : sa modulation rangee avec elle\n");
+    {
+        s_capture_dir = CAPTURE_DIR; clear_captures();
+        wipe(); system_state(); model_init(&g_ref);
+        static uint8_t lvl[4] = { 1, 0, 1, 0 }; static uint16_t us[4] = { 400, 800, 400, 800 };
+        add_replay(&g_ref, "{}");
+        volet_t *v = &g_ref.volets[g_ref.nvolets - 1];
+        const modem_t fsk = { MOD_2FSK, 20 };
+        modem_t got = MODEM_OOK;
+        cJSON *j = cfg_device_store_capture(&g_ref.m, v, "up", 868300, fsk, lvl, us, 4, 0) == CFG_CAPTURE_OK ? cJSON_Parse(v->rejeu) : NULL;
+        const bool fsk_ok = j && cfg_replay_modem(j, &got) && got.mod == MOD_2FSK && got.deviation_khz == 20;
+        cJSON_Delete(j);
+        /* repasser en OOK retire la modulation et la deviation : le document redevient celui d'avant */
+        j = cfg_device_store_capture(&g_ref.m, v, "up", 868300, MODEM_OOK, lvl, us, 4, 0) == CFG_CAPTURE_OK ? cJSON_Parse(v->rejeu) : NULL;
+        const bool ook_ok = j && cfg_replay_modem(j, &got) && got.mod == MOD_OOK && !cJSON_GetObjectItem(j, REPLAY_KEY_MOD) && !cJSON_GetObjectItem(j, REPLAY_KEY_DEVIATION);
+        cJSON_Delete(j);
+        /* une capture d'avant (sans modulation) est en OOK ; une modulation inconnue ou une FSK sans deviation ne s'emet pas */
+        cJSON *old = cJSON_Parse("{\"f\":433920,\"up\":\"400,-800\"}"), *odd = cJSON_Parse("{\"m\":\"4-FSK\"}"), *nodev = cJSON_Parse("{\"m\":\"GFSK\"}");
+        const bool read_ok = cfg_replay_modem(old, &got) && got.mod == MOD_OOK && !cfg_replay_modem(odd, &got) && !cfg_replay_modem(nodev, &got);
+        cJSON_Delete(old); cJSON_Delete(odd); cJSON_Delete(nodev);
+        CHECK(fsk_ok, "capture 2-FSK : modulation ou deviation non relue");
+        CHECK(ook_ok, "recapture en OOK : la modulation 2-FSK est restee dans le document");
+        CHECK(read_ok, "lecture : capture d'avant pas en OOK, ou modulation illisible acceptee");
+        printf("  2-FSK rangee et relue %s, OOK sans trace %s, captures d'avant en OOK %s\n", fsk_ok ? "OK" : "KO", ook_ok ? "OK" : "KO", read_ok ? "OK" : "KO");
         s_capture_dir = NULL; clear_captures();
     }
 

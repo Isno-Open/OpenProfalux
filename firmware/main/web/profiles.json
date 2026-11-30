@@ -22,6 +22,7 @@
     "profalux": {
       "label": "Profalux (KeeLoq)",
       "encoder": "keeloq",
+      "modulation": "OOK",
       "code": "rolling",
       "buttons": "fixed",
       "commands": {
@@ -50,6 +51,7 @@
     "rts": {
       "label": "Somfy RTS",
       "encoder": "somfy-rts",
+      "modulation": "OOK",
       "code": "rolling",
       "buttons": "fixed",
       "commands": {
@@ -141,7 +143,7 @@
       "description": "Tu as la télécommande d'origine : le boîtier copie ses commandes, une capture par bouton.",
       "brand": "Profalux", "types": ["volet"],
       "protocol": "profalux", "add": "copy",
-      "radio": { "band": "868", "freq_khz": 868425, "modulation": "OOK" },
+      "radio": { "band": "868", "freq_khz": 868425 },
       "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
       "test": { "status": "tested" },
       "note": "Emission KeeLoq depuis l'identite APPRISE de la telecommande d'origine. Pas de rx : on ne capture pas pour piloter, le code est roulant."
@@ -152,7 +154,7 @@
       "description": "Le boîtier devient une nouvelle télécommande, que le moteur apprend. La télécommande d'origine sert au geste de validation.",
       "brand": "Profalux", "types": ["volet"],
       "protocol": "profalux", "add": "enrol",
-      "radio": { "band": "868", "freq_khz": 868425, "modulation": "OOK" },
+      "radio": { "band": "868", "freq_khz": 868425 },
       "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
       "models": ["Profalux MAI-EMPX / MUR / NOE", "FranciaFlex M4G"],
       "instructions": {
@@ -217,7 +219,7 @@
       "description": "Pas besoin de télécommande d'origine : le boîtier choisit une adresse et le moteur l'apprend en mode appairage.",
       "brand": "Somfy RTS", "types": ["volet"],
       "protocol": "rts", "add": "enrol",
-      "radio": { "band": "433", "freq_khz": 433420, "modulation": "OOK" },
+      "radio": { "band": "433", "freq_khz": 433420 },
       "tx": { "frame_bits": 56 },
       "test": { "status": "tested" },
       "note": "433,42, distincte du CAME 433,92 (meme bande, porteuse differente). frame_bits 56 ou 80 par appareil (le 80 ajoute une extension)."

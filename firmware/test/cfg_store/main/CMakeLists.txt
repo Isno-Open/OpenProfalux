@@ -5,7 +5,7 @@ idf_component_register(SRCS "test_main.c"
                             "../../../main/cfg_model.c"
                             "../../../main/cfg_store.c"
                             "../../../main/cover_attrs.c"
-                            "../../../main/catalog.c"
+                            "../../../main/catalog.c" "../../../main/modulation.c"
                             "../../../main/step_cycle.c"
                        INCLUDE_DIRS "." "../../../main"
                        REQUIRES nvs_flash esp_partition espressif__cjson)
