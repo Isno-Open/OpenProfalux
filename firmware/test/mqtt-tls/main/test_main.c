@@ -15,6 +15,13 @@ static void check(const char *name, bool got, bool want) {
 }
 
 int main(void) {
+    /* TLS ou non : sans TLS, les certificats du MQTT local sont effaces (place NVS). */
+    check("mqtts : tls",        mqtt_uri_is_tls("mqtts://192.168.50.7:8883"),  true);
+    check("mqtt : pas tls",     mqtt_uri_is_tls("mqtt://192.168.50.7:1883"),   false);
+    check("vide : pas tls",     mqtt_uri_is_tls(""),                           false);
+    check("nul : pas tls",      mqtt_uri_is_tls(NULL),                         false);
+    check("mqtt seul : pas tls", mqtt_uri_is_tls("mqtts"),                     false);
+
     /* Reconnaissance d'une IPv4 litterale. */
     check("ipv4 avec port",     mqtt_host_is_ipv4("mqtts://192.168.1.10:8883"), true);
     check("ipv4 sans port",     mqtt_host_is_ipv4("mqtts://1.2.3.4"),           true);

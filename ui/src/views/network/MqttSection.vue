@@ -7,7 +7,7 @@ import { state, toast } from '../../store';
 import api from '../../api/index';
 import { navigate } from '../../router';
 import type { ConfigUpdate } from '../../api/types';
-import { BUTTON, SECTION, TAB, TONE } from '../../domain';
+import { BUTTON, CERT_ERROR, SECTION, TAB, TONE } from '../../domain';
 import { ICON } from '../../icons';
 import OpCard from '../../components/base/OpCard.vue';
 import OpField from '../../components/base/OpField.vue';
@@ -38,6 +38,12 @@ const CERTS: { key: CertKey; label: string; placeholder: string; eraseLabel: str
   { key: 'cert', label: 'Certificat client (TLS mutuel)', placeholder: '-----BEGIN CERTIFICATE-----', eraseLabel: 'Effacer le certificat client enregistré' },
   { key: 'key', label: 'Clé privée client', placeholder: '-----BEGIN PRIVATE KEY-----', eraseLabel: 'Effacer la clé enregistrée' },
 ];
+/* Le boitier refuse ou perd des certificats (champ err de /api/config, mots CLOUD_WORD_* du firmware). */
+const CERT_ERRORS: Record<string, string> = {
+  [CERT_ERROR.noRoom]: 'MQTT non enregistré : certificat trop volumineux, ou mémoire de réglages pleine. L\'ancienne configuration MQTT est gardée.',
+  [CERT_ERROR.lost]: 'Mémoire de réglages pleine : les anciens certificats MQTT sont perdus. Faites de la place (un appareil inutile), puis recollez-les.',
+  [CERT_ERROR.noMemory]: 'MQTT non enregistré : le boîtier manque de mémoire en ce moment. L\'ancienne configuration MQTT est gardée, réessayez dans un instant.',
+};
 const savedLength = (key: CertKey): number => config.value?.[`mqtt_${key}_len`] ?? 0;
 async function save(): Promise<void> {
   const body: ConfigUpdate = { mqtt_uri: form.uri.trim(), mqtt_user: form.user.trim() };
@@ -49,10 +55,11 @@ async function save(): Promise<void> {
   }
   body.reboot = true;   // le pont MQTT repart sur les nouveaux reglages
   try {
-    await api.saveConfig(body);
+    const r = await api.saveConfig(body);
+    if (r?.ok === 0) { toast((r.err && CERT_ERRORS[r.err]) || `Échec de l'enregistrement MQTT (${r.err || '?'})`); return; }
   } catch (e) {
     /* 400 = corps refuse (certificats trop volumineux) : ne pas dire « enregistre » sur un echec. */
-    toast(e === HTTP_BAD_REQUEST ? 'Échec : certificats trop volumineux ou requête invalide' : 'Échec de l\'enregistrement MQTT');
+    toast(e === HTTP_BAD_REQUEST ? 'Échec : requête invalide' : 'Échec de l\'enregistrement MQTT');
     return;
   }
   form.pass = '';

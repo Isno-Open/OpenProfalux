@@ -2,6 +2,10 @@
 #include <string.h>
 #include <ctype.h>
 
+bool mqtt_uri_is_tls(const char *uri) {
+    return uri && strncmp(uri, MQTT_TLS_SCHEME, strlen(MQTT_TLS_SCHEME)) == 0;
+}
+
 bool mqtt_host_is_ipv4(const char *uri) {
     const char *h = strstr(uri, "://");
     h = h ? h + 3 : uri;

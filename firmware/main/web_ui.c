@@ -727,17 +727,29 @@ static esp_err_t h_config_post(httpd_req_t *r) {
         }
     }
     int radio_ok = -2;   /* -2 = profil non demande, 0 = applique, -1 = non pris par la radio */
+    cloud_certs_result_t certs = CLOUD_CERTS_SAVED;   /* certificats MQTT locaux : autre chose = pas de redemarrage */
     if (nvs_open("cfg", NVS_READWRITE, &h) == ESP_OK) {
         cfg_set_if(h, j, "device", "device");
         cfg_set_if(h, j, "wifi_ssid", "wifi_ssid"); cfg_set_if(h, j, "wifi_pass", "wifi_pass");
-        cfg_set_if(h, j, "mqtt_uri", "mqtt_uri"); cfg_set_if(h, j, "mqtt_user", "mqtt_user");
-        cfg_set_if(h, j, "mqtt_pass", "mqtt_pass");
         /* Certificats TLS mqtts : ecrits en NVS (namespace dedie). Champ absent = inchange,
-         * chaine vide = efface (l'UI n'envoie que ce qui change, comme le mot de passe). */
-        { const char *v;
-          if ((v = jstr(j, "mqtt_ca")))   mqtt_cert_write("ca",   v);
-          if ((v = jstr(j, "mqtt_cert"))) mqtt_cert_write("cert", v);
-          if ((v = jstr(j, "mqtt_key")))  mqtt_cert_write("key",  v); }
+         * chaine vide = efface (l'UI n'envoie que ce qui change, comme le mot de passe).
+         * ⚠️ En tout ou rien (certs_replace) : par-dessus l'ancien, une NVS presque pleine refusait
+         * le nouveau sans bruit et la reponse disait ok (mesure du 2026-12-01 sur l'ATOM). */
+        { static const char *const FIELD[MQTT_LOCAL_CERT_SLOTS] = {
+              [MQTT_LOCAL_CA] = "mqtt_ca", [MQTT_LOCAL_CERT] = "mqtt_cert", [MQTT_LOCAL_KEY] = "mqtt_key" };
+          const char *slots[MQTT_LOCAL_CERT_SLOTS], *pems[MQTT_LOCAL_CERT_SLOTS], *v; int n = 0;
+          for (int i = 0; i < MQTT_LOCAL_CERT_SLOTS; i++)
+              if ((v = jstr(j, FIELD[i]))) { slots[n] = MQTT_LOCAL_CERT_SLOT[i]; pems[n++] = v; }
+          if (n) certs = certs_replace(nvs_cert_store(), slots, pems, n); }
+        /* Le reste du MQTT ne s'enregistre qu'avec ses certificats : un refus laisse la configuration
+         * MQTT d'avant entiere, adresse et certificats compris (revue Codex #165). */
+        if (certs == CLOUD_CERTS_SAVED) {
+            cfg_set_if(h, j, "mqtt_uri", "mqtt_uri"); cfg_set_if(h, j, "mqtt_user", "mqtt_user");
+            cfg_set_if(h, j, "mqtt_pass", "mqtt_pass");
+            { char uri[160] = ""; size_t sz = sizeof uri;   /* l'URI retenue, changee ou non par cette requete */
+              if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
+              mqtt_local_certs_drop_if_unused(uri); }
+        }
         cJSON *lf = cJSON_GetObjectItem(j, "log_frames");
         if (cJSON_IsBool(lf) || cJSON_IsNumber(lf)) {
             uint8_t on = cJSON_IsTrue(lf) || (cJSON_IsNumber(lf) && lf->valuedouble != 0);
@@ -811,6 +823,12 @@ static esp_err_t h_config_post(httpd_req_t *r) {
     }
     bool reboot = cJSON_IsTrue(cJSON_GetObjectItem(j, "reboot"));
     cJSON_Delete(j);
+    /* ⚠️ Refus et perte ne se confondent pas : apres une perte, les anciens certificats ne sont plus
+     * la, l'interface doit le dire pour qu'on les recolle (revue Codex #165). */
+    if (certs != CLOUD_CERTS_SAVED) {
+        char e[64]; snprintf(e, sizeof e, "{\"ok\":0,\"err\":\"%s\"}", cloud_certs_word(certs));
+        return httpd_resp_sendstr(r, e);
+    }
     if (radio_ok == -2) httpd_resp_sendstr(r, "{\"ok\":1}");
     else {
         char resp[64];
@@ -1953,9 +1971,12 @@ static esp_err_t h_cloud_pair(httpd_req_t *r) {
     cJSON *b = cJSON_Parse(resp); free(resp);
     if (!b) return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"resp\"}");
     char devb[40];
-    bool ok = cloud_apply_bundle(b, devb, sizeof devb);
+    cloud_apply_t applied = cloud_apply_bundle(b, devb, sizeof devb);
     cJSON_Delete(b);
-    if (!ok) return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"bundle\"}");
+    if (applied != CLOUD_APPLY_OK) {
+        char e[64]; snprintf(e, sizeof e, "{\"ok\":0,\"err\":\"%s\"}", cloud_apply_word(applied));
+        return httpd_resp_sendstr(r, e);
+    }
     char o[96]; snprintf(o, sizeof o, "{\"ok\":1,\"device_id\":\"%s\"}", devb);
     return httpd_resp_sendstr(r, o);
 }

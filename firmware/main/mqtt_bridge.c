@@ -441,6 +441,35 @@ static char *read_cert_nvs(const char *which) {
     if (buf) buf[n - 1] = 0;   /* garantit le \0 final */
     return buf;
 }
+int mqtt_cert_load(const char *which, char **pem) {
+    *pem = NULL;
+    const char *key = cert_key(which);
+    if (!key) return -1;
+    nvs_handle_t h;
+    esp_err_t e = nvs_open(MQTT_TLS_NS, NVS_READONLY, &h);
+    if (e == ESP_ERR_NVS_NOT_FOUND) return 1;   /* espace jamais cree : rien d'enregistre */
+    if (e != ESP_OK) return -1;
+    size_t n = 0;
+    e = nvs_get_blob(h, key, NULL, &n);
+    int r = -1;
+    if (e == ESP_ERR_NVS_NOT_FOUND || (e == ESP_OK && n <= 1)) r = 1;
+    else if (e == ESP_OK && n <= MQTT_CERT_MAX && (*pem = malloc(n)) != NULL) {
+        if (nvs_get_blob(h, key, *pem, &n) == ESP_OK) { (*pem)[n - 1] = 0; r = 0; }
+        else { free(*pem); *pem = NULL; }
+    }
+    nvs_close(h);
+    return r;
+}
+
+const char *const MQTT_LOCAL_CERT_SLOT[MQTT_LOCAL_CERT_SLOTS] = { "ca", "cert", "key" };
+void mqtt_local_certs_drop_if_unused(const char *uri) {
+    if (mqtt_uri_is_tls(uri)) return;
+    for (int i = 0; i < MQTT_LOCAL_CERT_SLOTS; i++) {
+        if (!mqtt_cert_len(MQTT_LOCAL_CERT_SLOT[i])) continue;
+        mqtt_cert_write(MQTT_LOCAL_CERT_SLOT[i], "");
+        ESP_LOGI(TAG, "MQTT local sans TLS : certificat %s efface de la NVS", MQTT_LOCAL_CERT_SLOT[i]);
+    }
+}
 int mqtt_cert_write(const char *which, const char *pem) {
     const char *key = cert_key(which);
     if (!key) return -1;
@@ -525,7 +554,7 @@ int mqtt_bridge_start(const char *broker_uri, const char *client_id, const char 
      * client (TLS mutuel). Les PEM vivent en NVS, charges ici sur le tas et gardes
      * vivants jusqu'au stop (esp-mqtt peut les referencer apres l'init). */
     free_tls_certs();
-    s_local_tls = strncmp(s_uri, "mqtts://", 8) == 0;
+    s_local_tls = mqtt_uri_is_tls(s_uri);
     if (s_local_tls) {
         s_tls_ca   = read_cert_nvs("ca");
         s_tls_cert = read_cert_nvs("cert");
@@ -919,6 +948,15 @@ int mqtt_cloud_start(const char *cloud_uri, const char *device_id) {
     s_cloud_ca   = read_cert_nvs("cloud_ca");
     s_cloud_cert = read_cert_nvs("cloud_cert");
     s_cloud_key  = read_cert_nvs("cloud_key");
+    /* ⚠️ Le broker ISNO exige le TLS mutuel : sans certificat client, chaque tentative finit en
+     * « Protocol error », toutes les 16 s, sans fin (vu le 2026-12-01 : 241 essais d'un boitier
+     * dont l'appairage n'avait rien pu ecrire). On ne demarre pas, et on le dit. */
+    if (!s_cloud_cert || !s_cloud_key) {
+        ESP_LOGE(TAG, "cloud non demarre : certificat client absent (appairage a refaire)");
+        free(s_cloud_ca); free(s_cloud_cert); free(s_cloud_key);
+        s_cloud_ca = s_cloud_cert = s_cloud_key = NULL;
+        return -2;
+    }
     if (s_cloud_ca) cfg.broker.verification.certificate = s_cloud_ca;         /* CA ISNO privée */
     else            cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
     if (s_cloud_cert && s_cloud_key) {                                         /* mTLS : cert client */
