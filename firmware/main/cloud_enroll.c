@@ -23,8 +23,11 @@ const char *cloud_certs_word(cloud_certs_result_t r) { return CERTS_WORD[r]; }
 
 #define CERTS_MAX 3
 
-static void erase_all(const cloud_cert_store_t *s, const char *const *slots, int n) {
-    for (int i = 0; i < n; i++) s->write(s->ctx, slots[i], "");
+/* Vrai si tous les emplacements sont effaces. */
+static bool erase_all(const cloud_cert_store_t *s, const char *const *slots, int n) {
+    bool ok = true;
+    for (int i = 0; i < n; i++) ok = s->write(s->ctx, slots[i], "") == 0 && ok;
+    return ok;
 }
 
 cloud_certs_result_t certs_replace(const cloud_cert_store_t *s, const char *const *slots,
@@ -45,8 +48,9 @@ cloud_certs_result_t certs_replace(const cloud_cert_store_t *s, const char *cons
 
     cloud_certs_result_t r = CLOUD_CERTS_SAVED;
     if (!written) {
-        erase_all(s, slots, n);   /* un neuf a moitie ecrit ne doit pas rester a cote d'un ancien */
-        r = CLOUD_CERTS_REFUSED;
+        /* un neuf a moitie ecrit ne doit pas rester a cote d'un ancien : si on ne peut pas l'effacer,
+         * l'etat d'avant (absence comprise) n'est pas rendu, c'est une perte (revue Codex #165) */
+        r = erase_all(s, slots, n) ? CLOUD_CERTS_REFUSED : CLOUD_CERTS_LOST;
         for (int i = 0; i < n; i++)
             if (old[i] && s->write(s->ctx, slots[i], old[i]) != 0) r = CLOUD_CERTS_LOST;
     }

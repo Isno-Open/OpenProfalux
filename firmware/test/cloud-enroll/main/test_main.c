@@ -9,7 +9,7 @@
 /* Fausse NVS : une capacite en entrees de 32 octets, et la regle qui a cause le defaut : une valeur
  * remplacee s'ecrit AVANT que l'ancienne soit liberee (il faut donc la place des deux a la fois). */
 #define ENTRY 32
-typedef struct { int capacity, used; char *slot[CLOUD_CERT_SLOTS]; int fail_after; int writes; int unreadable; } fake_nvs_t;
+typedef struct { int capacity, used; char *slot[CLOUD_CERT_SLOTS]; int fail_after; int writes; int unreadable; bool erase_breaks; } fake_nvs_t;
 static int entries(const char *pem) { return pem ? (int)(strlen(pem) + 1 + ENTRY - 1) / ENTRY + 1 : 0; }
 static int slot_index(const char *name) {
     for (int i = 0; i < CLOUD_CERT_SLOTS; i++) if (!strcmp(name, CLOUD_CERT_SLOT[i])) return i;
@@ -25,6 +25,7 @@ static cert_read_t fake_read(void *ctx, const char *name, char **pem) {
 }
 static int fake_write(void *ctx, const char *name, const char *pem) {
     fake_nvs_t *n = ctx; int i = slot_index(name);
+    if (!pem[0] && n->erase_breaks && n->writes > 0) return -1;   /* l'effacement de nettoyage lache (T18) */
     if (!pem[0]) { n->used -= entries(n->slot[i]); free(n->slot[i]); n->slot[i] = NULL; return 0; }
     if (n->fail_after >= 0 && n->writes++ >= n->fail_after) return -1;   /* panne voulue (T14) */
     if (n->used + entries(pem) > n->capacity) return -1;                 /* l'ancien est encore la */
@@ -118,6 +119,11 @@ int main(void) {
     check(certs_replace(&st, local_slot, (const char *const[]){ smallca }, 1) == CLOUD_CERTS_SAVED
           && holds(&n, smallca, NULL, NULL), "T17 une CA remplace l'autre dans une memoire presque pleine");
     free(bigca); free(smallca);
+
+    /* Revue Codex #165 : un neuf ecrit qu'on ne peut plus effacer n'est pas un « anciens remis ». */
+    release(&n); n = nvs_with(1000, NULL, NULL, NULL); n.fail_after = 1; n.erase_breaks = true;
+    check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_LOST,
+          "T18 nettoyage impossible apres un echec : perte annoncee, pas un refus propre");
     release(&n);
     free(nca); free(ncert); free(nkey); free(oca); free(ocert); free(okey);
 
