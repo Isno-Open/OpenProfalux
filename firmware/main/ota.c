@@ -10,6 +10,7 @@
 #include "esp_app_desc.h"
 #include "esp_https_ota.h"
 #include "tls_pool.h"
+#include <esp_heap_caps.h>
 #include "memprobe.h"
 #include "mqtt_bridge.h"   /* pause du cloud pendant la mise a jour (memoire) */
 #include "esp_http_client.h"
@@ -231,6 +232,11 @@ bool ota_pull_async(const char *url) {
     return false;
 }
 
+/* Taille d'un morceau du telechargement (requete Range). Assez petit pour que le serveur ne
+ * puisse pas l'envoyer en un enregistrement TLS de 16 Ko ; assez grand pour que les ~320
+ * requetes d'une image de 1,3 Mo restent rapides sur une connexion gardee ouverte. */
+#define OTA_RANGE_BYTES 4096
+
 esp_err_t ota_pull_from_url(const char *url)
 {
     /* buffer_size par defaut (512) trop petit pour les en-tetes GitHub (302) + CDN
@@ -238,7 +244,14 @@ esp_err_t ota_pull_from_url(const char *url)
     esp_http_client_config_t http_cfg = { .url = url, .crt_bundle_attach = esp_crt_bundle_attach,
                                           .timeout_ms = 15000, .keep_alive_enable = true,
                                           .buffer_size = 4096, .buffer_size_tx = 1024 };
-    esp_https_ota_config_t ota_cfg = { .http_config = &http_cfg };
+    /* Telechargement PAR MORCEAUX (issue #163). Le serveur de fichiers de GitHub envoie des
+     * enregistrements TLS de 16 400 octets et ignore l'extension max_fragment_length : avec les
+     * tampons dynamiques de mbedTLS, chacun demande ~16,7 Ko d'un seul tenant, que l'ESP32 de
+     * l'ATOM Lite ne trouve plus au bout de quelques enregistrements (mesure du 2026-12-01 :
+     * calloc de 16 749 o refuse, la mise a jour s'arretait a 62 980 o, sans message). Une requete
+     * Range de OTA_RANGE_BYTES arrive en enregistrements de 1 395 o au plus (trace du meme jour). */
+    esp_https_ota_config_t ota_cfg = { .http_config = &http_cfg,
+                                       .partial_http_download = true, .max_http_request_size = OTA_RANGE_BYTES };
     esp_https_ota_handle_t handle = NULL;
     validate_if_on_trial("nouvelle mise a jour");   /* comme ota_upload_begin */
     mqtt_cloud_pause();   /* comme ota_upload_begin : la memoire du telechargement TLS */
@@ -252,7 +265,14 @@ esp_err_t ota_pull_from_url(const char *url)
     status.total_bytes = esp_https_ota_get_image_size(handle);
     while ((err = esp_https_ota_perform(handle)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS)
         status.written_bytes = esp_https_ota_get_image_len_read(handle);
-    if (!esp_https_ota_is_complete_data_received(handle)) { esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; mqtt_cloud_resume(); return err; }
+    if (!esp_https_ota_is_complete_data_received(handle)) {
+        /* La memoire au moment de l'arret : c'est elle qui a donne la cause de l'issue #163. */
+        tls_pool_stats_t ps; tls_pool_stats(&ps);
+        ESP_LOGE(TAG, "telechargement interrompu a %d o : err %s, libre interne %u, plus grand bloc %u, reserve %u/%u (min %u), debordements %u",
+                 esp_https_ota_get_image_len_read(handle), esp_err_to_name(err),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 (unsigned)ps.free_now, (unsigned)ps.size, (unsigned)ps.free_min, (unsigned)ps.spills);
+        esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; mqtt_cloud_resume(); return err; }
     err = esp_https_ota_finish(handle);
     if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; mqtt_cloud_resume(); return err; }
     status.state = OTA_STATE_REBOOTING;
