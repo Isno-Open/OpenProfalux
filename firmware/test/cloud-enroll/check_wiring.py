@@ -55,10 +55,12 @@ boot = (main / "main.c").read_text(encoding="utf-8")
 if not re.search(r"load_config\(\);\s*mqtt_local_certs_drop_if_unused\(s_mqtt_uri\);", boot):
     errors.append("le demarrage ne libere pas les certificats d'un MQTT local sans TLS")
 web = (main / "web_ui.c").read_text(encoding="utf-8")
-if not re.search(r"certs_replace\(nvs_cert_store\(\), slots, pems, n\)", web):
+if not re.search(r"certs = certs_replace\(nvs_cert_store\(\), slots, pems, n\)", web):
     errors.append("les certificats du MQTT local ne passent pas par certs_replace (tout ou rien)")
 if not re.search(r"certs_replace\(nvs_cert_store\(\)[^;]*;\s*\}\s*\{[^}]*mqtt_local_certs_drop_if_unused\(uri\);", web):
     errors.append("l'enregistrement de la configuration MQTT ne libere pas les certificats inutiles")
+if not re.search(r"if \(certs != CLOUD_CERTS_SAVED\)\s*\{[\s\S]{0,300}?cloud_certs_word\(certs\)", web):
+    errors.append("/api/config ne transmet pas a l'interface le resultat des certificats MQTT (refus ou perte)")
 for path in sorted(main.glob("*.c")):
     for m in re.finditer(r'mqtt_cert_write\(\s*"(ca|cert|key)"', path.read_text(encoding="utf-8")):
         errors.append(f"{path.name} ecrit un certificat MQTT local hors de certs_replace")

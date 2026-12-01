@@ -727,7 +727,7 @@ static esp_err_t h_config_post(httpd_req_t *r) {
         }
     }
     int radio_ok = -2;   /* -2 = profil non demande, 0 = applique, -1 = non pris par la radio */
-    bool certs_refused = false;   /* un certificat MQTT local non enregistre : refus, pas de redemarrage */
+    cloud_certs_result_t certs = CLOUD_CERTS_SAVED;   /* certificats MQTT locaux : autre chose = pas de redemarrage */
     if (nvs_open("cfg", NVS_READWRITE, &h) == ESP_OK) {
         cfg_set_if(h, j, "device", "device");
         cfg_set_if(h, j, "wifi_ssid", "wifi_ssid"); cfg_set_if(h, j, "wifi_pass", "wifi_pass");
@@ -742,7 +742,7 @@ static esp_err_t h_config_post(httpd_req_t *r) {
           const char *slots[MQTT_LOCAL_CERT_SLOTS], *pems[MQTT_LOCAL_CERT_SLOTS], *v; int n = 0;
           for (int i = 0; i < MQTT_LOCAL_CERT_SLOTS; i++)
               if ((v = jstr(j, FIELD[i]))) { slots[n] = MQTT_LOCAL_CERT_SLOT[i]; pems[n++] = v; }
-          if (n) certs_refused = certs_replace(nvs_cert_store(), slots, pems, n) != CLOUD_CERTS_SAVED; }
+          if (n) certs = certs_replace(nvs_cert_store(), slots, pems, n); }
         { char uri[160] = ""; size_t sz = sizeof uri;   /* l'URI retenue, changee ou non par cette requete */
           if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
           mqtt_local_certs_drop_if_unused(uri); }
@@ -819,9 +819,12 @@ static esp_err_t h_config_post(httpd_req_t *r) {
     }
     bool reboot = cJSON_IsTrue(cJSON_GetObjectItem(j, "reboot"));
     cJSON_Delete(j);
-    if (certs_refused)   /* l'enum, pas 400 : 400 litteral sort en 500 */
-        return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST,
-                                   "certificat non enregistre : trop volumineux ou memoire de reglages pleine");
+    /* ⚠️ Refus et perte ne se confondent pas : apres une perte, les anciens certificats ne sont plus
+     * la, l'interface doit le dire pour qu'on les recolle (revue Codex #165). */
+    if (certs != CLOUD_CERTS_SAVED) {
+        char e[64]; snprintf(e, sizeof e, "{\"ok\":0,\"err\":\"%s\"}", cloud_certs_word(certs));
+        return httpd_resp_sendstr(r, e);
+    }
     if (radio_ok == -2) httpd_resp_sendstr(r, "{\"ok\":1}");
     else {
         char resp[64];

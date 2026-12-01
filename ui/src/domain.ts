@@ -64,7 +64,9 @@ export const SWEEP_STATUS = { found: 0, tooWeak: -2, outOfRange: -3 } as const;
 /* Appairage cloud par QR (/api/cloud/grant, champ state). */
 export const GRANT_STATE = { idle: 'idle', pending: 'pending', ready: 'ready', expired: 'expired', denied: 'denied', error: 'error', noRoom: 'no_room' } as const;
 /* Pourquoi le boitier refuse un paquet d'appairage (champ err de /api/cloud/pair, cloud_apply_word du firmware). */
-export const PAIR_ERROR = { bundle: 'bundle', noRoom: 'no_room', lost: 'lost', noMemory: 'no_memory', enroll: 'enroll' } as const;
+/* Pourquoi le boitier refuse des certificats MQTT locaux (champ err de /api/config). */
+export const CERT_ERROR = { noRoom: 'no_room', lost: 'lost', noMemory: 'no_memory' } as const;
+export const PAIR_ERROR = { ...CERT_ERROR, bundle: 'bundle', enroll: 'enroll' } as const;   // les refus de certificats, plus ceux du portail
 /* Refus d'une demande d'appairage : le boitier est deja appaire (champ err). */
 export const CLOUD_ALREADY_PAIRED = 'paired';
 
