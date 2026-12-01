@@ -62,6 +62,8 @@ void mqtt_pub_presence(void);
  * (cle privee client). mqtt_bridge_start lit ces fichiers tout seul quand l'URI est en
  * mqtts://. Ecrit le PEM tel quel ; longueur 0 efface le certificat. */
 int    mqtt_cert_write(const char *which, const char *pem);
+/* Lit un certificat PEM (alloue, termine par \0, a liberer) ou NULL s'il est absent. */
+char  *mqtt_cert_read(const char *which);
 size_t mqtt_cert_len(const char *which);
 
 /* Publish */

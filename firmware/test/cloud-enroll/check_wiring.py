@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Le banc prouve que cloud_store_certs sait faire un appairage tout ou rien. Il ne prouve pas que
+le firmware s'en SERT : retirer l'appel dans cloud_apply_bundle laissait le banc vert. Ce controle
+lit le code et refuse :
+  - un cloud_apply_bundle qui n'appelle pas cloud_store_certs ;
+  - une ecriture directe d'un certificat cloud ailleurs que dans l'oubli du cloud (effacement) ;
+  - un demarrage du cloud qui ne refuse pas l'absence de certificat client.
+
+  python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
+"""
+import pathlib, re, sys
+
+main = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent / "../../main")
+
+
+def body(src: str, signature: str) -> str:
+    """Le corps de la fonction dont la definition commence par signature (accolades equilibrees)."""
+    start = src.find(signature)
+    if start < 0:
+        return ""
+    i = src.index("{", start)
+    depth = 0
+    for j in range(i, len(src)):
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return src[i:j + 1]
+    return ""
+
+
+errors = []
+grant = (main / "cloud_grant.c").read_text(encoding="utf-8")
+bridge = (main / "mqtt_bridge.c").read_text(encoding="utf-8")
+
+if "cloud_store_certs(" not in body(grant, "cloud_apply_t cloud_apply_bundle("):
+    errors.append("cloud_apply_bundle n'appelle pas cloud_store_certs")
+
+# Seul l'oubli du cloud ecrit (efface) un certificat cloud directement.
+forget = body(bridge, "void mqtt_cloud_forget_all(")
+for path in sorted(main.glob("*.c")):
+    src = path.read_text(encoding="utf-8")
+    if path.name == "mqtt_bridge.c":
+        src = src.replace(forget, "")
+    for m in re.finditer(r'mqtt_cert_write\(\s*"cloud_', src):
+        line = src.count("\n", 0, m.start()) + 1
+        errors.append(f"{path.name}:{line} ecrit un certificat cloud hors de cloud_store_certs")
+
+start = body(bridge, "int mqtt_cloud_start(")
+if not re.search(r"if \(!s_cloud_cert \|\| !s_cloud_key\)\s*\{[^}]*return -2;", start):
+    errors.append("mqtt_cloud_start demarre sans verifier le certificat client")
+
+for e in errors:
+    print("FAIL", e)
+print("cablage de l'appairage :", "en echec" if errors else "ok")
+sys.exit(1 if errors else 0)

@@ -441,6 +441,7 @@ static char *read_cert_nvs(const char *which) {
     if (buf) buf[n - 1] = 0;   /* garantit le \0 final */
     return buf;
 }
+char *mqtt_cert_read(const char *which) { return read_cert_nvs(which); }
 int mqtt_cert_write(const char *which, const char *pem) {
     const char *key = cert_key(which);
     if (!key) return -1;
@@ -919,6 +920,15 @@ int mqtt_cloud_start(const char *cloud_uri, const char *device_id) {
     s_cloud_ca   = read_cert_nvs("cloud_ca");
     s_cloud_cert = read_cert_nvs("cloud_cert");
     s_cloud_key  = read_cert_nvs("cloud_key");
+    /* ⚠️ Le broker ISNO exige le TLS mutuel : sans certificat client, chaque tentative finit en
+     * « Protocol error », toutes les 16 s, sans fin (vu le 2026-12-01 : 241 essais d'un boitier
+     * dont l'appairage n'avait rien pu ecrire). On ne demarre pas, et on le dit. */
+    if (!s_cloud_cert || !s_cloud_key) {
+        ESP_LOGE(TAG, "cloud non demarre : certificat client absent (appairage a refaire)");
+        free(s_cloud_ca); free(s_cloud_cert); free(s_cloud_key);
+        s_cloud_ca = s_cloud_cert = s_cloud_key = NULL;
+        return -2;
+    }
     if (s_cloud_ca) cfg.broker.verification.certificate = s_cloud_ca;         /* CA ISNO privée */
     else            cfg.broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
     if (s_cloud_cert && s_cloud_key) {                                         /* mTLS : cert client */

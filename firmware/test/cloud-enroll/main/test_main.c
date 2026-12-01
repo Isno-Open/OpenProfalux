@@ -2,7 +2,48 @@
  * (handler /api/cloud/pair) et gate d'activation (boot + /api/cloud/toggle). Sur PC. Voir README. */
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "cloud_enroll.h"
+
+/* Fausse NVS : une capacite en entrees de 32 octets, et la regle qui a cause le defaut : une valeur
+ * remplacee s'ecrit AVANT que l'ancienne soit liberee (il faut donc la place des deux a la fois). */
+#define ENTRY 32
+typedef struct { int capacity, used; char *slot[CLOUD_CERT_SLOTS]; int fail_after; int writes; } fake_nvs_t;
+static int entries(const char *pem) { return pem ? (int)(strlen(pem) + 1 + ENTRY - 1) / ENTRY + 1 : 0; }
+static int slot_index(const char *name) {
+    for (int i = 0; i < CLOUD_CERT_SLOTS; i++) if (!strcmp(name, CLOUD_CERT_SLOT[i])) return i;
+    return -1;
+}
+static char *fake_read(void *ctx, const char *name) {
+    fake_nvs_t *n = ctx; const char *v = n->slot[slot_index(name)];
+    return v ? strdup(v) : NULL;
+}
+static int fake_write(void *ctx, const char *name, const char *pem) {
+    fake_nvs_t *n = ctx; int i = slot_index(name);
+    if (!pem[0]) { n->used -= entries(n->slot[i]); free(n->slot[i]); n->slot[i] = NULL; return 0; }
+    if (n->fail_after >= 0 && n->writes++ >= n->fail_after) return -1;   /* panne voulue (T14) */
+    if (n->used + entries(pem) > n->capacity) return -1;                 /* l'ancien est encore la */
+    n->used += entries(pem) - entries(n->slot[i]);
+    free(n->slot[i]); n->slot[i] = strdup(pem);
+    return 0;
+}
+static fake_nvs_t nvs_with(int capacity, const char *ca, const char *cert, const char *key) {
+    fake_nvs_t n = { .capacity = capacity, .fail_after = -1 };
+    const char *v[CLOUD_CERT_SLOTS] = { ca, cert, key };
+    for (int i = 0; i < CLOUD_CERT_SLOTS; i++) if (v[i]) { n.slot[i] = strdup(v[i]); n.used += entries(v[i]); }
+    return n;
+}
+static bool holds(const fake_nvs_t *n, const char *ca, const char *cert, const char *key) {
+    const char *v[CLOUD_CERT_SLOTS] = { ca, cert, key };
+    for (int i = 0; i < CLOUD_CERT_SLOTS; i++) {
+        if (!v[i] != !n->slot[i]) return false;
+        if (v[i] && strcmp(v[i], n->slot[i])) return false;
+    }
+    return true;
+}
+static void release(fake_nvs_t *n) { for (int i = 0; i < CLOUD_CERT_SLOTS; i++) { free(n->slot[i]); n->slot[i] = NULL; } }
+static char *pem(char c, int len) { char *s = malloc(len + 1); memset(s, c, len); s[len] = 0; return s; }
 
 static int g_fail = 0;
 static void check(bool ok, const char *name) {
@@ -28,6 +69,39 @@ int main(void) {
     check(!cloud_want(true, "", true), "T7 pas d'URL (non appairé) : inactif");
     check(!cloud_want(true, uri, false), "T8 interrupteur coupé : inactif");
     check(!cloud_want(true, NULL, true), "T9 URL nulle : inactif");
+
+    /* Enregistrement des certificats : tout ou rien, l'identite d'avant survit a un echec. Tailles
+     * reelles d'un paquet du portail : CA 1180 o, certificat 1150 o, cle RSA 2048 1704 o. */
+    char *nca = pem('A', 1180), *ncert = pem('B', 1150), *nkey = pem('C', 1704);
+    char *oca = pem('a', 1180), *ocert = pem('b', 1150), *okey = pem('c', 1704);
+    int set = entries(nca) + entries(ncert) + entries(nkey);
+    fake_nvs_t n;
+    cloud_cert_store_t st = { .ctx = &n, .read = fake_read, .write = fake_write };
+
+    n = nvs_with(1000, NULL, NULL, NULL);
+    check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_SAVED && holds(&n, nca, ncert, nkey),
+          "T10 boitier neuf, place libre : certificats ecrits");
+
+    /* Le cas de l'ATOM : un jeu ancien en place, et seulement 31 entrees libres en plus. */
+    release(&n); n = nvs_with(set + 31, oca, ocert, okey);
+    check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_SAVED && holds(&n, nca, ncert, nkey),
+          "T11 memoire presque pleine, anciens en place : la place des anciens sert aux neufs");
+
+    release(&n); n = nvs_with(set - 10, oca, ocert, NULL);   /* moins qu'un jeu complet, meme une fois vide */
+    check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_REFUSED && holds(&n, oca, ocert, NULL),
+          "T12 pas la place : refuse, les anciens sont remis tels quels");
+
+    release(&n); n = nvs_with(set - 10, NULL, NULL, NULL);
+    check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_REFUSED && holds(&n, NULL, NULL, NULL),
+          "T13 boitier neuf sans la place : refuse, aucun certificat a moitie ecrit");
+
+    release(&n); n = nvs_with(1000, oca, ocert, okey); n.fail_after = 2;   /* CA et certificat passent, plus rien ensuite */
+    check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_LOST && holds(&n, NULL, NULL, NULL),
+          "T14 la memoire lache pendant la remise : perte annoncee, rien de melange");
+
+    check(!strcmp(cloud_certs_word(CLOUD_CERTS_REFUSED), "no_room"), "T15 mot du fil : no_room");
+    release(&n);
+    free(nca); free(ncert); free(nkey); free(oca); free(ocert); free(okey);
 
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTous les tests cloud_enroll passent\n", g_fail);
     return g_fail ? 1 : 0;

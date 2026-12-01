@@ -1953,9 +1953,12 @@ static esp_err_t h_cloud_pair(httpd_req_t *r) {
     cJSON *b = cJSON_Parse(resp); free(resp);
     if (!b) return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"resp\"}");
     char devb[40];
-    bool ok = cloud_apply_bundle(b, devb, sizeof devb);
+    cloud_apply_t applied = cloud_apply_bundle(b, devb, sizeof devb);
     cJSON_Delete(b);
-    if (!ok) return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"bundle\"}");
+    if (applied != CLOUD_APPLY_OK) {
+        char e[64]; snprintf(e, sizeof e, "{\"ok\":0,\"err\":\"%s\"}", cloud_apply_word(applied));
+        return httpd_resp_sendstr(r, e);
+    }
     char o[96]; snprintf(o, sizeof o, "{\"ok\":1,\"device_id\":\"%s\"}", devb);
     return httpd_resp_sendstr(r, o);
 }

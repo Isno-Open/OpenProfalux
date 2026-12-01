@@ -408,6 +408,15 @@ jobs:
              -o cloud_enroll_host_test
           ./cloud_enroll_host_test
 
+      # Le banc prouve la regle, ce controle prouve qu'elle est APPELEE (appairage, demarrage).
+      - name: cablage de l'appairage, et son temoin de mutation
+        working-directory: firmware/test/cloud-enroll
+        run: |
+          python3 check_wiring.py
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/cloud_certs_result_t saved = cloud_store_certs(&store, ca, cert, key);/cloud_certs_result_t saved = CLOUD_CERTS_SAVED; (void)store;/' "$mut/cloud_grant.c"
+          if python3 check_wiring.py "$mut"; then echo "le controle n'a pas vu l'appel retire"; exit 1; fi
+
   # Le nom mDNS du boitier (mdns_name.c) : nettoyage du nom choisi, nom par defaut a suffixe
   # pour un boitier neuf. Voir firmware/test/mdns-name.
   banc-mdns-name:
