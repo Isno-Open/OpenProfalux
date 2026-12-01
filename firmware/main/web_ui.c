@@ -738,6 +738,9 @@ static esp_err_t h_config_post(httpd_req_t *r) {
           if ((v = jstr(j, "mqtt_ca")))   mqtt_cert_write("ca",   v);
           if ((v = jstr(j, "mqtt_cert"))) mqtt_cert_write("cert", v);
           if ((v = jstr(j, "mqtt_key")))  mqtt_cert_write("key",  v); }
+        { char uri[160] = ""; size_t sz = sizeof uri;   /* l'URI retenue, changee ou non par cette requete */
+          if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
+          mqtt_local_certs_drop_if_unused(uri); }
         cJSON *lf = cJSON_GetObjectItem(j, "log_frames");
         if (cJSON_IsBool(lf) || cJSON_IsNumber(lf)) {
             uint8_t on = cJSON_IsTrue(lf) || (cJSON_IsNumber(lf) && lf->valuedouble != 0);

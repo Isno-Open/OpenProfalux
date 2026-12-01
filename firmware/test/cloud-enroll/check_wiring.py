@@ -4,7 +4,9 @@ le firmware s'en SERT : retirer l'appel dans cloud_apply_bundle laissait le banc
 lit le code et refuse :
   - un cloud_apply_bundle qui n'appelle pas cloud_store_certs ;
   - une ecriture directe d'un certificat cloud ailleurs que dans l'oubli du cloud (effacement) ;
-  - un demarrage du cloud qui ne refuse pas l'absence de certificat client.
+  - un demarrage du cloud qui ne refuse pas l'absence de certificat client ;
+  - un demarrage ou un enregistrement de la configuration MQTT qui ne libere pas les certificats
+    du MQTT local quand il n'est pas en TLS (la place qu'un appairage cloud demande).
 
   python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
 """
@@ -47,6 +49,13 @@ for path in sorted(main.glob("*.c")):
 start = body(bridge, "int mqtt_cloud_start(")
 if not re.search(r"if \(!s_cloud_cert \|\| !s_cloud_key\)\s*\{[^}]*return -2;", start):
     errors.append("mqtt_cloud_start demarre sans verifier le certificat client")
+
+boot = (main / "main.c").read_text(encoding="utf-8")
+if not re.search(r"load_config\(\);\s*mqtt_local_certs_drop_if_unused\(s_mqtt_uri\);", boot):
+    errors.append("le demarrage ne libere pas les certificats d'un MQTT local sans TLS")
+web = (main / "web_ui.c").read_text(encoding="utf-8")
+if not re.search(r'mqtt_cert_write\("key",\s*v\); \}[^}]*mqtt_local_certs_drop_if_unused\(uri\);', web):
+    errors.append("l'enregistrement de la configuration MQTT ne libere pas les certificats inutiles")
 
 for e in errors:
     print("FAIL", e)

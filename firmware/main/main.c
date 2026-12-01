@@ -22,6 +22,7 @@
 #include "radio_profile.h"
 #include "wifi_bridge.h"
 #include "mqtt_bridge.h"
+#include "mqtt_tls_policy.h"   /* mqtt_uri_is_tls */
 #include "tls_pool.h"
 #include "cloud_enroll.h"   /* cloud_want : gate d'activation du cloud (testée) */
 #include "shutters.h"
@@ -254,11 +255,12 @@ void app_main(void) {
 
     /* 2. Config */
     load_config();
+    mqtt_local_certs_drop_if_unused(s_mqtt_uri);   /* boitiers deja en service : la place revient */
     /* Reserve TLS prise d'un bloc des la configuration connue, avant que le reste du demarrage
      * ne morcelle la memoire, et a la taille de CE boitier (tls_pool_need). Un cloud appaire ou
      * un mqtts choisi en cours de route deborde sur le tas jusqu'au redemarrage, et se compte. */
     {
-        bool local_tls  = strncmp(s_mqtt_uri, "mqtts://", 8) == 0;
+        bool local_tls  = mqtt_uri_is_tls(s_mqtt_uri);
         bool local_mtls = local_tls && mqtt_cert_len("cert") && mqtt_cert_len("key");
         bool cloud      = s_mqtt_cloud_uri[0] && s_cloud_on;
         tls_pool_init(tls_pool_need(local_tls, local_mtls, cloud, s_upd_auto));

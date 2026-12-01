@@ -4,6 +4,14 @@
 /* Politique TLS pour mqtts, extraite de mqtt_bridge.c pour etre testable en hote
  * (sans esp-mqtt). Voir firmware/test/mqtt-tls/. */
 
+/* Le seul schema TLS du MQTT local que le firmware utilise. */
+#define MQTT_TLS_SCHEME "mqtts://"
+
+/* L'URI du broker local est-elle en TLS ? Sinon ses certificats (CA, client, cle) ne servent a
+ * rien, et ils occupent la NVS de 16 Ko : environ 36 entrees pour une seule CA, mesure du
+ * 2026-12-01 sur un ATOM passe en mqtt:// qui n'avait plus que 31 entrees libres. */
+bool mqtt_uri_is_tls(const char *uri);
+
 /* L'hote de l'URI est-il une IPv4 litterale (ex. mqtts://192.168.1.10:8883) ? */
 bool mqtt_host_is_ipv4(const char *uri);
 

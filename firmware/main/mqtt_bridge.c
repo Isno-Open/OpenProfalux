@@ -442,6 +442,16 @@ static char *read_cert_nvs(const char *which) {
     return buf;
 }
 char *mqtt_cert_read(const char *which) { return read_cert_nvs(which); }
+
+static const char *const LOCAL_CERT_SLOT[] = { "ca", "cert", "key" };
+void mqtt_local_certs_drop_if_unused(const char *uri) {
+    if (mqtt_uri_is_tls(uri)) return;
+    for (size_t i = 0; i < sizeof LOCAL_CERT_SLOT / sizeof LOCAL_CERT_SLOT[0]; i++) {
+        if (!mqtt_cert_len(LOCAL_CERT_SLOT[i])) continue;
+        mqtt_cert_write(LOCAL_CERT_SLOT[i], "");
+        ESP_LOGI(TAG, "MQTT local sans TLS : certificat %s efface de la NVS", LOCAL_CERT_SLOT[i]);
+    }
+}
 int mqtt_cert_write(const char *which, const char *pem) {
     const char *key = cert_key(which);
     if (!key) return -1;
@@ -526,7 +536,7 @@ int mqtt_bridge_start(const char *broker_uri, const char *client_id, const char 
      * client (TLS mutuel). Les PEM vivent en NVS, charges ici sur le tas et gardes
      * vivants jusqu'au stop (esp-mqtt peut les referencer apres l'init). */
     free_tls_certs();
-    s_local_tls = strncmp(s_uri, "mqtts://", 8) == 0;
+    s_local_tls = mqtt_uri_is_tls(s_uri);
     if (s_local_tls) {
         s_tls_ca   = read_cert_nvs("ca");
         s_tls_cert = read_cert_nvs("cert");

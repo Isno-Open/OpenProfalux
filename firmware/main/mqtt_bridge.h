@@ -64,6 +64,10 @@ void mqtt_pub_presence(void);
 int    mqtt_cert_write(const char *which, const char *pem);
 /* Lit un certificat PEM (alloue, termine par \0, a liberer) ou NULL s'il est absent. */
 char  *mqtt_cert_read(const char *which);
+/* Efface les certificats du MQTT local (CA, client, cle) si l'URI n'est pas en TLS : ils ne
+ * servent a rien et prennent la place dont un appairage cloud a besoin. Appele au demarrage et a
+ * chaque enregistrement de la configuration MQTT. */
+void   mqtt_local_certs_drop_if_unused(const char *uri);
 size_t mqtt_cert_len(const char *which);
 
 /* Publish */
