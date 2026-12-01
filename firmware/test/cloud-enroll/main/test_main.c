@@ -109,6 +109,15 @@ int main(void) {
     release(&n); n = nvs_with(set - 10, oca, ocert, okey); n.unreadable = 3;
     check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_UNREAD && holds(&n, oca, ocert, okey),
           "T16 ancien certificat illisible : rien n'est efface ni ecrit");
+
+    /* MQTT local, mesure du 2026-12-01 : CA de 1 759 o en place, 11 entrees libres, nouvelle CA de
+     * 1 123 o. L'ancien emplacement doit servir au neuf. */
+    char *bigca = pem('x', 1758), *smallca = pem('y', 1122);
+    const char *const local_slot[] = { CLOUD_CERT_SLOT[0] };
+    release(&n); n = nvs_with(entries(bigca) + 11, bigca, NULL, NULL);
+    check(certs_replace(&st, local_slot, (const char *const[]){ smallca }, 1) == CLOUD_CERTS_SAVED
+          && holds(&n, smallca, NULL, NULL), "T17 une CA remplace l'autre dans une memoire presque pleine");
+    free(bigca); free(smallca);
     release(&n);
     free(nca); free(ncert); free(nkey); free(oca); free(ocert); free(okey);
 

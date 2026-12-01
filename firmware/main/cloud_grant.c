@@ -102,12 +102,14 @@ static cert_read_t nvs_cert_read(void *ctx, const char *slot, char **pem) {
 }
 static int nvs_cert_write(void *ctx, const char *slot, const char *pem) { (void)ctx; return mqtt_cert_write(slot, pem); }
 
+static const cloud_cert_store_t NVS_STORE = { .ctx = NULL, .read = nvs_cert_read, .write = nvs_cert_write };
+const cloud_cert_store_t *nvs_cert_store(void) { return &NVS_STORE; }
+
 cloud_apply_t cloud_apply_bundle(cJSON *b, char *dev, size_t dev_len) {
     const char *d = jstr(b, "device_id"), *broker = jstr(b, "broker_url");
     const char *ca = jstr(b, "ca"), *cert = jstr(b, "cert"), *key = jstr(b, "key");
     if (!cloud_bundle_ok(d, broker, ca, cert, key)) return CLOUD_APPLY_INCOMPLETE;
-    const cloud_cert_store_t store = { .ctx = NULL, .read = nvs_cert_read, .write = nvs_cert_write };
-    cloud_certs_result_t saved = cloud_store_certs(&store, ca, cert, key);
+    cloud_certs_result_t saved = cloud_store_certs(nvs_cert_store(), ca, cert, key);
     if (saved != CLOUD_CERTS_SAVED) {
         /* ⚠️ Ni identifiant ni adresse ne changent : avant le 2026-12-01, le boitier prenait le
          * nouvel identifiant avec l'ancien certificat, ou sans certificat du tout. */

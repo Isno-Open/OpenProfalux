@@ -5,6 +5,7 @@ lit le code et refuse :
   - un cloud_apply_bundle qui n'appelle pas cloud_store_certs ;
   - une ecriture directe d'un certificat cloud ailleurs que dans l'oubli du cloud (effacement) ;
   - un demarrage du cloud qui ne refuse pas l'absence de certificat client ;
+  - des certificats du MQTT local ecrits un par un, hors de certs_replace ;
   - un demarrage ou un enregistrement de la configuration MQTT qui ne libere pas les certificats
     du MQTT local quand il n'est pas en TLS (la place qu'un appairage cloud demande).
 
@@ -54,8 +55,13 @@ boot = (main / "main.c").read_text(encoding="utf-8")
 if not re.search(r"load_config\(\);\s*mqtt_local_certs_drop_if_unused\(s_mqtt_uri\);", boot):
     errors.append("le demarrage ne libere pas les certificats d'un MQTT local sans TLS")
 web = (main / "web_ui.c").read_text(encoding="utf-8")
-if not re.search(r'mqtt_cert_write\("key",\s*v\); \}[^}]*mqtt_local_certs_drop_if_unused\(uri\);', web):
+if not re.search(r"certs_replace\(nvs_cert_store\(\), slots, pems, n\)", web):
+    errors.append("les certificats du MQTT local ne passent pas par certs_replace (tout ou rien)")
+if not re.search(r"certs_replace\(nvs_cert_store\(\)[^;]*;\s*\}\s*\{[^}]*mqtt_local_certs_drop_if_unused\(uri\);", web):
     errors.append("l'enregistrement de la configuration MQTT ne libere pas les certificats inutiles")
+for path in sorted(main.glob("*.c")):
+    for m in re.finditer(r'mqtt_cert_write\(\s*"(ca|cert|key)"', path.read_text(encoding="utf-8")):
+        errors.append(f"{path.name} ecrit un certificat MQTT local hors de certs_replace")
 
 for e in errors:
     print("FAIL", e)

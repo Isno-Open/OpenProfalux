@@ -60,5 +60,11 @@ typedef struct {
 cloud_certs_result_t cloud_store_certs(const cloud_cert_store_t *store,
                                        const char *ca, const char *cert, const char *key);
 
+/* La meme regle pour n emplacements quelconques (n <= 3) : les certificats du MQTT local passent
+ * aussi par la (mesure du 2026-12-01 : une CA locale de 1 123 o ne remplacait pas l'ancienne de
+ * 1 759 o, NVS a 11 entrees libres, et l'enregistrement repondait ok). Une chaine vide efface. */
+cloud_certs_result_t certs_replace(const cloud_cert_store_t *store, const char *const *slots,
+                                   const char *const *fresh, int n);
+
 /* Le mot du fil pour un resultat (journal, reponse de /api/cloud/pair). */
 const char *cloud_certs_word(cloud_certs_result_t r);

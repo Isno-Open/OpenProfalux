@@ -11,6 +11,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "cJSON.h"
+#include "cloud_enroll.h"   /* cloud_cert_store_t */
 
 /* Famille de ce firmware pour le portail (champ firmware des boitiers) : le plugin qui sait le lire. */
 #define CLOUD_FAMILY "openprofalux"
@@ -40,6 +41,9 @@ const char *cloud_apply_word(cloud_apply_t r);
  * demarre, que si les trois certificats sont ecrits. Partage avec /api/cloud/pair. Rend le
  * device_id dans dev quand c'est CLOUD_APPLY_OK. */
 cloud_apply_t cloud_apply_bundle(cJSON *bundle, char *dev, size_t dev_len);
+
+/* Les certificats en NVS vus par cloud_store_certs et certs_replace (cloud et MQTT local). */
+const cloud_cert_store_t *nvs_cert_store(void);
 
 /* POST JSON vers url (TLS par le bundle de certificats) : rend le statut HTTP et la reponse
  * (*resp, a liberer, NULL si rien), ou 0 si la connexion a echoue. */

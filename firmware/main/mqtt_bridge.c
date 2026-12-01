@@ -461,13 +461,13 @@ int mqtt_cert_load(const char *which, char **pem) {
     return r;
 }
 
-static const char *const LOCAL_CERT_SLOT[] = { "ca", "cert", "key" };
+const char *const MQTT_LOCAL_CERT_SLOT[MQTT_LOCAL_CERT_SLOTS] = { "ca", "cert", "key" };
 void mqtt_local_certs_drop_if_unused(const char *uri) {
     if (mqtt_uri_is_tls(uri)) return;
-    for (size_t i = 0; i < sizeof LOCAL_CERT_SLOT / sizeof LOCAL_CERT_SLOT[0]; i++) {
-        if (!mqtt_cert_len(LOCAL_CERT_SLOT[i])) continue;
-        mqtt_cert_write(LOCAL_CERT_SLOT[i], "");
-        ESP_LOGI(TAG, "MQTT local sans TLS : certificat %s efface de la NVS", LOCAL_CERT_SLOT[i]);
+    for (int i = 0; i < MQTT_LOCAL_CERT_SLOTS; i++) {
+        if (!mqtt_cert_len(MQTT_LOCAL_CERT_SLOT[i])) continue;
+        mqtt_cert_write(MQTT_LOCAL_CERT_SLOT[i], "");
+        ESP_LOGI(TAG, "MQTT local sans TLS : certificat %s efface de la NVS", MQTT_LOCAL_CERT_SLOT[i]);
     }
 }
 int mqtt_cert_write(const char *which, const char *pem) {

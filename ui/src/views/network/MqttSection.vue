@@ -52,7 +52,7 @@ async function save(): Promise<void> {
     await api.saveConfig(body);
   } catch (e) {
     /* 400 = corps refuse (certificats trop volumineux) : ne pas dire « enregistre » sur un echec. */
-    toast(e === HTTP_BAD_REQUEST ? 'Échec : certificats trop volumineux ou requête invalide' : 'Échec de l\'enregistrement MQTT');
+    toast(e === HTTP_BAD_REQUEST ? 'Échec : certificat trop volumineux, mémoire de réglages pleine, ou requête invalide. Rien n\'a été remplacé.' : 'Échec de l\'enregistrement MQTT');
     return;
   }
   form.pass = '';

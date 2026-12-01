@@ -69,6 +69,10 @@ int    mqtt_cert_load(const char *which, char **pem);
  * servent a rien et prennent la place dont un appairage cloud a besoin. Appele au demarrage et a
  * chaque enregistrement de la configuration MQTT. */
 void   mqtt_local_certs_drop_if_unused(const char *uri);
+/* Les emplacements des certificats du MQTT local, dans l'ordre CA, certificat client, cle. */
+#define MQTT_LOCAL_CERT_SLOTS 3
+enum { MQTT_LOCAL_CA, MQTT_LOCAL_CERT, MQTT_LOCAL_KEY };
+extern const char *const MQTT_LOCAL_CERT_SLOT[MQTT_LOCAL_CERT_SLOTS];
 size_t mqtt_cert_len(const char *which);
 
 /* Publish */
