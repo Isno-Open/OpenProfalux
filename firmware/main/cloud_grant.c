@@ -90,11 +90,16 @@ static int http_post(const char *url, const char *payload, char **resp) {
 
 static const char *const APPLY_WORD[] = {
     [CLOUD_APPLY_OK] = "ok", [CLOUD_APPLY_INCOMPLETE] = "bundle",
-    [CLOUD_APPLY_NO_ROOM] = "no_room", [CLOUD_APPLY_LOST] = "lost",
+    [CLOUD_APPLY_NO_ROOM] = CLOUD_WORD_NO_ROOM, [CLOUD_APPLY_LOST] = CLOUD_WORD_LOST,
+    [CLOUD_APPLY_NO_MEMORY] = CLOUD_WORD_UNREAD,
 };
 const char *cloud_apply_word(cloud_apply_t r) { return APPLY_WORD[r]; }
 
-static char *nvs_cert_read(void *ctx, const char *slot) { (void)ctx; return mqtt_cert_read(slot); }
+static cert_read_t nvs_cert_read(void *ctx, const char *slot, char **pem) {
+    (void)ctx;
+    int r = mqtt_cert_load(slot, pem);
+    return r == 0 ? CERT_READ_OK : r > 0 ? CERT_READ_ABSENT : CERT_READ_FAILED;
+}
 static int nvs_cert_write(void *ctx, const char *slot, const char *pem) { (void)ctx; return mqtt_cert_write(slot, pem); }
 
 cloud_apply_t cloud_apply_bundle(cJSON *b, char *dev, size_t dev_len) {
@@ -106,9 +111,9 @@ cloud_apply_t cloud_apply_bundle(cJSON *b, char *dev, size_t dev_len) {
     if (saved != CLOUD_CERTS_SAVED) {
         /* ⚠️ Ni identifiant ni adresse ne changent : avant le 2026-12-01, le boitier prenait le
          * nouvel identifiant avec l'ancien certificat, ou sans certificat du tout. */
-        ESP_LOGE(TAG, "appairage refuse : certificats non ecrits (%s), memoire de reglages pleine",
-                 cloud_certs_word(saved));
+        ESP_LOGE(TAG, "appairage refuse : certificats non ecrits (%s)", cloud_certs_word(saved));
         if (saved == CLOUD_CERTS_LOST) { mqtt_cloud_forget_all(); return CLOUD_APPLY_LOST; }
+        if (saved == CLOUD_CERTS_UNREAD) return CLOUD_APPLY_NO_MEMORY;
         return CLOUD_APPLY_NO_ROOM;
     }
     char brob[160];

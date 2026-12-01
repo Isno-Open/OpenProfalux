@@ -9,15 +9,19 @@
 /* Fausse NVS : une capacite en entrees de 32 octets, et la regle qui a cause le defaut : une valeur
  * remplacee s'ecrit AVANT que l'ancienne soit liberee (il faut donc la place des deux a la fois). */
 #define ENTRY 32
-typedef struct { int capacity, used; char *slot[CLOUD_CERT_SLOTS]; int fail_after; int writes; } fake_nvs_t;
+typedef struct { int capacity, used; char *slot[CLOUD_CERT_SLOTS]; int fail_after; int writes; int unreadable; } fake_nvs_t;
 static int entries(const char *pem) { return pem ? (int)(strlen(pem) + 1 + ENTRY - 1) / ENTRY + 1 : 0; }
 static int slot_index(const char *name) {
     for (int i = 0; i < CLOUD_CERT_SLOTS; i++) if (!strcmp(name, CLOUD_CERT_SLOT[i])) return i;
     return -1;
 }
-static char *fake_read(void *ctx, const char *name) {
-    fake_nvs_t *n = ctx; const char *v = n->slot[slot_index(name)];
-    return v ? strdup(v) : NULL;
+static cert_read_t fake_read(void *ctx, const char *name, char **pem) {
+    fake_nvs_t *n = ctx; int i = slot_index(name); const char *v = n->slot[i];
+    *pem = NULL;
+    if (n->unreadable == i + 1) return CERT_READ_FAILED;   /* tas plein a la lecture (T16) */
+    if (!v) return CERT_READ_ABSENT;
+    *pem = strdup(v);
+    return CERT_READ_OK;
 }
 static int fake_write(void *ctx, const char *name, const char *pem) {
     fake_nvs_t *n = ctx; int i = slot_index(name);
@@ -99,7 +103,12 @@ int main(void) {
     check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_LOST && holds(&n, NULL, NULL, NULL),
           "T14 la memoire lache pendant la remise : perte annoncee, rien de melange");
 
-    check(!strcmp(cloud_certs_word(CLOUD_CERTS_REFUSED), "no_room"), "T15 mot du fil : no_room");
+    check(!strcmp(cloud_certs_word(CLOUD_CERTS_REFUSED), CLOUD_WORD_NO_ROOM), "T15 mot du fil du refus");
+
+    /* Revue Codex #165 : une cle ancienne illisible (tas plein) ne doit rien faire effacer. */
+    release(&n); n = nvs_with(set - 10, oca, ocert, okey); n.unreadable = 3;
+    check(cloud_store_certs(&st, nca, ncert, nkey) == CLOUD_CERTS_UNREAD && holds(&n, oca, ocert, okey),
+          "T16 ancien certificat illisible : rien n'est efface ni ecrit");
     release(&n);
     free(nca); free(ncert); free(nkey); free(oca); free(ocert); free(okey);
 

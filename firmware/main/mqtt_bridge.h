@@ -62,8 +62,9 @@ void mqtt_pub_presence(void);
  * (cle privee client). mqtt_bridge_start lit ces fichiers tout seul quand l'URI est en
  * mqtts://. Ecrit le PEM tel quel ; longueur 0 efface le certificat. */
 int    mqtt_cert_write(const char *which, const char *pem);
-/* Lit un certificat PEM (alloue, termine par \0, a liberer) ou NULL s'il est absent. */
-char  *mqtt_cert_read(const char *which);
+/* Lit un certificat PEM dans *pem (alloue, termine par \0, a liberer) : 0 lu, 1 absent, -1 illisible
+ * (lecture NVS ou memoire vive en echec). Absent et illisible ne se confondent pas. */
+int    mqtt_cert_load(const char *which, char **pem);
 /* Efface les certificats du MQTT local (CA, client, cle) si l'URI n'est pas en TLS : ils ne
  * servent a rien et prennent la place dont un appairage cloud a besoin. Appele au demarrage et a
  * chaque enregistrement de la configuration MQTT. */

@@ -31,6 +31,7 @@ typedef enum {
     CLOUD_APPLY_INCOMPLETE,  /* paquet incomplet : rien n'est touche */
     CLOUD_APPLY_NO_ROOM,     /* memoire de reglages pleine : rien n'est touche, l'appairage d'avant reste */
     CLOUD_APPLY_LOST,        /* memoire pleine et anciens certificats perdus : le cloud est oublie */
+    CLOUD_APPLY_NO_MEMORY,   /* memoire vive insuffisante pour copier les anciens : rien n'est touche */
 } cloud_apply_t;
 const char *cloud_apply_word(cloud_apply_t r);
 

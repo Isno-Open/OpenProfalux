@@ -29,6 +29,7 @@ const QR_STATES: Record<string, string> = {
 const PAIR_ERRORS: Record<string, string> = {
   [PAIR_ERROR.noRoom]: NO_ROOM,
   [PAIR_ERROR.lost]: 'Mémoire de réglages pleine : l\'ancien appairage est perdu. Libérez de la place, puis appairez de nouveau.',
+  [PAIR_ERROR.noMemory]: 'Le boîtier manque de mémoire en ce moment : rien n\'a changé. Réessayez dans un instant.',
   [PAIR_ERROR.bundle]: 'Réponse du portail incomplète.',
   [PAIR_ERROR.enroll]: 'Code refusé ou portail injoignable.',
 };
