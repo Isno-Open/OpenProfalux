@@ -470,7 +470,7 @@ int cc1101_select(int idx) {
 }
 
 int cc1101_set_freq_khz(uint32_t khz) {
-    uint32_t w = radio_cc1101_freq_word(khz);
+    uint32_t w = radio_cc1101_freq_word(khz, CC1101_XOSC_KHZ);
     uint8_t f2 = (w >> 16) & 0xFF, f1 = (w >> 8) & 0xFF, f0 = w & 0xFF;
     strobe(CC_SIDLE);
     for (int i = 0; i < 3; i++) {
@@ -725,7 +725,7 @@ typedef struct { uint8_t mdmcfg2, deviatn; } modem_regs_t;
 static modem_regs_t modem_apply(modem_t m) {
     const modem_regs_t was = { cc1101_read_reg(CC_MDMCFG2), cc1101_read_reg(CC_DEVIATN) };
     cc1101_write_reg(CC_MDMCFG2, (uint8_t)((was.mdmcfg2 & ~MDMCFG2_MOD_FORMAT_MASK) | (modulation_mod_format(m.mod) << MDMCFG2_MOD_FORMAT_SHIFT)));
-    if (modulation_has_deviation(m.mod)) cc1101_write_reg(CC_DEVIATN, modulation_deviatn(m.deviation_khz));
+    if (modulation_has_deviation(m.mod)) cc1101_write_reg(CC_DEVIATN, modulation_deviatn(m.deviation_khz, CC1101_XOSC_KHZ));
     if (m.mod != MOD_OOK) ESP_LOGW(TAG, "modulation %s, deviation %u kHz", modulation_name(m.mod), (unsigned)m.deviation_khz);
     return was;
 }
@@ -1008,11 +1008,11 @@ static uint32_t s_cap_drate_baud = 0, s_cap_bw_khz = 0;
 void cc1101_set_capture_rx(uint32_t drate_baud, uint32_t bw_khz) {
     s_cap_drate_baud = drate_baud; s_cap_bw_khz = bw_khz;
 }
-/* Mappe (debit baud, bande passante kHz) vers MDMCFG4/MDMCFG3, fosc 26 MHz (verifie : l'actuel
+/* Mappe (debit baud, bande passante kHz) vers MDMCFG4/MDMCFG3, fosc = CC1101_XOSC_KHZ (verifie : l'actuel
  * 0xC6 rend 101,6 kHz). MDMCFG4 = CHANBW_E<<6 | CHANBW_M<<4 | DRATE_E ; MDMCFG3 = DRATE_M.
  * BW = fosc/(8*(4+M)*2^E) ; DRATE = (256+M)*2^E/2^28*fosc. On cherche les (E,M) les plus proches. */
 static void cc1101_ook_rx_regs(uint32_t drate_baud, uint32_t bw_khz, uint8_t *mdmcfg4, uint8_t *mdmcfg3) {
-    const double fosc = 26000000.0;
+    const double fosc = CC1101_XOSC_KHZ * 1000.0;
     int bw_e = 0, bw_m = 0; double bw_best = 1e18, bw_tgt = (double)bw_khz * 1000.0;
     for (int e = 0; e < 4; e++) for (int m = 0; m < 4; m++) {
         double bw = fosc / (8.0 * (4 + m) * (double)(1u << e));
@@ -1158,7 +1158,7 @@ int cc1101_rssi_scan(const uint32_t *khz, int n, int dwell_ms, int16_t *peak_hdb
     cc1101_write_reg(CC_MDMCFG4, (uint8_t)(0xF0 | (mdm4 & 0x0F)));   /* CHANBW 58 kHz, debit inchange */
     int rc = 0;
     for (int i = 0; i < n; i++) {
-        uint32_t w = radio_cc1101_freq_word(khz[i]);
+        uint32_t w = radio_cc1101_freq_word(khz[i], CC1101_XOSC_KHZ);
         strobe(CC_SIDLE);
         cc1101_write_reg(CC_FREQ2, (w >> 16) & 0xFF);
         cc1101_write_reg(CC_FREQ1, (w >> 8) & 0xFF);

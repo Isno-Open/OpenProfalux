@@ -153,16 +153,19 @@ SPI_FREQ_DEFAULT_HZ = 1_000_000
 REGION_CHIP = "chip"
 CHIP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "boards", "chips", "cc1101.json")
 
+def chip():
+    with open(CHIP_FILE) as f:
+        return json.load(f)
+
 def allowed_bands(d):
     bands = {}
-    chip = None
+    chip_bands = None
     for b in d.get("bands_allowed_khz", []):
         b = dict(b)
         if d.get("region") == REGION_CHIP:
-            if chip is None:
-                with open(CHIP_FILE) as f:
-                    chip = json.load(f)["bands_khz"]
-            r = chip.get(str(b["radio"]))
+            if chip_bands is None:
+                chip_bands = chip()["bands_khz"]
+            r = chip_bands.get(str(b["radio"]))
             if r is None:
                 raise SystemExit("radio %s inconnue de la puce (%s)" % (b["radio"], CHIP_FILE))
             b["low"], b["high"] = r["low"], r["high"]
@@ -199,6 +202,8 @@ def header(d):
         "#define CC1101_PIN_GDO0      %d" % pins["gdo0"],
         "#define CC1101_PIN_GDO2      %d" % pins["gdo2"],
         "#define CC1101_SPI_FREQ_HZ   %d" % freq,
+        "/* Quartz de la puce (boards/chips/cc1101.json) : frequence, deviation et debit se calculent depuis lui. */",
+        "#define CC1101_XOSC_KHZ      %d" % chip()["xosc_khz"],
         "",
         "/* Plage autorisee de la radio PRIMAIRE (868), bornes incluses (kHz). */",
         "#define CC1101_BAND_LOW_KHZ  %d" % b["low"],

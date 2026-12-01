@@ -9,8 +9,6 @@ static const char *const WITH_DEVIATION[] = { MODULATION_WITH_DEVIATION };
 static const uint8_t MOD_FORMAT[] = { 3, 0, 1 };
 _Static_assert(sizeof MOD_FORMAT / sizeof MOD_FORMAT[0] == MOD_COUNT, "MOD_FORMAT : un code par modulation");
 
-#define FOSC_HZ 26000000.0
-
 int modulation_of(const char *name) {
     for (int m = 0; name && m < MOD_COUNT; m++) if (!strcmp(name, NAME[m])) return m;
     return -1;
@@ -22,12 +20,12 @@ bool modulation_has_deviation(modulation_t m) {
     return false;
 }
 uint8_t modulation_mod_format(modulation_t m) { return (unsigned)m < MOD_COUNT ? MOD_FORMAT[m] : MOD_FORMAT[MOD_OOK]; }
-uint8_t modulation_deviatn(uint32_t deviation_khz) {
+uint8_t modulation_deviatn(uint32_t deviation_khz, uint32_t xosc_khz) {
     const double target = (double)deviation_khz * 1000.0;
     double best = -1;
     uint8_t reg = 0;
     for (int e = 0; e < 8; e++) for (int m = 0; m < 8; m++) {
-        const double dev = FOSC_HZ / 131072.0 * (8 + m) * (double)(1u << e);
+        const double dev = (double)xosc_khz * 1000.0 / 131072.0 * (8 + m) * (double)(1u << e);
         const double gap = dev > target ? dev - target : target - dev;
         if (best < 0 || gap < best) { best = gap; reg = (uint8_t)((e << 4) | m); }
     }

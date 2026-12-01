@@ -112,7 +112,7 @@ static int read_frame(const cJSON *p, fixed_code_frame_t *out, char *err, size_t
     const char *order = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(frame, "order"));
     if (!order || (strcmp(order, ORDER[0]) && strcmp(order, ORDER[1]))) return fail(err, errlen, "frame.order inconnu", key);
     out->lsb_first = !strcmp(order, ORDER[1]);
-    if (!fixed_code_frame_ok(out)) return fail(err, errlen, "frame : un 0 et un 1 identiques", key);
+    if (!fixed_code_frame_ok(out)) return fail(err, errlen, "frame : un 0 et un 1 de meme impulsion haute (le decodage lit sa largeur)", key);
     return 0;
 }
 
@@ -280,6 +280,10 @@ static int read_profile(const cJSON *p, const cJSON *protocols, char *err, size_
         if (f < 0) return fail(err, errlen, "radio.freq_khz hors bornes", id);
         out->freq_khz = (uint32_t)f;
     }
+    /* La bande : celle de la radio qu'il vise. Un profil de base la declare, un profil derive l'herite. */
+    const char *band = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(radio, "band"));
+    if (band && (!band[0] || strlen(band) >= CATALOG_BAND_MAX)) return fail(err, errlen, "radio.band invalide", id);
+    if (band) strcpy(out->band, band);
     /* La modulation : un profil de copie la declare (ou l'herite), un profil natif prend celle de son protocole. */
     const catalog_protocol_t *pr = catalog_protocol(out->encoder);
     const cJSON *mod = cJSON_GetObjectItemCaseSensitive(radio, "modulation"), *dev = cJSON_GetObjectItemCaseSensitive(radio, "deviation_khz");
@@ -321,6 +325,7 @@ static int read_profile(const cJSON *p, const cJSON *protocols, char *err, size_
     }
     if (out->encoder == CAT_ENC_COUNT || !out->type[0] || !out->freq_khz)
         return fail(err, errlen, "profil sans protocole, type ou porteuse (ni declare ni herite)", id);
+    if (!out->band[0]) return fail(err, errlen, "radio.band manquant (ni declare ni herite)", id);
     s_n_profiles++;
     return 0;
 }
@@ -422,6 +427,9 @@ static int read_user_profile(const cJSON *p, char *err, size_t errlen) {
     if (!name || !name[0]) return fail(err, errlen, "nom absent", id);
     if (!only_keys(p, USER_KEYS, COUNT_OF(USER_KEYS), &bad)) return fail(err, errlen, "champ non modifiable dans un profil derive", bad);
     const cJSON *radio = cJSON_GetObjectItemCaseSensitive(p, "radio"), *tx = cJSON_GetObjectItemCaseSensitive(p, "tx");
+    /* Des objets, et rien d'autre : les elements d'un tableau n'ont pas de nom, only_keys les lirait sans. */
+    if (radio && !cJSON_IsObject(radio)) return fail(err, errlen, "radio : objet attendu", id);
+    if (tx && !cJSON_IsObject(tx)) return fail(err, errlen, "tx : objet attendu", id);
     if (radio && !only_keys(radio, USER_RADIO_KEYS, COUNT_OF(USER_RADIO_KEYS), &bad)) return fail(err, errlen, "radio : seules la porteuse et la modulation d'une copie se changent", bad);
     if (tx && !only_keys(tx, USER_TX_KEYS, COUNT_OF(USER_TX_KEYS), &bad)) return fail(err, errlen, "tx : champ inconnu", bad);
     const int before = s_n_profiles;
@@ -434,7 +442,7 @@ static int read_user_profile(const cJSON *p, char *err, size_t errlen) {
     return 0;
 }
 
-int catalog_load_user(const char *json, bool strict, char *err, size_t errlen) {
+static int load_user(const char *json, bool strict, const char *focus, char *err, size_t errlen) {
     if (err && errlen) err[0] = 0;
     s_n_profiles = s_n_builtin;
     memset(&s_profiles[s_n_builtin], 0, sizeof s_profiles[0] * (CATALOG_PROFILES_MAX - s_n_builtin));
@@ -446,13 +454,17 @@ int catalog_load_user(const char *json, bool strict, char *err, size_t errlen) {
     const cJSON *p;
     cJSON_ArrayForEach(p, root) {
         if (read_user_profile(p, why, sizeof why) == 0) continue;
-        if (!refused && err && errlen) snprintf(err, errlen, "%s", why);   /* la premiere raison */
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "id"));
+        const bool focused = focus && id && !strcmp(id, focus);
+        if ((!refused || focused) && err && errlen) snprintf(err, errlen, "%s", why);   /* la premiere, ou celle du profil vise */
         refused++;
         if (strict) { s_n_profiles = s_n_builtin; break; }
     }
     cJSON_Delete(root);
     return strict && refused ? -1 : refused;
 }
+int catalog_load_user(const char *json, bool strict, char *err, size_t errlen) { return load_user(json, strict, NULL, err, errlen); }
+int catalog_load_user_focus(const char *json, const char *focus, char *err, size_t errlen) { return load_user(json, false, focus, err, errlen); }
 int catalog_builtin_count(void) { return s_n_builtin; }
 
 const catalog_protocol_t *catalog_protocol(catalog_encoder_t enc) {

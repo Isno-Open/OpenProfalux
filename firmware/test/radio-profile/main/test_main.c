@@ -2,7 +2,10 @@
  * premier echec. Les mots de frequence attendus sont ceux ecrits a la main dans cc1101.c
  * avant les profils (Profalux 21 66 A5) et mesures sur une installation Eveno (21 65 B6).
  *
- * Mutation : retirer l'arrondi (+13000) de radio_cc1101_freq_word doit faire echouer
+ * Le quartz vient de boards/chips/cc1101.json (-DCC1101_XOSC_KHZ, voir firmware.yml) : les mots attendus sont ceux
+ * d'un quartz de 26 MHz, ils echouent si la declaration change sans eux.
+ *
+ * Mutation : retirer l'arrondi (+ xosc/2) de radio_cc1101_freq_word doit faire echouer
  * « eveno -> 0x2165B6 » (la troncature donne 0x2165B5, soit 868,3296 MHz). */
 #include "radio_profile.h"
 #include <stdio.h>
@@ -25,14 +28,14 @@ int main(void) {
     check_u("custom = saisie", radio_profile_freq_khz(RADIO_PROFILE_CUSTOM, 868100), 868100);
     check_u("hors enum -> defaut", radio_profile_freq_khz((radio_profile_t)99, 0), 868425);
 
-    /* Mots de frequence CC1101 (quartz 26 MHz), arrondis au plus proche. */
-    check_u("profalux -> 0x2166A5", radio_cc1101_freq_word(868425), 0x2166A5);
-    check_u("eveno    -> 0x2165B6", radio_cc1101_freq_word(868330), 0x2165B6);
-    check_u("868350   -> 0x2165E8", radio_cc1101_freq_word(868350), 0x2165E8);
-    check_u("863000   -> 0x21313B", radio_cc1101_freq_word(863000), 0x21313B);
-    check_u("870000   -> 0x217627", radio_cc1101_freq_word(870000), 0x217627);
+    /* Mots de frequence CC1101 (quartz declare), arrondis au plus proche. */
+    check_u("profalux -> 0x2166A5", radio_cc1101_freq_word(868425, CC1101_XOSC_KHZ), 0x2166A5);
+    check_u("eveno    -> 0x2165B6", radio_cc1101_freq_word(868330, CC1101_XOSC_KHZ), 0x2165B6);
+    check_u("868350   -> 0x2165E8", radio_cc1101_freq_word(868350, CC1101_XOSC_KHZ), 0x2165E8);
+    check_u("863000   -> 0x21313B", radio_cc1101_freq_word(863000, CC1101_XOSC_KHZ), 0x21313B);
+    check_u("870000   -> 0x217627", radio_cc1101_freq_word(870000, CC1101_XOSC_KHZ), 0x217627);
     /* Porteuse CAME declaree dans profiles.json (radio.freq_khz = 433920), bande 433. */
-    check_u("came 433920 -> 0x10B071", radio_cc1101_freq_word(433920), 0x10B071);
+    check_u("came 433920 -> 0x10B071", radio_cc1101_freq_word(433920, CC1101_XOSC_KHZ), 0x10B071);
 
     /* Noms <-> profils, aller-retour et inconnus. */
     for (int p = 0; p < RADIO_PROFILE_COUNT; p++) {

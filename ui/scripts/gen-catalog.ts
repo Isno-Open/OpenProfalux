@@ -247,13 +247,15 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
     if (limits.withDeviation.includes(String(radio.modulation)) !== (deviation !== undefined))
       errors.push(`firmware : profil ${id}, deviation exigee en FSK, interdite en OOK (${String(radio.modulation)})`);
   }
-  // la forme de trame (catalog.c, read_frame) : exigee par un encodeur a code fixe, un 0 et un 1 distincts
+  // la forme de trame (catalog.c, read_frame) : exigee par un encodeur a code fixe, un 0 et un 1 d'impulsions distinctes
   for (const [key, p] of protocols) {
     const needs = limits.frameEncoders.includes(String(p.encoder));
     if (needs && p.frame === undefined) errors.push(`firmware : protocole ${key}, encodeur ${String(p.encoder)} sans frame, que le lecteur exige`);
     if (!needs && p.frame !== undefined) errors.push(`firmware : protocole ${key}, frame declaree pour un encodeur qui ne la lit pas`);
     const f = obj(p.frame);
-    if (needs && JSON.stringify(f.zero) === JSON.stringify(f.one)) errors.push(`firmware : protocole ${key}, frame : un 0 et un 1 identiques`);
+    /* le decodage lit la largeur de l'impulsion haute (fixed_code_decode) : elle doit differer d'un 0 a un 1 */
+    const high = (c: unknown): unknown => (Array.isArray(c) ? c[0] : undefined);
+    if (needs && high(f.zero) === high(f.one)) errors.push(`firmware : protocole ${key}, frame : un 0 et un 1 de meme impulsion haute (le decodage lit sa largeur)`);
   }
   const encoders = entries(root.protocols).map(([, p]) => String(p.encoder));
   for (const e of new Set(encoders)) if (encoders.filter(x => x === e).length > 1) errors.push(`firmware : deux protocoles pour l'encodeur ${e}`);

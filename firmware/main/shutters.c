@@ -869,8 +869,11 @@ static bool somfy_emit_cmd(volet_t *v, catalog_cmd_t command) {
      * BSO a lames, c'est la DUREE de l'appui qui decide course/orientation, pas le format : la rafale
      * courte fait la course complete dans les deux cas. frame_bits 0 (defaut memset) = 56. */
     cfg_tx_t t = cfg_device_tx(v, profile_of(v));   /* porteuse et format : la fiche, sinon le profil */
-    if (t.frame_bits == 80) somfy_tx_emit80(frame, cmd, frames - 1, t.freq_khz);   /* repetitions apres la 1re */
-    else                    somfy_tx_emit(frame, frames - 1, t.freq_khz);
+    const int rc = t.frame_bits == 80 ? somfy_tx_emit80(frame, cmd, frames - 1, t.freq_khz)   /* repetitions apres la 1re */
+                                      : somfy_tx_emit(frame, frames - 1, t.freq_khz);
+    /* Refusee (porteuse hors des radios de la carte, radio occupee) : rien n'est parti, l'appelant ne simule pas de
+     * mouvement. Le code roulant reserve est perdu, comme le veut la regle : un code saute, jamais un rejeu. */
+    if (rc != 0) { ESP_LOGE(TAG, "TX SOMFY refusee (%u kHz), rien emis", (unsigned)t.freq_khz); return false; }
     ESP_LOGW(TAG, "TX SOMFY addr=0x%06X cmd=0x%X code=%u",
              (unsigned)(v->virt_serial & SOMFY_RTS_ADDR_MAX), cmd, (unsigned)code);
     return true;
@@ -2636,12 +2639,23 @@ esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
 #define TEST_UNTESTED      "untested"
 static char s_uprof_err[CATALOG_ERR_MAX];   /* raison du dernier refus, rendue a l'interface */
 
-/* Profil utilisateur dont la porteuse n'est couverte par aucune radio de la carte, NULL sinon. */
+/* Vrai si la radio de la bande du profil (radio.band, heritee de sa base) couvre sa porteuse. Une autre radio de la
+ * carte ne suffit pas : la capture et l'interface choisissent la radio par la bande du profil. */
+static bool profile_in_its_band(const catalog_profile_t *p) {
+    for (int r = 0; r < cc1101_radio_count(); r++) {
+        const char *band = NULL;
+        uint32_t lo = 0, hi = 0;
+        if (cc1101_radio_info(r, &band, NULL, NULL, &lo, &hi, NULL, NULL) == 0 && band && !strcmp(band, p->band))
+            return p->freq_khz >= lo && p->freq_khz <= hi;
+    }
+    return false;   /* la carte n'a pas de radio dans cette bande */
+}
+/* Profil utilisateur dont la porteuse sort de la radio de sa bande, NULL sinon. */
 static const catalog_profile_t *user_profile_out_of_band(void) {
     for (int i = catalog_builtin_count(); ; i++) {
         const catalog_profile_t *p = catalog_profile_at(i);
         if (!p) return NULL;
-        if (cc1101_radio_for_khz(p->freq_khz) < 0) return p;
+        if (!profile_in_its_band(p)) return p;
     }
 }
 /* Au demarrage, avant la configuration (ses fiches les designent) : un profil que le lecteur refuse (sa base a
@@ -2652,8 +2666,8 @@ static void user_profiles_load(void) {
     const int skipped = js ? catalog_load_user(js, false, err, sizeof err) : 0;
     if (skipped) ESP_LOGE(TAG, "profils utilisateur : %d refuse(s) au demarrage (%s)", skipped, err);
     const catalog_profile_t *oob = user_profile_out_of_band();
-    if (oob) ESP_LOGE(TAG, "profil '%s' : porteuse %u kHz hors des bandes de la carte ; ses appareils n'emettront rien",
-                      oob->id, (unsigned)oob->freq_khz);
+    if (oob) ESP_LOGE(TAG, "profil '%s' : porteuse %u kHz hors de la radio %s de la carte",
+                      oob->id, (unsigned)oob->freq_khz, oob->band);
     free(js);
 }
 char *shutters_user_profiles_json(void) {
@@ -2661,19 +2675,28 @@ char *shutters_user_profiles_json(void) {
     return js;
 }
 /* Remplace la liste : controlee entiere (lecteur, puis bande), puis ecrite. Refusee, l'ancienne est remise. LOCK pris. */
-static int user_profiles_replace(cJSON *list, const char *old) {
+/* Ecrit la nouvelle liste si le catalogue l'accepte. Des profils deja refuses (base retiree du firmware, sauvegarde
+ * restauree) peuvent y rester : ils ne bloquent ni leur suppression, ni l'enregistrement des autres. La liste passe si
+ * elle n'a pas plus de refus que l'ancienne, et si le profil enregistre (saved, NULL pour une suppression) se charge. */
+static int user_profiles_replace(cJSON *list, const char *old, const char *saved) {
     char *js = cJSON_PrintUnformatted(list);
     if (!js) { snprintf(s_uprof_err, sizeof s_uprof_err, "plus de memoire"); return -1; }
     int rc = 0;
-    const catalog_profile_t *oob = NULL;
+    char e[CATALOG_ERR_MAX];
+    const int before = catalog_load_user(old, false, e, sizeof e);
+    const int after = strlen(js) < USER_PROFILES_MAX ? catalog_load_user_focus(js, saved, s_uprof_err, sizeof s_uprof_err) : -1;
+    const catalog_profile_t *p = saved ? catalog_profile(saved) : NULL;
     if (strlen(js) >= USER_PROFILES_MAX) { snprintf(s_uprof_err, sizeof s_uprof_err, "trop de profils (plafond %u o)", USER_PROFILES_MAX); rc = -1; }
-    else if (catalog_load_user(js, true, s_uprof_err, sizeof s_uprof_err) != 0) rc = -1;
-    else if ((oob = user_profile_out_of_band())) {
-        snprintf(s_uprof_err, sizeof s_uprof_err, "%u kHz : hors des bandes de cette carte", (unsigned)oob->freq_khz);
+    else if (after < 0 || after > before || (saved && !(p && p->user))) rc = -1;   /* la raison est dans s_uprof_err */
+    /* Seul le profil enregistre : un autre, deja la (sauvegarde restauree), ne bloque ni une suppression ni un ajout. */
+    else if (p && !profile_in_its_band(p)) {
+        snprintf(s_uprof_err, sizeof s_uprof_err, "%u kHz : hors de la radio %s de cette carte (bande heritee de la base)",
+                 (unsigned)p->freq_khz, p->band);
         rc = -1;
     }
     else if (!cfg_write_file(USER_PROFILES_FILE, js, strlen(js))) { snprintf(s_uprof_err, sizeof s_uprof_err, "ecriture impossible"); rc = -1; }
-    if (rc) { char e[CATALOG_ERR_MAX]; catalog_load_user(old, false, e, sizeof e); }   /* la liste d'avant, deja validee */
+    if (rc) catalog_load_user(old, false, e, sizeof e);   /* la liste d'avant, telle qu'elle se chargeait */
+    else s_uprof_err[0] = 0;                              /* un refus d'un autre profil, deja la, n'est pas le sien */
     free(js);
     return rc;
 }
@@ -2698,7 +2721,7 @@ int shutters_user_profile_save(const char *profile_json, const char **why) {
         cJSON_ArrayForEach(e, list) { if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id")) ?: "", id)) at = i; i++; }
         if (at >= 0) cJSON_ReplaceItemInArray(list, at, prof); else cJSON_AddItemToArray(list, prof);
         prof = NULL;   /* appartient a la liste */
-        rc = user_profiles_replace(list, old);
+        rc = user_profiles_replace(list, old, id);
         if (rc == 0) for (int k = 0; k < s_nvolets; k++) if (!strcmp(s_volets[k].profile, id)) announce_one(&s_volets[k]);   /* il suit son profil */
     }
     UNLOCK();
@@ -2726,7 +2749,7 @@ int shutters_user_profile_delete(const char *id, const char **why) {
     if (at < 0) snprintf(s_uprof_err, sizeof s_uprof_err, "%s n'est pas un profil utilisateur", id);
     else if (users) snprintf(s_uprof_err, sizeof s_uprof_err, "utilise par %d appareil(s)", users);
     else if (child) snprintf(s_uprof_err, sizeof s_uprof_err, "le profil %s en derive", child);
-    else { cJSON_DeleteItemFromArray(list, at); rc = user_profiles_replace(list, old); }
+    else { cJSON_DeleteItemFromArray(list, at); rc = user_profiles_replace(list, old, NULL); }
     UNLOCK();
     cJSON_Delete(list); free(old);
     if (rc == 0) ESP_LOGI(TAG, "profil utilisateur '%s' supprime", id);

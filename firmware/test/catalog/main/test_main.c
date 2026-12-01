@@ -187,9 +187,12 @@ int main(int argc, char **argv) {
     refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
             "\"profiles\":[{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\"]}]}",
             "sans protocole, type ou porteuse", "R14 profil sans porteuse");
+    refused("{\"protocols\":{\"p\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
+            "\"profiles\":[{\"id\":\"a\",\"protocol\":\"p\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000}}]}",
+            "radio.band manquant", "R14b profil de base sans bande");
     /* un modele de trop : CATALOG_MODELS_MAX + 1 noms */
     char many[4096]; int n = snprintf(many, sizeof many, "{\"protocols\":{\"a\":{\"encoder\":\"keeloq\",\"modulation\":\"OOK\",\"press\":{\"frames\":1}}},\"types\":{\"v\":{" ENT "}},"
-                               "\"profiles\":[{\"id\":\"p\",\"protocol\":\"a\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000},\"models\":[");
+                               "\"profiles\":[{\"id\":\"p\",\"protocol\":\"a\",\"types\":[\"v\"],\"radio\":{\"freq_khz\":868000,\"band\":\"868\"},\"models\":[");
     for (int i = 0; i <= CATALOG_MODELS_MAX; i++) n += snprintf(many + n, sizeof many - (size_t)n, "%s\"m%d\"", i ? "," : "", i);
     snprintf(many + n, sizeof many - (size_t)n, "]}]}");
     refused(many, "trop de modeles", "R11 trop de modeles");
@@ -216,6 +219,24 @@ int main(int argc, char **argv) {
         user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"add\":\"copy\"}]", "champ non modifiable", "U7 la methode ne se change pas");
         user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"models\":[\"m\"]}]", "champ non modifiable", "U8 un derive n'ajoute pas de modele (leur ordre est un contrat)");
         user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"radio\":{\"band\":\"433\"}}]", "seules la porteuse", "U9 la bande ne se change pas");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"radio\":[{}]}]", "radio : objet attendu", "U9b radio en tableau : refus, pas de plantage");
+        user_refused("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"tx\":[{}]}]", "tx : objet attendu", "U9c tx en tableau : refus, pas de plantage");
+        /* La bande s'herite de la base (les profils utilisateur ne la changent pas) ; le controle de la carte la lit. */
+        CHECK(catalog_load_user("[{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", true, err, sizeof err) == 0
+              && catalog_profile(USER_PROFILE)->band[0] && !strcmp(catalog_profile(USER_PROFILE)->band, catalog_profile(PROFALUX_ENROL_PROFILE)->band),
+              "U9d la bande s'herite de la base");
+        /* Une liste qui garde un profil deja refuse : la raison rendue est celle du profil vise, pas la premiere. */
+        {
+            const int r = catalog_load_user_focus("[{\"id\":\"x-gone\",\"inherits\":\"absent\",\"name\":\"n\"},"
+                                                  "{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"radio\":[{}]}]",
+                                                  USER_PROFILE, err, sizeof err);
+            CHECK(r == 2 && strstr(err, "radio : objet attendu") && strstr(err, USER_PROFILE), "U9e la raison est celle du profil vise");
+            const int r2 = catalog_load_user_focus("[{\"id\":\"x-gone\",\"inherits\":\"absent\",\"name\":\"n\"},"
+                                                   "{\"id\":\"" USER_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]",
+                                                   USER_PROFILE, err, sizeof err);
+            CHECK(r2 == 1 && catalog_profile(USER_PROFILE) && !catalog_profile("x-gone"), "U9f un profil deja refuse n'empeche pas les autres de se charger");
+        }
+        catalog_load_user("[]", true, err, sizeof err);
         user_refused("[{\"id\":\"" PROFALUX_ENROL_PROFILE "\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", "deja pris", "U10 un identifiant livre ne se reprend pas");
         user_refused("[{\"id\":\"" USER_PROFILE "\",\"name\":\"n\"}]", "inherits", "U11 un profil utilisateur derive toujours");
         user_refused("[{\"id\":\"Franciaflex\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\"}]", "identifiant invalide", "U12 identifiant hors motif");
@@ -269,13 +290,18 @@ int main(int argc, char **argv) {
         CHECK(catalog_load(real, err, sizeof err) == 0, "M13 relu entier");
         /* Les registres : MOD_FORMAT de la fiche CC1101, et la deviation que DEVIATN pose a moins d'un pas pres. */
         CHECK(modulation_mod_format(MOD_OOK) == 3 && modulation_mod_format(MOD_2FSK) == 0 && modulation_mod_format(MOD_GFSK) == 1, "M14 MOD_FORMAT de MDMCFG2");
+        /* Le quartz est celui que la puce declare (boards/chips/cc1101.json, passe par CMakeLists.txt) ; les bornes de la
+         * deviation tiennent dans ce que DEVIATN sait poser avec lui (M = 0 et E = 0, M = 7 et E = 7). */
+        const double step = CC1101_XOSC_KHZ / 131072.0;
+        CHECK(MODULATION_DEVIATION_MIN_KHZ >= step * 8 && MODULATION_DEVIATION_MAX_KHZ <= step * 15 * 128,
+              "M15a bornes de la deviation dans ce que DEVIATN pose avec le quartz declare");
         bool close = true;
         for (unsigned k = MODULATION_DEVIATION_MIN_KHZ; k <= MODULATION_DEVIATION_MAX_KHZ; k++) {
-            const uint8_t r = modulation_deviatn(k);
-            const double got = 26000.0 / 131072.0 * (8 + (r & 7)) * (double)(1u << ((r >> 4) & 7));
+            const uint8_t r = modulation_deviatn(k, CC1101_XOSC_KHZ);
+            const double got = step * (8 + (r & 7)) * (double)(1u << ((r >> 4) & 7));
             if (got < k * 0.9 - 1 || got > k * 1.1 + 1) { close = false; printf("       %u kHz -> 0x%02X = %.1f kHz\n", k, r, got); }
         }
-        CHECK(close && modulation_deviatn(47) == 0x47, "M15 DEVIATN : 47,6 kHz s'ecrit 0x47 (defaut de la fiche), chaque deviation a 10 %% pres");
+        CHECK(close && modulation_deviatn(47, CC1101_XOSC_KHZ) == 0x47, "M15 DEVIATN : 47,6 kHz s'ecrit 0x47 (defaut de la fiche), chaque deviation a 10 %% pres");
         CHECK(modulation_of("2-FSK") == MOD_2FSK && modulation_of("FSK") == -1 && modulation_has_deviation(MOD_GFSK) && !modulation_has_deviation(MOD_OOK),
               "M16 noms et deviation");
     }
@@ -340,8 +366,8 @@ int main(int argc, char **argv) {
         refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500}}}}",
                 "frame exige", "F7 encodeur a code fixe sans forme de trame");
         refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500},"
-                "\"frame\":{\"te_us\":320,\"bits\":12,\"zero\":[2,1],\"one\":[2,1],\"order\":\"msb\"}}}}",
-                "un 0 et un 1 identiques", "F8 un 0 et un 1 identiques");
+                "\"frame\":{\"te_us\":320,\"bits\":12,\"zero\":[1,1],\"one\":[1,2],\"order\":\"msb\"}}}}",
+                "meme impulsion haute", "F8 un 0 et un 1 qui ne different que par le creux : indecodables, refuses");
         refused("{\"protocols\":{\"x\":{\"encoder\":\"fixed-code\",\"modulation\":\"OOK\",\"press\":{\"frames\":8,\"gap_us\":11500},"
                 "\"frame\":{\"te_us\":320,\"bits\":12,\"zero\":[9,1],\"one\":[1,2],\"order\":\"msb\"}}}}",
                 "cellule", "F9 une cellule plus longue que 8 TE");

@@ -28,6 +28,7 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_FI
 #define CATALOG_MODELS_MAX   16
 #define CATALOG_NAME_MAX     48
 #define CATALOG_ID_MAX       32
+#define CATALOG_BAND_MAX     8    /* l'etiquette d'une bande radio (radio.band, boards/<carte>.json) */
 #define CATALOG_ERR_MAX      96
 #define CATALOG_TYPES_MAX    8
 #define CATALOG_PROFILES_MAX 24
@@ -126,6 +127,7 @@ typedef struct {
     char              type[CATALOG_ID_MAX];      /* son premier type */
     catalog_encoder_t encoder;                   /* celui de son protocole */
     bool              enrol;                     /* add = enrol (sinon copy) */
+    char              band[CATALOG_BAND_MAX];    /* la radio de la carte qu'il vise (radio.band, « 433 », « 868 ») */
     uint32_t          freq_khz;
     modem_t           modem;                     /* modulation : celle du protocole natif, ou celle du profil (copie) */
     bool              has_modulation;            /* copie : le profil (ou sa base) l'a declaree */
@@ -145,6 +147,9 @@ int catalog_load(const char *json, char *err, size_t errlen);
  * chaque profil refuse est saute (demarrage : une mise a jour a pu retirer sa base) et le nombre de refus est rendu.
  * err : la premiere raison. */
 int catalog_load_user(const char *json, bool strict, char *err, size_t errlen);
+/* Comme catalog_load_user sans strict, mais err dit la raison du profil focus s'il est refuse (la premiere sinon). Sert a
+ * enregistrer une liste qui garde des profils deja refuses (base retiree du firmware) sans les compter contre focus. */
+int catalog_load_user_focus(const char *json, const char *focus, char *err, size_t errlen);
 /* Nombre de profils livres : ceux d'indice superieur sont ceux de l'utilisateur. */
 int catalog_builtin_count(void);
 /* Vrai si l'encodeur emet depuis une capture (CATALOG_CAPTURE_ENCODERS). */

@@ -2,7 +2,7 @@
 // Systeme › Sauvegarde : telecharger la config (appareils, telecommandes, calibration), la restaurer, et revenir a
 // celle d'avant la derniere restauration (le boitier en garde une copie).
 import { onMounted, ref } from 'vue';
-import { refresh } from '../../store';
+import { refresh, reloadUserProfiles } from '../../store';
 import api from '../../api/index';
 import { download } from '../../downloads';
 import type { UndoInfo } from '../../api/types';
@@ -31,18 +31,20 @@ onMounted(readUndo);
 const when = (t: number | undefined): string => (t && t > MIN_VALID_TIME ? new Date(t * 1000).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 
 const save = (): Promise<void> => download(DOWNLOAD.backup, 'openprofalux-backup.json', () => JSON.stringify({ version: 1, note: 'fausses données' }, null, 2));
+/* Une restauration (ou son annulation) remplace aussi les profils de l'utilisateur : on les relit avec le reste. */
+function afterRestore(): void { readUndo(); refresh(); void reloadUserProfiles(); }
 async function restore(): Promise<void> {
   confirm.value = CONFIRM.none;
   if (!file.value) return;
   const r = await api.restore(await file.value.text()).catch(() => ({ ok: 0, err: '' }));
   result.value = r.ok ? { tone: TONE.ok, text: 'Sauvegarde restaurée.' } : { tone: TONE.danger, text: RESTORE_ERRORS[r.err ?? ''] ?? 'Échec de la restauration.' };
-  readUndo(); refresh();
+  afterRestore();
 }
 async function undoRestore(): Promise<void> {
   confirm.value = CONFIRM.none;
   const r = await api.undoRestore().catch(() => ({ ok: 0, err: '' }));
   result.value = r.ok ? { tone: TONE.ok, text: 'Config d\'avant restaurée. La config remplacée est gardée à sa place.' } : { tone: TONE.danger, text: RESTORE_ERRORS[r.err ?? ''] ?? 'Échec.' };
-  readUndo(); refresh();
+  afterRestore();
 }
 function onFileChosen(f: File | null): void { file.value = f; confirm.value = CONFIRM.none; }
 </script>

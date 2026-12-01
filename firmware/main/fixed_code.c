@@ -11,7 +11,9 @@ bool fixed_code_frame_ok(const fixed_code_frame_t *f) {
     if (!f || f->te_us < FIXED_CODE_TE_MIN_US || f->te_us > FIXED_CODE_TE_MAX_US) return false;
     if (!f->bits || f->bits > FIXED_CODE_BITS_MAX) return false;
     if (!cell_ok(f->zero) || !cell_ok(f->one)) return false;
-    if (f->zero.high == f->one.high && f->zero.low == f->one.low) return false;
+    /* Le decodage lit la largeur de l'impulsion haute (fixed_code_decode) : un 0 et un 1 qui ne different que par le
+     * creux s'emettraient, mais aucune capture ne se lirait. */
+    if (f->zero.high == f->one.high) return false;
     return cell_empty(f->start) || cell_ok(f->start);
 }
 
@@ -45,8 +47,6 @@ static int bit_of(const fixed_code_frame_t *f, uint32_t d) {
 
 int fixed_code_decode(const fixed_code_frame_t *f, const uint8_t *levels, const uint32_t *us, int n, uint32_t *code) {
     if (!fixed_code_frame_ok(f) || !levels || !us || !code) return -1;
-    /* Deux impulsions de largeur egale ne disent pas quel bit est lequel : le decodage par largeur ne s'applique pas. */
-    if (f->zero.high == f->one.high) return -1;
     const int skip = cell_empty(f->start) ? 0 : 1, want = skip + f->bits;
     const uint32_t gap = (uint32_t)FIXED_CODE_FRAME_GAP_UNITS * f->te_us;
     int i = 0;

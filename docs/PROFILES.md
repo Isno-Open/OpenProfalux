@@ -100,7 +100,7 @@ aucune marque : c'est le **protocole** qui déclare la forme de la trame (`frame
 | `te_us` | durée de base | 320 |
 | `bits` | bits du code | 12 |
 | `start` | cellule de départ, facultative | `[1, 1]` |
-| `zero`, `one` | un bit : [impulsion haute, creux], en multiples de TE | `[2, 1]`, `[1, 2]` |
+| `zero`, `one` | un bit : [impulsion haute, creux], en multiples de TE ; les deux impulsions hautes diffèrent, le décodage lit leur largeur | `[2, 1]`, `[1, 2]` |
 | `order` | poids fort (`msb`) ou faible (`lsb`) d'abord | `msb` |
 
 La copie garde la **capture brute**, comme le rejeu (`raw-replay`). À l'émission, l'encodeur la **décode** et réémet

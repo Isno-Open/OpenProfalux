@@ -32,5 +32,5 @@ bool modulation_has_deviation(modulation_t m);
 /* Le champ MOD_FORMAT de MDMCFG2 (bits 6..4) : 0 = 2-FSK, 1 = GFSK, 3 = ASK/OOK. */
 uint8_t modulation_mod_format(modulation_t m);
 /* Le registre DEVIATN le plus proche de deviation_khz : DEVIATION_E (bits 6..4), DEVIATION_M (bits 2..0).
- * deviation = fosc / 2^17 * (8 + M) * 2^E. */
-uint8_t modulation_deviatn(uint32_t deviation_khz);
+ * deviation = f_xosc / 2^17 * (8 + M) * 2^E ; xosc_khz est le quartz declare (CC1101_XOSC_KHZ). */
+uint8_t modulation_deviatn(uint32_t deviation_khz, uint32_t xosc_khz);

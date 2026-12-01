@@ -600,7 +600,8 @@ jobs:
       - name: profils et mots de frequence (gcc + AddressSanitizer)
         working-directory: firmware/test/radio-profile
         run: |
-          cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fsanitize=address -g \
+          XOSC=$(python3 -c 'import json; print(json.load(open("../../../boards/chips/cc1101.json"))["xosc_khz"])')
+          cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fsanitize=address -g -DCC1101_XOSC_KHZ="$XOSC" \
              -I main -I ../../main main/test_main.c ../../main/radio_profile.c \
              -o radio_profile_host_test
           ./radio_profile_host_test

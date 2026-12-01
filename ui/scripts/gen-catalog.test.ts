@@ -485,11 +485,13 @@ test('code fixe : le vrai catalogue declare la trame CAME, que le firmware lit',
   assert.deepEqual(checkFirmware(real(), limits), []);
 });
 
-test('code fixe : sans trame, avec un 0 egal au 1, ou une trame sur un autre encodeur, refuse', () => {
+test('code fixe : sans trame, avec un 0 et un 1 de meme impulsion haute, ou une trame sur un autre encodeur, refuse', () => {
   const a = real(); delete a.protocols[FIXED.protocol].frame;
   firmwareRefuses(a, /protocole came-top432, encodeur fixed-code sans frame/);
-  const b = real(); b.protocols[FIXED.protocol].frame.one = [...b.protocols[FIXED.protocol].frame.zero];
-  firmwareRefuses(b, /protocole came-top432, frame : un 0 et un 1 identiques/);
+  /* meme impulsion haute, creux different : s'emettrait, mais ne se decoderait pas */
+  const b = real(), zero = b.protocols[FIXED.protocol].frame.zero;
+  b.protocols[FIXED.protocol].frame.one = [zero[0], zero[1] + 1];
+  firmwareRefuses(b, /protocole came-top432, frame : un 0 et un 1 de meme impulsion haute/);
   const c = real(); c.protocols[PROTO.came].frame = real().protocols[FIXED.protocol].frame;
   firmwareRefuses(c, /protocole came, frame declaree pour un encodeur qui ne la lit pas/);
 });
