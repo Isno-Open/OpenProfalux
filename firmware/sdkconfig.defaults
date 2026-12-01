@@ -71,3 +71,8 @@ CONFIG_MDNS_TASK_STACK_SIZE=3072
 # Fermeture en attente (SO_LINGER) pour le serveur web : un fichier de l'interface n'est servi
 # qu'une fois le precedent parti, voir send_asset dans main/web_ui.c.
 CONFIG_LWIP_SO_LINGER=y
+
+# Mise a jour depuis GitHub par morceaux (requetes Range), voir OTA_RANGE_BYTES dans
+# main/ota.c et l'issue #163 : sans elle, les enregistrements TLS de 16 Ko du serveur de
+# fichiers de GitHub epuisent la memoire d'un seul tenant de l'ESP32 de l'ATOM Lite.
+CONFIG_ESP_HTTPS_OTA_ENABLE_PARTIAL_DOWNLOAD=y
