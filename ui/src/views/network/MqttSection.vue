@@ -40,9 +40,9 @@ const CERTS: { key: CertKey; label: string; placeholder: string; eraseLabel: str
 ];
 /* Le boitier refuse ou perd des certificats (champ err de /api/config, mots CLOUD_WORD_* du firmware). */
 const CERT_ERRORS: Record<string, string> = {
-  [CERT_ERROR.noRoom]: 'Certificat non enregistré : trop volumineux, ou mémoire de réglages pleine. Les anciens sont gardés, rien n\'a changé.',
+  [CERT_ERROR.noRoom]: 'MQTT non enregistré : certificat trop volumineux, ou mémoire de réglages pleine. L\'ancienne configuration MQTT est gardée.',
   [CERT_ERROR.lost]: 'Mémoire de réglages pleine : les anciens certificats MQTT sont perdus. Faites de la place (un appareil inutile), puis recollez-les.',
-  [CERT_ERROR.noMemory]: 'Le boîtier manque de mémoire en ce moment : rien n\'a changé. Réessayez dans un instant.',
+  [CERT_ERROR.noMemory]: 'MQTT non enregistré : le boîtier manque de mémoire en ce moment. L\'ancienne configuration MQTT est gardée, réessayez dans un instant.',
 };
 const savedLength = (key: CertKey): number => config.value?.[`mqtt_${key}_len`] ?? 0;
 async function save(): Promise<void> {

@@ -731,8 +731,6 @@ static esp_err_t h_config_post(httpd_req_t *r) {
     if (nvs_open("cfg", NVS_READWRITE, &h) == ESP_OK) {
         cfg_set_if(h, j, "device", "device");
         cfg_set_if(h, j, "wifi_ssid", "wifi_ssid"); cfg_set_if(h, j, "wifi_pass", "wifi_pass");
-        cfg_set_if(h, j, "mqtt_uri", "mqtt_uri"); cfg_set_if(h, j, "mqtt_user", "mqtt_user");
-        cfg_set_if(h, j, "mqtt_pass", "mqtt_pass");
         /* Certificats TLS mqtts : ecrits en NVS (namespace dedie). Champ absent = inchange,
          * chaine vide = efface (l'UI n'envoie que ce qui change, comme le mot de passe).
          * ⚠️ En tout ou rien (certs_replace) : par-dessus l'ancien, une NVS presque pleine refusait
@@ -743,9 +741,15 @@ static esp_err_t h_config_post(httpd_req_t *r) {
           for (int i = 0; i < MQTT_LOCAL_CERT_SLOTS; i++)
               if ((v = jstr(j, FIELD[i]))) { slots[n] = MQTT_LOCAL_CERT_SLOT[i]; pems[n++] = v; }
           if (n) certs = certs_replace(nvs_cert_store(), slots, pems, n); }
-        { char uri[160] = ""; size_t sz = sizeof uri;   /* l'URI retenue, changee ou non par cette requete */
-          if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
-          mqtt_local_certs_drop_if_unused(uri); }
+        /* Le reste du MQTT ne s'enregistre qu'avec ses certificats : un refus laisse la configuration
+         * MQTT d'avant entiere, adresse et certificats compris (revue Codex #165). */
+        if (certs == CLOUD_CERTS_SAVED) {
+            cfg_set_if(h, j, "mqtt_uri", "mqtt_uri"); cfg_set_if(h, j, "mqtt_user", "mqtt_user");
+            cfg_set_if(h, j, "mqtt_pass", "mqtt_pass");
+            { char uri[160] = ""; size_t sz = sizeof uri;   /* l'URI retenue, changee ou non par cette requete */
+              if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
+              mqtt_local_certs_drop_if_unused(uri); }
+        }
         cJSON *lf = cJSON_GetObjectItem(j, "log_frames");
         if (cJSON_IsBool(lf) || cJSON_IsNumber(lf)) {
             uint8_t on = cJSON_IsTrue(lf) || (cJSON_IsNumber(lf) && lf->valuedouble != 0);
