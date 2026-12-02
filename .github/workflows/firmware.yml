@@ -458,6 +458,11 @@ jobs:
           sed -i 's/    publish_sched_list(cloud_only);/    (void)0;/' "$mut3/shutters.c"
           if cmp -s ../../main/shutters.c "$mut3/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut3"; then echo "le controle n'a pas vu la publication de sched/list retiree"; exit 1; fi
+          # Le retour par sched/set : une reception plus petite que la liste publiee doit faire echouer le controle
+          mut4=$(mktemp -d); cp -r ../../main/. "$mut4"
+          sed -i 's/^#define MQTT_RX_MAX SCHED_STATUS_JSON_MAX/#define MQTT_RX_MAX 4096/' "$mut4/mqtt_bridge.c"
+          if cmp -s ../../main/mqtt_bridge.c "$mut4/mqtt_bridge.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut4"; then echo "le controle n'a pas vu la reception trop petite"; exit 1; fi
 
   # La liste des horaires publiee pour le portail (sched/list) : le texte de GET /api/sched, par sched_task.c
   # compile tel quel avec la vraie cJSON. Son pire cas doit tenir sous SCHED_STATUS_JSON_MAX, que shutters.c
@@ -479,15 +484,15 @@ jobs:
             cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
                -fsanitize=address,undefined -fno-sanitize-recover=all \
                -I main/stub -I "$1" -I /usr/include/cjson \
-               main/test_main.c "$1/sched_task.c" "$1/sched.c" "$1/sched_text.c" \
+               main/test_main.c "$1/sched_task.c" "$1/sched.c" "$1/sched_text.c" "$1/mqtt_rx.c" \
                -lcjson -o "$2"
           }
           build ../../main sched_list_host_test
           ./sched_list_host_test
           # Une borne sous le pire cas mesure doit faire echouer le banc
           mut=$(mktemp -d); cp -r ../../main/. "$mut"
-          sed -i 's/^#define SCHED_STATUS_JSON_MAX .*/#define SCHED_STATUS_JSON_MAX 4096/' "$mut/sched_task.h"
-          if cmp -s ../../main/sched_task.h "$mut/sched_task.h"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          sed -i 's/^#define SCHED_STATUS_JSON_MAX .*/#define SCHED_STATUS_JSON_MAX 4096/' "$mut/sched.h"
+          if cmp -s ../../main/sched.h "$mut/sched.h"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           build "$mut" sched_list_mut
           if ./sched_list_mut; then echo "le banc n'a pas vu une borne sous le pire cas"; exit 1; fi
 

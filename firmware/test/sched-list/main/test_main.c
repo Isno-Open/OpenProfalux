@@ -5,7 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include "cJSON.h"
+#include "cloud_topic.h"   /* OPF_ROOT */
+#include "mqtt_rx.h"
 #include "sched_task.h"
+#include "sched_text.h"
 #include "shutters.h"
 
 static int g_fail = 0;
@@ -22,6 +25,8 @@ int shutters_cmd_synced(const char *id, const char *cmd, int value) { (void)id; 
 #define WORST_CHAR   '\x01'                   /* un caractere de controle : 6 octets une fois echappe (\u0001) */
 #define ALL_DAYS     127
 #define LAST_MINUTE  "23:59"
+#define ESP_MQTT_CHUNK 1024                   /* tampon d'esp-mqtt par defaut : taille des morceaux recus */
+#define SET_TOPIC    OPF_ROOT SCHED_TOPIC_SET
 #define LONG_ACTION  "down"                   /* une action de l'API parmi les plus longues */
 
 /* Le document que recoit sched_set_json (POST /api/sched, sched/set) : SCHED_MAX programmes identiques, chaque champ
@@ -86,13 +91,27 @@ int main(void) {
     printf("       pire cas : %zu o, borne declaree SCHED_STATUS_JSON_MAX = %d o\n", worst_len, SCHED_STATUS_JSON_MAX);
     check(worst && worst_len <= SCHED_STATUS_JSON_MAX, "T1 pire cas sous SCHED_STATUS_JSON_MAX (verifie contre les files d'emission dans shutters.c)");
 
-    /* T2 : la liste publiee se renvoie telle quelle par sched/set (le portail la modifie puis la renvoie) : les champs
-     * calcules (cible_type, aujourdhui, fait, prochain, limites) sont ignores, rien n'est refuse ni change. */
-    char *again = worst ? saved_then_listed(worst) : NULL;
+    /* T2 : la liste publiee se renvoie telle quelle par sched/set (le portail la modifie puis la renvoie). Elle arrive
+     * en morceaux du tampon d'esp-mqtt, reassembles par mqtt_rx jusqu'a MQTT_RX_MAX, que mqtt_bridge.c pose a
+     * SCHED_STATUS_JSON_MAX (check_wiring.py le verifie) ; puis les champs calcules (cible_type, aujourdhui, fait,
+     * prochain, limites) sont ignores, rien n'est refuse ni change. */
+    mqtt_rx_t rx = { 0 };
+    mqtt_rx_rc_t rc = MQTT_RX_DROP;
+    int total = (int)worst_len;
+    for (int at = 0; worst && at < total; at += ESP_MQTT_CHUNK) {
+        int len = total - at < ESP_MQTT_CHUNK ? total - at : ESP_MQTT_CHUNK;
+        rc = mqtt_rx_feed(&rx, at ? NULL : SET_TOPIC, at ? 0 : (int)strlen(SET_TOPIC), worst + at, len, at, total,
+                          SCHED_STATUS_JSON_MAX);
+        if (rc == MQTT_RX_DROP) break;
+    }
+    check(total > ESP_MQTT_CHUNK && rc == MQTT_RX_DONE && rx.total == total && !memcmp(rx.buf, worst, (size_t)total),
+          "T2 la liste publiee, renvoyee par sched/set en morceaux, est reassemblee entiere");
+    char *again = rc == MQTT_RX_DONE ? saved_then_listed(rx.buf) : NULL;
+    mqtt_rx_release(&rx);
     cJSON *before = worst ? cJSON_Parse(worst) : NULL, *after = again ? cJSON_Parse(again) : NULL;
     check(again && is_full(again, WORST_CHAR)
           && cJSON_Compare(cJSON_GetObjectItem(before, "programmes"), cJSON_GetObjectItem(after, "programmes"), true),
-          "T2 la liste publiee, renvoyee par sched/set, est acceptee et ses programmes restent identiques");
+          "T2 puis acceptee par sched_set_json, ses programmes restent identiques");
     cJSON_Delete(before); cJSON_Delete(after);
     free(again); free(worst); free(body);
 

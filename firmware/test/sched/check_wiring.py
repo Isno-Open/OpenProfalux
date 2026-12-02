@@ -180,6 +180,9 @@ if bridge.count("mqtt_rx_release(&s_rx_local)") < 3 or bridge.count("mqtt_rx_rel
     errors.append("un message coupe n'est pas libere (fin, deconnexion, arret du client), local et cloud")
 if "s_sched_announced = SCHED_MAX;" not in body(shutters, "static void announce_all(void)"):
     errors.append("une reconnexion locale n'efface pas toutes les places au-dela de la liste (effacement perdu)")
+if not re.search(r"^#define MQTT_RX_MAX SCHED_STATUS_JSON_MAX\b", bridge, re.M) or bridge.count("MQTT_RX_MAX)") < 2:
+    errors.append("la reception MQTT ne reassemble pas jusqu'a la longueur de sched/list (MQTT_RX_MAX = SCHED_STATUS_JSON_MAX) :"
+                  " le portail ne pourrait pas renvoyer la liste telle quelle par sched/set")
 if bridge.count("mqtt_rx_feed(") < 2:
     errors.append("un message en morceaux n'est pas reassemble (mqtt_rx_feed, local et cloud) : sched/set arriverait coupe")
 

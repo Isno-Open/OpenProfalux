@@ -1,6 +1,7 @@
 #include "mqtt_bridge.h"
 #include "mqtt_rx.h"
 #include "sched_text.h"
+#include "sched.h"          /* SCHED_STATUS_JSON_MAX : le plus grand message recu (MQTT_RX_MAX) */
 #include "hardware_config.h"
 #include "mqtt_tls_policy.h"
 #include "memprobe.h"
@@ -273,9 +274,10 @@ static void retry_cb(void *arg) {
 /* Topic base, set at start */
 #define TOPIC_BASE "openprofalux"
 /* Plus grand message reassemble quand esp-mqtt le livre en morceaux (mqtt_rx.h) : la liste des horaires
- * (sched/set) fait environ 2 Ko pour SCHED_MAX programmes ; le double laisse de la marge sans ouvrir la porte
- * a un message demesure. */
-#define MQTT_RX_MAX 4096
+ * (sched/set), que le portail renvoie telle qu'il l'a lue sur sched/list. Elle peut donc atteindre la longueur
+ * de celle-ci (SCHED_STATUS_JSON_MAX, sched.h, environ 5 Ko au pire), sans ouvrir la porte a un message demesure.
+ * 4 Ko auparavant : la liste publiee au pire cas (4 825 o) aurait ete refusee au retour (revue Codex de #172). */
+#define MQTT_RX_MAX SCHED_STATUS_JSON_MAX
 static mqtt_rx_t s_rx_local, s_rx_cloud;
 
 static void publish_log(const char *level, const char *msg) {
