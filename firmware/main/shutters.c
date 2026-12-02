@@ -12,6 +12,7 @@
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
 #include "virt_counter.h"   /* compteur des telecommandes virtuelles a la restauration */
 #include "sched_task.h"
+#include "mdns_name.h"       /* DEVICE_NAME_DEFAULT, DEVICE_LABEL_DEFAULT */
 #include "sched_text.h"     /* horaires vers HA et le portail : libelles, topics, commandes */
 #include "cloud_topic.h"    /* OPF_ROOT, la racine des topics du boitier */
 #include "cover_attrs.h"    /* description d'un appareil pour le portail cloud (attrs) */
@@ -86,6 +87,12 @@ static uint16_t s_hops_cap = SH_HOPS_MAX;   /* plafond des sets de hops, deduit 
 static int      s_rfhead = 0;
 static SemaphoreHandle_t s_lock;
 static char     s_device[32] = "op";   /* nom appareil (prefixe topics HA) */
+/* Identifiant de l'appareil HA qui regroupe toutes les entites du boitier (valeur sur le fil, stable). */
+#define HA_DEVICE_IDENTIFIER DEVICE_NAME_DEFAULT
+/* Nom de l'appareil dans Home Assistant : celui choisi, ou DEVICE_LABEL_DEFAULT pour le nom par defaut. */
+static const char *ha_device_label(void) {
+    return (!s_device[0] || !strcmp(s_device, DEVICE_NAME_DEFAULT)) ? DEVICE_LABEL_DEFAULT : s_device;
+}
 static bool     s_mqtt_ready = false;   /* true apres shutters_mqtt_announce() */
 static bool     s_log_frames = false;   /* publie toutes les trames captees en MQTT */
 static bool     s_mqtt_obey  = true;    /* la carte obeit-elle aux ordres cover MQTT (emission) ? defaut oui */
@@ -962,7 +969,7 @@ static void announce_batt(remote_t *r) {
     snprintf(st, sizeof(st), "openprofalux/remote/%s/battery", sl);
     char name[SH_ID_LEN + 8]; snprintf(name, sizeof(name), "Pile %s", r->name);
     char avail[64]; snprintf(avail, sizeof(avail), "openprofalux/%s/status", s_device);
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    const char *devname = ha_device_label();
     cJSON *o = cJSON_CreateObject();   /* cJSON : un nom avec guillemets ne casse pas le JSON */
     cJSON_AddStringToObject(o, "name", name);
     cJSON_AddStringToObject(o, "unique_id", uid);
@@ -976,7 +983,7 @@ static void announce_batt(remote_t *r) {
     cJSON_AddStringToObject(o, "payload_available", "online");
     cJSON_AddStringToObject(o, "payload_not_available", "offline");
     cJSON *dv = cJSON_AddObjectToObject(o, "device");
-    cJSON *ids = cJSON_AddArrayToObject(dv, "identifiers"); cJSON_AddItemToArray(ids, cJSON_CreateString("openprofalux"));
+    cJSON *ids = cJSON_AddArrayToObject(dv, "identifiers"); cJSON_AddItemToArray(ids, cJSON_CreateString(HA_DEVICE_IDENTIFIER));
     cJSON_AddStringToObject(dv, "name", devname);
     cJSON_AddStringToObject(dv, "manufacturer", "isno.fr");
     cJSON_AddStringToObject(dv, "model", "OpenProfalux");
@@ -1006,7 +1013,7 @@ static void announce_one(volet_t *v) {
      * INTERDITS dans les topics (decouverte ET command/state). On slugifie PARTOUT et on
      * resout le volet par slug a la reception (find_volet_by_slug). */
     char slug[SH_ID_LEN]; slugify(slug, sizeof(slug), v->id);
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    const char *devname = ha_device_label();
     /* Position seulement si ecoute permanente (sinon % non fiable) */
     char pos[240] = "";
     /* Ni centrale ni zone n'ont de position (juste ouvrir/fermer/stop) : la leur ne
@@ -1044,7 +1051,7 @@ static void announce_one(volet_t *v) {
  * - un CAPTEUR "Derniere trame RF" (voir les trames passer dans HA). */
 static void announce_extras(void) {
     if (!s_mqtt_ready) return;
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    const char *devname = ha_device_label();
     char dev[320];
     snprintf(dev, sizeof(dev),
         "\"availability_topic\":\"openprofalux/%s/status\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\","
@@ -2466,7 +2473,7 @@ static void update_install(void) {
 static void announce_update(void) {
     if (!s_mqtt_ready) return;
     char *pl = malloc(768); if (!pl) return;
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    const char *devname = ha_device_label();
     snprintf(pl, 768,
         "{\"name\":\"Firmware\",\"unique_id\":\"openprofalux_update\",\"object_id\":\"openprofalux_update\","
         "\"device_class\":\"firmware\",\"state_topic\":\"openprofalux/update/state\","
@@ -2514,7 +2521,7 @@ static char *sched_state_json(const sched_prog_t *progs, int n, const sched_opts
  * Appele SOUS LOCK, comme pub_defer. */
 static void announce_sched_switch(const char *config_topic, const char *name, const char *uid, const char *command_topic,
                                   const char *value_template, const char *icon) {
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    const char *devname = ha_device_label();
     char avail[64]; snprintf(avail, sizeof(avail), "openprofalux/%s/status", s_device);
     cJSON *c = cJSON_CreateObject(), *dev = NULL, *ids = NULL;
     bool ok = c && cJSON_AddStringToObject(c, "name", name) && cJSON_AddStringToObject(c, "unique_id", uid)
@@ -2525,7 +2532,7 @@ static void announce_sched_switch(const char *config_topic, const char *name, co
               && cJSON_AddStringToObject(c, "icon", icon) && cJSON_AddStringToObject(c, "availability_topic", avail)
               && cJSON_AddStringToObject(c, "payload_available", "online") && cJSON_AddStringToObject(c, "payload_not_available", "offline")
               && (dev = cJSON_AddObjectToObject(c, "device")) && (ids = cJSON_AddArrayToObject(dev, "identifiers"))
-              && cJSON_AddItemToArray(ids, cJSON_CreateString("openprofalux")) && cJSON_AddStringToObject(dev, "name", devname)
+              && cJSON_AddItemToArray(ids, cJSON_CreateString(HA_DEVICE_IDENTIFIER)) && cJSON_AddStringToObject(dev, "name", devname)
               && cJSON_AddStringToObject(dev, "manufacturer", "isno.fr") && cJSON_AddStringToObject(dev, "model", "OpenProfalux");
     char *pl = ok ? cJSON_PrintUnformatted(c) : NULL;
     cJSON_Delete(c);
