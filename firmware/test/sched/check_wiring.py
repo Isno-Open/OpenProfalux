@@ -16,7 +16,8 @@ laissait le banc vert. Ce controle lit le code et refuse :
   - un demarrage qui lance les horaires avant ce dont un ordre a besoin (volets, identite des volets enroles,
     reglages radio : TE, options, radios secondaires) ou avant le fuseau horaire, ou apres le serveur web (qui
     prend leur verrou) ;
-  - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire.
+  - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire ;
+  - une publication des horaires sans la liste complete (sched/list, le JSON de GET /api/sched pour le portail).
 
   python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
 """
@@ -151,6 +152,17 @@ for need, what in (("sched_set_json(body", "sched/set n'appelle pas sched_set_js
 pub = body(shutters, "static void publish_sched(")
 if "sched_state_json(" not in pub or "pub_defer(OPF_ROOT SCHED_TOPIC_STATE" not in pub or "sched_label(" not in pub:
     errors.append("publish_sched ne publie pas l'etat (sched_state_json) ou les libelles (sched_label)")
+# La liste complete (portail) : le JSON de GET /api/sched, par la MEME fonction (une seule definition du format),
+# publiee a chaque publication de l'etat (demarrage, API, sched/set, interrupteurs, connexions locale et cloud).
+if "publish_sched_list(cloud_only);" not in pub:
+    errors.append("publish_sched ne publie pas la liste complete des horaires (publish_sched_list) avec l'etat")
+lst = body(shutters, "static void publish_sched_list(bool cloud_only)")
+if ("sched_status_json()" not in lst or "pub_defer(OPF_ROOT SCHED_TOPIC_LIST" not in lst
+        or "s_pub_cloud_only = cloud_only;" not in lst):
+    errors.append("publish_sched_list ne publie pas sur sched/list le JSON de GET /api/sched (sched_status_json), "
+                  "ou pas vers le seul cloud a sa reconnexion")
+if "sched_status_json()" not in body(web, "static esp_err_t h_sched_get("):
+    errors.append("GET /api/sched ne rend pas sched_status_json : deux definitions du format de la liste")
 if 'pub_defer(topic, "", 1, 1);' not in pub:
     errors.append("un programme disparu garde son interrupteur HA (annonce non effacee)")
 if "publish_sched(true, false);" not in body(shutters, "static void announce_all(void)"):

@@ -21,6 +21,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+/* Bornes de l'emission (voir mqtt_bridge.c). Un topic, cloud compris (prefixe par le device_id), tient en
+ * MQTT_TOPIC_MAX octets, zero final compris. La file d'envoi de chaque connexion garde au plus MQTT_OUTBOX_BUDGET
+ * octets de copies (topic et contenu) : un message plus gros n'y entre jamais, il serait perdu a chaque envoi. Les
+ * gros messages retenus (liste des horaires, shutters.c) se verifient contre elles a la compilation. */
+#define MQTT_TOPIC_MAX      192
+#define MQTT_OUTBOX_BUDGET 6144
+
 int  mqtt_bridge_start(const char *broker_uri, const char *client_id, const char *user, const char *pass);
 void mqtt_bridge_stop(void);
 

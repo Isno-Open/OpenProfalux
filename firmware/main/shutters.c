@@ -2492,7 +2492,12 @@ static void announce_update(void) {
  * HA : un interrupteur « Simulation de presence » et un par programme, sous le meme appareil. Un programme qui
  * disparait voit son annonce effacee (charge vide retenue) ; au premier envoi apres le demarrage, on ne sait pas
  * combien en avaient ete annonces : tout ce qui depasse la liste est efface. Le portail lit le meme etat
- * (greffon cloud). Les commandes arrivent par shutters_mqtt_on_message. */
+ * (greffon cloud). Les commandes arrivent par shutters_mqtt_on_message.
+ * Liste retenue OPF_ROOT SCHED_TOPIC_LIST, publiee avec l'etat : le JSON de GET /api/sched (sched_status_json, une
+ * seule definition du format), tous les champs de chaque programme et les limites du boitier. Le portail l'affiche
+ * et renvoie la liste modifiee par sched/set. Les champs qui dependent de l'heure (maintenant, aujourdhui, fait,
+ * prochain) sont ceux de l'instant de la publication, comme une reponse de l'API a cet instant. sched/state reste
+ * tel quel : HA le lit. */
 static volatile bool s_sched_pending = false;
 static int s_sched_announced = SCHED_MAX;   /* annonces HA de programmes faites ; touche par la seule tache sh_bulk */
 
@@ -2540,6 +2545,29 @@ static void announce_sched_switch(const char *config_topic, const char *name, co
     else ESP_LOGE(TAG, "horaires : annonce HA %s non construite (memoire)", uid);
 }
 
+/* La liste complete (portail), dans un lot a elle : jusqu'a quelques Ko pour 16 programmes, elle ne partage pas le
+ * budget de la file (PUB_DEFER_BUDGET) avec l'etat. Construite hors LOCK, comme l'etat : sched_status_json lit la
+ * nature des cibles (shutters_target_kind prend le LOCK). */
+/* Au plus long (SCHED_STATUS_JSON_MAX, garanti par firmware/test/sched-list), la liste et son topic le plus long
+ * entrent en entier dans la file differee (PUB_DEFER_BUDGET) et dans la file d'envoi de chaque connexion
+ * (MQTT_OUTBOX_BUDGET), meme seuls : sinon elle serait perdue a chaque publication. Au-dela, esp-mqtt envoie le
+ * message par morceaux de son tampon (QoS 0, sans copie), et le broker ne limite pas la taille. */
+_Static_assert(MQTT_TOPIC_MAX + SCHED_STATUS_JSON_MAX + 2 + sizeof(pubmsg_t) <= PUB_DEFER_BUDGET,
+               "sched/list n'entre plus dans la file differee (PUB_DEFER_BUDGET)");
+_Static_assert(MQTT_TOPIC_MAX + SCHED_STATUS_JSON_MAX + 2 <= MQTT_OUTBOX_BUDGET,
+               "sched/list n'entre plus dans la file d'envoi (MQTT_OUTBOX_BUDGET)");
+static void publish_sched_list(bool cloud_only) {
+    char *list = sched_status_json();
+    if (!list) { ESP_LOGE(TAG, "horaires : liste non publiee (memoire)"); return; }
+    LOCK();
+    s_pub_cloud_only = cloud_only;
+    pub_defer(OPF_ROOT SCHED_TOPIC_LIST, list, 0, 1);
+    s_pub_cloud_only = false;
+    UNLOCK();
+    pub_flush();
+    free(list);
+}
+
 #define SCHED_HA_ICON "mdi:calendar-clock"
 /* Publie l'etat des horaires (vers les deux brokers, ou le cloud seul a sa reconnexion) et, avec discovery, leurs
  * annonces HA. Un message par lot, vide hors LOCK avant le suivant (comme pub_bulk). Jamais sous le LOCK : la
@@ -2562,6 +2590,7 @@ static void publish_sched(bool discovery, bool cloud_only) {
     UNLOCK();
     pub_flush();
     free(st);
+    publish_sched_list(cloud_only);
     if (ha) {
         int upto = n > s_sched_announced ? n : s_sched_announced;
         for (int i = 0; i < upto; i++) {
@@ -2684,7 +2713,11 @@ static void resync_all(void) {
  * une position intermediaire : la republication vers le cloud attend 30 ms par message (plus de 2 s
  * pour 24 volets), et le volet aurait depasse sa cible pendant ce temps (revue de la PR #130).
  * Elle traite les demandes jusqu'a ce qu'il n'y en ait plus, puis se supprime et rend sa pile. */
-#define BULK_STACK 2560   /* 1552 o mesures sur l'ATOM le 2026-11-17 (2 volets, 8 telecommandes), + 1 Ko */
+/* 1552 o mesures sur l'ATOM le 2026-11-17 (2 volets, 8 telecommandes), + 1 Ko ; + 512 o pour la liste des horaires
+ * (sched/list) : publish_sched 672 o, sched_status_json 176, puis shutters_target_kind 320 ou l'ecriture cJSON
+ * (96 o par niveau, 4 niveaux), cadres mesures par -fstack-usage le 2026-12-02. Le journal de fin de tache dit
+ * la pile vraiment utilisee. */
+#define BULK_STACK 3072
 static TaskHandle_t s_bulk_task = NULL;   /* non NULL = la tache tourne ou va tourner */
 static portMUX_TYPE s_bulk_mux = portMUX_INITIALIZER_UNLOCKED;
 

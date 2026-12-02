@@ -12,7 +12,12 @@
 void   sched_start(void);
 
 /* GET /api/sched : heure du boitier, reglages, programmes (heure du jour, deja faits, cible
- * trouvee) et prochain declenchement. A liberer (free). */
+ * trouvee) et prochain declenchement. A liberer (free). Le meme texte part, retenu, sur sched/list (portail).
+ * SCHED_STATUS_JSON_MAX : sa longueur au plus (zero final non compris), pour 16 programmes dont chaque champ a sa
+ * plus longue ecriture (cibles de 23 caracteres de controle, 6 octets chacun une fois echappes). Le banc
+ * firmware/test/sched-list mesure ce pire cas et refuse un depassement ; shutters.c verifie a la compilation que
+ * sched/list entre alors dans les files d'emission. Un texte plus long n'est jamais rendu (NULL, journalise). */
+#define SCHED_STATUS_JSON_MAX 5120
 char  *sched_status_json(void);
 
 /* POST /api/sched : remplace tout (presence, ecart, programmes), controle par sched_check, en tout

@@ -453,6 +453,43 @@ jobs:
           sed -i 's/    sched_set_change_cb(on_sched_change);/    (void)0;/' "$mut2/shutters.c"
           if cmp -s ../../main/shutters.c "$mut2/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut2"; then echo "le controle n'a pas vu l'abonnement aux horaires retire"; exit 1; fi
+          # Le portail : retirer l'APPEL qui publie la liste complete (sched/list) doit faire echouer le controle
+          mut3=$(mktemp -d); cp -r ../../main/. "$mut3"
+          sed -i 's/    publish_sched_list(cloud_only);/    (void)0;/' "$mut3/shutters.c"
+          if cmp -s ../../main/shutters.c "$mut3/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut3"; then echo "le controle n'a pas vu la publication de sched/list retiree"; exit 1; fi
+
+  # La liste des horaires publiee pour le portail (sched/list) : le texte de GET /api/sched, par sched_task.c
+  # compile tel quel avec la vraie cJSON. Son pire cas doit tenir sous SCHED_STATUS_JSON_MAX, que shutters.c
+  # verifie a la compilation contre les files d'emission. Voir firmware/test/sched-list.
+  banc-sched-list:
+    name: Banc de la liste des horaires (sched/list)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: cJSON
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libcjson-dev
+
+      - name: sched-list (gcc + AddressSanitizer + UndefinedBehaviorSanitizer), et son temoin de mutation
+        working-directory: firmware/test/sched-list
+        run: |
+          build() {
+            cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
+               -fsanitize=address,undefined -fno-sanitize-recover=all \
+               -I main/stub -I "$1" -I /usr/include/cjson \
+               main/test_main.c "$1/sched_task.c" "$1/sched.c" "$1/sched_text.c" \
+               -lcjson -o "$2"
+          }
+          build ../../main sched_list_host_test
+          ./sched_list_host_test
+          # Une borne sous le pire cas mesure doit faire echouer le banc
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/^#define SCHED_STATUS_JSON_MAX .*/#define SCHED_STATUS_JSON_MAX 4096/' "$mut/sched_task.h"
+          if cmp -s ../../main/sched_task.h "$mut/sched_task.h"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          build "$mut" sched_list_mut
+          if ./sched_list_mut; then echo "le banc n'a pas vu une borne sous le pire cas"; exit 1; fi
 
   # Le nom mDNS du boitier (mdns_name.c) : nettoyage du nom choisi, nom par defaut a suffixe
   # pour un boitier neuf. Voir firmware/test/mdns-name.

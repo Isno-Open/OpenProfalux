@@ -68,3 +68,9 @@ La CI le relance sur une copie où le recontrôle de la cible est retiré : il d
   une commande MQTT qui contourne `sched_task` ou les règles testées ; un programme disparu qui garde son
   interrupteur HA ; une connexion (locale ou cloud) qui ne republie pas les horaires ; un abonnement ou un
   réassemblage manquant. Témoin de mutation en CI : retirer `sched_set_change_cb(on_sched_change)`.
+- La liste complète pour le portail (`sched/list`, retenue) : le JSON de `GET /api/sched`, fabriqué par la même
+  fonction (`sched_status_json`), publié par `publish_sched_list` à chaque publication de l'état, donc au
+  démarrage, à chaque changement (API, `sched/set`, interrupteurs) et à chaque connexion locale ou cloud.
+  `check_wiring.py` refuse une publication de l'état sans la liste, une liste fabriquée ailleurs que par
+  `sched_status_json`, ou qui ne part pas vers le seul cloud à sa reconnexion. Témoin de mutation en CI : retirer
+  l'appel `publish_sched_list(cloud_only)`. Le relais vers le cloud est vérifié dans `firmware/test/cloud-topic` (T2i).

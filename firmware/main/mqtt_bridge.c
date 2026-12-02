@@ -89,7 +89,7 @@ static void turn_give(bool *held) { if (*held) { *held = false; tls_turn_give();
  * chacune, plus de 12 Ko) pendant une ecriture TLS lente, le tas est tombe a 16 o et tout a
  * echoue ensuite (web en 500, cloud incapable de se reconnecter). 6 Ko laissent passer une
  * annonce HA complete au fil de l'eau (l'emetteur attend la place, voir OUTBOX_WAIT_MS). */
-#define OUTBOX_BUDGET  6144
+#define OUTBOX_BUDGET  MQTT_OUTBOX_BUDGET   /* 6 Ko, declare dans mqtt_bridge.h */
 #define OUTBOX_FULL_RETRIES 20   /* file interne esp-mqtt pleine : 20 x 50 ms = 1 s au plus */
 #define OUTBOX_FULL_WAIT_MS 50
 #define OUTBOX_WAIT_MS  200   /* file pleine : attente bornee, puis le message est compte perdu */
@@ -535,7 +535,7 @@ static void free_tls_certs(void) {
 /* Publie aussi sur le cloud si actif, avec le topic réécrit. Ne touche jamais le client local. */
 static void cloud_pub(const char *local_topic, const char *payload, int qos, int retain) {
     if (!s_mqtt_cloud) return;
-    char ct[192];
+    char ct[MQTT_TOPIC_MAX];
     if (cloud_topic_from_local(local_topic, s_cloud_id, s_cloud_base, ct, sizeof(ct)))
         outbox_send(&s_out_cloud, ct, payload, qos, retain);
 }
@@ -720,7 +720,7 @@ int mqtt_pub_system_status(void) {
 #define CLOUD_NAME_PATH   TOPIC_BASE "/cloud/name"
 static void cloud_backup_reply(void) {
     if (!s_hdl.export_backup || !s_mqtt_cloud) return;
-    char ct[192];
+    char ct[MQTT_TOPIC_MAX];
     if (!cloud_topic_from_local(BACKUP_DATA_PATH, s_cloud_id, s_cloud_base, ct, sizeof(ct))) return;
     char *js = s_hdl.export_backup();
     if (!js) { ESP_LOGW(TAG, "sauvegarde demandee par le portail : memoire insuffisante"); return; }
@@ -789,7 +789,7 @@ static void mqtt_cloud_event_cb(void *arg, esp_event_base_t base, int32_t id, vo
             if (rx == MQTT_RX_DROP) { ESP_LOGW(TAG, "cloud : message en morceaux ignore (plus de %d o, ou incomplet)", MQTT_RX_MAX); break; }
             if (rx == MQTT_RX_WAIT) break;
             if (rx == MQTT_RX_DONE) { ctopic = s_rx_cloud.topic; ctlen = (int)strlen(s_rx_cloud.topic); cdata = s_rx_cloud.buf; cdlen = s_rx_cloud.total; }
-            char lt[192];
+            char lt[MQTT_TOPIC_MAX];
             bool mapped = local_topic_from_cloud(ctopic, ctlen, s_cloud_base, lt, sizeof(lt));
             if (rx == MQTT_RX_DONE && mapped && strncmp(lt, TOPIC_BASE "/" SCHED_TOPIC_ROOT, strlen(TOPIC_BASE "/" SCHED_TOPIC_ROOT))) {
                 /* seuls les horaires ont besoin d'un message long : le reste garde son chemin d'origine, en un morceau */
