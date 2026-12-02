@@ -12,6 +12,8 @@
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
 #include "virt_counter.h"   /* compteur des telecommandes virtuelles a la restauration */
 #include "sched_task.h"
+#include "sched_text.h"     /* horaires vers HA et le portail : libelles, topics, commandes */
+#include "cloud_topic.h"    /* OPF_ROOT, la racine des topics du boitier */
 #include "cover_attrs.h"    /* description d'un appareil pour le portail cloud (attrs) */
 #include <string.h>
 #include <ctype.h>
@@ -2477,6 +2479,117 @@ static void announce_update(void) {
     publish_update_state();
 }
 
+/* ── Programmation horaire vers Home Assistant et le portail (sched_task.c, sched_text.c) ──
+ * Etat retenu OPF_ROOT SCHED_TOPIC_STATE, republie a chaque changement (API, MQTT, restauration) :
+ *   {"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Salon"}]}
+ * HA : un interrupteur « Simulation de presence » et un par programme, sous le meme appareil. Un programme qui
+ * disparait voit son annonce effacee (charge vide retenue) ; au premier envoi apres le demarrage, on ne sait pas
+ * combien en avaient ete annonces : tout ce qui depasse la liste est efface. Le portail lit le meme etat
+ * (greffon cloud). Les commandes arrivent par shutters_mqtt_on_message. */
+static volatile bool s_sched_pending = false;
+static int s_sched_announced = SCHED_MAX;   /* annonces HA de programmes faites ; touche par la seule tache sh_bulk */
+
+/* Rappel de sched_task (sched_set_change_cb) : pose une demande, traitee par sh_bulk. La restauration l'appelle
+ * SOUS le LOCK : il n'en prend aucun (bulk_spawn n'utilise qu'une section critique). */
+static void on_sched_change(void) { s_sched_pending = true; bulk_spawn(); }
+
+/* L'etat publie, sur le tas (a liberer), NULL sans memoire : jamais un etat tronque. */
+static char *sched_state_json(const sched_prog_t *progs, int n, const sched_opts_t *o) {
+    cJSON *root = cJSON_CreateObject(), *arr = NULL;
+    bool ok = root && cJSON_AddBoolToObject(root, "presence", o->presence) && cJSON_AddNumberToObject(root, "ecart", o->jitter)
+              && cJSON_AddNumberToObject(root, "max", SCHED_MAX) && (arr = cJSON_AddArrayToObject(root, "programmes"));
+    for (int i = 0; ok && i < n; i++) {
+        char label[SCHED_LABEL_LEN];
+        cJSON *e = cJSON_CreateObject();
+        if (!e || !cJSON_AddItemToArray(arr, e)) { cJSON_Delete(e); ok = false; break; }
+        ok = sched_label(&progs[i], label, sizeof(label)) >= 0 && cJSON_AddNumberToObject(e, "index", i + 1)
+             && cJSON_AddBoolToObject(e, "actif", progs[i].on) && cJSON_AddStringToObject(e, "libelle", label);
+    }
+    char *js = ok ? cJSON_PrintUnformatted(root) : NULL;
+    cJSON_Delete(root);
+    return js;
+}
+
+/* Annonce HA d'un interrupteur des horaires (JSON par cJSON : un nom de volet peut contenir des guillemets).
+ * Appele SOUS LOCK, comme pub_defer. */
+static void announce_sched_switch(const char *config_topic, const char *name, const char *uid, const char *command_topic,
+                                  const char *value_template, const char *icon) {
+    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    char avail[64]; snprintf(avail, sizeof(avail), "openprofalux/%s/status", s_device);
+    cJSON *c = cJSON_CreateObject(), *dev = NULL, *ids = NULL;
+    bool ok = c && cJSON_AddStringToObject(c, "name", name) && cJSON_AddStringToObject(c, "unique_id", uid)
+              && cJSON_AddStringToObject(c, "object_id", uid) && cJSON_AddStringToObject(c, "command_topic", command_topic)
+              && cJSON_AddStringToObject(c, "state_topic", OPF_ROOT SCHED_TOPIC_STATE)
+              && cJSON_AddStringToObject(c, "value_template", value_template)
+              && cJSON_AddStringToObject(c, "payload_on", SCHED_SWITCH_ON) && cJSON_AddStringToObject(c, "payload_off", SCHED_SWITCH_OFF)
+              && cJSON_AddStringToObject(c, "icon", icon) && cJSON_AddStringToObject(c, "availability_topic", avail)
+              && cJSON_AddStringToObject(c, "payload_available", "online") && cJSON_AddStringToObject(c, "payload_not_available", "offline")
+              && (dev = cJSON_AddObjectToObject(c, "device")) && (ids = cJSON_AddArrayToObject(dev, "identifiers"))
+              && cJSON_AddItemToArray(ids, cJSON_CreateString("openprofalux")) && cJSON_AddStringToObject(dev, "name", devname)
+              && cJSON_AddStringToObject(dev, "manufacturer", "isno.fr") && cJSON_AddStringToObject(dev, "model", "OpenProfalux");
+    char *pl = ok ? cJSON_PrintUnformatted(c) : NULL;
+    cJSON_Delete(c);
+    if (pl) { pub_defer(config_topic, pl, 1, 1); free(pl); }
+    else ESP_LOGE(TAG, "horaires : annonce HA %s non construite (memoire)", uid);
+}
+
+#define SCHED_HA_ICON "mdi:calendar-clock"
+/* Publie l'etat des horaires (vers les deux brokers, ou le cloud seul a sa reconnexion) et, avec discovery, leurs
+ * annonces HA. Un message par lot, vide hors LOCK avant le suivant (comme pub_bulk). Jamais sous le LOCK : la
+ * copie des horaires prend leur propre verrou (ordre : jamais celui des horaires en tenant celui des volets). */
+static void publish_sched(bool discovery, bool cloud_only) {
+    if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;
+    sched_prog_t *progs = malloc(SCHED_MAX * sizeof(*progs));
+    if (!progs) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); return; }
+    sched_opts_t o; int n = sched_snapshot(progs, &o);
+    char *st = sched_state_json(progs, n, &o);
+    if (!st) ESP_LOGE(TAG, "horaires : etat non publie (memoire)");
+    LOCK();
+    s_pub_cloud_only = cloud_only;
+    if (st) pub_defer(OPF_ROOT SCHED_TOPIC_STATE, st, 0, 1);
+    s_pub_cloud_only = false;
+    bool ha = discovery && s_mqtt_ready;   /* les annonces HA ne vont qu'au broker local */
+    if (ha) announce_sched_switch("homeassistant/switch/openprofalux_sched_presence/config", "Simulation de presence",
+                                  "openprofalux_sched_presence", OPF_ROOT SCHED_TOPIC_PRESENCE_SET,
+                                  "{{ '" SCHED_SWITCH_ON "' if value_json.presence else '" SCHED_SWITCH_OFF "' }}", SCHED_HA_ICON);
+    UNLOCK();
+    pub_flush();
+    free(st);
+    if (ha) {
+        int upto = n > s_sched_announced ? n : s_sched_announced;
+        for (int i = 0; i < upto; i++) {
+            char topic[96], uid[48], cmd[96];
+            snprintf(uid, sizeof(uid), "openprofalux_sched_%d", i + 1);
+            snprintf(topic, sizeof(topic), "homeassistant/switch/%s/config", uid);
+            LOCK();
+            if (i < n) {
+                char label[SCHED_LABEL_LEN], name[SCHED_LABEL_LEN + 24], tpl[160];
+                if (sched_label(&progs[i], label, sizeof(label)) < 0) snprintf(label, sizeof(label), "?");
+                snprintf(name, sizeof(name), "Programme %d : %s", i + 1, label);
+                snprintf(cmd, sizeof(cmd), OPF_ROOT SCHED_TOPIC_PROGRAM "%d" SCHED_PROGRAM_SET_SUFFIX, i + 1);
+                /* l'etat d'un programme dans la liste ; absent (liste raccourcie avant l'effacement) : OFF */
+                snprintf(tpl, sizeof(tpl), "{{ '" SCHED_SWITCH_ON "' if (value_json.programmes | length) >= %d and value_json.programmes[%d].actif"
+                         " else '" SCHED_SWITCH_OFF "' }}", i + 1, i);
+                announce_sched_switch(topic, name, uid, cmd, tpl, SCHED_HA_ICON);
+            } else {
+                pub_defer(topic, "", 1, 1);   /* vide + retenu : HA retire l'interrupteur du programme disparu */
+            }
+            UNLOCK();
+            pub_flush();
+        }
+        s_sched_announced = n;
+    }
+    free(progs);
+}
+
+/* Une commande d'horaires refusee : l'etat est republie, pour que l'interrupteur (HA, portail) revienne a ce qui
+ * est vraiment en vigueur. */
+static void sched_cmd_result(const char *what, sched_set_rc_t rc, const char *err) {
+    if (rc == SCHED_SET_OK) return;
+    ESP_LOGW(TAG, "horaires : %s refuse (%s)", what, err);
+    on_sched_change();
+}
+
 /* Publications EN MASSE (decouverte HA, republication vers le cloud) : un appareil par lot, chaque
  * lot vide hors LOCK (pub_flush) avant le suivant. Tout empile d'un coup depassait PUB_DEFER_BUDGET
  * des une douzaine de volets : 24 volets aux noms courts perdaient 15 annonces, a chaque connexion,
@@ -2523,6 +2636,7 @@ static void announce_all(void) {
     pub_flush();                 /* publie la decouverte HORS LOCK (anti-deadlock a la connexion) */
     pub_bulk(&s_nvolets, announce_volet_at, false);
     pub_bulk(&s_nremotes, announce_batt_at, false);
+    publish_sched(true, false);  /* horaires : etat + interrupteurs HA (presence, un par programme) */
     /* NB : plus de flush en masse du ring ici. Les frames/log/<slot> sont QoS1 RETAINED
      * (le broker les garde deja) + persistees en SPIFFS ; re-pousser tout le ring (jusqu'a
      * 1000 QoS1) SOUS LOCK dans la tache MQTT tenait le LOCK trop longtemps -> httpd/commandes
@@ -2551,6 +2665,7 @@ static void resync_all(void) {
     s_pub_cloud_only = false;
     UNLOCK();
     pub_flush();
+    publish_sched(false, true);  /* horaires (portail) */
     ESP_LOGI(TAG, "cloud : etat de %d appareil(s), %d telecommande(s), version et ecoute republies", s_nvolets, s_nremotes);
 }
 
@@ -2568,10 +2683,11 @@ static void bulk_task(void *arg) {
     for (;;) {
         if (s_announce_pending) { s_announce_pending = false; announce_all(); }
         if (s_resync_pending)   { s_resync_pending = false; resync_all(); }
+        if (s_sched_pending)    { s_sched_pending = false; publish_sched(true, false); }   /* horaires changes */
         /* fin decidee sous la meme section que la creation : une demande posee entre-temps
          * trouve soit cette tache encore la (elle boucle), soit la place libre (nouvelle tache) */
         taskENTER_CRITICAL(&s_bulk_mux);
-        bool more = s_announce_pending || s_resync_pending;
+        bool more = s_announce_pending || s_resync_pending || s_sched_pending;
         if (!more) s_bulk_task = NULL;
         taskEXIT_CRITICAL(&s_bulk_mux);
         if (!more) break;
@@ -2584,7 +2700,7 @@ static void bulk_task(void *arg) {
 /* Lance la tache si une demande attend et qu'aucune ne tourne. Sans memoire, la demande reste
  * posee : tick_task rappelle cette fonction a chaque tour, la publication part des que possible. */
 static void bulk_spawn(void) {
-    if (!s_announce_pending && !s_resync_pending) return;
+    if (!s_announce_pending && !s_resync_pending && !s_sched_pending) return;
     taskENTER_CRITICAL(&s_bulk_mux);
     bool busy = s_bulk_task != NULL;
     if (!busy) s_bulk_task = (TaskHandle_t)1;   /* reserve la place avant de creer, hors section */
@@ -2611,6 +2727,28 @@ void shutters_mqtt_lost(void) {
 }
 
 void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
+    /* Horaires (HA, portail) : la liste entiere (le JSON de POST /api/sched), ou une commande ciblee. Tout passe
+     * par sched_task, le meme chemin que l'API : controle, ecriture en NVS, application, puis republication. */
+    if (!strcmp(topic, OPF_ROOT SCHED_TOPIC_SET)) {
+        char *body = malloc((size_t)len + 1), err[128] = "memoire";
+        sched_set_rc_t rc = SCHED_SET_NOT_SAVED;
+        if (body) { memcpy(body, data, (size_t)len); body[len] = '\0'; rc = sched_set_json(body, err, sizeof(err)); }
+        free(body);
+        sched_cmd_result("liste", rc, err);
+        return;
+    }
+    if (!strcmp(topic, OPF_ROOT SCHED_TOPIC_PRESENCE_SET)) {
+        int on = sched_switch_payload(data, len);
+        char err[128] = "commande ni ON ni OFF";
+        sched_cmd_result("simulation de presence", on < 0 ? SCHED_SET_REFUSED : sched_set_presence(on == 1, err, sizeof(err)), err);
+        return;
+    }
+    if (!strncmp(topic, OPF_ROOT SCHED_TOPIC_PROGRAM, strlen(OPF_ROOT SCHED_TOPIC_PROGRAM))) {
+        int idx = sched_program_from_topic(topic + strlen(OPF_ROOT SCHED_TOPIC_PROGRAM)), on = sched_switch_payload(data, len);
+        char err[128] = "programme ou commande invalide";
+        sched_cmd_result("programme", idx < 0 || on < 0 ? SCHED_SET_REFUSED : sched_set_program_on(idx, on == 1, err, sizeof(err)), err);
+        return;
+    }
     /* Entite update HA : HA publie "INSTALL" -> on lance l'OTA de la derniere version connue. */
     if (!strcmp(topic, "openprofalux/update/install")) {
         update_install();   /* telecharge + reboot, hors de la tache MQTT (voir ota.c) */
@@ -3038,6 +3176,7 @@ void shutters_init(void) {
     purge_ghost_remotes_once();   /* une fois : fantomes d'avant la confirmation des trames (#39) */
     xTaskCreate(tick_task, "sh_tick", 4096, NULL, 5, NULL);
     ota_set_progress_cb(on_ota_progress);   /* progression de l'installation vers HA (ha_update.h) */
+    sched_set_change_cb(on_sched_change);   /* horaires changes -> etat et interrupteurs HA, portail */
     {   /* check GitHub -> entite update HA : minuterie, la tache nait a chaque echeance */
         const esp_timer_create_args_t ta = { .callback = update_timer_cb, .name = "sh_upd" };
         if (esp_timer_create(&ta, &s_upd_timer) == ESP_OK) esp_timer_start_once(s_upd_timer, UPD_FIRST_US);

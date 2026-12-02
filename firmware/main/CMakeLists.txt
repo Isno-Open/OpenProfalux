@@ -96,6 +96,8 @@ idf_component_register(
         "ota_rollback.c"
         "sched.c"
         "sched_task.c"
+        "sched_text.c"
+        "mqtt_rx.c"
         "cloud_topic.c"
         "cover_attrs.c"
         "cloud_enroll.c"
