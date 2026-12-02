@@ -11,9 +11,10 @@ import { state } from './store';
 
 export const profiles = (): Profile[] => state.profiles?.profils ?? [];
 /* Longueur maximale d'un nom (appareil, telecommande), en octets : name_max de profiles.json (SH_ID_LEN - 1 cote
-   firmware). Le repli ne sert que tant que profiles.json n'est pas lu. */
+   firmware). Le repli sert tant que profiles.json n'est pas lu, et contre un name_max a 0, qui refuserait tous les
+   noms. */
 const NAME_MAX_FALLBACK = 23;
-export const nameMax = (): number => state.profiles?.name_max ?? NAME_MAX_FALLBACK;
+export const nameMax = (): number => state.profiles?.name_max || NAME_MAX_FALLBACK;
 /* Longueur d'un nom comme le firmware la compte : en octets UTF-8 (un accent en vaut deux). L'attribut maxlength d'un
    champ compte des caracteres, il ne suffit pas. */
 const utf8 = new TextEncoder();

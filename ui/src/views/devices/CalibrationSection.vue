@@ -64,8 +64,13 @@ function reconcile(): void {
   }
 }
 watch(() => state.status, reconcile, { immediate: true });
-const upTime = computed({ get: () => timeOf(COMMAND.up), set: (v: string) => setTime(String(id.value), COMMAND.up, String(v)) });
-const downTime = computed({ get: () => timeOf(COMMAND.down), set: (v: string) => setTime(String(id.value), COMMAND.down, String(v)) });
+const upTime = computed(() => timeOf(COMMAND.up));
+const downTime = computed(() => timeOf(COMMAND.down));
+/* Le brouillon garde le texte du champ tel qu'il est tape. Un v-model sur ce champ numerique donne un nombre : remis en
+   texte, « 1.0 » devenait « 1 », Vue reecrivait le champ, et le point disparaissait pendant la frappe (1.05 donnait 15). */
+function onTimeInput(direction: Direction, e: Event): void {
+  if (e.target instanceof HTMLInputElement) setTime(String(id.value), direction, e.target.value);
+}
 
 const elapsed = ref(0);
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -134,8 +139,10 @@ const shown = (direction: Direction): string => (stopwatch.value?.direction === 
       </div>
       <OpField label="Ou saisis les temps à la main (secondes)">
         <div class="grid two">
-          <input v-model="upTime" class="op-input mono" type="number" step="0.1" min="0" placeholder="Montée (s)" aria-label="Temps de montée en secondes">
-          <input v-model="downTime" class="op-input mono" type="number" step="0.1" min="0" placeholder="Descente (s)" aria-label="Temps de descente en secondes">
+          <input :value="upTime" class="op-input mono" type="number" step="0.1" min="0" placeholder="Montée (s)" aria-label="Temps de montée en secondes"
+                 @input="e => onTimeInput(COMMAND.up, e)">
+          <input :value="downTime" class="op-input mono" type="number" step="0.1" min="0" placeholder="Descente (s)" aria-label="Temps de descente en secondes"
+                 @input="e => onTimeInput(COMMAND.down, e)">
         </div>
       </OpField>
       <div class="row end"><OpButton :variant="BUTTON.primary" :disabled="!valid || !!stopwatch" @click="save">Enregistrer la calibration</OpButton></div>

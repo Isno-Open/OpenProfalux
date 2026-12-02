@@ -85,9 +85,11 @@ async function rename(serial: string, name: string): Promise<void> {
 }
 /* Un brouillon egal au nom du boitier n'a plus lieu d'etre : il s'efface a la relecture qui rapporte le nom envoye, pas
    avant (refresh() ne relit rien s'il tourne deja, et une relecture peut echouer). Une saisie differente, faite pendant
-   l'envoi, reste. */
+   l'envoi, reste. La comparaison est exacte, sans trim : un nom en cours de frappe qui ne differe que par une espace au
+   bout (« generale » puis « 2 ») n'est pas un nom enregistre ; apres un envoi reussi, le brouillon a deja pris le nom
+   garde (voir rename). */
 watch(() => state.status?.remotes, remotes => {
-  for (const [serial, draft] of drafts) if (draft.trim() === (remotes?.[serial] ?? '')) drafts.delete(serial);
+  for (const [serial, draft] of drafts) if (draft === (remotes?.[serial] ?? '')) drafts.delete(serial);
 });
 function onNameInput(serial: string, e: Event): void { if (e.target instanceof HTMLInputElement) drafts.set(serial, e.target.value); }
 function onNameChange(serial: string, e: Event): void { if (e.target instanceof HTMLInputElement) rename(serial, e.target.value); }
