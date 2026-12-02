@@ -29,11 +29,11 @@ export const TABS: Tab[] = [
       { id: SECTION.central, label: 'Centrale' },
       { id: SECTION.calibration, label: 'Calibration' },
       { id: SECTION.captured, label: 'Captées' },
+      { id: SECTION.profiles, label: 'Profils' },
       // Les parcours d'ajout : pas de sous-onglet a eux, ils allument « Ajouter un appareil ».
       { id: SECTION.learn, label: 'Capturer', hidden: true, parent: SECTION.add },
       { id: SECTION.replay, label: 'Capturer', hidden: true, parent: SECTION.add },
-      { id: SECTION.enrol, label: 'Télécommande virtuelle', hidden: true, parent: SECTION.add },
-      { id: SECTION.somfy, label: 'Somfy RTS', hidden: true, parent: SECTION.add },
+      { id: SECTION.procedure, label: 'Ajouter', hidden: true, parent: SECTION.add },
     ],
   },
   {

@@ -1,9 +1,10 @@
 // Les routes du firmware (web_ui.c) pour la session, le pilotage et les appareils. Memes appels et memes
 // corps que l'interface d'avant (app.js) : le firmware n'a rien a changer.
-import { FAILURE, HTTP_UNAUTHORIZED, SCAN_STATE, type Command } from '../domain';
+import { FAILURE, HTTP_UNAUTHORIZED, OUT_OF_BAND, SCAN_STATE, type Command } from '../domain';
 import { json, post, requireOk, poll } from './http';
+import type { Catalog, Profile } from './catalog.generated';
 import type {
-  CaptureLast, DeviceFromRemoteReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxState, Profiles, RadioSummary,
+  CaptureLast, DeviceFromRemoteReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxState, RadioSummary,
   ReplayCaptureReply, Session, ShutterOrder, ShutterReply, Status, Sweep,
 } from './types';
 
@@ -15,8 +16,9 @@ export interface CaptureRequest {
   id: string;
   action: Command;
   replay: boolean;
-  type: number;
+  type: string;   // cle d'un type du catalogue
   brand?: string;
+  profile?: string;   // le profil choisi a l'ajout : il type la fiche neuve des la premiere trame
   radio: number;
   freq_khz: number;
   rx?: { datarate_baud?: number; bandwidth_khz?: number };
@@ -45,7 +47,11 @@ export default {
     .then(r => r.ok, () => false),
   logout: (): Promise<unknown> => fetch('/api/logout', { method: 'POST' }),
   status: (signal?: AbortSignal) => json<Status>('/api/status', { signal }),
-  profiles: (signal?: AbortSignal) => json<Profiles>('/profiles.json', { signal }),
+  profiles: (signal?: AbortSignal) => json<Catalog>('/profiles.json', { signal }),
+  /* Les profils de l'utilisateur (derives), enregistres sur le boitier ; il les controle et dit pourquoi il refuse. */
+  userProfiles: (signal?: AbortSignal) => json<Profile[]>('/api/profiles/user', { signal }),
+  saveUserProfile: (profile: Profile) => post<OkReply>('/api/profiles/user', profile),
+  deleteUserProfile: (id: string) => post<OkReply>('/api/profiles/user/delete', { id }),
   sendShutter: (order: ShutterOrder) => post<ShutterReply>('/api/shutter', order),
   saveDisplayOrder: (ids: string[]) => requireOk(post('/api/volet/order', { ids })),
 
@@ -56,16 +62,19 @@ export default {
   /* Capture d'une commande : rejeu brut (CAME, code fixe) ou clone KeeLoq. Rejets : FAILURE.nothing (rien
      capte), OtherRemote (une autre telecommande que celle de l'appareil). */
   async capture(req: CaptureRequest): Promise<CaptureResult> {
-    const { id, action, replay, type, radio, freq_khz, rx, remoteName, exists, knownSerials = [], virtual } = req;
+    const { id, action, replay, type, profile, radio, freq_khz, rx, remoteName, exists, knownSerials = [], virtual } = req;
     if (replay) {
       if (!exists) await requireOk(post('/api/rejeu/create', { id, type })).catch(() => Promise.reject(FAILURE.nothing));
       const body: Record<string, unknown> = { id, cmd: action, radio };
+      if (profile) body.profile = profile;   /* pose avant la capture : sa modulation, et le decodage d'un code fixe */
       if (freq_khz) body.freq_khz = freq_khz;
       if (rx && typeof rx.datarate_baud === 'number' && typeof rx.bandwidth_khz === 'number') {
         body.datarate_baud = rx.datarate_baud;
         body.bandwidth_khz = rx.bandwidth_khz;
       }
       const d = await post<ReplayCaptureReply>('/api/rejeu/capture', body).catch(() => null);
+      if (d?.backup_full) return Promise.reject(FAILURE.backupFull);
+      if (d?.undecoded) return Promise.reject(FAILURE.undecoded);
       return d && d.n > 0 ? d : Promise.reject(FAILURE.nothing);
     }
     await post(`/api/learn/start?radio=${radio}${freq_khz ? `&freq_khz=${freq_khz}` : ''}`, { action });
@@ -77,7 +86,7 @@ export default {
        echouer la capture ; l'ecran le dit. */
     const named = !remoteName || await requireOk(post('/api/remote', { serial: r.serial, name: remoteName })).then(() => true, () => false);
     /* Refus du boitier (liste des appareils pleine) : rien n'est enregistre, la capture n'a pas abouti. */
-    await requireOk(post('/api/learn/assign', { id, action, bits: r.bits }));
+    await requireOk(post('/api/learn/assign', { id, action, bits: r.bits, ...(profile ? { profile } : {}) }));
     return named ? r : { ...r, remoteNameRefused: true };
   },
   moveCapture: ({ id, from, to }: { id: string; from: Command; to: Command }) => requireOk(post('/api/learn/reassign', { id, from, to })),
@@ -90,7 +99,7 @@ export default {
   },
   saveTxParams: (body: Record<string, unknown>) => requireOk(post('/api/volet/txparams', body)),
   rename: (id: string, name: string) => requireOk(post('/api/volet/rename', { id, name })),
-  setType: (id: string, type: number) => requireOk(post('/api/volet/type', { id, type })),
+  setType: (id: string, type: string) => requireOk(post('/api/volet/type', { id, type })),
   deleteDevice: (id: string) => requireOk(post('/api/volet/delete', { id })),
   setOrientation: (id: string, value: number) => requireOk(post('/api/volet/orientation', { id, orientation: value })),
   setFollowers: (id: string, members: string[]) => requireOk(post('/api/volet/followers', { id, members })),
@@ -99,6 +108,7 @@ export default {
   pfxState: () => json<PfxState>('/api/pfx'),
   async pfxCapture(body: Record<string, unknown>): Promise<PfxCaptureReply> {
     const r = await post<OkReply>('/api/pfx/capture', body).catch(() => null);
+    if (r?.err === OUT_OF_BAND) return Promise.reject(OUT_OF_BAND);
     if (!r || !r.ok) return Promise.reject(FAILURE.start);
     return poll<PfxCaptureReply>('/api/pfx/capture/poll', d => !!d.done, 20, 1000);
   },

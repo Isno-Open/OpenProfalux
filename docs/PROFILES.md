@@ -4,12 +4,13 @@ Ce document décrit comment OpenProfalux sait piloter un appareil : ce qui est d
 déclare quoi. Il fixe le modèle de l'issue #134. Un utilisateur doit pouvoir ajouter une marque ou un appareil sans
 nouveau firmware, tant que l'encodeur existe.
 
-> **État** : la section 0 décrit ce que fait le code aujourd'hui (état `270add2`, fusion de la #133). Les sections 1
-> à 8 décrivent le modèle **visé**. La section 9 dit l'écart entre les deux.
+> **État** : les sections 1 à 8 décrivent le modèle, en place depuis la PR #156. La section 0 garde, pour mémoire,
+> ce que faisait le code avant (état `270add2`). La section 9 dit ce qui reste à faire.
 
-## 0. Ce que fait OpenProfalux aujourd'hui
+## 0. Ce que faisait OpenProfalux avant #134
 
-Résumé de l'inventaire complet, [INVENTORY-270add2.md](INVENTORY-270add2.md), où chaque point renvoie au
+Ce qui suit décrit l'état `270add2`, d'avant le modèle. Il sert à comprendre les fiches anciennes que la migration
+reprend. Résumé de l'inventaire complet, [INVENTORY-270add2.md](INVENTORY-270add2.md), où chaque point renvoie au
 `fichier:ligne` du code de `270add2`. Ces renvois valent pour ce commit, pas pour la suite.
 
 ### 0.1 Qui lit `profiles.json`
@@ -73,7 +74,7 @@ de refuser. `max_dbm` n'est lu par aucun code.
 
 | Niveau | Nature | Ce qu'il porte | Exemples |
 |---|---|---|---|
-| **encodeur** | du code | ce qui se calcule : cryptographie, clés, fabrication des trames | `keeloq`, `somfy-rts`, `io-homecontrol`, `ook-fixe`, `rejeu-brut` |
+| **encodeur** | du code | ce qui se calcule : cryptographie, clés, fabrication des trames | `keeloq`, `somfy-rts`, `io-homecontrol`, `fixed-code`, `raw-replay` |
 | **protocole** | une donnée, sur un encodeur | la structure de la trame, les commandes, la trame d'apprentissage, la procédure d'ajout, ce qu'il calcule lui-même | `profalux`, `rts`, `io`, `came` |
 | **type** | une donnée | une famille d'appareils : son entité Home Assistant et les commandes qu'elle exige | `volet`, `portail` |
 | **profil** | une donnée, sur un protocole et un ou plusieurs types | une marque, la radio, les boutons et ce que chacun émet, le statut de test | Profalux, Franciaflex, Somfy, Velux, Portail CAME |
@@ -86,8 +87,34 @@ Le mot « moteur » est réservé au moteur de l'appareil (celui du volet ou du 
 ## 2. L'encodeur
 
 L'encodeur est le savoir-faire écrit en C : coder des bits en durées OOK, chiffrer KeeLoq, obscurcir une trame RTS,
-chiffrer io, rejouer une capture. Un encodeur sert à plusieurs protocoles : `ook-fixe` sert CAME, Nice FLO, EV1527 et
-d'autres, avec des durées et des nombres de bits différents.
+chiffrer io, rejouer une capture. Un encodeur sert à plusieurs protocoles : `fixed-code` sert CAME, et servira Nice FLO,
+EV1527 et d'autres, avec des durées et des nombres de bits différents.
+
+### 2.1 Le code fixe
+
+Une télécommande à code fixe envoie la même trame à chaque appui. L'encodeur `fixed-code` (`fixed_code.c`) ne connaît
+aucune marque : c'est le **protocole** qui déclare la forme de la trame (`frame`) :
+
+| Champ | Sens | CAME TOP-432 |
+|---|---|---|
+| `te_us` | durée de base | 320 |
+| `bits` | bits du code | 12 |
+| `start` | cellule de départ, facultative | `[1, 1]` |
+| `zero`, `one` | un bit : [impulsion haute, creux], en multiples de TE ; les deux impulsions hautes diffèrent, le décodage lit leur largeur | `[2, 1]`, `[1, 2]` |
+| `order` | poids fort (`msb`) ou faible (`lsb`) d'abord | `msb` |
+
+La copie garde la **capture brute**, comme le rejeu (`raw-replay`). À l'émission, l'encodeur la **décode** et réémet
+une trame propre, construite par cette forme : sans les défauts de la démodulation. À la capture, le boîtier vérifie
+qu'elle se décode, sinon il ne la garde pas et l'écran demande de rappuyer. Comme les deux encodeurs lisent la même
+capture, un appareil copié passe de l'un à l'autre en changeant de profil.
+
+Le décodage lit les **largeurs d'impulsion**, comme le décodeur `OOK_PWM` de rtl_433 : la démodulation retarde le front
+montant (sur les captures CAME de Pascal, impulsions raccourcies et creux allongés d'environ 120 µs), ce qui déplace la
+frontière entre une impulsion et son creux mais garde l'écart entre une courte et une longue. Ses trois captures
+propres donnent toutes le code `0x926` ; la trame que construit l'encodeur est, pour les 4096 codes, celle de
+l'ancien `came_tx.c`, que rtl_433 avait relue (banc `firmware/test/catalog`).
+
+Codage PWM seulement pour l'instant ; le PPM (EV1527 « Steffen ») viendra avec son premier profil.
 
 **Aucune clé ni aucune identité ne sort d'un encodeur.** Les profils et les protocoles sont publics (`/profiles.json`
 est servi par le boîtier, et le dépôt est ouvert).
@@ -99,6 +126,7 @@ Le protocole est la recette d'une famille de télécommandes, posée sur un enco
 | Il déclare | Exemple pour `profalux` |
 |---|---|
 | son encodeur | `keeloq` |
+| sa modulation, s'il est natif (voir 3.4) | `OOK` |
 | la structure de la trame | préambule, en-tête, codage des bits |
 | ses commandes et leur code | monter 2, stop 4, descendre 8, apprentissage 5 |
 | s'il impose ses boutons (`buttons`, voir 3.1) | `fixed` |
@@ -113,9 +141,9 @@ Deux sortes de protocoles, et c'est le protocole qui le dit :
 - **`"buttons": "fixed"`** (`profalux`, `rts`, `io`) : le récepteur ne comprend que les commandes du protocole. Le
   protocole déclare donc ses boutons. Un profil ne peut que **choisir et présenter** : lesquels montrer, avec quel
   libellé, à quelle place. Il ne peut pas en inventer.
-- **`"buttons": "free"`** (`came`, et tout ce qui passe par `rejeu-brut` ou `ook-fixe`) : les boutons sont ceux de la
+- **`"buttons": "free"`** (`came`, `came-top432`, et tout ce qui passe par `raw-replay` ou `fixed-code`) : les boutons sont ceux de la
   télécommande d'origine. C'est le **profil** qui les déclare, et chacun se remplit par une capture (ou par un code
-  décodé pour `ook-fixe`).
+  décodé pour `fixed-code`).
 
 ### 3.2 La procédure d'ajout
 
@@ -131,12 +159,14 @@ d'une étape est du code (l'écran d'ajout sait le dérouler) ; son texte et son
 | `confirm` | demande si le moteur a répondu (un va-et-vient) |
 | `test` | fait essayer les boutons |
 
-Quand les gestes dépendent du modèle, la procédure déclare des **variantes** (`procedure.variants`), et l'étape
-`identify` choisit laquelle suivre. Profalux en a trois aujourd'hui (R6, R7, R8).
+Quand les gestes dépendent du modèle de télécommande, ce n'est pas la procédure qui varie : chaque famille de
+gestes est un **profil** distinct, qui déclare les modèles qu'il reconnaît (`models`) et ses textes
+(`instructions`). L'étape `identify` reconnaît le modèle et choisit le profil. Les anciennes variantes R6, R7 et R8
+du firmware sont devenues les profils `profalux-enrol` et `profalux-rdpx-enrol`.
 
 | Protocole | Procédure |
 |---|---|
-| `profalux` | `identify` → `emit-enrol` → `instruction` (gestes de la variante) → `confirm` → `test` |
+| `profalux` | `identify` → `emit-enrol` → `instruction` (gestes du profil reconnu) → `confirm` → `test` |
 | `rts` | `instruction` (appui long sur PROG de la télécommande d'origine) → `emit-enrol` → `confirm` → `test` |
 | `io` | `instruction` (appui long sur RESET de la télécommande d'origine) → `emit-enrol` (une seule fois) → `confirm` → `test` |
 | `came` | `capture` de chaque bouton → `test` |
@@ -152,6 +182,21 @@ La **méthode** (`add`) dit comment l'appareil est ajouté :
 - **enrôlement** (`enrol`) : le boîtier crée une identité neuve que le moteur apprend, par la trame d'apprentissage.
 
 Un même encodeur peut servir les deux : `profalux` existe en copie et en enrôlement.
+
+### 3.4 La modulation
+
+Deux cas, et c'est encore le protocole qui décide :
+
+- **protocole natif** (son encodeur est dans le firmware : `profalux`, `rts`) : il **impose** sa modulation, déclarée
+  par `modulation`. C'est celle que son encodeur émet ; un profil ne la porte pas, et ne peut pas la changer.
+- **protocole de copie** (encodeur `raw-replay`, comme `came`) : il n'en déclare pas, c'est le **profil** qui la choisit
+  (`radio.modulation`), avec sa déviation en FSK (`radio.deviation_khz`). La capture se fait dans cette modulation, qui
+  est rangée avec elle, et le rejeu réémet dans celle de la capture.
+
+Une copie sait capter et rejouer ce que la puce démodule en sortie brute : `OOK`, `2-FSK` et `GFSK`
+(`firmware/main/modulation.h`, leur seule définition, que le schéma et l'interface reprennent et que le générateur
+confronte). Le 4-FSK et le MSK ne passent qu'en mode paquet : ils relèveront d'un encodeur natif. Une capture d'avant
+cette règle, sans modulation rangée, est en OOK.
 
 ## 4. Le type
 
@@ -179,7 +224,7 @@ Le profil est ce que l'utilisateur crée et partage. Il déclare :
 - son **protocole** et sa **méthode** ;
 - le ou les **types** qu'il gère ;
 - une **marque**, facultative (sans marque, c'est un profil générique, par exemple « volet à code fixe ») ;
-- la **radio** : bande, fréquence, modulation, réglage de réception ;
+- la **radio** : bande, fréquence, réglage de réception, et, pour une copie seulement, la modulation et sa déviation (voir 3.4) ;
 - l'**émission** : répétitions, intervalle ;
 - ses **boutons** : libellé, place, commande et comportement, et ce que chacun émet ;
 - son **statut de test** ;
@@ -223,41 +268,78 @@ Son type et ses boutons se lisent dans son profil. Modifier un profil change tou
 
 ## 7. Les contrôles
 
-Faits par le générateur (`tools/gen_profiles.py`) pour le catalogue du projet, et par le boîtier pour un profil
-utilisateur, contre le **même schéma** :
+Faits par le générateur (`ui/scripts/gen-catalog.ts`, contre `firmware/main/web/profiles.schema.json`) pour le
+catalogue du projet, à chaque construction de l'interface et dans la CI. Le boîtier relit le même catalogue au
+démarrage (`catalog.c`) et refuse ce qu'il ne sait pas faire :
 
 - l'encodeur du protocole existe dans ce firmware ;
 - chaque commande exigée par le type est portée par un bouton du profil ;
 - chaque bouton émet une commande que le protocole connaît, ou une capture ;
 - un protocole à boutons imposés : le profil ne déclare que des boutons du protocole ;
 - un bouton pas à pas a un cycle et un délai entre appuis, et ses actions sont connues ;
-- la fréquence est dans les bandes que la carte autorise (`bands_allowed_khz`) ;
+- la fréquence est dans les bandes que la carte autorise (`bands_allowed_khz`). Une carte DIY (région `chip`) autorise ce que sa puce sait émettre (`boards/chips/cc1101.json`) : OpenProfalux ne règle pas ce que la loi de chaque pays permet. Une carte qui a une conformité à tenir, comme la Super, déclare sa propre plage, jamais au-delà de la puce ;
 - une base (`inherits`) existe, sans boucle, et ne change ni l'encodeur ni la bande.
+
+Le générateur relit aussi `firmware/main/catalog.h` : les familles et les classes d'entités Home Assistant que le
+firmware sait annoncer doivent être celles du schéma, et le catalogue doit tenir dans les plafonds du firmware
+(profils, types, modèles, longueur des noms, cycle pas à pas, codes, trames et écarts de chaque protocole). Une divergence fait échouer la construction.
 
 Au pilotage, une commande qu'aucun bouton de l'appareil ne porte est **refusée**, jamais acquittée sans émission.
 
+La bande se contrôle à trois endroits, et le dernier ne se contourne pas :
+
+- à l'enregistrement d'un réglage et au lancement d'une capture d'enrôlement : une fréquence qu'aucune radio de la
+  carte ne couvre est refusée, et l'écran le dit ;
+- au démarrage et à la restauration d'une sauvegarde : une fiche qui porte déjà une fréquence hors bande la **garde**
+  (rien n'est changé en silence), le journal le dit et l'interface affiche l'appareil « Hors bande » ;
+- à l'émission (`cc1101.c`, juste avant chaque passage en émission) : une porteuse hors de la bande de la radio
+  active n'est jamais émise, d'où qu'elle vienne.
+
 ## 8. Créer un profil
 
-1. Choisir ou créer le type.
-2. Choisir le protocole : existant, ou nouveau sur `ook-fixe` ou `rejeu-brut` pour un code fixe.
-3. Déclarer ou choisir les boutons, selon que le protocole les impose ou non.
-4. Capturer chaque bouton : le boîtier en déduit la radio et l'émission.
-5. Essayer, enregistrer (« non testé »), passer à « testé » quand l'appareil répond.
-6. Exporter, ou proposer au projet par « Ajouter à OpenProfalux ».
+Sur le boîtier, **Appareils › Profils** crée un profil dérivé d'un profil existant : il change le nom, la marque, le
+type, la porteuse, la modulation d'une copie (section 3.4), les réglages d'émission, les textes de la procédure et le
+statut de test. Le protocole, la méthode, la bande et la modulation d'un protocole natif ne se changent pas, et un profil ne porte jamais d'identité d'appareil. Ce profil reste sur le boîtier ; il
+se copie en JSON et s'importe sur un autre.
+
+Pour qu'un profil arrive chez tout le monde, le plus simple est le bouton **« Ajouter à OpenProfalux »** de l'éditeur :
+il montre le fichier tel qu'il partira, puis ouvre sur GitHub, depuis le compte de l'utilisateur, la proposition (PR)
+qui ajoute `profiles/<id>.json`. Aucun serveur du projet n'intervient. Les profils proposés vivent un par fichier dans
+`profiles/` : une proposition ne touche qu'un fichier. La CI les contrôle avec les règles d'un profil dérivé, et
+`tools/assemble_profiles.py` les ajoute au catalogue embarqué à la construction du firmware.
+
+Un profil qui change davantage (un protocole, un type, un modèle reconnu) entre dans le catalogue du projet,
+`firmware/main/web/profiles.json`, par une issue ou une PR :
+
+1. Choisir le type. Un type nouveau d'une famille que le firmware sait annoncer (`cover`, avec ou sans position) se
+   déclare aussi : sa classe Home Assistant, ses commandes, ses boutons.
+2. Choisir le protocole : un existant (`profalux`, `rts`, `came`), ou un nouveau sur un encodeur existant.
+3. Choisir la méthode : copie de la télécommande d'origine, ou enrôlement d'une identité neuve.
+4. Déclarer la radio (bande, fréquence, réglage de réception si besoin) et, pour un protocole à boutons libres, les
+   boutons.
+5. Hériter d'un profil proche (`inherits`) plutôt que de tout recopier : le profil ne garde que ce qu'il change.
+6. Marquer le profil « non testé » tant que personne ne l'a essayé sur un vrai appareil.
+
+Le modèle d'issue « Proposer un profil » demande exactement ces informations. Les captures radio qui les justifient
+passent par le modèle « Capture radio ».
 
 ## 9. Où en est le code
 
 | Point du modèle | Aujourd'hui |
 |---|---|
-| encodeurs | `keeloq`, `somfy-rts`, `rejeu-brut` ; `came_tx.c` existe mais n'est pas appelé ; `io-homecontrol` (PR #147, fermée) et `ook-fixe` à écrire |
-| protocoles | n'existent pas : leur contenu est en dur dans le C et dans les écrans (Eveno et NeoSol recopient Profalux) |
-| boutons | ni dans le profil, ni dans le protocole : `dpad` et `capture` du **type**, codes en dur dans le C |
-| types par profil | un seul (`type`) |
-| type de l'appareil | un numéro dans la fiche, modifiable seul, sans lien avec le profil ; ne va pas jusqu'à Home Assistant |
-| procédures d'ajout | une par écran (`CaptureFlow.vue`, `EnrolFlow.vue`, `SomfyFlow.vue`), choisie par `flow` ; les modèles Profalux dans le C, leurs gestes dans `EnrolFlow.vue` |
-| héritage | absent |
-| schéma | absent |
-| valeurs du profil | lues par l'interface seule ; une partie jamais lue (voir 0.1) |
-| commande sans bouton | acquittée sans émission, ou rejoue une autre trame (CAME) |
-| portail pas à pas | absent (repris de la PR #146, fermée) |
-| bande par appareil | non contrôlée |
+| encodeurs | `keeloq`, `somfy-rts`, `raw-replay`, `fixed-code` (CAME TOP-432, à essayer sur un vrai portail) ; `io-homecontrol` en cours (#87) |
+| protocoles | déclarés dans `profiles.json` (`profalux`, `rts`, `came`, `came-top432`) : codes des commandes, trames par appui, trame d'apprentissage, procédures. Le firmware les lit (`catalog.c`) |
+| boutons | portés par le **type** (`commands`, `buttons`) ; le protocole dit s'il les impose (`fixed`) ou non (`free`) |
+| types par profil | une liste (`types`) dans le schéma, mais un seul type par profil : la fiche n'en retient qu'un, et le générateur comme le boîtier refusent davantage |
+| type de l'appareil | la **clé** du type dans la fiche (`volet`, `portail`), attribuée par le profil choisi à l'ajout ; Home Assistant reçoit la famille et la classe du type |
+| procédures d'ajout | déclarées par protocole et par méthode, avec les textes du profil (`before`, `gestures`). Un seul écran les déroule (`AddFlow.vue`, adresse `#remotes/ajout/<profil>`) : il lit les étapes, et chaque méthode n'apporte que ce qui parle à son API (identifier, capturer, émettre, piloter, enregistrer). Retirer une étape du catalogue la retire de l'écran |
+| pavé de commande | choisi d'après les boutons du type (`DevicePad.vue`) : un bouton pas à pas donne le bouton unique du portail, sinon ▲ ■ ▼ ; le même dans l'onglet Volets et à l'étape « tester » |
+| héritage | `inherits`, résolu par le générateur et par le boîtier, sans boucle |
+| schéma | `profiles.schema.json` ; le générateur engendre les types TypeScript et refuse un catalogue que le firmware ne saurait pas lire |
+| fiches d'avant #134 | migrées au démarrage : le numéro de type (mode legacy) devient sa clé, et chaque fiche reçoit son profil |
+| commande sans bouton | refusée, jamais acquittée sans émission |
+| portail pas à pas | cycle déclaré par le type, suivi par le boîtier, plusieurs appuis espacés pour atteindre l'état demandé |
+| bande par appareil | contrôlée à l'enregistrement, à la capture et à l'émission (section 7) |
+| puissance | `max_dbm` est déclaré par chaque carte mais lu par aucun code |
+| profil écrit par l'utilisateur | enregistré sur le boîtier (Appareils › Profils) : il dérive d'un profil existant et ne garde que ce qu'il change. Le lecteur du catalogue le contrôle champ par champ (`catalog_load_user`), le boîtier contrôle la bande de sa carte et refuse de supprimer un profil utilisé. Fichier `profiles-user.json` du SPIFFS (survit à la mise à jour), compris dans la sauvegarde. Éditeur en champs ou en JSON, import et copie du JSON. « Ajouter à OpenProfalux » ouvre sur GitHub la proposition qui crée `profiles/<id>.json` |
+| profils proposés | un fichier par profil dans `profiles/` (même forme qu'un profil du boîtier), assemblés au catalogue embarqué par `tools/assemble_profiles.py` ; le générateur les contrôle en CI avec les règles d'un profil dérivé, lues dans `catalog.h` |

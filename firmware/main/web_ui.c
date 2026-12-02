@@ -5,6 +5,7 @@
 #include "shutters.h"
 #include "cfg_model.h"   /* tx_override_t (TXOVR_*) : tri-etat des options d'emission par appareil */
 #include "pfx_enrol.h"
+#include "catalog.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : refuser une adresse Somfy = identite 0x067 */
 #include "somfy_rts.h"  /* SOMFY_RTS_ADDR_MAX */
 #include <ctype.h>
@@ -350,8 +351,9 @@ static esp_err_t h_shutter(httpd_req_t *r) {
     cJSON *val = cJSON_GetObjectItem(j, "value");
     int rc = (id && cmd) ? shutters_cmd_synced(id, cmd, val ? (int)val->valuedouble : 0) : -1;
     cJSON_Delete(j);
-    char resp[56];
-    snprintf(resp, sizeof(resp), "{\"ok\":%d,\"busy\":%d,\"tx_marc\":%d}", rc == 0 ? 1 : 0, rc == SH_CMD_BUSY ? 1 : 0, g_tx_marc);
+    char resp[72];
+    snprintf(resp, sizeof(resp), "{\"ok\":%d,\"busy\":%d,\"refused\":%d,\"tx_marc\":%d}",
+             rc == 0 ? 1 : 0, rc == SH_CMD_BUSY ? 1 : 0, rc == SH_CMD_REFUSED ? 1 : 0, g_tx_marc);
     httpd_resp_sendstr(r, resp);
     return ESP_OK;
 }
@@ -367,6 +369,45 @@ static esp_err_t h_volet_delete(httpd_req_t *r) {
     return ESP_OK;
 }
 
+/* ── /api/profiles/user : les profils de l'utilisateur (docs/PROFILES.md, section 5) ──
+ * GET : la liste. POST : un profil derive a enregistrer (ajoute, ou remplace par son id). POST .../delete {"id"} :
+ * le supprimer. Reponse {"ok":1} ou {"ok":0,"err":"<raison>"} : c'est le boitier qui decide, l'ecran le dit. */
+static esp_err_t send_verdict(httpd_req_t *r, int rc, const char *why) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "ok", rc == 0 ? 1 : 0);
+    if (rc != 0) cJSON_AddStringToObject(o, "err", why && why[0] ? why : "refuse");
+    char *js = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = js ? httpd_resp_sendstr(r, js) : httpd_resp_send_500(r);
+    free(js);
+    return e;
+}
+static esp_err_t h_user_profiles(httpd_req_t *r) {
+    char *js = shutters_user_profiles_json();
+    if (!js) return httpd_resp_send_500(r);
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = httpd_resp_sendstr(r, js);
+    free(js);
+    return e;
+}
+static esp_err_t h_user_profile_save(httpd_req_t *r) {
+    char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    const char *why = NULL;
+    int rc = shutters_user_profile_save(body, &why);
+    free(body);
+    return send_verdict(r, rc, why);
+}
+static esp_err_t h_user_profile_delete(httpd_req_t *r) {
+    char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    cJSON *j = cJSON_Parse(body); free(body);
+    if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
+    const char *why = NULL;
+    int rc = shutters_user_profile_delete(jstr(j, "id"), &why);
+    cJSON_Delete(j);
+    return send_verdict(r, rc, why);
+}
+
 /* ── /api/volet/rename : {"id":"ancien","name":"nouveau"} -> change l'id + met a jour les references.
  * -4 = nom deja pris (on le signale pour un message clair cote UI). ── */
 static esp_err_t h_volet_rename(httpd_req_t *r) {
@@ -380,14 +421,13 @@ static esp_err_t h_volet_rename(httpd_req_t *r) {
     return ESP_OK;
 }
 
-/* ── /api/volet/type : {"id":"...","type":N} -> corrige le dev_type d'un appareil existant.
+/* ── /api/volet/type : {"id":"...","type":"<cle>"} -> corrige le type (catalogue) d'un appareil existant.
  * Repare un type mal attribue (volet/portail) sans reenroler : identite, compteur, captures conserves. */
 static esp_err_t h_volet_type(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
-    cJSON *ty = cJSON_GetObjectItem(j, "type");
-    int rc = shutters_set_type(jstr(j, "id"), ty ? (uint8_t)cJSON_GetNumberValue(ty) : 0);
+    int rc = shutters_set_type(jstr(j, "id"), jstr(j, "type"));   /* une cle que le catalogue ne declare pas : refusee */
     cJSON_Delete(j);
     httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
     return ESP_OK;
@@ -422,7 +462,7 @@ static esp_err_t h_learn_assign(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
-    int rc = shutters_learn_assign(jstr(j, "id"), jstr(j, "action"), jstr(j, "bits"));
+    int rc = shutters_learn_assign(jstr(j, "id"), jstr(j, "action"), jstr(j, "bits"), jstr(j, "profile"));   /* profil choisi a l'ajout */
     cJSON_Delete(j); s_lready = false;
     httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
     return ESP_OK;
@@ -482,6 +522,10 @@ static esp_err_t h_orientation(httpd_req_t *r) {
     httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
     return ESP_OK;
 }
+/* Refus d'une frequence hors des bandes de la carte (garde de bande, #134) : champ err, lu par l'interface
+ * (domain.ts, OUT_OF_BAND). */
+#define API_ERR_OUT_OF_BAND "band"
+
 /* /api/volet/txparams : edition PAR APPAREIL de la porteuse, du TE, du bit de repetition et du RMT
  * (etage 2, issue #111 ; panneau avance). freq_khz/te_us a 0 = heriter du defaut ; tx_rpt/tx_rmt =
  * tri-etat (0 heriter, 1 off, 2 on). Chaque appareil garde SES valeurs : en regler un ne touche aucun
@@ -501,9 +545,9 @@ static esp_err_t h_volet_txparams(httpd_req_t *r) {
         cJSON_IsNumber(xp) ? (int)xp->valuedouble : -1,
         cJSON_IsNumber(xm) ? (int)xm->valuedouble : -1,
         cJSON_IsNumber(fb) ? (int)fb->valuedouble : 0,
-        jstr(j, "marque"));
+        jstr(j, "marque"), jstr(j, "profile"));
     cJSON_Delete(j);
-    httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
+    httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : rc == SH_TX_OUT_OF_BAND ? "{\"ok\":0,\"err\":\"" API_ERR_OUT_OF_BAND "\"}" : "{\"ok\":0}");
     return ESP_OK;
 }
 /* /api/volet/order : {"ids":["id1","id2",...]} dans l'ordre d'affichage voulu.
@@ -944,9 +988,9 @@ static esp_err_t h_backup(httpd_req_t *r) {
     free(js);
     return e;
 }
-/* Une sauvegarde peut depasser les 8 Ko des autres requetes : jusqu'a 24 volets,
- * dont des centrales a longue liste de membres. */
-#define RESTORE_MAX_BODY (24 * 1024)
+/* Une sauvegarde peut depasser les 8 Ko des autres requetes : jusqu'a 24 volets, dont des centrales a
+ * longue liste de membres, et des captures de rejeu. Le boitier refuse ce qui la ferait depasser. */
+#define RESTORE_MAX_BODY CFG_BACKUP_MAX
 /* Mauvais fichier ou copie absente : 400 ; copie ou NVS en echec cote boitier : 500 (#33).
  * La raison part dans le corps, l'UI l'affiche en clair. */
 static esp_err_t restore_reply(httpd_req_t *r, int rc, const char *err) {
@@ -1392,6 +1436,7 @@ static void pfx_capture_task(void *arg) {
  * graves dans la fiche du volet au save (issue #111). Tri-etat tx_override_t pour rpt/rmt. */
 static enrol_tx_t s_enrol_tx = { 0, 0, TXOVR_INHERIT, TXOVR_INHERIT };   /* regles dans enrol_tx.h (issue #159) */
 static char      s_enrol_marque[SH_ID_LEN] = "";
+static char      s_enrol_profile[CATALOG_ID_MAX] = "";   /* le profil choisi dans la pyramide */
 /* cJSON bool/number -> tri-etat tx_override_t (absent = heriter). */
 static uint8_t txovr_of(cJSON *j, const char *key) {
     cJSON *x = cJSON_GetObjectItem(j, key);
@@ -1405,6 +1450,18 @@ static enrol_tx_t enrol_tx_request(cJSON *j) {
     return (enrol_tx_t){ .freq_khz = cJSON_IsNumber(fk) ? (uint32_t)fk->valuedouble : 0,
                          .te_us    = cJSON_IsNumber(tu) ? (uint32_t)tu->valuedouble : 0,
                          .rpt = txovr_of(j, "tx_repeat_bit"), .rmt = txovr_of(j, "tx_rmt") };
+}
+/* Garde de bande (#134, etape 7) : la porteuse demandee par une requete d'enrolement (capture OU apprentissage)
+ * doit etre couverte par une radio de la carte. 0 = heriter du profil, toujours accepte. Une seule regle pour
+ * les deux requetes ; l'emission ne partirait de toute facon pas (cc1101.c). */
+static bool enrol_tx_in_band(const enrol_tx_t *request, const char *what) {
+    if (!request->freq_khz || cc1101_radio_for_khz(request->freq_khz) >= 0) return true;
+    ESP_LOGE(TAG, "PFX %s refusee : %u kHz hors des bandes de la carte", what, (unsigned)request->freq_khz);
+    return false;
+}
+static esp_err_t enrol_tx_refuse_band(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"" API_ERR_OUT_OF_BAND "\"}");
 }
 /* Pose les reglages de la session sur la radio de l'enrolement (pfx_enrol). */
 static void enrol_tx_apply(void) {
@@ -1422,10 +1479,13 @@ static esp_err_t h_pfx_capture(httpd_req_t *r) {
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
     cJSON *mo = cJSON_GetObjectItem(j, "model");
     s_pcap_model = cJSON_IsNumber(mo) ? (int)mo->valuedouble : -1;
-    /* Reglages du profil (facultatifs) : memorises pour la fiche, et poses pour l'apprentissage. */
+    /* Reglages du profil (facultatifs) : memorises pour la fiche, et poses pour l'apprentissage. Une porteuse
+     * hors des bandes de la carte est refusee AVANT la capture, pour que l'ecran le dise (#134, etape 7). */
     enrol_tx_t request = enrol_tx_request(j);
+    if (!enrol_tx_in_band(&request, "CAPTURE")) { cJSON_Delete(j); return enrol_tx_refuse_band(r); }
     enrol_tx_capture(&s_enrol_tx, &request);
     strlcpy(s_enrol_marque, jstr(j, "marque") ?: "", SH_ID_LEN);
+    strlcpy(s_enrol_profile, jstr(j, "profile") ?: "", sizeof s_enrol_profile);
     enrol_tx_apply();
     cJSON_Delete(j);
     ESP_LOGW(TAG, "PFX CAPTURE: requete recue (model=%d, active=%d)", s_pcap_model, s_pcap_active);
@@ -1482,9 +1542,11 @@ static esp_err_t h_pfx_renew(httpd_req_t *r) {
  * boitier emettra (issue #159). */
 static esp_err_t h_pfx_get(httpd_req_t *r) {
     pfx_ident_t id; bool active = pfx_enrol_get(&id);
-    char serial[SH_SERIAL_LEN], remote[SH_SERIAL_LEN];
-    snprintf(serial, sizeof(serial), "0x%07X", (unsigned)id.serial);
-    snprintf(remote, sizeof(remote), "0x%07X", (unsigned)id.remote);
+    /* Construit avec cJSON : la liste des modeles vient du catalogue, sa longueur n'est pas bornee ici,
+     * et un nom y est echappe. */
+    char serial[12], remote[12];
+    snprintf(serial, sizeof serial, "0x%07X", (unsigned)id.serial);
+    snprintf(remote, sizeof remote, "0x%07X", (unsigned)id.remote);
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "active", active ? 1 : 0);
     cJSON_AddNumberToObject(o, "learn_ok", eg_learn_allowed(&s_egate) ? 1 : 0);
@@ -1499,21 +1561,22 @@ static esp_err_t h_pfx_get(httpd_req_t *r) {
     cJSON_AddNumberToObject(tx, "te_us", s_enrol_tx.te_us);
     cJSON_AddNumberToObject(tx, "tx_rpt", s_enrol_tx.rpt);
     cJSON_AddNumberToObject(tx, "tx_rmt", s_enrol_tx.rmt);
+    /* Les modeles du catalogue, et le profil qui reconnait chacun (l'interface y lit les gestes). */
     cJSON *models = cJSON_AddArrayToObject(o, "models");
-    int nm = pfx_enrol_model_count();
-    for (int i = 0; i < nm; i++) {
-        const pfx_model_t *m = pfx_enrol_model(i);
+    for (int i = 0; i < catalog_model_count(); i++) {
+        const catalog_model_t *m = catalog_model(i);
         cJSON *e = cJSON_CreateObject();
         cJSON_AddStringToObject(e, "name", m->name);
-        cJSON_AddStringToObject(e, "routine", m->routine);
+        cJSON_AddStringToObject(e, "profile", m->profile);
         cJSON_AddItemToArray(models, e);
     }
-    char *js = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-    if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "memoire");
+    char *js = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
     httpd_resp_set_type(r, "application/json");
-    esp_err_t e = httpd_resp_sendstr(r, js);
+    if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "memoire");
+    esp_err_t res = httpd_resp_sendstr(r, js);
     free(js);
-    return e;
+    return res;
 }
 static esp_err_t h_pfx_learn(httpd_req_t *r) {
     httpd_resp_set_type(r, "application/json");
@@ -1534,8 +1597,12 @@ static esp_err_t h_pfx_learn(httpd_req_t *r) {
     cJSON *j = body ? cJSON_Parse(body) : NULL; free(body);
     bool given = cJSON_IsObject(j) && j->child;
     enrol_tx_t request = enrol_tx_request(j);
+    if (given && !enrol_tx_in_band(&request, "APPRENTISSAGE")) { cJSON_Delete(j); return enrol_tx_refuse_band(r); }
     enrol_tx_learn(&s_enrol_tx, &request, given);
     if (given && jstr(j, "marque")) strlcpy(s_enrol_marque, jstr(j, "marque"), SH_ID_LEN);
+    /* Le profil aussi : choisi de nouveau entre la capture et l'emission (un autre modele dans l'ecran d'ajout),
+     * c'est celui de l'apprentissage que la fiche doit porter a l'enregistrement (revue de la PR #156). */
+    if (given && jstr(j, "profile")) strlcpy(s_enrol_profile, jstr(j, "profile"), sizeof s_enrol_profile);
     enrol_tx_apply();
     cJSON_Delete(j);
     int rc = pfx_enrol_emit_learn();
@@ -1658,7 +1725,7 @@ static esp_err_t h_somfy_create(httpd_req_t *r) {
         err = "adresse invalide : un nombre de 1 a 0xFFFFFF (24 bits)";
     else if (pfx_key_for_serial(address, NULL, NULL))
         err = "adresse reservee (ressemble a une identite Profalux 0x067), choisis-en une autre";
-    sh_somfy_create_t rc = err ? SH_SOMFY_INVALID : shutters_create_virtual_somfy(id, address);
+    sh_somfy_create_t rc = err ? SH_SOMFY_INVALID : shutters_create_virtual_somfy(id, address, jstr(j, "profile"));
     if (!err) switch (rc) {
         case SH_SOMFY_CREATED:       break;
         case SH_SOMFY_NAME_TOO_LONG: err = "nom trop long (accents comptes double)"; break;
@@ -1681,11 +1748,12 @@ static esp_err_t h_rejeu_create(httpd_req_t *r) {
     cJSON *j = cJSON_Parse(body); free(body);
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
     const char *id = jstr(j, "id");
-    int type = (int)cJSON_GetNumberValue(cJSON_GetObjectItem(j, "type"));   /* dev_type_t */
+    const char *type = jstr(j, "type");   /* cle d'un type du catalogue */
     const char *err = NULL;
     if (!id || !*id) err = "nom manquant";
     else if (strchr(id, ',')) err = "virgule dans le nom";
-    int rc = err ? -1 : shutters_create_rejeu(id, (uint8_t)type);
+    else if (!catalog_type(type)) err = "type inconnu du catalogue";
+    int rc = err ? -1 : shutters_create_rejeu(id, type);
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "ok", rc == 0 ? 1 : 0);
     if (err) cJSON_AddStringToObject(o, "err", err);
@@ -1711,9 +1779,13 @@ static esp_err_t h_rejeu_capture(httpd_req_t *r) {
     cJSON *bwj = cJSON_GetObjectItem(j, "bandwidth_khz");
     if (cJSON_IsNumber(drj) && cJSON_IsNumber(bwj))
         cc1101_set_capture_rx((uint32_t)drj->valuedouble, (uint32_t)bwj->valuedouble);
-    int n = (id && cmd) ? shutters_rejeu_capture(id, cmd, radio, freq_khz) : -1;
+    bool backup_full = false;
+    const char *profile = jstr(j, "profile");   /* le profil choisi a l'ajout : il dit la modulation et le decodage */
+    int n = (id && cmd) ? shutters_rejeu_capture(id, cmd, radio, freq_khz, profile, &backup_full) : -1;
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "n", n);
+    if (backup_full) cJSON_AddBoolToObject(o, "backup_full", true);   /* refusee : la sauvegarde deborderait */
+    if (n == SHUTTERS_CAPTURE_UNDECODED) cJSON_AddBoolToObject(o, "undecoded", true);   /* code fixe : aucune trame de son protocole */
     char *js = cJSON_PrintUnformatted(o);
     cJSON_Delete(o); cJSON_Delete(j);
     httpd_resp_set_type(r, "application/json");
@@ -1729,14 +1801,15 @@ static esp_err_t h_pfx_save_volet(httpd_req_t *r) {
     pfx_ident_t id; bool active = pfx_enrol_get(&id);
     int rc = -1;
     if (active && name && *name)
-        rc = shutters_create_virtual(name, id.serial, id.counter);
+        rc = shutters_create_virtual(name, id.serial, id.counter, s_enrol_profile[0] ? s_enrol_profile : NULL);
     if (rc == 0) {
         /* Grave dans la fiche les params d'emission resolus du profil (issue #111) : la porteuse de la
          * marque, le TE, le bit de repetition et le RMT. Les commandes ulterieures de CE volet
          * reemettront avec SES valeurs, sans toucher aux autres marques sur la meme radio. L'UI peut
          * aussi surcharger chaque valeur dans le panneau avance ("marque" absente -> inchangee). */
         shutters_set_tx_params(name, s_enrol_tx.freq_khz, s_enrol_tx.te_us, s_enrol_tx.rpt, s_enrol_tx.rmt, 0,
-                               s_enrol_marque[0] ? s_enrol_marque : NULL);   /* enrolement KeeLoq : pas de frame_bits */
+                               s_enrol_marque[0] ? s_enrol_marque : NULL,
+                               s_enrol_profile[0] ? s_enrol_profile : NULL);   /* enrolement KeeLoq : pas de frame_bits */
         pfx_enrol_confirm(); pfx_enrol_forget(); eg_reset(&s_egate);   /* moteur valide ; l'identite vit desormais dans le volet */
         enrol_tx_end();
     }
@@ -2164,6 +2237,9 @@ void web_ui_start(void) {
     reg(s, "/api/backup",       HTTP_GET,  h_backup);
     reg(s, "/api/log",          HTTP_GET,  h_log);
     reg(s, "/api/restore",      HTTP_POST, h_restore);
+    reg(s, "/api/profiles/user",        HTTP_GET,  h_user_profiles);
+    reg(s, "/api/profiles/user",        HTTP_POST, h_user_profile_save);
+    reg(s, "/api/profiles/user/delete", HTTP_POST, h_user_profile_delete);
     reg(s, "/api/restore/undo", HTTP_GET,  h_restore_undo_get);
     reg(s, "/api/restore/undo", HTTP_POST, h_restore_undo);
     reg(s, "/api/mqtt/discover", HTTP_GET, h_mqtt_discover);

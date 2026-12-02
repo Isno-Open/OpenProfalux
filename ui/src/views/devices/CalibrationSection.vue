@@ -14,7 +14,8 @@ const stopwatch = ref<{ direction: Direction; start: number; id: string } | null
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, watch } from 'vue';
-import { state, refresh, toast, typeOf } from '../../store';
+import { state, refresh, toast } from '../../store';
+import { typeOf } from '../../profiles';
 import { navigate } from '../../router';
 import api from '../../api/index';
 import { BUTTON, SECTION, TAB, TONE } from '../../domain';
@@ -26,7 +27,7 @@ import OpStatline from '../../components/base/OpStatline.vue';
 
 const DEFAULT_TRAVEL_S = { min: 1, max: 180 };
 const TICK_MS = 100;
-const shutters = computed(() => (state.status?.volets ?? []).filter(d => !d.central && !d.zone && typeOf(d).positional));
+const shutters = computed(() => (state.status?.volets ?? []).filter(d => !d.central && !d.zone && typeOf(d).timed));
 const id = ref<string | number>(stopwatch.value?.id ?? '');
 watch(shutters, list => { const first = list[0]; if (!id.value && first) id.value = first.id; }, { immediate: true });
 const shutter = computed(() => shutters.value.find(x => x.id === id.value) ?? null);

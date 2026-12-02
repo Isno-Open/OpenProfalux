@@ -17,8 +17,8 @@
       "pins": { "sck": 8, "miso": 3, "mosi": 10, "cs": 4, "gdo0": 5, "gdo2": -1 } }
   ],
   "ui": { "button": 9, "led": -1, "led_active_high": true },
-  "region": "eu",
+  "region": "chip",
   "bands_allowed_khz": [
-    { "radio": "868", "low": 863000, "high": 870000, "carrier_khz": 868350, "max_dbm": 10 }
+    { "radio": "868", "carrier_khz": 868350, "max_dbm": 10 }
   ]
 }

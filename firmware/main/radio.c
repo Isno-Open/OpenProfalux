@@ -46,10 +46,18 @@ void radio_tx(const char *bits, int repeats) {
     xSemaphoreGive(s_mtx);
 }
 
-void radio_tx_device(const char *bits, int repeats, const tx_params_t *p) {
-    if (!bits || !bits[0] || !s_mtx) return;
-    if (!p) { radio_tx(bits, repeats); return; }
+int radio_tx_device(const char *bits, int repeats, const tx_params_t *p) {
+    if (!bits || !bits[0] || !s_mtx) return -1;
+    if (!p) { radio_tx(bits, repeats); return 0; }
+    bool was = s_paused; s_paused = true;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
+    /* La radio dont la bande declaree contient la porteuse de l'appareil (p.ex. la radio 433 d'une carte a deux
+     * radios, pour un profil KeeLoq a 433), comme radio_tx_ook_pulses ; sans porteuse propre, ou sans radio qui la
+     * couvre, l'active (la garde de bande refusera alors une porteuse hors de sa bande). */
+    const int prev = cc1101_active_radio();
+    int idx = p->freq_khz ? cc1101_radio_for_khz(p->freq_khz) : -1;
+    if (idx < 0) idx = prev;
+    if (idx != prev) cc1101_select(idx);
     /* Sauve l'etat courant, applique les params de l'appareil, emet, restaure : une autre marque
      * sur la meme radio ne doit jamais heriter de la porteuse ou des options de la precedente. */
     uint32_t f0 = cc1101_get_freq_khz(), te0 = cc1101_get_tx_te();
@@ -58,12 +66,15 @@ void radio_tx_device(const char *bits, int repeats, const tx_params_t *p) {
     if (p->te_us)    cc1101_set_tx_te(p->te_us);
     if (p->rpt >= 0) cc1101_set_tx_repeat_bit(p->rpt != 0);
     if (p->rmt >= 0) cc1101_set_tx_rmt(p->rmt != 0);
-    cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);
+    const int r = cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);   /* -1 : garde de bande, rien emis */
     if (p->freq_khz) cc1101_set_freq_khz(f0);
     if (p->te_us)    cc1101_set_tx_te(te0);
     if (p->rpt >= 0) cc1101_set_tx_repeat_bit(rpt0);
     if (p->rmt >= 0) cc1101_set_tx_rmt(rmt0);
+    if (idx != prev) cc1101_select(prev);   /* rend la main a la radio d'avant (la primaire) */
     xSemaphoreGive(s_mtx);
+    s_paused = was;
+    return r;
 }
 
 /* Coeur de l'ecoute dediee : SUPPOSE le mutex pris et l'ecoute permanente en pause, et travaille
@@ -143,11 +154,11 @@ int radio_listen_confirmed_on(int idx, uint32_t timeout_ms, char *buf, int max, 
     return radio_listen_confirmed_on_freq(idx, 0, timeout_ms, buf, max, full);
 }
 
-/* Capture BRUTE OOK sur la radio idx (issue #95) : selectionne la puce sous mutex (p.ex. la 433
+/* Capture BRUTE sur la radio idx (issue #95) : selectionne la puce sous mutex (p.ex. la 433
  * pour un portail CAME), capture les impulsions brutes via cc1101_rx_capture_pulses, puis rend la
  * main a la primaire. Meme patron que radio_listen_confirmed_on. Rend le nb d'impulsions (>0),
  * <0 si rien/erreur. Appele par le moteur de capture (rf_capture.c). */
-int radio_capture_raw_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out) {
+int radio_capture_raw_on_freq(int idx, uint32_t freq_khz, modem_t modem, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out) {
     if (idx < 0 || idx >= cc1101_radio_count()) return -1;
     if (!s_mtx) return -1;
     bool was = s_paused; s_paused = true;
@@ -156,7 +167,7 @@ int radio_capture_raw_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, u
     cc1101_select(idx);
     uint32_t back = cc1101_get_freq_khz();
     if (freq_khz) cc1101_set_freq_khz(freq_khz);   /* capturer a la frequence du PROFIL de marque, pas celle de la box */
-    int r = cc1101_rx_capture_pulses(timeout_ms, levels, us, max, rssi_out);
+    int r = cc1101_rx_capture_pulses(timeout_ms, modem, levels, us, max, rssi_out);
     if (freq_khz) cc1101_set_freq_khz(back);       /* restaurer la porteuse de idx */
     cc1101_select(prev);         /* rend la main a la radio primaire (868) */
     xSemaphoreGive(s_mtx);
@@ -164,7 +175,7 @@ int radio_capture_raw_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, u
     return r;
 }
 int radio_capture_raw_on(int idx, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out) {
-    return radio_capture_raw_on_freq(idx, 0, timeout_ms, levels, us, max, rssi_out);
+    return radio_capture_raw_on_freq(idx, 0, MODEM_OOK, timeout_ms, levels, us, max, rssi_out);
 }
 
 /* Train d'impulsions OOK sur une autre porteuse (voir radio.h). Ecoute en pause + mutex, le
@@ -173,6 +184,9 @@ int radio_capture_raw_on(int idx, uint32_t timeout_ms, uint8_t *levels, uint16_t
  * front-end est adapte a 433) ; sinon on retune la radio active, comme avant. Dans tous les cas
  * on rend la main a la radio primaire (868) a la fin. */
 int radio_tx_ook_pulses(uint32_t freq_khz, const uint8_t *levels, const uint32_t *us, int n) {
+    return radio_tx_pulses(freq_khz, MODEM_OOK, levels, us, n);
+}
+int radio_tx_pulses(uint32_t freq_khz, modem_t modem, const uint8_t *levels, const uint32_t *us, int n) {
     if (!s_mtx || !levels || !us || n <= 0) return -1;
     bool was = s_paused; s_paused = true;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
@@ -180,14 +194,14 @@ int radio_tx_ook_pulses(uint32_t freq_khz, const uint8_t *levels, const uint32_t
     int idx = cc1101_radio_for_khz(freq_khz);   /* radio dont la bande declaree contient freq_khz */
     if (idx < 0) idx = prev;                     /* aucune radio dediee : retune l'active (ancien comportement) */
     cc1101_select(idx);
-    ESP_LOGI(TAG, "emission OOK sur radio %d a %u kHz (%d impulsions)", idx, (unsigned)freq_khz, n);
+    ESP_LOGI(TAG, "emission %s sur radio %d a %u kHz (%d impulsions)", modulation_name(modem.mod), idx, (unsigned)freq_khz, n);
     uint32_t back = cc1101_get_freq_khz();
     int r = cc1101_set_freq_khz(freq_khz);
-    if (r == 0) r = cc1101_tx_ook_pulses(levels, us, n);
+    if (r == 0) r = cc1101_tx_pulses(modem, levels, us, n);
     /* retablit la porteuse de cette radio, quoi qu'il arrive. Un echec n'est plus avale : la radio
      * resterait a freq_khz alors que l'emission se disait reussie (revue de la PR #86). */
     if (cc1101_set_freq_khz(back) != 0) {
-        ESP_LOGE(TAG, "radio %d : porteuse %u kHz non retablie apres l'emission OOK", idx, (unsigned)back);
+        ESP_LOGE(TAG, "radio %d : porteuse %u kHz non retablie apres l'emission brute", idx, (unsigned)back);
         r = -1;
     }
     cc1101_select(prev);         /* rend la main a la radio primaire (868) */

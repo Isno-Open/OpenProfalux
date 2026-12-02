@@ -34,12 +34,10 @@
     "led_active_high": true,
     "led_ws2812": true
   },
-  "region": "eu",
+  "region": "chip",
   "bands_allowed_khz": [
     {
       "radio": "868",
-      "low": 863000,
-      "high": 870000,
       "carrier_khz": 868350,
       "max_dbm": 10
     }

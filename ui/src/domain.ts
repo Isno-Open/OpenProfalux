@@ -2,40 +2,46 @@
 // s'y refere par leur nom. Les valeurs qui partent sur le fil (firmware, profiles.json, adresses) gardent la
 // forme que le firmware attend : seul le nom, cote interface, est en anglais.
 
+import type { Encoder, Modulation } from './api/catalog.generated';
+
 type ValueOf<T> = T[keyof T];
 
 /* Commandes d'un appareil (corps de /api/shutter, /api/pfx/cmd, captures). */
-export const COMMAND = { up: 'up', stop: 'stop', down: 'down', position: 'pos', prog: 'prog' } as const;
+/* step : un appui du bouton pas a pas d'un portail (le boitier suit son cycle ; #134, etape 5). */
+export const COMMAND = { up: 'up', stop: 'stop', down: 'down', position: 'pos', prog: 'prog', step: 'step' } as const;
 export type Command = ValueOf<typeof COMMAND>;
 /* Les trois commandes d'un pave, dans l'ordre d'affichage. */
 export const MOVE_COMMANDS = [COMMAND.up, COMMAND.stop, COMMAND.down] as const;
 export type MoveCommand = (typeof MOVE_COMMANDS)[number];
 const COMMAND_VALUES: readonly string[] = Object.values(COMMAND);
-/* Une commande lue dans profiles.json (types[].capture) : verifiee avant d'etre envoyee. */
+/* Une commande lue ailleurs que dans le code (choix d'une liste) : verifiee avant d'etre envoyee. */
 export const isCommand = (value: string): value is Command => COMMAND_VALUES.includes(value);
+const MOVE_VALUES: readonly string[] = MOVE_COMMANDS;
+export const isMoveCommand = (value: string): value is MoveCommand => MOVE_VALUES.includes(value);
 /* Serial vide d'une telecommande (aucune trame, aucune identite) dans les reponses du firmware. */
 export const NO_SERIAL = '0x0000000';
 /* Choix « nouvel appareil » d'une liste de puces (valeur interne, jamais un nom d'appareil valide). */
 export const NEW_DEVICE = '__new';
 
-/* Types d'appareil : cles de profiles.json « types », et leur code dans la fiche (champ type). */
+/* Types d'appareil : cles du catalogue « types ». Leur numero dans la fiche (mode legacy) est dans le catalogue. */
 export const DEVICE_TYPE = { shutter: 'volet', gate: 'portail' } as const;
 export type DeviceType = ValueOf<typeof DEVICE_TYPE>;
-export const DEVICE_TYPE_CODE = { shutter: 0, gate: 1 } as const;
+/* Encodeurs du firmware (catalogue, protocols[].encoder) : du code, que l'interface nomme pour choisir un parcours. */
+export const ENCODER = { keeloq: 'keeloq', somfyRts: 'somfy-rts', rawReplay: 'raw-replay', fixedCode: 'fixed-code' } as const satisfies Record<string, Encoder>;
 
 /* Protocole d'un appareil virtuel (champ proto). */
 export const PROTOCOL = { somfy: 'somfy', profalux: 'profalux' } as const;
 export type Protocol = ValueOf<typeof PROTOCOL>;
 
-/* Mecanisme d'un profil (profiles.json « mecanisme ») et d'un appareil. */
+/* Mecanisme d'un profil (deduit de sa methode et de son protocole) et d'un appareil. */
 export const MECHANISM = { enrolment: 'enrolement', replay: 'rejeu', clone: 'cloner' } as const;
 export type Mechanism = ValueOf<typeof MECHANISM>;
 
-/* Parcours d'ajout d'un profil (profiles.json « flow »). */
+/* Parcours d'ajout d'un profil (deduit de sa methode et de son encodeur, profiles.ts). */
 export const FLOW = { learn: 'learn', replay: 'rejeu', enrolPfx: 'enrol-pfx', createSomfy: 'create-somfy' } as const;
 export type Flow = ValueOf<typeof FLOW>;
 
-/* Marques nommees par le code (profiles.json « marque »). */
+/* Marques nommees par le code (catalogue « brand », et champ marque des fiches). */
 export const BRAND = { profalux: 'Profalux', somfy: 'Somfy RTS', came: 'CAME' } as const;
 
 /* Role d'un appareil (profiles.json « roles », membres permis d'une centrale ou d'une zone). */
@@ -69,6 +75,9 @@ export const CERT_ERROR = { noRoom: 'no_room', lost: 'lost', noMemory: 'no_memor
 export const PAIR_ERROR = { ...CERT_ERROR, bundle: 'bundle', enroll: 'enroll' } as const;   // les refus de certificats, plus ceux du portail
 /* Refus d'une demande d'appairage : le boitier est deja appaire (champ err). */
 export const CLOUD_ALREADY_PAIRED = 'paired';
+/* Refus d'une frequence hors des bandes de la carte (garde de bande, champ err ; firmware : API_ERR_OUT_OF_BAND). */
+export const OUT_OF_BAND = 'band';
+export const OUT_OF_BAND_TEXT = 'Fréquence hors des bandes de ce boîtier : rien ne serait émis. Choisis une fréquence que sa radio couvre.';
 
 /* Raisons de refus internes a l'interface (rejets de la couche api). */
 export const FAILURE = {
@@ -79,6 +88,8 @@ export const FAILURE = {
   github: 'github',            // verification GitHub finie sans resultat
   start: 'start',              // l'operation n'a pas demarre
   refused: 'refused',          // refus metier sans raison
+  backupFull: 'backupFull',    // la sauvegarde deborderait : capture refusee
+  undecoded: 'undecoded',      // code fixe : la capture ne contient aucune trame du protocole
 } as const;
 export type Failure = ValueOf<typeof FAILURE>;
 export const HTTP_UNAUTHORIZED = 401;
@@ -100,15 +111,30 @@ export const TAB = {
 export type TabId = ValueOf<typeof TAB>;
 export const SECTION = {
   add: 'add', devices: 'devices', central: 'central', calibration: 'calib', captured: 'list',
-  learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy',
+  learn: 'learn', replay: 'rejeu', procedure: 'ajout', profiles: 'profils',
   wifi: 'wifi', mqtt: 'mqtt', cloud: 'cloud',
   device: 'device', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;
 export type SectionId = ValueOf<typeof SECTION>;
+/* Le depot du projet sur GitHub, sa branche principale, et le dossier des profils proposes (un fichier par profil,
+   assemble au catalogue a la construction : tools/assemble_profiles.py). */
+export const PROJECT_REPO = 'https://github.com/Isno-Open/OpenProfalux';
+export const PROJECT_BRANCH = 'main';
+export const CONTRIB_DIR = 'profiles';
+/* Ce que fait l'ecran des profils, d'apres la suite de l'adresse : #remotes/profils/deriver/<base>,
+   #remotes/profils/modifier/<profil>, #remotes/profils/importer. Sans suite : la liste. */
+export const PROFILE_ACTION = { derive: 'deriver', edit: 'modifier', import: 'importer' } as const;
+export type ProfileAction = ValueOf<typeof PROFILE_ACTION>;
 /* Suite d'adresse qui ouvre la capture sur un appareil existant (#remotes/learn/-/<nom>). */
 export const EXISTING_DEVICE = '-';
 
 /* Champs d'emission reglables (cles de /api/volet/txparams). */
+/* Modulations d'une copie (firmware/main/modulation.h, MODULATION_NAMES ; le schema les enumere a l'identique) et celles
+   qui decalent la frequence, donc qui declarent une deviation (MODULATION_WITH_DEVIATION). Un protocole natif impose la
+   sienne : il la declare (protocols.<p>.modulation), et le profil ne la porte pas. */
+export const MODULATION = { ook: 'OOK', fsk2: '2-FSK', gfsk: 'GFSK' } as const satisfies Record<string, Modulation>;
+export const MODULATIONS_WITH_DEVIATION: readonly Modulation[] = [MODULATION.fsk2, MODULATION.gfsk];
+
 export const TX_FIELD = { frequency: 'freq_khz', te: 'te_us', repeat: 'tx_rpt', rmt: 'tx_rmt', frameBits: 'frame_bits' } as const;
 export type TxFieldName = ValueOf<typeof TX_FIELD>;
 /* Genre d'un champ d'emission, pour le controle qui le saisit. */

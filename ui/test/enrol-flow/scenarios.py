@@ -48,7 +48,10 @@ class Legacy:
 
 class Current:
     """Interface du depot (ui/, Vue)."""
-    def route(self): return f"remotes/enrol/{profile_index()}"
+    def route(self):
+        # Le profil d'enrolement est celui que le faux boitier annonce pour son modele (catalogue, #134) ; l'ecran
+        # d'ajout unique le deroule (#134, etape 8).
+        return f"remotes/ajout/{get('/api/pfx')['models'][0]['profile']}"
     def open(self, page):
         page.goto(f"{BASE}/#{self.route()}")
         page.wait_for_selector('.tx-params input[id$="-freq_khz"]', state="attached")

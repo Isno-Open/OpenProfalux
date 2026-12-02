@@ -9,6 +9,8 @@
 #include "cfg_model.h"
 #include "remote_battery.h"
 #include "pfx_enrol.h"
+#include "catalog.h"
+#include "step_cycle.h"      /* bouton pas a pas : le cycle du portail */
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
 #include "virt_counter.h"   /* compteur des telecommandes virtuelles a la restauration */
 #include "cover_attrs.h"    /* description d'un appareil pour le portail cloud (attrs) */
@@ -86,7 +88,9 @@ static bool     s_mqtt_ready = false;   /* true apres shutters_mqtt_announce() *
 static bool     s_log_frames = false;   /* publie toutes les trames captees en MQTT */
 static bool     s_mqtt_obey  = true;    /* la carte obeit-elle aux ordres cover MQTT (emission) ? defaut oui */
 /* La config persistante, telle que cfg_model.c la lit et l'ecrit. */
-static const cfg_model_t s_model = { &s_log_frames, s_remotes, &s_nremotes, s_volets, &s_nvolets };
+/* Point de montage de la partition SPIFFS "storage" : dataset de trames, ring RF, copie de config, captures. */
+#define SPIFFS_BASE "/spiffs"
+static const cfg_model_t s_model = { &s_log_frames, s_remotes, &s_nremotes, s_volets, &s_nvolets, SPIFFS_BASE };   /* captures de rejeu : SPIFFS */
 static bool     s_frames_dirty = false; /* dataset modifie -> a resauvegarder (SPIFFS) */
 static bool     s_ring_dirty = false;    /* ring RF modifie -> a resauvegarder (SPIFFS) */
 static bool     s_pos_dirty = false;     /* position d'un volet a changer/figer -> sauver la cfg (retenir la position au reboot) */
@@ -289,6 +293,12 @@ static volet_t *get_or_create(const char *id) {
     return v;
 }
 
+/* ── Profil d'un appareil (catalogue) ── */
+static const catalog_profile_t *profile_of(const volet_t *v) { return catalog_profile(v->profile); }
+/* Encodeur et profil d'un appareil : cfg_model.c (cfg_device_encoder, cfg_device_assign_profile), ou le
+ * banc cfg_store les eprouve. Sous LOCK. */
+static const catalog_profile_t *assign_profile(volet_t *v, const char *wanted) { return cfg_device_assign_profile(v, wanted); }
+
 /* nom volet -> slug HA-safe ([a-zA-Z0-9_-]) : espaces/accents interdits dans les topics
  * (decouverte HA ET command/state), sinon commandes/decouverte cassees. */
 static void slugify(char *dst, int cap, const char *src) { cover_slug(dst, (size_t)cap, src); }   /* une seule regle : cover_attrs.c */
@@ -315,9 +325,14 @@ int shutters_remote_dump(int i, int from, char *serial, int sser, char *name, in
 /* La serialisation et le rangement sont dans cfg_model.c / cfg_store.c. Les
  * echecs sont journalises : une NVS pleine faisait autrefois echouer TOUTES les
  * sauvegardes sans le moindre message. */
+/* Le dernier enregistrement a echoue : la config en memoire n'est pas celle de la NVS, et sera perdue au
+ * redemarrage. Annonce dans /api/status ("unsaved"), pour que l'interface le dise quel que soit le
+ * chemin (ajout, capture, reglage, mouvement). Une Super a perdu ainsi deux appareils sans un mot. */
+static bool s_cfg_unsaved;
 static esp_err_t save_cfg(void) {
     char key[8] = "";
     esp_err_t e = cfg_model_save(&s_model, key);
+    s_cfg_unsaved = e != ESP_OK;
     if (e != ESP_OK)
         ESP_LOGE(TAG, "save_cfg ECHEC sur '%s' : %s (%d volets)", key, esp_err_to_name(e), s_nvolets);
     return e;
@@ -329,7 +344,7 @@ static esp_err_t save_cfg(void) {
  * En SPIFFS, a cote du ring RF. Il vivait en NVS ("framesv2", jusqu'a 4 Ko) : le plus
  * gros occupant d'une NVS de 16 Ko qui saturait. Donnee NON critique (jeu de trames
  * pour la recherche) : une coupure en pleine ecriture n'en perd au pire que la fin. */
-#define FRAMES_FILE "/spiffs/frames.bin"
+#define FRAMES_FILE SPIFFS_BASE "/frames.bin"
 static void save_frames(void) {
     static uint32_t buf[FRAMES_MAX * 4];   /* records {serial, hop, t, bouton} */
     int n = 0;
@@ -393,7 +408,7 @@ static void build_frame_bits(char *out, uint32_t serial, uint8_t button, uint32_
 /* Persistance BORNEE du ring RF en NVS : on ne stocke que les METADONNEES {serial,bouton,hop,t,rssi}
  * (16 o/trame) et on RECONSTRUIT les bits au boot -> les trames restent REJOUABLES apres reboot/flash. */
 typedef struct { uint32_t serial, hop, t; uint8_t button; int8_t rssi; uint16_t _pad; } ringrec_t;
-#define RING_FILE "/spiffs/rfring.bin"
+#define RING_FILE SPIFFS_BASE "/rfring.bin"
 /* Conversion par blocs de RING_CHUNK, meme format de fichier qu'avant (int head, puis
  * s_rf_n enregistrements) : un tampon du ring entier immobilisait 16 Ko de RAM pour
  * une sauvegarde par minute au plus. Partage sans risque : load_ring tourne au
@@ -401,7 +416,7 @@ typedef struct { uint32_t serial, hop, t; uint8_t button; int8_t rssi; uint16_t 
 #define RING_CHUNK 64
 static ringrec_t s_ringchunk[RING_CHUNK];
 static void spiffs_mount(void) {   /* la NVS (16 Ko) ne tient pas le ring 300 -> SPIFFS (partition storage, 960 Ko) */
-    esp_vfs_spiffs_conf_t c = { .base_path = "/spiffs", .partition_label = "storage", .max_files = 4, .format_if_mount_failed = true };
+    esp_vfs_spiffs_conf_t c = { .base_path = SPIFFS_BASE, .partition_label = "storage", .max_files = 4, .format_if_mount_failed = true };
     esp_err_t e = esp_vfs_spiffs_register(&c);
     ESP_LOGI(TAG, "spiffs mount: %s", esp_err_to_name(e));
 }
@@ -516,24 +531,54 @@ static void migrate_tx_overrides(void) {
     bool changed = false;
     for (int i = 0; i < s_nvolets; i++) {
         volet_t *v = &s_volets[i];
-        if (!(v->virt && (volet_proto_t)v->proto == VOLET_PROTO_PROFALUX)) continue;
+        /* fiches d'avant les profils seulement : avec un profil, « heriter » veut dire heriter DU PROFIL, et
+         * l'ancien global l'ecraserait a chaque demarrage (revue de la PR #156) */
+        if (!(v->virt && (volet_proto_t)v->proto == VOLET_PROTO_PROFALUX) || v->profile[0]) continue;
         if (v->tx_rpt == TXOVR_INHERIT) { v->tx_rpt = rp ? TXOVR_ON : TXOVR_OFF; changed = true; }
         if (v->tx_rmt == TXOVR_INHERIT) { v->tx_rmt = rm ? TXOVR_ON : TXOVR_OFF; changed = true; }
     }
     if (changed) { ESP_LOGW(TAG, "migration #111 : bit de repetition/RMT (ancien global %d/%d) grave par appareil", rp, rm); save_cfg(); }
 }
+/* Migration vers les profils (#134, etape 3) : une fiche ecrite avant (v0.2.16) recoit le profil de sa
+ * marque et de son mecanisme, et son type si elle n'en avait pas. Puis ses reglages d'emission sont
+ * rebases (cfg_device_rebase_tx) : ce qu'elle heritait de la radio est fige, ce qui egale le profil
+ * revient a 0. Aucune emission ne change. Une fiche qu'on ne sait pas classer reste telle quelle. */
+/* Ce qu'emet aujourd'hui un appareil KeeLoq pour un reglage laisse a 0 : celui de la radio. */
+static cfg_tx_t keeloq_radio_tx(void) {
+    return (cfg_tx_t){ .freq_khz = cc1101_get_freq_khz(), .te_us = (uint16_t)cc1101_get_tx_te(),
+                       .rpt = cc1101_get_tx_repeat_bit() ? 1 : 0, .rmt = cc1101_get_tx_rmt() ? 1 : 0 };
+}
+static void migrate_profiles(void) {
+    /* Ce qu'un appareil emet aujourd'hui pour un reglage laisse a 0 : la radio (KeeLoq), la norme
+     * (Somfy : SOMFY_RTS_FREQ_KHZ, trame de 56 bits). */
+    const cfg_tx_t keeloq = keeloq_radio_tx();
+    const cfg_tx_t somfy = { .freq_khz = SOMFY_RTS_FREQ_KHZ, .rpt = -1, .rmt = -1, .frame_bits = SOMFY_RTS_FRAME_BITS };
+    if (cfg_model_migrate_profiles(&s_model, &keeloq, &somfy)) save_cfg();
+}
+
+static void resume_steps_at_boot(void);   /* (defini plus bas) : un portail redemarre en pleine course */
+static void warn_out_of_band(void);   /* defini plus bas, avec tx_params_of */
 static cfg_layout_t load_cfg(void) {
     cfg_layout_t lay = cfg_model_load(&s_model);
     for (int i = 0; i < s_nvolets; i++)   /* DIAGNOSTIC : verifie que la calibration est bien relue */
         ESP_LOGI(TAG, "cfg volet '%s' : up=%u ms down=%u ms pos=%d",
                  s_volets[i].id, (unsigned)s_volets[i].travel_up_ms, (unsigned)s_volets[i].travel_down_ms, (int)(s_volets[i].position + 0.5f));
     migrate_tx_overrides();
+    migrate_profiles();   /* apres #111 : les options figees par appareil y sont deja */
+    resume_steps_at_boot();
+    warn_out_of_band();
     return lay;
 }
 
 /* ── RF ── */
-#define PRESS_REPEATS 10   /* nb de trames par "appui" : le bit-bang peut etre preempte par le WiFi
-                              (trame corrompue) ; plus de repetitions = plus de chances qu'une passe propre */
+/* Trames par "appui" : catalogue, protocole de l'encodeur (press.frames). Pour KeeLoq, le bit-bang peut
+ * etre preempte par le WiFi (trame corrompue) : plus de repetitions = plus de chances d'une passe propre.
+ * Le catalogue ne donnant rien, on n'emet pas : 0 trame. */
+static int press_frames(catalog_encoder_t enc) {
+    const catalog_protocol_t *p = catalog_protocol(enc);
+    if (!p || !p->press_frames) ESP_LOGE(TAG, "catalogue sans press.frames pour l'encodeur %d : rien emis", (int)enc);
+    return p ? p->press_frames : 0;
+}
 /* Params d'emission RESOLUS depuis la fiche (defini plus bas) : porteuse/TE/rpt/rmt par appareil. */
 static tx_params_t tx_params_of(const volet_t *v);
 
@@ -542,8 +587,10 @@ static tx_params_t tx_params_of(const volet_t *v);
  * `v` (optionnel) porte la fiche : si present, emission PAR APPAREIL (porteuse/TE/rpt/rmt de la
  * fiche, appliques puis restaures par radio_tx_device) -> une marque clonee garde SA frequence sur
  * une radio partagee (bug terrain Eveno/Profalux). `v==NULL` = rejeu de trame RF brute sans volet. */
-static void emit_press(const volet_t *v, const char *bits) {
-    if (!bits || !bits[0]) return;
+static bool emit_press(const volet_t *v, const char *bits) {
+    if (!bits || !bits[0]) return false;
+    int frames = press_frames(CAT_ENC_KEELOQ);
+    if (!frames) return false;
     /* Log de CE QU'ON EMET (serial/bouton/hop decodes de la trame), symetrique du log RX.
      * Permet de verifier qu'on rejoue bien la trame captee (et de voir le hop emis). */
     int n = (int)strlen(bits);
@@ -553,14 +600,18 @@ static void emit_press(const volet_t *v, const char *bits) {
         for (int i = 0; i < 28; i++) if (bits[32 + i] == '1') ser |= (1u << i);
         for (int i = 0; i < 4;  i++) if (bits[60 + i] == '1') btn |= (1u << i);
         ESP_LOGW(TAG, "TX serial=0x%07X bouton=0x%X hop=0x%08X (%d bits, rafale x%d)",
-                 (unsigned)ser, btn, (unsigned)hop, n, PRESS_REPEATS);
+                 (unsigned)ser, btn, (unsigned)hop, n, frames);
     }
     if (v) {
         tx_params_t p = tx_params_of(v);
-        radio_tx_device(bits, PRESS_REPEATS, &p);   /* par appareil : porteuse/TE/rpt/rmt de la fiche */
+        if (radio_tx_device(bits, frames, &p) != 0) {   /* par appareil : porteuse/TE/rpt/rmt de la fiche */
+            ESP_LOGE(TAG, "TX '%s' REFUSEE : rien emis (garde de bande)", v->id);
+            return false;
+        }
     } else {
-        radio_tx(bits, PRESS_REPEATS);              /* trame brute sans volet (rejeu RF debug) */
+        radio_tx(bits, frames);              /* trame brute sans volet (rejeu RF debug) */
     }
+    return true;
 }
 
 /* ── Rejeu BRUT par commande (code fixe OOK, agnostique : CAME, 433 cheap...) ──
@@ -568,27 +619,33 @@ static void emit_press(const volet_t *v, const char *bits) {
  * chaque valeur = impulsions signees +us haut / -us bas). On le rejoue a l'identique, suivi
  * d'un silence inter-trame, repete. Ne touche ni au clone bit-string ni au virtuel. */
 #define REJEU_MAX_PULSES 512
-#define REJEU_GAP_US     12000   /* silence inter-trame, couvre le CAME (~11,5 ms) */
-#define REJEU_REPEATS    8
+/* Trames par appui et silence inter-trame : catalogue, protocole de l'encodeur de rejeu (press.frames,
+ * press.gap_us ; 12 ms couvrent le CAME, ~11,5 ms). */
 
-/* Rejoue la commande `cmd` ("up"/"stop"/"down") d'un volet a rejeu brut. true si emis. */
+/* Rejoue la commande `cmd` ("up"/"stop"/"down") d'un appareil copie. true si emis. L'encodeur est celui de son profil
+ * (cfg_device_encoder) : le rejeu brut reemet la capture telle quelle ; le code fixe la decode et reemet une trame
+ * PROPRE, construite par la forme que son protocole declare (fixed_code.h). */
 static bool rejeu_emit(volet_t *v, const char *cmd) {
     if (!v->rejeu) return false;
     cJSON *j = cJSON_Parse(v->rejeu);
     if (!j) return false;
     /* Frequence d'emission : la fiche (editable dans Modifier, par appareil) prime sur la frequence
      * captee. Permet de faire cohabiter CAME, Profalux et Eveno sur des frequences differentes. */
-    uint32_t freq = v->freq_khz ? v->freq_khz : (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItem(j, "f"));
+    uint32_t freq = v->freq_khz ? v->freq_khz : (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItem(j, REPLAY_KEY_FREQ));
+    /* `cmd` est le creneau du bouton qui porte la commande (cfg_device_slot) : un portail a bouton unique
+     * rejoue sa trame unique pour Ouvrir, Stop et Fermer parce que son type le declare (cycle du bouton
+     * pas a pas), plus par un repli sur la premiere trame venue. Creneau sans capture : rien emis. */
     const char *csv = cJSON_GetStringValue(cJSON_GetObjectItem(j, cmd));
-    /* Portail a bouton UNIQUE (CAME & co) : la telecommande n'a qu'un bouton, le moteur enchaine
-     * la sequence lui-meme (ouvre -> stop -> ferme). On ne capture donc qu'une commande ; Ouvrir /
-     * Stop / Fermer du pave rejouent la meme trame. Repli : si la commande demandee n'a pas ete
-     * captee, on rejoue la premiere commande presente. */
-    if (!csv || !*csv)
-        for (const char *const *c = (const char *[]){ "up", "stop", "down", NULL }; *c && (!csv || !*csv); c++)
-            csv = cJSON_GetStringValue(cJSON_GetObjectItem(j, *c));
     bool ok = false;
-    if (csv && *csv && freq) {
+    /* La modulation est celle de la capture : la forme rangee n'a de sens que dans celle ou elle a ete demodulee. */
+    modem_t modem;
+    const catalog_encoder_t enc = cfg_device_encoder(v);
+    const catalog_protocol_t *proto = catalog_protocol(enc);
+    if (!proto || !proto->press_frames || !proto->press_gap_us)
+        ESP_LOGE(TAG, "catalogue sans press.frames ni press.gap_us pour l'encodeur de '%s' : rien emis", v->id);
+    else if (!cfg_replay_modem(j, &modem))
+        ESP_LOGE(TAG, "REJEU '%s' : modulation de la capture illisible par ce firmware, rien emis", v->id);
+    else if (csv && *csv && freq) {
         static uint8_t  lvl[REJEU_MAX_PULSES + 1];
         static uint32_t us[REJEU_MAX_PULSES + 1];
         int n = 0;
@@ -598,13 +655,22 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
             lvl[n] = d >= 0 ? 1 : 0; us[n] = (uint32_t)(d >= 0 ? d : -d); n++;
             p = end; if (*p == ',') p++;
         }
+        uint32_t code = 0;
+        const bool fixed = enc == CAT_ENC_FIXED_CODE;
+        if (fixed && (fixed_code_decode(&proto->frame, lvl, us, n, &code) != 0
+                      || (n = fixed_code_build(&proto->frame, code, lvl, us, REJEU_MAX_PULSES)) == 0)) {
+            ESP_LOGE(TAG, "CODE FIXE '%s' cmd=%s : la capture ne se decode pas avec la trame du protocole, rien emis", v->id, cmd);
+            n = 0;
+        }
         if (n >= 2) {
-            lvl[n] = 0; us[n] = REJEU_GAP_US; n++;   /* silence inter-trame */
+            lvl[n] = 0; us[n] = proto->press_gap_us; n++;   /* silence inter-trame */
             int r = 0;
-            for (int k = 0; k < REJEU_REPEATS && r == 0; k++)
-                r = radio_tx_ook_pulses(freq, lvl, us, n);
-            ESP_LOGW(TAG, "REJEU brut '%s' cmd=%s : %d impulsions a %u kHz, rc=%d",
-                     v->id, cmd, n - 1, (unsigned)freq, r);
+            for (int k = 0; k < proto->press_frames && r == 0; k++)
+                r = radio_tx_pulses(freq, modem, lvl, us, n);
+            if (fixed) ESP_LOGW(TAG, "CODE FIXE '%s' cmd=%s : code 0x%lX (%u bits) a %u kHz, rc=%d",
+                                v->id, cmd, (unsigned long)code, (unsigned)proto->frame.bits, (unsigned)freq, r);
+            else ESP_LOGW(TAG, "REJEU brut '%s' cmd=%s : %d impulsions a %u kHz en %s, rc=%d",
+                          v->id, cmd, n - 1, (unsigned)freq, modulation_name(modem.mod), r);
             ok = (r == 0);
         }
     }
@@ -612,25 +678,28 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
     return ok;
 }
 
-/* Range le cadre capte (lvl/us, n impulsions) comme commande `cmd` de v, a la frequence freq. */
-static int rejeu_store(volet_t *v, const char *cmd, uint32_t freq,
-                       const uint8_t *lvl, const uint16_t *us, int n) {
-    if (n < 2) return -1;
-    char *csv = malloc((size_t)n * 9 + 1);
-    if (!csv) return -1;
-    int p = 0;
-    for (int i = 0; i < n; i++)
-        p += snprintf(csv + p, (size_t)n * 9 + 1 - p, "%s%d", i ? "," : "",
-                      lvl[i] ? (int)us[i] : -(int)us[i]);
-    cJSON *j = v->rejeu ? cJSON_Parse(v->rejeu) : NULL;
-    if (!j) j = cJSON_CreateObject();
-    cJSON_DeleteItemFromObject(j, "f");   cJSON_AddNumberToObject(j, "f", freq);
-    cJSON_DeleteItemFromObject(j, cmd);   cJSON_AddStringToObject(j, cmd, csv);
-    char *out = cJSON_PrintUnformatted(j);
-    cJSON_Delete(j); free(csv);
-    if (!out) return -1;
-    free(v->rejeu); v->rejeu = out;   /* out = heap cJSON, libere par cfg_volet_release */
-    return 0;
+/* Ce que la sauvegarde porte hors du modele : la table d'enrolement (cle "pfx_enrol", shutters_export_json). */
+#define BACKUP_KEY_PFX_ENROL "pfx_enrol"
+/* Les profils de l'utilisateur : leur fichier (SPIFFS), son plafond, et leur cle dans la sauvegarde. */
+#define USER_PROFILES_FILE SPIFFS_BASE "/profiles-user.json"
+#define USER_PROFILES_MAX  8192   /* plafond du fichier, et de la place qu'il prend dans la sauvegarde */
+#define BACKUP_KEY_USER_PROFILES "user_profiles"
+/* La liste des profils de l'utilisateur, telle qu'enregistree ; « [] » sans fichier. */
+static char *user_profiles_read(void) {
+    char *js = cfg_read_file(USER_PROFILES_FILE, USER_PROFILES_MAX, NULL);
+    return js ? js : strdup("[]");
+}
+static size_t backup_reserved(void) {
+    cJSON *t = pfx_enrol_export();
+    char *e = t ? cJSON_PrintUnformatted(t) : NULL;
+    cJSON_Delete(t);
+    size_t n = e ? strlen(e) + strlen(",\"" BACKUP_KEY_PFX_ENROL "\":") : 0;
+    free(e);
+    /* + les profils de l'utilisateur, au plus USER_PROFILES_MAX (shutters_export_json) */
+    char *u = user_profiles_read();
+    const size_t up = u ? strlen(u) : 0;
+    free(u);
+    return n + (up ? up + strlen(",\"" BACKUP_KEY_USER_PROFILES "\":") : 0);
 }
 /* Rejoue TELLE QUELLE une trame captee (identifiee par serial+hop dans l'anneau RF).
  * Sert au bouton "rejouer" du debug RF : on renvoie la trame brute, sans passer par un volet. */
@@ -716,17 +785,42 @@ static inline bool is_pfx_virt(const volet_t *v) {
  * fichier"). Le firmware lit donc des valeurs concretes. Pour une fiche heritee (0 / TXOVR_INHERIT,
  * legacy pre-pyramide), les sentinelles (freq/te 0, rpt/rmt -1) disent a radio_tx_device de GARDER le
  * reglage radio courant : un repli invisible, pas une definition de defaut dupliquee. */
+/* La fiche, sinon son profil (cfg_device_tx) ; ce que ni l'une ni l'autre ne dit garde le defaut de la radio. */
 static tx_params_t tx_params_of(const volet_t *v) {
-    tx_params_t p = {
-        .freq_khz = v->freq_khz,
-        .te_us    = v->te_us,
-        .rpt = v->tx_rpt == TXOVR_ON ? 1 : v->tx_rpt == TXOVR_OFF ? 0 : -1,
-        .rmt = v->tx_rmt == TXOVR_ON ? 1 : v->tx_rmt == TXOVR_OFF ? 0 : -1,
-    };
+    cfg_tx_t t = cfg_device_tx(v, profile_of(v));
+    tx_params_t p = { .freq_khz = t.freq_khz, .te_us = t.te_us, .rpt = t.rpt, .rmt = t.rmt };
     return p;
 }
+/* Garde de bande sur une fiche (#134, etape 7) : sa porteuse, celle de la fiche ou de son profil, n'est couverte par
+ * aucune radio de la carte. La fiche GARDE sa valeur (une sauvegarde ou une migration ne la change pas en silence) ;
+ * la garde d'emission (cc1101.c) refuse chaque trame, et l'interface montre l'appareil en erreur. */
+/* La porteuse sur laquelle l'appareil emet vraiment : un rejeu prend celle de la fiche, sinon celle de SA CAPTURE
+ * (rejeu_emit), jamais celle du profil. Capture pas encore relue : inconnue (0). */
+static uint32_t emitted_freq_khz(const volet_t *v) {
+    if (!cfg_device_is_replay(v)) return tx_params_of(v).freq_khz;
+    if (v->freq_khz) return v->freq_khz;
+    cJSON *j = v->rejeu ? cJSON_Parse(v->rejeu) : NULL;
+    const uint32_t f = j ? (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItem(j, REPLAY_KEY_FREQ)) : 0;
+    cJSON_Delete(j);
+    return f;
+}
+static bool out_of_band(const volet_t *v) {
+    if (v->central || is_zone(v)) return false;   /* n'emet rien par lui-meme */
+    const uint32_t f = emitted_freq_khz(v);
+    return f && cc1101_radio_for_khz(f) < 0;
+}
+/* Au chargement et a la restauration : chaque fiche hors bande est dite, sans etre modifiee. */
+static void warn_out_of_band(void) {
+    for (int i = 0; i < s_nvolets; i++)
+        if (out_of_band(&s_volets[i]))
+            ESP_LOGE(TAG, "'%s' : porteuse %u kHz hors des bandes de la carte, gardee ; le boitier n'emettra rien pour cet appareil",
+                     s_volets[i].id, (unsigned)emitted_freq_khz(&s_volets[i]));
+}
 
-static bool emit_virt_profalux(volet_t *v, uint8_t button) {
+static bool emit_virt_profalux(volet_t *v, catalog_cmd_t cmd) {
+    int code = catalog_code(CAT_ENC_KEELOQ, cmd), frames = press_frames(CAT_ENC_KEELOQ);
+    if (code == CATALOG_NO_CODE || !frames) { ESP_LOGE(TAG, "catalogue : pas de code KeeLoq pour la commande %d, rien emis", (int)cmd); return false; }
+    uint8_t button = (uint8_t)code;
     char bits[68];
     uint16_t cnt = v->virt_counter;
     if (pfx_enrol_frame(v->virt_serial, button, cnt, bits) != 0) return false;   /* rien emis */
@@ -742,7 +836,10 @@ static bool emit_virt_profalux(volet_t *v, uint8_t button) {
         return false;
     }
     tx_params_t p = tx_params_of(v);
-    radio_tx_device(bits, PRESS_REPEATS, &p);
+    if (radio_tx_device(bits, frames, &p) != 0) {   /* garde de bande : rien n'est parti */
+        ESP_LOGE(TAG, "TX VIRT REFUSEE serial=0x%07X btn=0x%X cnt=%u (compteur consomme, rien emis)", (unsigned)v->virt_serial, button, cnt);
+        return false;
+    }
     ESP_LOGW(TAG, "TX VIRT serial=0x%07X btn=0x%X cnt=%u te=%u",
              (unsigned)v->virt_serial, button, cnt, (unsigned)cc1101_get_tx_te());
     return true;
@@ -753,7 +850,10 @@ static bool emit_virt_profalux(volet_t *v, uint8_t button) {
  * d'adresse (24 bits) et virt_counter de code roulant : memes champs que la telecommande
  * virtuelle Profalux, reinterpretes par protocole. Reserve-puis-emet comme Profalux : on
  * persiste le PROCHAIN code AVANT d'emettre (au pire un code saute, jamais un rejeu). */
-static bool somfy_emit_cmd(volet_t *v, somfy_rts_cmd_t cmd) {
+static bool somfy_emit_cmd(volet_t *v, catalog_cmd_t command) {
+    int c = catalog_code(CAT_ENC_SOMFY_RTS, command), frames = press_frames(CAT_ENC_SOMFY_RTS);
+    if (c == CATALOG_NO_CODE || !frames) { ESP_LOGE(TAG, "catalogue : pas de code Somfy pour la commande %d, rien emis", (int)command); return false; }
+    somfy_rts_cmd_t cmd = (somfy_rts_cmd_t)c;
     uint16_t code = v->virt_counter;
     somfy_rts_remote_t r = { .address = v->virt_serial & SOMFY_RTS_ADDR_MAX, .rolling_code = code };
     uint8_t frame[SOMFY_RTS_FRAME_BYTES];
@@ -768,27 +868,28 @@ static bool somfy_emit_cmd(volet_t *v, somfy_rts_cmd_t cmd) {
      * telecommande) ; 80 bits = format etendu (somfy_tx_emit80) pour les recepteurs qui l'exigent. Sur un
      * BSO a lames, c'est la DUREE de l'appui qui decide course/orientation, pas le format : la rafale
      * courte fait la course complete dans les deux cas. frame_bits 0 (defaut memset) = 56. */
-    if (v->frame_bits == 80) somfy_tx_emit80(frame, cmd, SOMFY_RTS_TX_REPEATS, v->freq_khz);
-    else                     somfy_tx_emit(frame, SOMFY_RTS_TX_REPEATS, v->freq_khz);
+    cfg_tx_t t = cfg_device_tx(v, profile_of(v));   /* porteuse et format : la fiche, sinon le profil */
+    const int rc = t.frame_bits == 80 ? somfy_tx_emit80(frame, cmd, frames - 1, t.freq_khz)   /* repetitions apres la 1re */
+                                      : somfy_tx_emit(frame, frames - 1, t.freq_khz);
+    /* Refusee (porteuse hors des radios de la carte, radio occupee) : rien n'est parti, l'appelant ne simule pas de
+     * mouvement. Le code roulant reserve est perdu, comme le veut la regle : un code saute, jamais un rejeu. */
+    if (rc != 0) { ESP_LOGE(TAG, "TX SOMFY refusee (%u kHz), rien emis", (unsigned)t.freq_khz); return false; }
     ESP_LOGW(TAG, "TX SOMFY addr=0x%06X cmd=0x%X code=%u",
              (unsigned)(v->virt_serial & SOMFY_RTS_ADDR_MAX), cmd, (unsigned)code);
     return true;
 }
-static bool emit_virt_somfy(volet_t *v, uint8_t button) {
-    return somfy_emit_cmd(v, somfy_tx_cmd_from_button(button));
-}
 
 /* Emission d'un volet virtuel, aiguillee par son protocole. Profalux/KeeLoq et Somfy RTS
  * (issue #73) sont cables ; chaque protocole porte sa propre radio, sans toucher aux
- * autres. `button` est un code PFX_BTN_*, traduit par protocole. Renvoie true si une trame a
+ * autres. `cmd` est traduite en code par le catalogue, protocole par protocole. Renvoie true si une trame a
  * ete emise : un protocole non cable (ou une trame Profalux non construite) renvoie false, pour
  * que l'appelant ne simule pas un mouvement qui n'a rien envoye au moteur. */
-static bool emit_virt(volet_t *v, uint8_t button) {
+static bool emit_virt(volet_t *v, catalog_cmd_t cmd) {
     switch ((volet_proto_t)v->proto) {
     case VOLET_PROTO_PROFALUX:
-        return emit_virt_profalux(v, button);
+        return emit_virt_profalux(v, cmd);
     case VOLET_PROTO_SOMFY_RTS:
-        return emit_virt_somfy(v, button);
+        return somfy_emit_cmd(v, cmd);
     default:
         ESP_LOGW(TAG, "volet '%s' : protocole %u pas encore cable, rien emis",
                  v->id, (unsigned)v->proto);
@@ -804,28 +905,38 @@ static void zone_follow(volet_t *z, int dir);   /* (defini plus bas) : les suive
  * qu'une fois la rafale partie : ecrite avant, une commande qui echoue (code roulant non enregistre)
  * changeait la cible d'un mouvement EN COURS, que la boucle de tick croyait alors atteinte, et le
  * suivi s'arretait pendant que le moteur continuait (revue de la PR #131). */
-static void start_move(volet_t *v, int dir, int target) {
+/* Emet la commande `cmd` par le bouton de son type qui la porte (cfg_device_slot). false si aucun bouton
+ * ne la porte, ou si sa trame manque (clone sans cette trame, rejeu sans cette capture) : la commande est
+ * refusee, jamais acquittee sans emission (docs/PROFILES.md, section 7). */
+static bool emit_cmd(volet_t *v, catalog_cmd_t cmd) {
+    const int slot = cfg_device_slot(v, cmd);
+    if (slot == CATALOG_NO_SLOT) {
+        ESP_LOGW(TAG, "'%s' : aucun bouton du type '%s' ne porte la commande %s, refusee", v->id, v->type, catalog_cmd_name(cmd));
+        return false;
+    }
+    if (v->virt)  return emit_virt(v, (catalog_cmd_t)slot);
+    if (cfg_device_is_replay(v)) return rejeu_emit(v, catalog_cmd_name((catalog_cmd_t)slot));   /* rejeu brut par commande (refuse sans capture relue) */
+    /* vraie telecommande capturee, par appareil ; sans la trame de ce bouton, rien */
+    const char *bits = slot == CAT_CMD_UP ? v->up : slot == CAT_CMD_STOP ? v->stop : slot == CAT_CMD_DOWN ? v->down : NULL;
+    return emit_press(v, bits);
+}
+static bool start_move(volet_t *v, int dir, int target) {
     radio_pause_rx(true);   /* le temps de nos rafales, l'ecoute permanente ne doit pas bloquer le TX */
-    bool sent;
-    if (v->virt) sent = emit_virt(v, dir > 0 ? PFX_BTN_UP : PFX_BTN_DOWN);
-    else if (v->rejeu) sent = rejeu_emit(v, dir > 0 ? "up" : "down");   /* rejeu brut par commande */
-    else       { emit_press(v, dir > 0 ? v->up : v->down); sent = true; }   /* vraie telecommande capturee : toujours emise, par appareil */
+    const bool sent = emit_cmd(v, dir > 0 ? CAT_CMD_UP : CAT_CMD_DOWN);
     if (!sent) {
         /* Rien n'est parti (protocole non cable) : ne pas enclencher le suivi, sinon la boucle de
          * tick ferait avancer et publier une position que le moteur n'a jamais recue. */
         radio_pause_rx(false);
-        return;
+        return false;
     }
     v->target = target;
     v->dir = dir; v->own_move = true;
     v->last_tick_us = esp_timer_get_time();
     zone_follow(v, dir);
+    return true;
 }
-static void do_stop(volet_t *v) {
-    bool sent = true;
-    if (v->virt) sent = emit_virt(v, PFX_BTN_STOP);
-    else if (v->rejeu) rejeu_emit(v, "stop");   /* rejeu brut par commande */
-    else         emit_press(v, v->stop);    /* rafale STOP = fige le moteur a la position voulue, par appareil */
+static bool do_stop(volet_t *v) {
+    const bool sent = emit_cmd(v, CAT_CMD_STOP);   /* rafale STOP = fige le moteur a la position voulue */
     if (!sent && v->dir) {
         /* STOP non emis (code roulant non enregistre, voir emit_virt_profalux) : le moteur continue
          * jusqu'a sa butee. On l'y suit, comme un mouvement lance par la vraie telecommande, au lieu
@@ -839,6 +950,7 @@ static void do_stop(volet_t *v) {
         zone_follow(v, 0);
     }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
+    return sent;
 }
 /* Sync depuis une commande EXTERNE (vraie telecommande) : suit sans emettre.
  * Le moteur part vers la butee (target) ; l'arret intermediaire vient du STOP (freeze). */
@@ -847,6 +959,186 @@ static void track_move(volet_t *v, int dir) {
     v->last_tick_us = esp_timer_get_time();
 }
 static void freeze(volet_t *v) { v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; }
+
+/* Integre le mouvement suivi jusqu'a `now` : la position avance au rythme du temps de course (repli si non
+ * etalonne). true si la butee ou la cible est atteinte. Partagee par la boucle de suivi et par les appuis successifs
+ * d'un portail pas a pas, qui changent de sens sans attendre la boucle. */
+#define TRAVEL_FALLBACK_MS 18000   /* course supposee d'un appareil non etalonne */
+#define TRAVEL_MIN_MS      500     /* en dessous, le temps de course n'est pas un etalonnage */
+static bool integrate_move(volet_t *v, int64_t now) {
+    if (v->dir == 0) return false;
+    uint32_t travel = v->dir > 0 ? v->travel_up_ms : v->travel_down_ms;
+    if (travel < TRAVEL_MIN_MS) travel = TRAVEL_FALLBACK_MS;
+    float dms = (now - v->last_tick_us) / 1000.0f;
+    v->last_tick_us = now;
+    /* Convention : position = % de FERMETURE. 0 = ouvert (haut), 100 = ferme (bas).
+     * Monter (dir=+1) DIMINUE la position ; descendre (dir=-1) l'augmente -> d'ou le -=. */
+    v->position -= v->dir * (dms / travel) * 100.0f;
+    if (v->position < 0) v->position = 0;
+    if (v->position > 100) v->position = 100;
+    /* cible atteinte ou butee (monter -> vers 0 ; descendre -> vers 100) */
+    return (v->dir > 0 && (v->position <= 0   || (v->target >= 0 && v->position <= v->target)))
+        || (v->dir < 0 && (v->position >= 100 || (v->target >= 0 && v->position >= v->target)));
+}
+
+/* ── Bouton PAS A PAS (portail a bouton unique, docs/PROFILES.md section 5.1 ; #134, etape 5) ──
+ * La carte du moteur decide ce que fait chaque appui, selon le cycle que declare le TYPE (catalog_cycle_t,
+ * step_cycle.h). Le boitier suit ce cycle comme la telecommande : un ordre ouvrir / fermer / stop devient le nombre
+ * d'appuis qui y mene, et chaque appui fait avancer le suivi. Le suivi ne voit ni la telecommande d'origine ni une
+ * refermeture automatique : l'une ou l'autre le decale jusqu'a la prochaine fin de course qu'il croit atteindre. */
+static const catalog_cycle_t *step_cycle_of(const volet_t *v) {
+    if (v->central) return NULL;
+    const catalog_type_t *t = catalog_type(v->type);
+    return (t && t->step.len) ? &t->step : NULL;
+}
+static step_state_t step_state(const volet_t *v) {
+    return (step_state_t){ .dir = v->dir, .at_open = v->dir == 0 && v->position <= 1, .at_closed = v->dir == 0 && v->position >= 99 };
+}
+/* Position du cycle : celle suivie, ou, pour une fiche qui ne l'a jamais suivie, celle d'un portail au repos. Ferme,
+ * sauf s'il est connu ouvert : un appareil neuf est cree a mi-course (50), et un portail neuf est presque toujours
+ * ferme ; le croire ouvert ferait annoncer « fermeture » au premier appui, qui l'ouvre. */
+static uint8_t step_next_of(volet_t *v, const catalog_cycle_t *c) {
+    if (!v->step_known || v->step_next >= c->len) {
+        v->step_next = step_next_at_rest(c, v->position > 1);
+        v->step_known = true;
+    }
+    return v->step_next;
+}
+/* Fin d'une pleine course que nous avons lancee : en butee ; pour un portail pas a pas, la carte saute le stop qui
+ * suivait le mouvement. */
+static void end_of_travel(volet_t *v) {
+    const catalog_cycle_t *c = step_cycle_of(v);
+    if (c) { uint8_t n = step_next_of(v, c); step_travel_end(c, &n); v->step_next = n; }
+    v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; radio_pause_rx(false);
+}
+/* Un appui : emet la trame du bouton pas a pas, avance le cycle et suit ce que fait le portail. false si rien
+ * n'est parti. Le bouton pas a pas porte toutes les commandes de son cycle : sa trame est celle d'ouvrir. */
+static bool step_press_once(volet_t *v, const catalog_cycle_t *c) {
+    /* Le mouvement en cours avance jusqu'a cet appui (la boucle de suivi a pu ne pas encore passer). S'il a atteint
+     * sa butee, la carte a deja saute le stop. */
+    if (integrate_move(v, esp_timer_get_time())) end_of_travel(v);
+    radio_pause_rx(true);   /* comme start_move : l'ecoute ne doit pas bloquer le TX */
+    if (!emit_cmd(v, CAT_CMD_UP)) { radio_pause_rx(false); return false; }
+    uint8_t n = step_next_of(v, c);
+    const int a = step_press(c, &n);
+    v->step_next = n; s_pos_dirty = true;   /* retenir la position du cycle au redemarrage */
+    if (a == CAT_CMD_UP || a == CAT_CMD_DOWN) {
+        v->dir = a == CAT_CMD_UP ? +1 : -1; v->target = a == CAT_CMD_UP ? 0 : 100;
+        v->own_move = true; v->last_tick_us = esp_timer_get_time();
+    } else {
+        v->dir = 0; v->target = -1; v->own_move = false; radio_pause_rx(false);
+    }
+    ESP_LOGW(TAG, "pas a pas '%s' : appui -> %s (prochain : position %u du cycle)", v->id,
+             a == CAT_CMD_UP ? "ouverture" : a == CAT_CMD_DOWN ? "fermeture" : "arret", (unsigned)n);
+    return true;
+}
+/* Appuis encore necessaires pour obtenir `want`, le mouvement en cours avance jusqu'a maintenant. */
+static int step_remaining(volet_t *v, const catalog_cycle_t *c, catalog_cmd_t want) {
+    if (integrate_move(v, esp_timer_get_time())) end_of_travel(v);
+    return step_presses(c, step_next_of(v, c), step_state(v), want);
+}
+/* Ordre ouvrir / fermer / stop : autant d'appuis que le cycle en demande, espaces de press_gap_ms. Le premier part tout
+ * de suite ; les suivants sont PLANIFIES (step_tick, dans la boucle de suivi) : la tache qui a recu l'ordre (serveur
+ * web, MQTT) ne l'attend pas, et un ordre suivant (un stop) est traite aussitot. Tout ordre remplace le plan d'avant.
+ * 0 : obtenu, ou en route ; SH_CMD_REFUSED : rien emis, ou le cycle n'y mene pas. */
+static int step_command(volet_t *v, const catalog_cycle_t *c, catalog_cmd_t want) {
+    v->step_planned = false;   /* tout ordre efface les appuis planifies d'un ordre precedent */
+    /* Sans temps de course mesure, la fin de course suivie n'est qu'un repli : en deduire plusieurs appuis risquerait
+     * d'arreter un portail qu'on voulait fermer. Un appui alors, comme la telecommande, et le suivi reste indicatif.
+     * Stop compris : l'immobilite n'est qu'estimee (fin de course de repli), le portail peut rouler encore. */
+    if (!cover_travel_ok(v->travel_up_ms) || !cover_travel_ok(v->travel_down_ms)) {
+        ESP_LOGW(TAG, "pas a pas '%s' : temps de course non etalonne, un seul appui", v->id);
+        return step_press_once(v, c) ? 0 : SH_CMD_REFUSED;
+    }
+    /* Un arret demande a un portail immobile ne fait rien : un appui le mettrait en marche. Etalonne, son immobilite
+     * se deduit d'une course mesuree. */
+    if (want == CAT_CMD_STOP && v->dir == 0) return 0;
+    int k = step_remaining(v, c, want);
+    if (k == 0) return 0;
+    if (k < 0) {
+        ESP_LOGW(TAG, "pas a pas '%s' : ordre %s refuse, le cycle du type '%s' n'y mene pas", v->id, catalog_cmd_name(want), v->type);
+        return SH_CMD_REFUSED;
+    }
+    if (!step_press_once(v, c)) return SH_CMD_REFUSED;
+    if (step_remaining(v, c, want) > 0 && c->len > 1) {
+        v->step_planned = true; v->step_want = (int8_t)want; v->step_left = (uint8_t)(c->len - 1);
+        v->step_due_us = esp_timer_get_time() + (int64_t)c->press_gap_ms * 1000;
+    }
+    return 0;
+}
+/* Boucle de suivi (LOCK pris) : l'appui planifie d'un ordre pas a pas, s'il est du. L'action restante est RECALCULEE a
+ * chaque appui : pendant l'attente, le portail peut atteindre une butee, et la carte saute alors le stop prevu ; un
+ * nombre d'appuis fige d'avance finirait par un appui de trop. */
+static void publish_volet_state(volet_t *v);   /* defini plus bas */
+static void sync_defer_counter(uint32_t serial, uint16_t cnt);   /* defini plus bas, avec la synchro inter-cartes */
+/* true : un appui est parti (la rafale a pris du temps, l'heure d'avant n'est plus la bonne). */
+static bool step_tick(volet_t *v, int64_t now) {
+    if (!v->step_planned || now < v->step_due_us) return false;
+    const catalog_cmd_t want = (catalog_cmd_t)v->step_want;
+    v->step_planned = false;
+    const catalog_cycle_t *c = step_cycle_of(v);
+    if (!c) return false;   /* type change entre-temps */
+    const int k = step_remaining(v, c, want);
+    if (k == 0) return false;
+    if (k < 0 || !v->step_left) {
+        ESP_LOGW(TAG, "pas a pas '%s' : ordre %s abandonne, le cycle du type '%s' n'y mene pas", v->id, catalog_cmd_name(want), v->type);
+        return false;
+    }
+    if (!step_press_once(v, c)) return false;
+    publish_volet_state(v);
+    /* Un appui planifie part hors de shutters_cmd_synced : l'identite virtuelle partagee avec une autre carte doit
+     * quand meme apprendre le compteur consomme, sinon l'autre carte reemettrait des compteurs deja vus. */
+    if (v->virt) sync_defer_counter(v->virt_serial, v->virt_counter);
+    if (step_remaining(v, c, want) > 0 && v->step_left > 1) {
+        v->step_planned = true; v->step_left--;
+        /* depuis la fin de la rafale, pas depuis `now` (pris avant) : sinon l'ecart reel entre deux appuis serait
+         * press_gap_ms moins la duree de la rafale, et le moteur pourrait ignorer l'appui */
+        v->step_due_us = esp_timer_get_time() + (int64_t)c->press_gap_ms * 1000;
+    }
+    return true;
+}
+/* Redemarrage pendant une course : la fiche a garde le cycle d'un portail EN MOUVEMENT (le prochain appui est le
+ * stop qui suit ce mouvement), mais le suivi repart immobile. La carte du moteur, elle, ne s'est pas arretee : on
+ * REPREND la course depuis la position retenue, comme si elle se poursuivait depuis la mise sous tension. La boucle
+ * de suivi la mene a sa butee et saute alors le stop, comme la carte. */
+static void resume_steps_at_boot(void) {
+    for (int i = 0; i < s_nvolets; i++) {
+        volet_t *v = &s_volets[i];
+        const catalog_cycle_t *c = step_cycle_of(v);
+        if (!c || !v->step_known || v->step_next >= c->len || c->act[v->step_next] != CAT_CMD_STOP) continue;
+        const int was = c->act[(v->step_next + c->len - 1) % c->len];
+        if (was != CAT_CMD_UP && was != CAT_CMD_DOWN) continue;
+        v->dir = was == CAT_CMD_UP ? +1 : -1; v->target = was == CAT_CMD_UP ? 0 : 100;
+        v->own_move = true; v->last_tick_us = 0;
+        ESP_LOGW(TAG, "pas a pas '%s' : redemarrage pendant une %s, la course suivie reprend", v->id, was == CAT_CMD_UP ? "ouverture" : "fermeture");
+    }
+}
+/* Ordre a un appareil (hors centrale) : par le cycle de son bouton pas a pas s'il en a un, sinon par le bouton de
+ * chaque commande. `step` : un appui du bouton pas a pas. 0 si emis (ou deja obtenu), SH_CMD_REFUSED sinon. */
+static int device_cmd(volet_t *v, const char *cmd, int value) {
+    const catalog_cycle_t *c = step_cycle_of(v);
+    const int want = catalog_cmd_of(cmd);
+    if (c) {
+        if (!strcmp(cmd, CMD_STEP)) { v->step_planned = false; return step_press_once(v, c) ? 0 : SH_CMD_REFUSED; }
+        if (want == CAT_CMD_UP || want == CAT_CMD_STOP || want == CAT_CMD_DOWN) return step_command(v, c, (catalog_cmd_t)want);
+        ESP_LOGW(TAG, "'%s' : commande %s sans objet pour un bouton pas a pas, refusee", v->id, cmd);
+        return SH_CMD_REFUSED;
+    }
+    /* position = % de FERMETURE (0 = ouvert/haut, 100 = ferme/bas). Une commande que l'appareil n'a pas emise (aucun
+     * bouton ne la porte, trame absente) est REFUSEE : l'appelant le dit, rien n'est acquitte. */
+    bool sent = false;
+    if (want == CAT_CMD_UP)        sent = start_move(v, +1, 0);     /* ouvrir : monter vers 0 */
+    else if (want == CAT_CMD_DOWN) sent = start_move(v, -1, 100);   /* fermer : descendre vers 100 */
+    else if (want == CAT_CMD_STOP) sent = do_stop(v);
+    else if (!strcmp(cmd, CMD_POS)) {   /* value = % de fermeture voulu */
+        if (value < 0) value = 0;
+        if (value > 100) value = 100;
+        if (value > v->position + 1)      sent = start_move(v, -1, value);   /* plus ferme -> descendre */
+        else if (value < v->position - 1) sent = start_move(v, +1, value);   /* plus ouvert -> monter */
+        else { v->target = value; v->dir = 0; sent = true; }
+    } else ESP_LOGW(TAG, "'%s' : commande %s inconnue, refusee", v->id, cmd);
+    return sent ? 0 : SH_CMD_REFUSED;
+}
 
 /* ── Home Assistant : discovery + etat (MQTT) ── */
 static void ha_state_str(const volet_t *v, char *out) {
@@ -868,7 +1160,8 @@ _Static_assert(COVER_NAME_MAX == SH_ID_LEN - 1, "COVER_NAME_MAX (profiles.json n
 static int volet_rank(const volet_t *v) { return v->order >= 0 ? v->order + 1 : 0; }
 
 static bool volet_positional(const volet_t *v) {
-    return s_log_frames && !v->central && !is_zone(v)
+    const catalog_type_t *t = catalog_type(v->type);   /* un type sans position (portail) n'en publie jamais */
+    return t && t->positional && s_log_frames && !v->central && !is_zone(v)
         && cover_travel_ok(v->travel_up_ms) && cover_travel_ok(v->travel_down_ms);
 }
 
@@ -1012,7 +1305,11 @@ static void announce_one(volet_t *v) {
             "\"position_topic\":\"openprofalux/cover/%s/position\","
             "\"set_position_topic\":\"openprofalux/cover/%s/set_position\","
             "\"position_open\":100,\"position_closed\":0,", slug, slug);
-    snprintf(topic, sizeof(topic), "homeassistant/cover/openprofalux_%s/config", slug);
+    /* L'entite vient du TYPE de l'appareil (types[].entity) : sa famille fait le topic, sa classe le
+     * device_class. Un type que le catalogue ne declare pas n'est pas annonce : il n'a ni boutons ni entite. */
+    const catalog_type_t *type = catalog_type(v->type);
+    if (!type) { ESP_LOGW(TAG, "%s : type %s inconnu du catalogue, pas annonce a Home Assistant", v->id, v->type); free(pl); return; }
+    snprintf(topic, sizeof(topic), "homeassistant/%s/openprofalux_%s/config", catalog_component_name(type->component), slug);
     /* Cles en TOUTES LETTRES (alignees sur OpenXtraflame) ; device PARTAGE (un seul appareil
      * "OpenProfalux" regroupe tous les volets) ; topics command/state SLUGIFIES.
      * optimistic : HA en deduit assumed_state, et son interface laisse alors Ouvrir et Fermer
@@ -1021,7 +1318,7 @@ static void announce_one(volet_t *v) {
      * C'est le cas reel : le moteur ne renvoie rien, l'etat est suppose. HA continue de lire
      * state_topic ; il affiche juste l'etat vise des l'envoi, avant celui du boitier. */
     snprintf(pl, 1536,
-        "{\"name\":\"%s\",\"unique_id\":\"openprofalux_%s\",\"object_id\":\"openprofalux_%s\",\"device_class\":\"shutter\","
+        "{\"name\":\"%s\",\"unique_id\":\"openprofalux_%s\",\"object_id\":\"openprofalux_%s\",\"device_class\":\"%s\","
         "\"command_topic\":\"openprofalux/cover/%s/set\","
         "\"payload_open\":\"OPEN\",\"payload_close\":\"CLOSE\",\"payload_stop\":\"STOP\",\"optimistic\":true,"
         "%s"
@@ -1029,7 +1326,7 @@ static void announce_one(volet_t *v) {
         "\"availability_topic\":\"openprofalux/%s/status\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\","
         "\"device\":{\"identifiers\":[\"openprofalux\"],\"name\":\"%s\","
         "\"manufacturer\":\"isno.fr\",\"model\":\"OpenProfalux\",\"configuration_url\":\"%s\"}}",
-        v->id, slug, slug, slug, pos, slug, s_device, devname, cu);
+        v->id, slug, slug, type->device_class, slug, pos, slug, s_device, devname, cu);
     pub_defer(topic, pl, 1, 1);
     free(pl);
     publish_volet_state(v);
@@ -1069,8 +1366,10 @@ static void announce_extras(void) {
 static void clear_one(volet_t *v) {
     char topic[96], slug[SH_ID_LEN];
     slugify(slug, sizeof(slug), v->id);
-    snprintf(topic, sizeof(topic), "homeassistant/cover/openprofalux_%s/config", slug);
-    pub_defer(topic, "", 0, 1);   /* vide + retenu -> HA retire l'entite */
+    for (int c = 0; c < CAT_COMPONENT_COUNT; c++) {   /* sous chaque famille : le type a pu changer depuis l'annonce */
+        snprintf(topic, sizeof(topic), "homeassistant/%s/openprofalux_%s/config", catalog_component_name((catalog_component_t)c), slug);
+        pub_defer(topic, "", 0, 1);   /* vide + retenu -> HA retire l'entite */
+    }
     snprintf(topic, sizeof(topic), "openprofalux/cover/%s/state", slug);
     pub_defer(topic, "", 0, 1);
     snprintf(topic, sizeof(topic), "openprofalux/cover/%s/position", slug);
@@ -1112,9 +1411,10 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         for (const char *p = cfg_members_next(v->members, mid); p; p = cfg_members_next(p, mid)) {
             volet_t *m = find_volet(mid);
             if (!m || m == v || m->central) continue;
-            if      (!strcmp(cmd, "up"))   start_move(m, +1, 0);
-            else if (!strcmp(cmd, "down")) start_move(m, -1, 100);
-            else if (!strcmp(cmd, "stop")) { do_stop(m); }
+            /* un membre qui refuse la commande (aucun bouton ne la porte) ne bloque pas les autres ; un portail
+             * pas a pas y obeit par son cycle (ses appuis suivants sont planifies, la diffusion ne les attend pas) */
+            const int mc = catalog_cmd_of(cmd);
+            if (mc == CAT_CMD_UP || mc == CAT_CMD_DOWN || mc == CAT_CMD_STOP) device_cmd(m, cmd, 0);
             publish_volet_state(m);
         }
         if (!strcmp(cmd, "up")) v->position = 0; else if (!strcmp(cmd, "down")) v->position = 100;
@@ -1129,30 +1429,21 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
             UNLOCK(); return -1;
         }
         radio_pause_rx(true);
-        bool sent = somfy_emit_cmd(v, SOMFY_RTS_CMD_PROG);
+        const catalog_protocol_t *rts = catalog_protocol(CAT_ENC_SOMFY_RTS);   /* commande d'appairage : enrol.command */
+        bool sent = rts && rts->enrol.command >= 0 && somfy_emit_cmd(v, (catalog_cmd_t)rts->enrol.command);
         radio_pause_rx(false);
         UNLOCK();
         return sent ? 0 : -1;
     }
-    if (!strcmp(cmd, "pos") && is_zone(v)) {   /* zone : pas de position (voir announce_one) */
+    if (!strcmp(cmd, CMD_POS) && is_zone(v)) {   /* zone : pas de position (voir announce_one) */
         ESP_LOGW(TAG, "CMD pos refusee : '%s' est une zone", id);
         UNLOCK(); return -1;
     }
-    /* position = % de FERMETURE (0 = ouvert/haut, 100 = ferme/bas). */
-    if (!strcmp(cmd, "up"))        start_move(v, +1, 0);     /* ouvrir : monter vers 0 */
-    else if (!strcmp(cmd, "down")) start_move(v, -1, 100);   /* fermer : descendre vers 100 */
-    else if (!strcmp(cmd, "stop")) { do_stop(v); }
-    else if (!strcmp(cmd, "pos"))  {   /* value = % de fermeture voulu */
-        if (value < 0) value = 0;
-        if (value > 100) value = 100;
-        if (value > v->position + 1)      start_move(v, -1, value);   /* plus ferme -> descendre */
-        else if (value < v->position - 1) start_move(v, +1, value);   /* plus ouvert -> monter */
-        else { v->target = value; v->dir = 0; }
-    }
+    const int rc = device_cmd(v, cmd, value);
     publish_volet_state(v);
     UNLOCK();
     pub_flush();
-    return 0;
+    return rc;
 }
 
 /* ── Synchro inter-cartes : compteur roulant PARTAGE + verrou d'emission, par MQTT.
@@ -1174,6 +1465,12 @@ static void sync_pub_counter(uint32_t serial, uint16_t cnt) {
     char t[48], p[8]; sync_topic(t, sizeof t, "counter", serial);
     snprintf(p, sizeof p, "%u", cnt);
     mqtt_pub_raw(t, p, 0, 1);              /* retained : une carte au boot reprend le niveau */
+}
+/* Meme publication, SOUS LOCK (boucle de suivi) : differee jusqu'a sa liberation. */
+static void sync_defer_counter(uint32_t serial, uint16_t cnt) {
+    char t[48], p[8]; sync_topic(t, sizeof t, "counter", serial);
+    snprintf(p, sizeof p, "%u", cnt);
+    pub_defer(t, p, 0, 1);
 }
 static void sync_pub_busy(uint32_t serial, bool on) {
     char t[48]; sync_topic(t, sizeof t, "busy", serial);
@@ -1286,23 +1583,15 @@ static void tick_task(void *arg) {
         int64_t now = esp_timer_get_time();
         for (int i = 0; i < s_nvolets; i++) {
             volet_t *v = &s_volets[i];
+            /* appui planifie d'un ordre pas a pas (portail). Sa rafale a pris du temps et step_press_once a pose
+             * last_tick_us apres elle : integrer avec l'heure d'avant donnerait un delta negatif (revue de la PR #156). */
+            if (step_tick(v, now)) now = esp_timer_get_time();
             if (v->dir == 0) continue;
-            uint32_t travel = v->dir > 0 ? v->travel_up_ms : v->travel_down_ms;
-            if (travel < 500) travel = 18000;   /* defaut si non calibre */
-            float dms = (now - v->last_tick_us) / 1000.0f;
-            v->last_tick_us = now;
-            /* Convention : position = % de FERMETURE. 0 = ouvert (haut), 100 = ferme (bas).
-             * Monter (dir=+1) DIMINUE la position ; descendre (dir=-1) l'augmente -> d'ou le -=. */
-            v->position -= v->dir * (dms / travel) * 100.0f;
-            if (v->position < 0) v->position = 0;
-            if (v->position > 100) v->position = 100;
-            /* cible atteinte ou butee -> stop (monter -> vers 0 ; descendre -> vers 100) */
-            int reached = (v->dir > 0 && (v->position <= 0   || (v->target >= 0 && v->position <= v->target)))
-                       || (v->dir < 0 && (v->position >= 100 || (v->target >= 0 && v->position >= v->target)));
+            const bool reached = integrate_move(v, now);
             if (reached) {
                 if (!v->own_move) freeze(v);                                /* mouvement externe : on fige le suivi */
                 else if (v->target > 0 && v->target < 100) do_stop(v);      /* notre commande vers une position INTERMEDIAIRE : STOP pour figer */
-                else { v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; radio_pause_rx(false); } /* pleine course : butee, own_move false, retenir la position */
+                else end_of_travel(v);   /* pleine course : butee, own_move false, retenir la position (et le cycle) */
             }
             /* sinon mouvement en cours : le moteur (le notre, lance par une rafale, ou l'externe)
              * tourne tout seul jusqu'au STOP / butee ; on integre juste la position sans re-emettre */
@@ -1324,7 +1613,7 @@ static void tick_task(void *arg) {
 }
 
 /* ── Apprentissage / calibration / nommage ── */
-int shutters_learn_assign(const char *id, const char *action, const char *bits) {
+int shutters_learn_assign(const char *id, const char *action, const char *bits, const char *profile) {
     if (!id || !*id || !bits) return -1;
     LOCK();
     volet_t *v = get_or_create(id);
@@ -1334,6 +1623,11 @@ int shutters_learn_assign(const char *id, const char *action, const char *bits) 
     else if (!strcmp(action, "down")) { strlcpy(v->down, bits, SH_BITS_LEN); v->down_btn = btn; }
     else if (!strcmp(action, "stop")) { strlcpy(v->stop, bits, SH_BITS_LEN); v->stop_btn = btn; }
     else { UNLOCK(); return -1; }
+    /* une telecommande copiee : le profil choisi a l'ajout, sinon celui de sa marque, s'il n'en a pas. APRES la
+     * trame : une fiche vide n'a pas d'encodeur, donc pas de profil (cfg_device_encoder). Des la premiere trame :
+     * le profil donne alors son type a la fiche neuve, qu'un profil pose plus tard ne remplacerait plus. */
+    const cfg_tx_t radio = keeloq_radio_tx();
+    cfg_device_assign_copy_profile(v, &radio, profile);
     /* memorise le serial de cette telecommande pour ce volet (sync position) */
     uint32_t ser = 0; if ((int)strlen(bits) >= 60) for (int i = 0; i < 28; i++) if (bits[32 + i] == '1') ser |= (1u << i);
     char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)ser);
@@ -1380,7 +1674,7 @@ uint16_t shutters_virt_counter_for_serial(uint32_t serial) {
 
 /* Cree (ou convertit) un volet VIRTUEL a partir d'une identite 0x067 enrolee : il apparait
  * dans l'onglet Volets + en cover HA, et pilote le moteur par generation (compteur roulant). */
-int shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter) {
+int shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter, const char *profile) {
     if (!id || !*id) return -1;
     LOCK();
     volet_t *v = get_or_create(id);
@@ -1389,6 +1683,10 @@ int shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter) {
     v->proto = VOLET_PROTO_PROFALUX;   /* seul generateur cable aujourd'hui */
     v->virt_serial = serial;
     v->virt_counter = counter;
+    /* Le profil CHOISI des la creation : il donne son type a une fiche neuve (boutons, classe Home Assistant).
+     * Attribue plus tard, il ne remplacerait plus le type deja pose par le profil generique. Une fiche existante
+     * convertie garde son type (cfg_device_assign_profile ne remplace qu'un type vide). */
+    assign_profile(v, profile);
     /* L'identite d'emission 0x067 NE VA PAS dans `serials` (= l'ensemble des VRAIES telecommandes
      * qui pilotent le moteur, pour le suivi de position). L'y melanger bloquait l'ajout d'une vraie
      * telecommande (garde-fou anti-melange). L'identite virtuelle est exposee a part (virt_serial). */
@@ -1408,7 +1706,7 @@ int shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter) {
 /* Cree (ou convertit) un volet VIRTUEL Somfy RTS : contrairement au Profalux, pas de capture
  * d'identite, on choisit une adresse 24 bits. Le code roulant part a 1 et se persiste comme
  * le Profalux. L'appairage reel (commande PROG) se declenche ensuite depuis l'UI. */
-sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address) {
+sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address, const char *profile) {
     if (!id || !*id || !address || address > SOMFY_RTS_ADDR_MAX) return SH_SOMFY_INVALID;
     if (strlen(id) >= SH_ID_LEN) return SH_SOMFY_NAME_TOO_LONG;
     /* Une adresse Somfy ne doit JAMAIS ressembler a une identite Profalux 0x067 valide. Sinon un
@@ -1435,6 +1733,9 @@ sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address
     v->proto = VOLET_PROTO_SOMFY_RTS;
     v->virt_serial = address;
     v->virt_counter = 1;
+    /* le profil choisi a l'ajout, sinon celui de la marque : porteuse et format de trame (56 ou 80 bits),
+     * tant que la fiche laisse 0. Attribue ici, avant le premier PROG (revue de la PR #156). */
+    assign_profile(v, profile);
     save_cfg();
     announce_one(v);
     UNLOCK();
@@ -1444,56 +1745,92 @@ sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address
 }
 
 /* Cree (ou convertit) un appareil a REJEU BRUT : ni clone bit-string, ni virtuel. Les cadres
- * par commande arrivent ensuite par shutters_rejeu_capture. `type` = dev_type_t (portail/volet). */
-int shutters_create_rejeu(const char *id, uint8_t type) {
-    if (!id || !*id) return -1;
+ * par commande arrivent ensuite par shutters_rejeu_capture. `type` : la cle d'un type du catalogue. */
+int shutters_create_rejeu(const char *id, const char *type) {
+    if (!id || !*id || !catalog_type(type)) return -1;
     LOCK();
     volet_t *v = get_or_create(id);
     if (!v) { UNLOCK(); return -1; }
+    /* Sa capture est dans un fichier que le demarrage n'a pas relu : un document vide l'ecraserait */
+    if (!cfg_device_replay_reload(&s_model, v)) { UNLOCK(); return -1; }
     v->virt = false;
-    v->type = type;
+    /* Un rejeu sans capture encore : un document vide le dit. Sans lui, la fiche passait pour une copie
+     * KeeLoq et recevait le profil d'une telecommande Profalux (constate sur une Super). */
+    if (!v->rejeu && !(v->rejeu = cfg_replay_empty())) { UNLOCK(); return -1; }
+    strlcpy(v->type, type, sizeof v->type);
+    assign_profile(v, NULL);
     save_cfg();
     announce_one(v);
     UNLOCK();
     pub_flush();
-    ESP_LOGW(TAG, "appareil rejeu brut '%s' cree (type %u)", id, type);
+    ESP_LOGW(TAG, "appareil rejeu brut '%s' cree (type %s)", id, type);
     return 0;
 }
 
-/* Corrige le type (dev_type_t) d'un appareil DEJA cree, sans reenroler ni recapturer : l'id,
- * l'identite, le compteur et les captures restent. Sert a reparer un type mal attribue. */
-int shutters_set_type(const char *id, uint8_t type) {
-    if (!id || !*id || type > TYPE_PORTAIL) return -1;   /* borne sur dev_type_t declare */
+/* Corrige le type d'un appareil DEJA cree, sans reenroler ni recapturer : l'id, l'identite, le compteur
+ * et les captures restent. Sert a reparer un type mal attribue. `type` : la cle d'un type du catalogue. */
+int shutters_set_type(const char *id, const char *type) {
+    if (!id || !*id || !catalog_type(type)) return -1;   /* seulement un type que le catalogue declare */
     LOCK();
     volet_t *v = find_volet(id);
     if (!v) { UNLOCK(); return -1; }
-    v->type = type;
+    strlcpy(v->type, type, sizeof v->type);
     save_cfg();
     announce_one(v);   /* republie l'entite (un libelle HA peut dependre du type) */
     UNLOCK();
     pub_flush();
-    ESP_LOGW(TAG, "appareil '%s' : type change en %u", id, type);
+    ESP_LOGW(TAG, "appareil '%s' : type change en %s", id, type);
     return 0;
 }
 
 /* Capture le cadre OOK brut d'UNE commande (cmd = "up"/"stop"/"down") sur la radio `radio` et
  * le range dans l'appareil. La capture (~15 s, mutex radio) se fait HORS du LOCK shutters ; le
  * rangement + sauvegarde sous LOCK. Rend le nombre d'impulsions (>0), <=0 si rien / erreur. */
-int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz) {
+int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz, const char *profile, bool *backup_full) {
+    *backup_full = false;
     if (!id || !*id || !cmd || !*cmd) return -1;
     static uint8_t  lvl[REJEU_MAX_PULSES];
     static uint16_t us[REJEU_MAX_PULSES];
     int8_t rssi = 0;
-    int n = radio_capture_raw_on_freq(radio, freq_khz, 15000, lvl, us, REJEU_MAX_PULSES, &rssi);
+    /* La modulation du profil de l'appareil (une copie la choisit, un protocole natif l'impose) ; sans profil, l'OOK. */
+    modem_t modem = MODEM_OOK;
+    LOCK();
+    volet_t *dev = find_volet(id);
+    /* Le profil choisi a l'ajout se pose AVANT la capture : c'est lui qui dit la modulation, et si la capture doit se
+     * decoder. Pose apres, la premiere capture d'un appareil neuf se faisait avec le profil devine a sa creation. */
+    if (dev && profile && *profile && strcmp(dev->profile, profile)) {
+        assign_profile(dev, profile);
+        if (!strcmp(dev->profile, profile)) { save_cfg(); announce_one(dev); }
+    }
+    const catalog_profile_t *prof = dev ? catalog_profile(dev->profile) : NULL;
+    if (prof) modem = prof->modem;
+    const catalog_protocol_t *fixed = prof && prof->encoder == CAT_ENC_FIXED_CODE ? catalog_protocol(prof->encoder) : NULL;
+    UNLOCK();
+    pub_flush();
+    int n = radio_capture_raw_on_freq(radio, freq_khz, modem, 15000, lvl, us, REJEU_MAX_PULSES, &rssi);
     if (n < 2) { ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : rien (rc=%d)", id, cmd, n); return n <= 0 ? n : -1; }
+    /* Code fixe : la capture n'est gardee que si elle se decode avec la trame du protocole ; sinon l'emission ne
+     * saurait rien en tirer. On redemande l'appui plutot que de ranger une capture inutilisable. */
+    if (fixed) {
+        static uint32_t us32[REJEU_MAX_PULSES];
+        for (int i = 0; i < n; i++) us32[i] = us[i];
+        uint32_t code = 0;
+        if (fixed_code_decode(&fixed->frame, lvl, us32, n, &code) != 0) {
+            ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : %d impulsions, aucune trame du protocole", id, cmd, n);
+            return SHUTTERS_CAPTURE_UNDECODED;
+        }
+        ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : code 0x%lX", id, cmd, (unsigned long)code);
+    }
     const char *band = NULL; uint32_t carrier = 0, cur = 0, low = 0, high = 0; uint8_t pn = 0, ver = 0;
     cc1101_radio_info(radio, &band, &carrier, &cur, &low, &high, &pn, &ver);
     uint32_t freq = freq_khz ? freq_khz : (cur ? cur : carrier);   /* freq du profil de marque si fournie, sinon porteuse de la radio */
     LOCK();
     volet_t *v = find_volet(id);
-    int rc = v ? rejeu_store(v, cmd, freq, lvl, us, n) : -1;
-    if (rc == 0) save_cfg();
+    const size_t reserved = backup_reserved();
+    cfg_capture_rc_t rc = v ? cfg_device_store_capture(&s_model, v, cmd, freq, modem, lvl, us, n, reserved) : CFG_CAPTURE_ERR;
+    if (rc == CFG_CAPTURE_OK) save_cfg();
     UNLOCK();
+    *backup_full = rc == CFG_CAPTURE_BACKUP_FULL;
     if (rc != 0) return -1;
     ESP_LOGW(TAG, "rejeu capture '%s' cmd=%s : %d impulsions a %u kHz, RSSI %d dBm", id, cmd, n, (unsigned)freq, rssi);
     return n;
@@ -1581,6 +1918,9 @@ int shutters_create_central(const char *id, const char *members_csv) {
         return -1;
     }
     v->central = true; v->virt = false;
+    /* Le type d'une centrale : celui qu'avaient les fiches sans type (mode legacy, numero 0), comme avant
+     * les profils ; le cloud en tire les commandes de la centrale. */
+    if (!v->type[0]) strlcpy(v->type, catalog_type_of_legacy(0) ?: "", sizeof v->type);
     v->position = 50; v->dir = 0; v->target = -1;
     save_cfg();
     announce_one(v);
@@ -1632,16 +1972,19 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
     }
     UNLOCK();
     if (!bits[0]) return -1;
-    return shutters_learn_assign(id, action, bits);   /* prend son propre LOCK */
+    return shutters_learn_assign(id, action, bits, NULL);   /* prend son propre LOCK */
 }
 
 /* Affecte a un volet les commandes d'une telecommande deja captee : pour chaque commande, la trame la plus
- * recente de ce serial dans le journal RF (boutons PFX_BTN_*). Les commandes absentes du journal restent a
+ * recente de ce serial dans le journal RF (codes KeeLoq du catalogue). Les commandes absentes du journal restent a
  * apprendre. *learned recoit "up,stop,down" (celles trouvees). Coeur commun de la creation et de
  * l'association : une seule lecture du journal. */
 static int assign_from_journal(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
-    static const struct { const char *action; uint8_t btn; } CMD[] = {
-        { "up", PFX_BTN_UP }, { "stop", PFX_BTN_STOP }, { "down", PFX_BTN_DOWN } };
+    /* Codes des boutons d'une telecommande KeeLoq : catalogue (protocole de l'encodeur KeeLoq). */
+    const struct { const char *action; int btn; } CMD[] = {
+        { catalog_cmd_name(CAT_CMD_UP),   catalog_code(CAT_ENC_KEELOQ, CAT_CMD_UP) },
+        { catalog_cmd_name(CAT_CMD_STOP), catalog_code(CAT_ENC_KEELOQ, CAT_CMD_STOP) },
+        { catalog_cmd_name(CAT_CMD_DOWN), catalog_code(CAT_ENC_KEELOQ, CAT_CMD_DOWN) } };
     char bits[3][SH_BITS_LEN] = {{0}};
     LOCK();
     /* du plus recent au plus ancien : s_rfhead est la prochaine place libre de l'anneau */
@@ -1656,7 +1999,7 @@ static int assign_from_journal(const char *id, const char *serial, char *learned
     if (!bits[0][0] && !bits[1][0] && !bits[2][0]) { *why = "aucune trame ▲ ■ ▼ de cette telecommande dans le journal RF"; return -1; }
     for (int c = 0; c < 3; c++) {
         if (!bits[c][0]) continue;
-        if (shutters_learn_assign(id, CMD[c].action, bits[c]) != 0) { *why = "affectation au volet impossible"; return -1; }
+        if (shutters_learn_assign(id, CMD[c].action, bits[c], NULL) != 0) { *why = "affectation au volet impossible"; return -1; }
         if (cap) { if (learned[0]) strlcat(learned, ",", cap); strlcat(learned, CMD[c].action, cap); }
     }
     return 0;
@@ -1722,18 +2065,27 @@ int shutters_set_orientation(const char *id, int orientation) {
 /* Ecrit les parametres d'emission PAR APPAREIL dans la fiche (etage 2, issue #111). Appele au save
  * d'un enrolement (valeurs resolues depuis le profil) et a l'edition du panneau avance. Sentinelles :
  * freq_khz/te_us a 0 = heriter du defaut ; tx_rpt/tx_rmt = tx_override_t (0 heriter, 1 off, 2 on).
- * marque=NULL laisse la provenance inchangee. Une valeur < 0 ou > plafond est ignoree (garde l'actuelle). */
+ * marque=NULL laisse la provenance inchangee, profile=NULL le profil. Une valeur < 0 ou > plafond est
+ * ignoree (garde l'actuelle). */
 int shutters_set_tx_params(const char *id, uint32_t freq_khz, uint32_t te_us,
-                           int rpt, int rmt, int frame_bits, const char *marque) {
+                           int rpt, int rmt, int frame_bits, const char *marque, const char *profile) {
+    /* Garde de bande a l'enregistrement (#134, etape 7) : une porteuse qu'aucune radio de la carte ne couvre est
+     * refusee ici, avant de devenir celle de l'appareil. La garde d'emission (cc1101.c) reste la derniere barriere. */
+    if (freq_khz && cc1101_radio_for_khz(freq_khz) < 0) {
+        ESP_LOGE(TAG, "'%s' : frequence %u kHz refusee, hors des bandes de la carte", id ? id : "?", (unsigned)freq_khz);
+        return SH_TX_OUT_OF_BAND;
+    }
     LOCK();
     volet_t *v = find_volet(id);
     if (!v) { UNLOCK(); return -1; }
+    if (profile) assign_profile(v, profile);   /* le profil choisi a l'ajout ou a l'edition */
     v->freq_khz = freq_khz;                                  /* 0 = heriter */
     v->te_us    = (te_us && !tx_te_accepted(te_us)) ? v->te_us : te_us;   /* hors plage HCS300 : on garde */
     if (rpt >= TXOVR_INHERIT && rpt <= TXOVR_ON) v->tx_rpt = (uint8_t)rpt;
     if (rmt >= TXOVR_INHERIT && rmt <= TXOVR_ON) v->tx_rmt = (uint8_t)rmt;
     if (frame_bits == 56 || frame_bits == 80) v->frame_bits = (uint8_t)frame_bits;   /* Somfy ; autre = inchange */
     if (marque) strlcpy(v->marque, marque, SH_ID_LEN);
+    cfg_device_inherit_equal(v, profile_of(v));   /* egal au profil : herite, pour suivre ses corrections */
     save_cfg();
     UNLOCK();
     return 0;
@@ -2095,7 +2447,9 @@ static cJSON *status_head_json(void) {
 static cJSON *status_device_json(const volet_t *v) {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "id", v->id);
-    cJSON_AddNumberToObject(o, "type", v->type);   /* dev_type_t EXPLICITE (0 = volet, 1 = portail) : l'UI filtre dessus, plus d'hypothese "absent = volet". Codes miroir de profiles.json types[].code. */
+    /* Type et profil par leur cle du catalogue : l'interface y lit libelles, boutons et reglages. */
+    if (v->type[0])    cJSON_AddStringToObject(o, "type", v->type);
+    if (v->profile[0]) cJSON_AddStringToObject(o, "profile", v->profile);
     if (v->virt) {   /* volet a telecommande virtuelle -> pas d'apprentissage */
         cJSON_AddBoolToObject(o, "virt", true);
         bool somfy = (volet_proto_t)v->proto == VOLET_PROTO_SOMFY_RTS;
@@ -2107,6 +2461,7 @@ static cJSON *status_device_json(const volet_t *v) {
         cJSON_AddStringToObject(o, "virt_serial", vhex);
     }
     if (v->central) cJSON_AddBoolToObject(o, "central", true);
+    if (out_of_band(v)) cJSON_AddBoolToObject(o, "out_of_band", true);   /* garde de bande : rien ne sera emis */
     if (v->central || v->members) cJSON_AddStringToObject(o, "members", v->members ? v->members : "");   /* centrale : membres ; zone : suiveurs */
     if (is_zone(v)) cJSON_AddBoolToObject(o, "zone", true);
     if (zone_of(v)) {   /* zones que ce volet suit (il peut en suivre plusieurs) */
@@ -2139,10 +2494,10 @@ static cJSON *status_device_json(const volet_t *v) {
      * le moteur (rejeu vs clone KeeLoq) et montrer quelles commandes sont deja captees. Le cadre
      * brut est range dans v->rejeu (JSON {f, up, stop, down}) ; on expose juste les commandes
      * presentes, pas les impulsions. */
-    if (v->rejeu) {
+    if (cfg_device_is_replay(v)) {   /* meme si sa capture n'a pas pu etre relue : on la recapture en rejeu */
         cJSON_AddBoolToObject(o, "rejeu", true);
         cJSON *rc = cJSON_AddObjectToObject(o, "rejeu_cmds");
-        cJSON *rj = cJSON_Parse(v->rejeu);
+        cJSON *rj = v->rejeu ? cJSON_Parse(v->rejeu) : NULL;
         if (rj) {
             for (const char *const *c = (const char *[]){ "up", "stop", "down", NULL }; *c; c++) {
                 const char *s = cJSON_GetStringValue(cJSON_GetObjectItem(rj, *c));
@@ -2190,6 +2545,7 @@ static cJSON *status_tail_json(void) {
         cJSON_AddBoolToObject(wifi, "fallback", wifi_bridge_in_fallback());   /* reessaie seul (mode secours) */
     }
     cJSON_AddBoolToObject(root, "mqtt", s_mqtt_ready);
+    if (s_cfg_unsaved) cJSON_AddBoolToObject(root, "unsaved", true);   /* config non enregistree : voir save_cfg */
     cJSON_AddBoolToObject(root, "listening", s_log_frames);   /* ecoute permanente = position fiable */
     cJSON_AddNumberToObject(root, "uptime", (double)(esp_timer_get_time() / 1000000));   /* s depuis boot : date les trames RF cote UI */
     return root;
@@ -2273,23 +2629,161 @@ esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
     return e;
 }
 
-/* ── Sauvegarde / restauration (telecommandes + noms + trames de reference + calibration) ── */
-char *shutters_export_json(void) {
+/* ── Profils de l'utilisateur (docs/PROFILES.md, section 5 ; issue #134, section 9) ──
+ * Des profils DERIVES, ecrits par l'utilisateur, dans un fichier du SPIFFS : ils survivent a la mise a jour et ne
+ * prennent rien a la NVS. Le lecteur du catalogue les controle champ par champ (catalog_load_user) ; ici s'ajoutent
+ * ce qu'il ne sait pas : la bande de la carte, et les appareils qui les utilisent. Tout passe SOUS LOCK : le catalogue
+ * est lu par l'emission et le suivi. */
+#define PROFILE_KEY_TEST   "test"
+#define TEST_KEY_STATUS    "status"
+#define TEST_UNTESTED      "untested"
+static char s_uprof_err[CATALOG_ERR_MAX];   /* raison du dernier refus, rendue a l'interface */
+
+/* Vrai si la radio de la bande du profil (radio.band, heritee de sa base) couvre sa porteuse. Une autre radio de la
+ * carte ne suffit pas : la capture et l'interface choisissent la radio par la bande du profil. */
+static bool profile_in_its_band(const catalog_profile_t *p) {
+    for (int r = 0; r < cc1101_radio_count(); r++) {
+        const char *band = NULL;
+        uint32_t lo = 0, hi = 0;
+        if (cc1101_radio_info(r, &band, NULL, NULL, &lo, &hi, NULL, NULL) == 0 && band && !strcmp(band, p->band))
+            return p->freq_khz >= lo && p->freq_khz <= hi;
+    }
+    return false;   /* la carte n'a pas de radio dans cette bande */
+}
+/* Profil utilisateur dont la porteuse sort de la radio de sa bande, NULL sinon. */
+static const catalog_profile_t *user_profile_out_of_band(void) {
+    for (int i = catalog_builtin_count(); ; i++) {
+        const catalog_profile_t *p = catalog_profile_at(i);
+        if (!p) return NULL;
+        if (!profile_in_its_band(p)) return p;
+    }
+}
+/* Au demarrage, avant la configuration (ses fiches les designent) : un profil que le lecteur refuse (sa base a
+ * disparu a la mise a jour) est saute, et ses appareils gardent son nom (cfg_device_assign_profile). */
+static void user_profiles_load(void) {
+    char *js = user_profiles_read();
+    char err[CATALOG_ERR_MAX];
+    const int skipped = js ? catalog_load_user(js, false, err, sizeof err) : 0;
+    if (skipped) ESP_LOGE(TAG, "profils utilisateur : %d refuse(s) au demarrage (%s)", skipped, err);
+    const catalog_profile_t *oob = user_profile_out_of_band();
+    if (oob) ESP_LOGE(TAG, "profil '%s' : porteuse %u kHz hors de la radio %s de la carte",
+                      oob->id, (unsigned)oob->freq_khz, oob->band);
+    free(js);
+}
+char *shutters_user_profiles_json(void) {
+    LOCK(); char *js = user_profiles_read(); UNLOCK();
+    return js;
+}
+/* Remplace la liste : controlee entiere (lecteur, puis bande), puis ecrite. Refusee, l'ancienne est remise. LOCK pris. */
+/* Ecrit la nouvelle liste si le catalogue l'accepte. Des profils deja refuses (base retiree du firmware, sauvegarde
+ * restauree) peuvent y rester : ils ne bloquent ni leur suppression, ni l'enregistrement des autres. La liste passe si
+ * elle n'a pas plus de refus que l'ancienne, et si le profil enregistre (saved, NULL pour une suppression) se charge. */
+static int user_profiles_replace(cJSON *list, const char *old, const char *saved) {
+    char *js = cJSON_PrintUnformatted(list);
+    if (!js) { snprintf(s_uprof_err, sizeof s_uprof_err, "plus de memoire"); return -1; }
+    int rc = 0;
+    char e[CATALOG_ERR_MAX];
+    const int before = catalog_load_user(old, false, e, sizeof e);
+    const int after = strlen(js) < USER_PROFILES_MAX ? catalog_load_user_focus(js, saved, s_uprof_err, sizeof s_uprof_err) : -1;
+    const catalog_profile_t *p = saved ? catalog_profile(saved) : NULL;
+    if (strlen(js) >= USER_PROFILES_MAX) { snprintf(s_uprof_err, sizeof s_uprof_err, "trop de profils (plafond %u o)", USER_PROFILES_MAX); rc = -1; }
+    else if (after < 0 || after > before || (saved && !(p && p->user))) rc = -1;   /* la raison est dans s_uprof_err */
+    /* Seul le profil enregistre : un autre, deja la (sauvegarde restauree), ne bloque ni une suppression ni un ajout. */
+    else if (p && !profile_in_its_band(p)) {
+        snprintf(s_uprof_err, sizeof s_uprof_err, "%u kHz : hors de la radio %s de cette carte (bande heritee de la base)",
+                 (unsigned)p->freq_khz, p->band);
+        rc = -1;
+    }
+    else if (!cfg_write_file(USER_PROFILES_FILE, js, strlen(js))) { snprintf(s_uprof_err, sizeof s_uprof_err, "ecriture impossible"); rc = -1; }
+    if (rc) catalog_load_user(old, false, e, sizeof e);   /* la liste d'avant, telle qu'elle se chargeait */
+    else s_uprof_err[0] = 0;                              /* un refus d'un autre profil, deja la, n'est pas le sien */
+    free(js);
+    return rc;
+}
+int shutters_user_profile_save(const char *profile_json, const char **why) {
+    *why = s_uprof_err; s_uprof_err[0] = 0;
+    cJSON *prof = profile_json ? cJSON_Parse(profile_json) : NULL;
+    const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(prof, "id"));
+    if (!cJSON_IsObject(prof) || !id) { cJSON_Delete(prof); snprintf(s_uprof_err, sizeof s_uprof_err, "profil illisible"); return -1; }
+    /* Un profil ecrit ou modifie part « non teste », sauf s'il dit lui-meme qu'il l'est (docs/PROFILES.md, section 7). */
+    if (!cJSON_GetObjectItemCaseSensitive(prof, PROFILE_KEY_TEST)) {
+        cJSON *t = cJSON_AddObjectToObject(prof, PROFILE_KEY_TEST);
+        if (t) cJSON_AddStringToObject(t, TEST_KEY_STATUS, TEST_UNTESTED);
+    }
     LOCK();
-    char *js = cfg_model_export(&s_model);
+    char *old = user_profiles_read();
+    cJSON *list = old ? cJSON_Parse(old) : NULL;
+    int rc = -1;
+    if (!cJSON_IsArray(list)) snprintf(s_uprof_err, sizeof s_uprof_err, "liste des profils illisible");
+    else {
+        int at = -1, i = 0;
+        const cJSON *e;
+        cJSON_ArrayForEach(e, list) { if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id")) ?: "", id)) at = i; i++; }
+        if (at >= 0) cJSON_ReplaceItemInArray(list, at, prof); else cJSON_AddItemToArray(list, prof);
+        prof = NULL;   /* appartient a la liste */
+        rc = user_profiles_replace(list, old, id);
+        if (rc == 0) for (int k = 0; k < s_nvolets; k++) if (!strcmp(s_volets[k].profile, id)) announce_one(&s_volets[k]);   /* il suit son profil */
+    }
     UNLOCK();
+    pub_flush();
+    if (rc == 0) ESP_LOGI(TAG, "profil utilisateur '%s' enregistre", id);   /* avant la liberation : id vit dans la liste */
+    cJSON_Delete(prof); cJSON_Delete(list); free(old);
+    return rc;
+}
+/* Supprime un profil utilisateur. Refuse s'il est utilise : par un appareil, ou par un profil qui en derive. */
+int shutters_user_profile_delete(const char *id, const char **why) {
+    *why = s_uprof_err; s_uprof_err[0] = 0;
+    if (!id || !id[0]) { snprintf(s_uprof_err, sizeof s_uprof_err, "profil absent"); return -1; }
+    LOCK();
+    char *old = user_profiles_read();
+    cJSON *list = old ? cJSON_Parse(old) : NULL;
+    int rc = -1, at = -1, i = 0, users = 0;
+    for (int k = 0; k < s_nvolets; k++) users += !strcmp(s_volets[k].profile, id);
+    const cJSON *e;
+    const char *child = NULL;
+    cJSON_ArrayForEach(e, list) {
+        if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id")) ?: "", id)) at = i;
+        if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "inherits")) ?: "", id)) child = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id"));
+        i++;
+    }
+    if (at < 0) snprintf(s_uprof_err, sizeof s_uprof_err, "%s n'est pas un profil utilisateur", id);
+    else if (users) snprintf(s_uprof_err, sizeof s_uprof_err, "utilise par %d appareil(s)", users);
+    else if (child) snprintf(s_uprof_err, sizeof s_uprof_err, "le profil %s en derive", child);
+    else { cJSON_DeleteItemFromArray(list, at); rc = user_profiles_replace(list, old, NULL); }
+    UNLOCK();
+    cJSON_Delete(list); free(old);
+    if (rc == 0) ESP_LOGI(TAG, "profil utilisateur '%s' supprime", id);
+    return rc;
+}
+
+/* ── Sauvegarde / restauration (telecommandes + noms + trames de reference + calibration) ── */
+/* La sauvegarde entiere, SOUS LOCK : elle sert aussi de copie de retour avant une restauration (shutters_import_json). */
+static char *export_locked(void) {
+    char *js = cfg_model_export(&s_model);
     /* + la table d'enrolement des volets virtuels (cle a part, ignoree par cfg_model_import) */
     cJSON *root = js ? cJSON_Parse(js) : NULL;
     if (!root) return js;
     free(js);
-    cJSON_AddItemToObject(root, "pfx_enrol", pfx_enrol_export());
+    cJSON_AddItemToObject(root, BACKUP_KEY_PFX_ENROL, pfx_enrol_export());
+    /* + les profils de l'utilisateur : ses appareils les designent, ils se restaurent avec eux. La liste est la meme
+     * vide : restaurer une sauvegarde qui n'en a aucun les retire, et « Revenir » rend ceux d'avant, sans en garder. */
+    char *up = user_profiles_read();
+    cJSON *ul = up ? cJSON_Parse(up) : NULL;
+    free(up);
+    if (cJSON_IsArray(ul)) cJSON_AddItemToObject(root, BACKUP_KEY_USER_PROFILES, ul); else cJSON_Delete(ul);
     js = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return js;
 }
+char *shutters_export_json(void) {
+    LOCK();
+    char *js = export_locked();
+    UNLOCK();
+    return js;
+}
 /* Copie de la config d'avant la derniere restauration (Systeme > Sauvegarde, "Revenir"). */
-#define PREV_CFG_FILE "/spiffs/config-avant.json"
-#define PREV_CFG_MAX  (24 * 1024)   /* = RESTORE_MAX_BODY (web_ui.c) */
+#define PREV_CFG_FILE SPIFFS_BASE "/config-avant.json"
+#define PREV_CFG_MAX  CFG_BACKUP_MAX   /* meme plafond que la restauration : la copie s'y relit */
 
 int shutters_import_json(const char *js, const char **err) {
     *err = "format";
@@ -2300,7 +2794,10 @@ int shutters_import_json(const char *js, const char **err) {
     LOCK();
     /* Copie de la config courante, pour pouvoir revenir en arriere. Sans copie, on ne
      * remplace pas une config qui a des volets ; sans volet, il n'y a rien a perdre. */
-    if (!cfg_model_save_copy(&s_model, PREV_CFG_FILE) && s_nvolets > 0) {
+    char *prev = export_locked();
+    const bool copied = prev && cfg_write_file(PREV_CFG_FILE, prev, strlen(prev));
+    free(prev);
+    if (!copied && s_nvolets > 0) {
         UNLOCK(); cJSON_Delete(root);
         ESP_LOGE(TAG, "restauration annulee : copie de la config actuelle impossible");
         *err = "copie"; return -1;
@@ -2314,7 +2811,20 @@ int shutters_import_json(const char *js, const char **err) {
         vc[nvc].proto = s_volets[i].proto; nvc++;
     }
     reset_state();
+    /* Les profils de l'utilisateur AVANT les fiches, qui les designent. Une sauvegarde sans eux (d'avant les profils
+     * utilisateur) garde ceux du boitier ; un profil que ce firmware refuse est saute, comme au demarrage. */
+    const cJSON *ul = cJSON_GetObjectItem(root, BACKUP_KEY_USER_PROFILES);
+    if (cJSON_IsArray(ul)) {
+        char *uj = cJSON_PrintUnformatted(ul);
+        char uerr[CATALOG_ERR_MAX];
+        if (uj && strlen(uj) < USER_PROFILES_MAX && cfg_write_file(USER_PROFILES_FILE, uj, strlen(uj))) {
+            const int skipped = catalog_load_user(uj, false, uerr, sizeof uerr);
+            if (skipped) ESP_LOGE(TAG, "restauration : %d profil(s) utilisateur refuse(s) (%s)", skipped, uerr);
+        } else ESP_LOGE(TAG, "restauration : profils utilisateur non ecrits, ceux du boitier restent");
+        free(uj);
+    }
     cfg_model_import(&s_model, root);
+    warn_out_of_band();   /* une sauvegarde peut porter une porteuse hors bande : gardee, jamais emise */
     for (int i = 0; i < s_nvolets; i++) {
         volet_t *v = &s_volets[i];
         if (!v->virt) continue;
@@ -2330,7 +2840,7 @@ int shutters_import_json(const char *js, const char **err) {
     }
     /* Table d'enrolement, et compteurs-photo des volets virtuels restaures : non confirmes,
      * un re-enrolement sautera devant le moteur au lieu de repartir derriere (issue #45). */
-    pfx_enrol_import(cJSON_GetObjectItem(root, "pfx_enrol"));
+    pfx_enrol_import(cJSON_GetObjectItem(root, BACKUP_KEY_PFX_ENROL));
     for (int i = 0; i < s_nvolets; i++) if (is_pfx_virt(&s_volets[i])) pfx_enrol_unconfirm(s_volets[i].virt_serial);
     /* L'echec d'ecriture remonte a l'UI : une restauration repondait "ok" meme
      * quand la NVS pleine l'empechait de survivre au redemarrage. */
@@ -2714,7 +3224,7 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
         else if (!strcasecmp(payload, "CLOSE")) shutters_cmd_synced(id, "down", 0);
         else if (!strcasecmp(payload, "STOP"))  shutters_cmd_synced(id, "stop", 0);
     } else if (!strcmp(sub, "set_position")) {
-        shutters_cmd_synced(id, "pos", 100 - atoi(payload));   /* HA envoie le % d'ouverture -> on convertit en fermeture */
+        shutters_cmd_synced(id, CMD_POS, 100 - atoi(payload));   /* HA envoie le % d'ouverture -> on convertit en fermeture */
     }
 }
 
@@ -2934,6 +3444,7 @@ void shutters_init(void) {
      * quitter la NVS (load_frames) AVANT que la migration de la config ait besoin
      * de cette place pour ecrire ses cles par volet. */
     spiffs_mount();  /* EN PREMIER : dataset de trames et ring RF y vivent */
+    user_profiles_load();   /* avant la config : ses fiches designent ces profils */
     cfg_layout_t lay = load_cfg();
     bool frames_stored = load_frames();   /* restaure le dataset borne ; reprend l'ancienne copie NVS si besoin */
     /* Ancien rangement -> nouveau : l'ordre et la regle d'effacement sont dans

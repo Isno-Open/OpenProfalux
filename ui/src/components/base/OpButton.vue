@@ -9,17 +9,21 @@ withDefaults(defineProps<{
   small?: boolean;
   type?: 'button' | 'submit';
   disabled?: boolean;
-}>(), { variant: BUTTON.normal, icon: undefined, type: 'button' });
+  href?: string;   // un lien vers un autre site, ouvert dans un nouvel onglet, avec l'apparence du bouton
+}>(), { variant: BUTTON.normal, icon: undefined, type: 'button', href: undefined });
 </script>
 
 <template>
-  <button :type="type" class="op-btn" :class="[variant, { wide, small }]" :disabled="disabled">
+  <a v-if="href" :href="href" target="_blank" rel="noopener" class="op-btn" :class="[variant, { wide, small }]">
+    <OpIcon v-if="icon" :name="icon" size="1.15em" /><slot />
+  </a>
+  <button v-else :type="type" class="op-btn" :class="[variant, { wide, small }]" :disabled="disabled">
     <OpIcon v-if="icon" :name="icon" size="1.15em" /><slot />
   </button>
 </template>
 
 <style scoped>
-.op-btn{appearance:none;font:inherit;font-weight:600;font-size:.9rem;padding:10px 18px;border-radius:var(--radius-btn);border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:border-color .14s,filter .14s,background .14s}
+.op-btn{text-decoration:none;appearance:none;font:inherit;font-weight:600;font-size:.9rem;padding:10px 18px;border-radius:var(--radius-btn);border:1px solid var(--border);background:var(--surface);color:var(--text);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:border-color .14s,filter .14s,background .14s}
 .op-btn:hover:not(:disabled){border-color:var(--accent-line)}
 .op-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:0 6px 16px color-mix(in srgb,var(--accent) 30%,transparent)}
 .op-btn.primary:hover:not(:disabled){filter:brightness(1.07)}
