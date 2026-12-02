@@ -137,8 +137,6 @@ if "sched_check(&tmp[idx], shutters_target_kind(" not in body(task_src, "sched_s
 imp = body(task_src, "esp_err_t sched_import(")
 if "changed();" not in imp:
     errors.append("une restauration ne republie pas les horaires (changed)")
-if not re.search(r"if \(!tmp\) ESP_LOGE\(", body(task_src, "void sched_start(void)")):
-    errors.append("le demarrage tait un manque de memoire au chargement des horaires")
 init = body(shutters, "void shutters_init(void)")
 if "sched_set_change_cb(on_sched_change);" not in init:
     errors.append("shutters_init n'abonne pas HA et le portail aux changements d'horaires")

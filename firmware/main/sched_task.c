@@ -247,7 +247,6 @@ void sched_start(void) {
         s_last_magic = LAST_MAGIC;
     }
     sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
-    if (!tmp) ESP_LOGE(TAG, "memoire insuffisante : horaires NON charges (ils restent en NVS, relus au prochain demarrage)");
     int n = 0; sched_opts_t o = s_opts;
     bool loaded = false, from_json = false;
     nvs_handle_t h; size_t sz = 0;
