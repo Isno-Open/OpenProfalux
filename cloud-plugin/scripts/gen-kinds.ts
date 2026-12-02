@@ -17,6 +17,8 @@ const OUT = process.argv[3] ?? join(here, "../src/kinds.generated.ts");
 const SPRITE = join(here, "../../ui/src/assets/icons.svg.txt");
 /** Icone des telecommandes (elles ne sont pas un type de profiles.json : c'est le plugin qui les declare). */
 const REMOTE_ICON = "remote";
+/** Icone des horaires (programmes et simulation de presence) : celle de l'onglet Horaires du boitier. */
+const SCHEDULE_ICON = "schedule";
 
 type Text = { fr: string; en: string };
 type Ctl = { kind: string; id: string; label: Text; icon?: unknown; settable?: boolean; secure?: true };
@@ -38,6 +40,8 @@ export function iconOf(owner: string, icon: unknown, sprite: string): { src: str
 }
 /** L'icone des telecommandes, prise sur la meme planche. */
 export const remoteIconOf = (sprite: string): { src: string } => iconOf("telecommande", REMOTE_ICON, sprite);
+/** L'icone des horaires, prise sur la meme planche. */
+export const scheduleIconOf = (sprite: string): { src: string } => iconOf("horaires", SCHEDULE_ICON, sprite);
 
 /** Plus long nom accepte par le firmware (profiles.json name_max). */
 export function nameMaxOf(profiles: unknown): number {
@@ -135,6 +139,8 @@ export const KINDS = ${JSON.stringify(kinds, null, 2)} satisfies readonly KindDe
 export const NAME_MAX = ${nameMaxOf(profiles)};
 /** Icone des telecommandes : le dessin de la planche du projet, comme sur le boitier. */
 export const REMOTE_ICON = ${JSON.stringify(remoteIconOf(sprite))};
+/** Icone des horaires : le dessin de l'onglet Horaires du boitier. */
+export const SCHEDULE_ICON = ${JSON.stringify(scheduleIconOf(sprite))};
 `);
   console.log(`${kinds.length} type(s) -> ${OUT}`);
 }

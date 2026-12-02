@@ -10,6 +10,7 @@ import plugin, { family, read, command, configure, ACTION_PAYLOAD } from "../src
 import { kindsOf as kindsFrom, iconOf } from "../scripts/gen-kinds.js";
 import { asIcon } from "@isno-open/plugin-host";
 import { REMOTE_KIND } from "../src/remotes.js";
+import { SCHED_KIND, SCHED_DEVICE, SCHED_PATH } from "../src/schedules.js";
 import { FACT, DEVICE_SETTING } from "../opencloudapp/server/src/family-contract.js";
 import { registerDeviceFamily, clearDeviceFamilies, applyMessage, boxState, buildCommand, buildConfigure, familyById, buildFileRequest, awaitBoxFile } from "../opencloudapp/server/src/device-families.js";
 
@@ -138,7 +139,7 @@ test("types engendres depuis profiles.json : volet positionnel, portail sans pos
     assert.ok(drawing(kind(id)).includes(symbol(name)), `${id} porte le dessin « ${name} » de la planche`);
   for (const k of family.kinds) assert.ok(asIcon(k.icon), `${k.id} : icone acceptee par le portail`);
   assert.ok(drawing(family.kinds.find((k) => k.id === REMOTE_KIND.known) as never).includes(symbol("remote")), "une telecommande porte le dessin de la planche");
-  assert.deepEqual(family.kinds.map((k) => k.id), [...kinds.map((k) => k.id), "remote", "remote-ignored"], "le plugin porte les types du firmware, puis ses telecommandes");
+  assert.deepEqual(family.kinds.map((k) => k.id), [...kinds.map((k) => k.id), "remote", "remote-ignored", SCHED_KIND.presence, SCHED_KIND.program], "le plugin porte les types du firmware, puis ses telecommandes et ses horaires");
 });
 
 test("commandes qui donnent acces : celles que profiles.json declare, pas une de plus ; une commande inconnue est refusee", () => {
@@ -402,4 +403,42 @@ test("boitier retire du compte : ordre d'oubli sous cloud/forget, que le firmwar
 
 test("nom du boitier : transmis sous cloud/name, que le firmware affiche", () => {
   assert.deepEqual(family.boxName?.({ box: BOX }, "Maison"), { path: "cloud/name", payload: "Maison" });
+});
+
+// Horaires (#167) : l'etat publie par le firmware (shutters.c publish_sched), tel quel.
+const SCHED_STATE = '{"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Chambre Parents"},{"index":2,"actif":false,"libelle":"tous les jours 21:00 position 30 % Salon"}]}';
+
+test("horaires : une carte pour la presence, une par programme, et les places vides retirees", () => {
+  const f = read({ box: BOX, path: SCHED_PATH.state, payload: SCHED_STATE, retained: true });
+  const devices = f.filter((x) => x.fact === FACT.device);
+  assert.deepEqual(devices.map((d) => d.fact === FACT.device && [d.device, d.kind]),
+    [[SCHED_DEVICE.presence, SCHED_KIND.presence], ["sched.1", SCHED_KIND.program], ["sched.2", SCHED_KIND.program]]);
+  assert.deepEqual(f.filter((x) => x.fact === FACT.state).map((x) => x.fact === FACT.state && [x.device, x.value]),
+    [[SCHED_DEVICE.presence, true], ["sched.1", true], ["sched.2", false]]);
+  const gone = f.filter((x) => x.fact === FACT.gone).map((x) => x.fact === FACT.gone && x.device);
+  assert.equal(gone.length, 14);
+  assert.ok(gone.includes("sched.3") && gone.includes("sched.16") && !gone.includes("sched.1"));
+  assert.ok(devices.some((d) => d.fact === FACT.device && d.name === "1. lun.-ven. 07:30 ouvrir Chambre Parents"));
+  // illisible : rien d'invente, et pas lu comme un battement
+  for (const bad of ["", "{}", '{"presence":1,"max":16,"programmes":[]}', '{"presence":true,"max":16,"programmes":[{"index":17,"actif":true,"libelle":"x"}]}',
+                     '{"presence":true,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"x"},{"index":1,"actif":true,"libelle":"y"}]}'])
+    assert.deepEqual(read({ box: BOX, path: SCHED_PATH.state, payload: bad, retained: true }), [], bad);
+});
+
+test("horaires : les interrupteurs commandent le boitier", () => {
+  assert.deepEqual(command({ box: BOX, device: SCHED_DEVICE.presence }, "on", false), { path: "sched/presence/set", payload: "OFF" });
+  assert.deepEqual(command({ box: BOX, device: "sched.2" }, "on", true), { path: "sched/program/2/set", payload: "ON" });
+  assert.equal(command({ box: BOX, device: "sched.0" }, "on", true), null);
+  assert.equal(command({ box: BOX, device: "sched.x" }, "on", true), null);
+  assert.equal(command({ box: BOX, device: "sched.2" }, "on", 1), null);
+});
+
+test("horaires : le vrai registre les accepte, et la commande passe par lui", () => {
+  clearDeviceFamilies();
+  registerDeviceFamily(family);
+  const r = applyMessage(`${ROOT}/${BOX}/${SCHED_PATH.state}`, SCHED_STATE, true, 1);
+  assert.deepEqual(r!.refused, []);
+  const st = boxState(family.id, BOX)!;
+  assert.equal(st.devices.get("sched.2")?.values.get("on"), false);
+  assert.deepEqual(buildCommand(family, { box: BOX, device: "sched.2" }, "on", true), { topic: `${ROOT}/${BOX}/sched/program/2/set`, payload: "ON", retain: false });
 });

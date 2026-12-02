@@ -15,6 +15,7 @@
 //   update/state              {"installed_version","latest_version",           -> mise a jour, installation en cours
 //                              "in_progress":bool,"update_percentage":N|null} (retenu, depuis 0.2.20)
 //   listen/state              ON|OFF, ecoute radio permanente (retenu)          -> action possible (couper ou activer)
+//   sched/state               {"presence","max","programmes":[{"index","actif","libelle"}]} (retenu) -> cartes Horaires (schedules.ts)
 //   backup/data               sauvegarde (JSON de /api/backup, NON retenue), en reponse a backup/get -> fichier
 // Le reste (etat texte, trames) n'a pas de fait correspondant : ignore.
 // Commandes, sous le meme prefixe : cover/<id>/set (OPEN|STOP|CLOSE), cover/<id>/set_position (0..100, % d'ouverture),
@@ -28,6 +29,7 @@ import { isNewerVersion } from "../opencloudapp/server/src/version.js";
 import { KINDS } from "./kinds.generated.js";
 import { CONTROL_ID, SETTING_ID, roleKindId } from "./ids.js";
 import { REMOTE_KINDS, REMOTE_NAME, readRemote, remoteCommand, remoteConfigure } from "./remotes.js";
+import { SCHED_KINDS, readSchedule, scheduleCommand } from "./schedules.js";
 
 /** Actions de la carte -> charge que le firmware attend sur cover/<id>/set. */
 export const ACTION_PAYLOAD: Readonly<Record<string, string>> = { [CONTROL_ID.up]: "OPEN", [CONTROL_ID.stop]: "STOP", [CONTROL_ID.down]: "CLOSE" };
@@ -99,6 +101,9 @@ export function read({ path, payload, retained }: FamilyMessage): Fact[] {
   }
   const remote = readRemote(path, payload);
   if (remote) return remote;
+  // avant le battement : « sched/state » a la forme « <x>/state » qu'il lit plus bas
+  const schedule = readSchedule(path, payload);
+  if (schedule) return schedule;
   let m = /^cover\/([^/]+)\/(attrs|position)$/.exec(path);
   if (m) {
     const device = m[1]!;
@@ -189,6 +194,8 @@ export const command: FamilyDecl["command"] = ({ device }, control, value) => {
   }
   const r = remoteCommand(device, control);
   if (r) return r;
+  const sc = scheduleCommand(device, control, value);
+  if (sc) return sc;
   if (control === CONTROL_ID.position) return typeof value === "number" ? { path: `cover/${device}/set_position`, payload: String(Math.round(openingFromClosure(value))) } : null;
   const p = ACTION_PAYLOAD[control];
   return p ? { path: `cover/${device}/set`, payload: p } : null;
@@ -223,7 +230,7 @@ export const family: FamilyDecl = {
   icon: { path: "M4 4h16v16H4zM4 8h16M4 12h16M4 16h16" },
   contract: FAMILY_CONTRACT,
   topicRoot: "openprofalux",
-  kinds: [...KINDS, ...REMOTE_KINDS],
+  kinds: [...KINDS, ...REMOTE_KINDS, ...SCHED_KINDS],
   boxControls: [
     { id: UPDATE_INSTALL.control, label: { fr: "Installer la dernière version", en: "Install the latest version" },
       confirm: { fr: "Le boîtier va télécharger la nouvelle version et redémarrer (environ une minute). En cas de problème, il revient seul à la version actuelle.",
