@@ -5,9 +5,10 @@
 // appuyait bien sur la telecommande.
 import profilesTable from '../../../firmware/main/web/profiles.json';   // la vraie table, source unique
 import {
-  ALL_DAYS_MASK, BAND, BRAND, COMMAND, DEVICE_TYPE_CODE, FLAG, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
+  ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
   TX_FIELD, type Command, type TargetKind,
 } from '../domain';
+import { targetKindOf } from '../schedules';
 import type realApi from './real';
 import type { CaptureRequest, CaptureResult } from './real';
 import type {
@@ -135,18 +136,8 @@ const schedules: SchedUpdate = {
   ],
 };
 const MOCK_DAY = { bit: 1 << 1, name: 'mar.', nextName: 'mer.', now: '09:00' } as const;
-/* Nature d'une cible, comme shutters_target_kind (shutters.c). */
-function targetKind(id: string): TargetKind {
-  const d = find(id);
-  if (!d) return TARGET_KIND.none;
-  const isShutter = (x: Device): boolean => (x.type ?? DEVICE_TYPE_CODE.shutter) === DEVICE_TYPE_CODE.shutter;
-  if (d.central) {
-    const members = (d.members || '').split(',').map(find);
-    return members.some(m => m && !m.central && !m.zone && !isShutter(m)) ? TARGET_KIND.centralMixed : TARGET_KIND.central;
-  }
-  if (d.zone) return TARGET_KIND.zone;
-  return isShutter(d) ? TARGET_KIND.shutter : TARGET_KIND.notShutter;
-}
+/* Nature d'une cible : la regle de l'onglet (schedules.ts), comme sched_target_kind. */
+const targetKind = (id: string): TargetKind => targetKindOf(find, id);
 /* Comme sched_int_in (sched.c) : un entier dans les bornes, rien n'est ramene en silence. */
 const isIntIn = (v: unknown, lo: number, hi: number): boolean => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 /* Les refus de sched.c (sched_check) et de sched_task.c (parse), mot pour mot, dans le meme ordre. */
@@ -167,6 +158,7 @@ function scheduleRefusal(body: SchedUpdate): string | null {
     if (kind === TARGET_KIND.none) return `${prefix}cible introuvable (volet renommé ou supprimé ?)`;
     if (kind === TARGET_KIND.notShutter) return `${prefix}un portail ne se programme pas (volets, centrales et zones seulement)`;
     if (kind === TARGET_KIND.centralMixed) return `${prefix}cette centrale contient un portail : elle ne se programme pas`;
+    if (kind === TARGET_KIND.zoneMixed) return `${prefix}cette zone fait suivre un portail : elle ne se programme pas`;
     if (isPosition && kind === TARGET_KIND.central) return `${prefix}position impossible vers une centrale`;
     if (isPosition && kind === TARGET_KIND.zone) return `${prefix}position impossible vers une zone`;
   }

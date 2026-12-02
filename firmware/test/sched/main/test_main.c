@@ -147,6 +147,60 @@ int main(void) {
     check(!sched_int_in(SCHED_ALL_DAYS + 1, 0, SCHED_ALL_DAYS, &out) && sched_int_in(SCHED_ALL_DAYS, 0, SCHED_ALL_DAYS, &out)
           && out == SCHED_ALL_DAYS, "T12 jours : 0x7F accepte, 0x80 refuse (plus de masque silencieux)");
 
+    /* T13 : reenregistrer ne relance pas un programme deja execute (revue Codex de #167). */
+    sched_prog_t a = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false), b = prog(WEEKDAYS, 20, 0, SCHED_UP, false);
+    sched_prog_t olds[2] = { a, b };
+    uint32_t old_last[2] = { J, SCHED_NEVER };   /* a a tourne aujourd'hui a 07:30, b pas encore */
+    check(sched_carry_last(&a, 0, olds, old_last, 2, true, J, 450, &home) == J,
+          "T13 liste inchangee enregistree a 07:30 : le programme de 07:30 garde « fait » (pas de second ordre)");
+    sched_prog_t b2 = prog(WEEKDAYS, 21, 0, SCHED_UP, false), news[2] = { a, b2 };
+    check(sched_carry_last(&news[0], 0, olds, old_last, 2, true, J, 450, &home) == J
+          && sched_carry_last(&news[1], 1, olds, old_last, 2, true, J, 450, &home) == SCHED_NEVER,
+          "T13 un autre programme modifie : celui de 07:30 garde « fait », le modifie partira a son heure");
+    check(sched_carry_last(&a, 0, &olds[1], &old_last[1], 1, true, J, 450, &home) == SCHED_NEVER
+          && sched_carry_last(&a, 1, olds, old_last, 2, true, J, 450, &home) == J,
+          "T13 retrouve a une autre place (un programme supprime avant lui) : garde « fait »");
+    sched_prog_t a_later = prog(WEEKDAYS, 7, 45, SCHED_DOWN, false), a_other = a;
+    strcpy(a_other.target, "Volet salon");
+    check(sched_carry_last(&a_later, 0, olds, old_last, 2, true, J, 450, &home) == SCHED_NEVER
+          && sched_carry_last(&a_other, 0, olds, old_last, 2, true, J, 450, &home) == SCHED_NEVER,
+          "T13 heure ou cible changee : c'est un nouveau programme, il partira");
+    check(sched_carry_last(&a_later, 0, olds, old_last, 2, true, J, 470, &home) == J
+          && sched_carry_last(&a_later, 0, olds, old_last, 2, false, J, 470, &home) == SCHED_NEVER,
+          "T13 nouveau programme dont l'heure est passee : « fait » ; sans heure synchronisee : jamais");
+
+    /* T14 : la nature d'une cible suit l'ordre partout ou il va (revue Codex de #167 : un portail a suiveurs
+     * etait classe zone, et une centrale qui le contenait passait). */
+    const sched_device_t devs[] = {
+        { "Salon", false, true, NULL },
+        { "Cuisine", false, true, "" },
+        { "Portail", false, false, NULL },
+        { "Portail zone", false, false, "Salon" },              /* un portail qui a des suiveurs */
+        { "Zone portail", false, true, "Cuisine, Portail" },    /* une zone qui fait suivre un portail */
+        { "Zone volets", false, true, "Cuisine" },
+        { "Tous", true, true, "Salon,Zone volets" },
+        { "Avec portail zone", true, true, "Salon,Portail zone" },
+        { "Avec zone portail", true, true, "Salon,Zone portail" },
+        { "Avec portail", true, true, "Portail" },
+        { "Centrale de centrales", true, true, "Avec portail,Salon" },   /* une centrale ne diffuse pas a une autre */
+    };
+    const int nd = (int)(sizeof(devs) / sizeof(devs[0]));
+    check(sched_target_kind(devs, nd, "Salon") == SCHED_TARGET_SHUTTER && sched_target_kind(devs, nd, "Cuisine") == SCHED_TARGET_SHUTTER
+          && sched_target_kind(devs, nd, "Zone volets") == SCHED_TARGET_ZONE && sched_target_kind(devs, nd, "Tous") == SCHED_TARGET_CENTRAL
+          && sched_target_kind(devs, nd, "Inconnu") == SCHED_TARGET_NONE && sched_target_kind(devs, nd, "") == SCHED_TARGET_NONE,
+          "T14 volet, zone de volets, centrale de volets, introuvable : classes");
+    check(sched_target_kind(devs, nd, "Portail") == SCHED_TARGET_NOT_SHUTTER && sched_target_kind(devs, nd, "Portail zone") == SCHED_TARGET_NOT_SHUTTER,
+          "T14 un portail, meme avec des suiveurs : portail (le type passe d'abord)");
+    check(sched_target_kind(devs, nd, "Zone portail") == SCHED_TARGET_ZONE_MIXED
+          && strstr(sched_check(&p, SCHED_TARGET_ZONE_MIXED), "portail"),
+          "T14 une zone qui fait suivre un portail : refusee, avec la raison");
+    check(sched_target_kind(devs, nd, "Avec portail") == SCHED_TARGET_CENTRAL_MIXED
+          && sched_target_kind(devs, nd, "Avec portail zone") == SCHED_TARGET_CENTRAL_MIXED
+          && sched_target_kind(devs, nd, "Avec zone portail") == SCHED_TARGET_CENTRAL_MIXED,
+          "T14 une centrale qui atteint un portail (membre, portail a suiveurs, suiveur d'une zone membre) : refusee");
+    check(sched_target_kind(devs, nd, "Centrale de centrales") == SCHED_TARGET_CENTRAL,
+          "T14 une centrale membre d'une centrale n'est pas parcourue (shutters_cmd ne diffuse pas a une centrale)");
+
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTout passe\n", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 // Programmations : les horaires executes par le boitier (sched_task.c), meme sans Home Assistant. La liste se
 // modifie ici, puis part en entier (POST /api/sched) : le boitier la controle (sched_check) et dit pourquoi il
-// refuse. Elle est copiee une fois : la relecture du statut toutes les 3 s n'ecrase pas la saisie en cours.
-import { computed, onMounted, ref } from 'vue';
+// refuse. Elle est copiee une fois dans un brouillon ; l'etat du boitier (heure, prochain declenchement, fait)
+// est relu regulierement a cote, sans toucher a la saisie en cours.
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { state, toast } from '../store';
 import api from '../api/index';
-import type { Device, SchedProgramStatus, SchedStatus, SchedUpdate } from '../api/types';
+import { targetKindOf } from '../schedules';
+import type { SchedProgram, SchedProgramStatus, SchedStatus, SchedUpdate } from '../api/types';
 import {
-  BUTTON, DEVICE_TYPE_CODE, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TONE, WEEKDAYS_MASK,
+  BUTTON, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TONE, WEEKDAYS_MASK,
   type SchedAction, type TargetKind, type Tone,
 } from '../domain';
 import OpCard from '../components/base/OpCard.vue';
@@ -27,8 +29,10 @@ const ACTION_CHOICES: { value: SchedAction; label: string }[] = [
 ];
 /* Une position par defaut, pour un nouveau programme (utilisee seulement si on choisit Position). */
 const DEFAULT_POSITION = 50;
+/* Relecture de l'etat des horaires : l'heure du boitier, le prochain declenchement et « fait » avancent seuls. */
+const REFRESH_MS = 15000;
 
-const info = ref<SchedStatus | null>(null);   // derniere reponse du boitier : heure, prochain declenchement
+const info = ref<SchedStatus | null>(null);   // derniere reponse du boitier : heure, prochain, programmes enregistres
 const presence = ref(false);
 const jitter = ref<number | ''>(SCHED_LIMITS.jitterDefault);   // '' : champ vide (v-model.number)
 /* Les bornes du boitier (champ limites), sinon celles de domain.ts. */
@@ -41,26 +45,17 @@ const limits = computed(() => {
     positionMax: l?.position_max || SCHED_LIMITS.positionMax,
   };
 });
-const programs = ref<SchedProgramStatus[]>([]);
+const programs = ref<SchedProgram[]>([]);   // le brouillon, seul modifie par la saisie
+const loaded = ref(false);                   // brouillon rempli depuis le boitier : avant, rien ne se saisit
 const refusal = ref('');
 const sending = ref(false);
 
-/* Les cibles possibles, d'apres le statut : volets, centrales et zones. Jamais un portail, ni une centrale qui
-   en contient un (le boitier refuserait : un horaire ne doit pas ouvrir le portail en ton absence). */
+/* Les cibles possibles, d'apres le statut : volets, centrales et zones. Jamais un portail, ni une centrale ou une
+   zone qui en ferait bouger un (le boitier refuserait : un horaire ne doit pas ouvrir le portail en ton absence). */
 const devices = computed(() => state.status?.volets ?? []);
 const byId = computed(() => new Map(devices.value.map(d => [d.id, d])));
-const isShutter = (d: Device): boolean => (d.type ?? DEVICE_TYPE_CODE.shutter) === DEVICE_TYPE_CODE.shutter;
-/* Comme shutters_target_kind (shutters.c). */
-function targetKind(id: string): TargetKind {
-  const d = byId.value.get(id);
-  if (!d) return TARGET_KIND.none;
-  if (d.central) {
-    const members = (d.members || '').split(',').map(m => byId.value.get(m.trim()));
-    return members.some(m => m && !m.central && !m.zone && !isShutter(m)) ? TARGET_KIND.centralMixed : TARGET_KIND.central;
-  }
-  if (d.zone) return TARGET_KIND.zone;
-  return isShutter(d) ? TARGET_KIND.shutter : TARGET_KIND.notShutter;
-}
+/* Comme sched_target_kind (sched.c) : la regle partagee avec les fausses donnees (schedules.ts). */
+const targetKind = (id: string): TargetKind => targetKindOf(i => byId.value.get(i), id);
 const PROGRAMMABLE: readonly TargetKind[] = [TARGET_KIND.shutter, TARGET_KIND.central, TARGET_KIND.zone];
 const groups = computed(() => [
   { label: 'Volets', kind: TARGET_KIND.shutter },
@@ -74,18 +69,41 @@ const isCalibrated = (id: string): boolean => {
   return !!d && (d.travel_up_ms ?? 0) > 0 && (d.travel_down_ms ?? 0) > 0;
 };
 
-/* Tant que les horaires ne sont pas lus (info nulle), rien ne s'enregistre : la liste est encore vide, et l'envoyer
-   effacerait les programmes du boitier. */
-async function load(): Promise<void> {
+/* Les champs d'un programme qui s'enregistrent (sans l'etat du jour) : la copie mise dans le brouillon. */
+const editable = (p: SchedProgram): SchedProgram => ({
+  actif: p.actif, jours: p.jours, heure: p.heure, cible: p.cible, action: p.action, position: p.position, varier: p.varier,
+});
+/* Lectures numerotees : une reponse partie avant une lecture deja appliquee (celle qui suit un enregistrement)
+   arrive trop tard et ne doit pas la remplacer. */
+let requested = 0;
+let applied = 0;
+/* Lit l'etat des horaires. withDraft : remplit aussi le brouillon (ouverture, apres un enregistrement, Reessayer) ;
+   sinon, seul l'etat du boitier change, et la saisie en cours reste. Tant que les horaires ne sont pas lus, rien ne
+   s'enregistre : la liste encore vide, envoyee, effacerait les programmes du boitier. */
+async function read(withDraft: boolean): Promise<void> {
+  const ticket = ++requested;
   const d = await api.schedules().catch(() => null);
-  if (!d) { refusal.value = 'Lecture des horaires impossible : le boîtier répond-il ?'; return; }
-  refusal.value = '';
+  if (ticket < applied) return;
+  if (!d) {
+    if (!loaded.value) refusal.value = 'Lecture des horaires impossible : le boîtier répond-il ?';
+    return;
+  }
+  applied = ticket;
   info.value = d;
+  if (!withDraft && loaded.value) return;
+  if (!loaded.value) refusal.value = '';
   presence.value = !!d.presence;
   jitter.value = d.ecart || SCHED_LIMITS.jitterDefault;
-  programs.value = d.programmes.map(p => ({ ...p }));
+  programs.value = d.programmes.map(editable);
+  loaded.value = true;
 }
-onMounted(load);
+const load = (): Promise<void> => read(true);
+let refreshTimer: ReturnType<typeof setInterval> | undefined;
+onMounted(() => {
+  load();
+  refreshTimer = setInterval(() => { if (!sending.value) read(false); }, REFRESH_MS);
+});
+onUnmounted(() => clearInterval(refreshTimer));
 
 const header = computed<{ tone: Tone; text: string }>(() => {
   const d = info.value;
@@ -99,26 +117,37 @@ const header = computed<{ tone: Tone; text: string }>(() => {
   };
 });
 
+/* L'etat du jour d'un programme du brouillon : ce que le boitier fait aujourd'hui avec la liste enregistree, relu
+   avec lui. Il ne s'affiche que si ce programme n'a pas ete modifie depuis : sinon il decrirait un autre programme
+   que celui de la carte, jusqu'a l'enregistrement. */
+const sameProgram = (a: SchedProgram, b: SchedProgram): boolean =>
+  a.actif === b.actif && a.jours === b.jours && a.heure === b.heure && a.cible === b.cible && a.action === b.action
+  && a.position === b.position && a.varier === b.varier;
+function todayOf(i: number): SchedProgramStatus | null {
+  const d = info.value, saved = d?.programmes[i], p = programs.value[i];
+  if (!d || !saved || !p) return null;
+  return sameProgram(p, saved) ? saved : null;
+}
 /* La ligne sous un programme : ce qui ne va pas, sinon ce qu'il fait aujourd'hui. */
 interface Hint { alert: boolean; text: string }
-function programHint(p: SchedProgramStatus): Hint | null {
+function programHint(p: SchedProgram, i: number): Hint | null {
   const kind = targetKind(p.cible);
   const isPosition = p.action === SCHED_ACTION.position;
   if (kind === TARGET_KIND.none) return { alert: true, text: 'Cible introuvable (volet renommé ou supprimé ?) : choisis-en une autre.' };
   if (kind === TARGET_KIND.notShutter) return { alert: true, text: 'Un portail ne se programme pas : choisis un volet, une centrale ou une zone.' };
   if (kind === TARGET_KIND.centralMixed) return { alert: true, text: 'Cette centrale contient un portail : elle ne se programme pas.' };
+  if (kind === TARGET_KIND.zoneMixed) return { alert: true, text: 'Cette zone fait suivre un portail : elle ne se programme pas.' };
   if (isPosition && kind === TARGET_KIND.central) return { alert: true, text: 'Position impossible vers une centrale.' };
   if (isPosition && kind === TARGET_KIND.zone) return { alert: true, text: 'Position impossible vers une zone.' };
   const parts: string[] = [];
-  if (p.aujourdhui) parts.push(`Aujourd'hui à ${p.aujourdhui}${p.fait ? ' · fait' : ''}`);
+  const today = todayOf(i);
+  if (today?.aujourdhui) parts.push(`Aujourd'hui à ${today.aujourdhui}${today.fait ? ' · fait' : ''}`);
   if (isPosition && !isCalibrated(p.cible)) parts.push('position approximative : volet non calibré');
   return parts.length ? { alert: false, text: parts.join(' · ') } : null;
 }
-const hints = computed(() => programs.value.map(programHint));
+const hints = computed(() => programs.value.map((p, i) => programHint(p, i)));
 
-/* L'heure du jour relue ne vaut plus des que l'heure ou les jours changent : on l'efface jusqu'a l'enregistrement. */
-function forgetToday(p: SchedProgramStatus): void { delete p.aujourdhui; delete p.fait; }
-function toggleDay(p: SchedProgramStatus, bit: number): void { p.jours ^= 1 << bit; forgetToday(p); }
+function toggleDay(p: SchedProgram, bit: number): void { p.jours ^= 1 << bit; }
 function addProgram(): void {
   const max = limits.value.programs;
   if (programs.value.length >= max) { toast(`${max} programmes au plus`); return; }
@@ -164,7 +193,7 @@ async function save(): Promise<void> {
 
 <template>
   <OpCard title="Programmations" sub="Le boîtier ouvre et ferme tout seul, même sans Home Assistant (ou quand il est en panne).">
-    <fieldset class="stack" :disabled="sending">
+    <fieldset class="stack" :disabled="sending || !loaded">
       <OpStatline :tone="header.tone"><b>{{ header.text }}</b></OpStatline>
 
       <div class="option">
@@ -177,12 +206,12 @@ async function save(): Promise<void> {
       </OpField>
 
       <h3 class="section-title">Programmes <span class="count">{{ programs.length }} / {{ limits.programs }}</span></h3>
-      <p v-if="info && !programs.length" class="hint">Aucun programme pour l'instant.</p>
+      <p v-if="loaded && !programs.length" class="hint">Aucun programme pour l'instant.</p>
       <div v-for="(p, i) in programs" :key="i" class="program" :class="{ off: !p.actif }">
         <div class="line">
           <span class="num" aria-hidden="true">{{ i + 1 }}</span>
           <OpSwitch v-model="p.actif" :title="p.actif ? 'Programme actif' : 'Programme en pause'"><span class="sr-only">Programme {{ i + 1 }} actif</span></OpSwitch>
-          <input v-model="p.heure" type="time" class="op-input time" :aria-label="`Heure du programme ${i + 1}`" @change="forgetToday(p)">
+          <input v-model="p.heure" type="time" class="op-input time" :aria-label="`Heure du programme ${i + 1}`">
           <span class="days" role="group" :aria-label="`Jours du programme ${i + 1}`">
             <OpChip v-for="(letter, bit) in DAY_LETTERS" :key="bit" :on="!!((p.jours >> bit) & 1)" :title="DAY_NAMES[bit]" :aria-label="DAY_NAMES[bit]" @click="toggleDay(p, bit)">{{ letter }}</OpChip>
           </span>
@@ -209,16 +238,18 @@ async function save(): Promise<void> {
       </div>
 
       <div class="row">
-        <OpButton :disabled="!info || programs.length >= limits.programs" @click="addProgram">+ Ajouter un programme</OpButton>
-        <OpButton :variant="BUTTON.primary" :disabled="!info || sending" @click="save">Enregistrer</OpButton>
+        <OpButton :disabled="!loaded || programs.length >= limits.programs" @click="addProgram">+ Ajouter un programme</OpButton>
+        <OpButton :variant="BUTTON.primary" :disabled="!loaded || sending" @click="save">Enregistrer</OpButton>
       </div>
-      <OpStatline v-if="refusal" :tone="TONE.danger">{{ refusal }}<OpButton v-if="!info" small @click="load">Réessayer</OpButton></OpStatline>
     </fieldset>
+    <!-- Hors du formulaire grise : « Réessayer » reste actif tant que les horaires ne sont pas lus. -->
+    <OpStatline v-if="refusal" class="refusal" :tone="TONE.danger">{{ refusal }}<OpButton v-if="!loaded" small @click="load">Réessayer</OpButton></OpStatline>
   </OpCard>
 </template>
 
 <style scoped>
 .stack{display:grid;gap:14px;border:0;margin:0;padding:0;min-width:0}
+.refusal{margin-top:14px}
 .option{display:grid;gap:4px}
 .option .hint{padding-left:48px}
 .narrow{max-width:7em}

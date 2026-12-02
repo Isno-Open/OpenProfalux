@@ -114,7 +114,7 @@ export const EXISTING_DEVICE = '-';
    une centrale qui en contient un, ne se programme pas ; une position ne vise qu'un volet. */
 export const SCHED_ACTION = { up: COMMAND.up, down: COMMAND.down, stop: COMMAND.stop, position: COMMAND.position } as const;
 export type SchedAction = ValueOf<typeof SCHED_ACTION>;
-export const TARGET_KIND = { none: -1, shutter: 0, central: 1, zone: 2, notShutter: 3, centralMixed: 4 } as const;
+export const TARGET_KIND = { none: -1, shutter: 0, central: 1, zone: 2, notShutter: 3, centralMixed: 4, zoneMixed: 5 } as const;
 export type TargetKind = ValueOf<typeof TARGET_KIND>;
 /* Bornes du firmware (sched.h) : nombre de programmes, ecart de la simulation de presence en minutes, position
    en % de fermeture. Le boitier les envoie (champ limites de /api/sched) : ces valeurs ne servent qu'en repli. */

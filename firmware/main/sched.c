@@ -1,4 +1,5 @@
 /* sched : voir sched.h. */
+#include <string.h>
 #include "sched.h"
 
 uint32_t sched_day(int year, int month, int mday) {
@@ -60,6 +61,7 @@ const char *sched_check(const sched_prog_t *p, sched_target_kind_t target_kind) 
     if (target_kind == SCHED_TARGET_NONE) return "cible introuvable (volet renommé ou supprimé ?)";
     if (target_kind == SCHED_TARGET_NOT_SHUTTER) return "un portail ne se programme pas (volets, centrales et zones seulement)";
     if (target_kind == SCHED_TARGET_CENTRAL_MIXED) return "cette centrale contient un portail : elle ne se programme pas";
+    if (target_kind == SCHED_TARGET_ZONE_MIXED) return "cette zone fait suivre un portail : elle ne se programme pas";
     if (p->action == SCHED_POS && target_kind == SCHED_TARGET_CENTRAL) return "position impossible vers une centrale";
     if (p->action == SCHED_POS && target_kind == SCHED_TARGET_ZONE) return "position impossible vers une zone";
     return 0;
@@ -71,4 +73,59 @@ bool sched_int_in(double v, int lo, int hi, int *out) {
     if ((double)i != v) return false;          /* 20.5 n'est pas une valeur entiere */
     *out = i;
     return true;
+}
+
+static const sched_device_t *find_device(const sched_device_t *devs, int n, const char *id) {
+    for (int i = 0; i < n; i++) if (devs[i].id && !strcmp(devs[i].id, id)) return &devs[i];
+    return NULL;
+}
+/* Meme decoupage que cfg_members_next (cfg_model.c) : virgules, espaces de tete, nom trop long ignore. */
+static const char *next_member(const char *p, char id[SCHED_TARGET_LEN]) {
+    if (!p) return NULL;
+    while (*p == ',') p++;
+    if (!*p) return NULL;
+    while (*p == ' ') p++;
+    size_t n = strcspn(p, ",");
+    if (n < SCHED_TARGET_LEN) { memcpy(id, p, n); id[n] = 0; }
+    else id[0] = 0;
+    return p + n;
+}
+static bool is_zone_device(const sched_device_t *d) { return !d->central && d->members && *d->members; }
+/* Un suiveur que zone_follow fait bouger (ni la zone elle-meme, ni une centrale, ni une autre zone) n'est pas
+ * un volet ? */
+static bool zone_moves_non_shutter(const sched_device_t *devs, int n, const sched_device_t *z) {
+    char mid[SCHED_TARGET_LEN];
+    for (const char *p = next_member(z->members, mid); p; p = next_member(p, mid)) {
+        const sched_device_t *m = find_device(devs, n, mid);
+        if (!m || m == z || m->central || is_zone_device(m)) continue;
+        if (!m->shutter) return true;
+    }
+    return false;
+}
+
+sched_target_kind_t sched_target_kind(const sched_device_t *devs, int n, const char *id) {
+    const sched_device_t *v = (id && *id) ? find_device(devs, n, id) : NULL;
+    if (!v) return SCHED_TARGET_NONE;
+    if (v->central) {
+        char mid[SCHED_TARGET_LEN];
+        for (const char *p = next_member(v->members, mid); p; p = next_member(p, mid)) {
+            const sched_device_t *m = find_device(devs, n, mid);
+            if (!m || m == v || m->central) continue;   /* comme shutters_cmd : ni elle-meme ni une centrale */
+            if (!m->shutter || (is_zone_device(m) && zone_moves_non_shutter(devs, n, m))) return SCHED_TARGET_CENTRAL_MIXED;
+        }
+        return SCHED_TARGET_CENTRAL;
+    }
+    if (!v->shutter) return SCHED_TARGET_NOT_SHUTTER;   /* le type d'abord : un portail a suiveurs reste un portail */
+    if (is_zone_device(v)) return zone_moves_non_shutter(devs, n, v) ? SCHED_TARGET_ZONE_MIXED : SCHED_TARGET_ZONE;
+    return SCHED_TARGET_SHUTTER;
+}
+
+static bool same_order(const sched_prog_t *a, const sched_prog_t *b) {
+    return a->minute == b->minute && a->action == b->action && a->value == b->value && !strcmp(a->target, b->target);
+}
+
+uint32_t sched_carry_last(const sched_prog_t *p, int idx, const sched_prog_t *old, const uint32_t *old_last, int n_old,
+                          bool synced, uint32_t day, int minute, const sched_opts_t *o) {
+    for (int j = 0; j < n_old; j++) if (same_order(&old[j], p)) return old_last[j];
+    return synced && sched_minute_for(p, idx, day, o) < minute ? day : SCHED_NEVER;
 }

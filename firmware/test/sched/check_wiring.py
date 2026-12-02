@@ -7,7 +7,10 @@ laissait le banc vert. Ce controle lit le code et refuse :
   - un enregistrement ou une restauration qui applique les horaires avant de les avoir ecrits en NVS ;
   - une sauvegarde sans les horaires, une restauration qui ne les controle pas AVANT de rien changer,
     ou qui ne les importe pas, ou dont l'echec d'ecriture ne remonte pas ;
-  - un demarrage sans sched_start() apres shutters_init() ;
+  - une nature de cible calculee ailleurs que dans la regle testee (sched_target_kind) ;
+  - un enregistrement qui recalcule les executions du jour sans sched_carry_last (second ordre le meme jour) ;
+  - un demarrage sans sched_start() apres shutters_init(), ou qui lance les horaires avant d'avoir pose le
+    fuseau horaire (horaires evalues en UTC tant que le reseau n'est pas la) ;
   - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire.
 
   python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
@@ -73,6 +76,18 @@ if not re.search(r"if \(saved == ESP_OK\) saved = sched_saved;", imp):
 
 if not re.search(r"shutters_init\(\);\s*sched_start\(\);", boot):
     errors.append("le demarrage ne lance pas sched_start() juste apres shutters_init()")
+app = body(boot, "void app_main(void)")
+tz, start = app.find("wifi_bridge_set_local_time_zone();"), app.find("sched_start();")
+if tz < 0 or start < 0 or tz > start:
+    errors.append("le demarrage lance les horaires avant d'avoir pose le fuseau horaire")
+if 'setenv("TZ"' not in body((main / "wifi_bridge.c").read_text(encoding="utf-8"), "void wifi_bridge_set_local_time_zone(void)"):
+    errors.append("wifi_bridge_set_local_time_zone ne pose pas TZ")
+
+kind = body(shutters, "sched_target_kind_t shutters_target_kind(const char *id)")
+if "sched_target_kind(devs, n, id)" not in kind or "is_zone(" in kind or "->type" in kind:
+    errors.append("shutters_target_kind classe la cible elle-meme au lieu d'appeler sched_target_kind (regle testee)")
+if "sched_carry_last(" not in body(task_src, "static void apply("):
+    errors.append("l'enregistrement recalcule les executions du jour sans sched_carry_last")
 
 for method, handler in (("HTTP_GET", "h_sched_get"), ("HTTP_POST", "h_sched_post")):
     if not re.search(r'reg\(s, "/api/sched",\s*' + method + r",\s*" + handler + r"\)", web):

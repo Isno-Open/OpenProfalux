@@ -162,16 +162,19 @@ static esp_err_t save_nvs(const sched_prog_t *progs, int n, const sched_opts_t *
     return e;
 }
 
-/* Remplace les horaires en memoire. Un programme dont l'heure du jour est deja passee est note
- * « fait aujourd'hui » : enregistrer a 07:31 un programme de 07:30 ne le lance pas d'un coup. */
+/* Remplace les horaires en memoire. Le jour de derniere execution vient de sched_carry_last : un programme
+ * inchange garde le sien (reenregistrer pendant sa minute ne le relance pas), un programme dont l'heure du jour
+ * est deja passee est note « fait aujourd'hui » (enregistrer a 07:31 un programme de 07:30 ne le lance pas). */
 static void apply(const sched_prog_t *progs, int n, const sched_opts_t *o) {
     uint32_t day = 0; int wday = 0, minute = 0;
     bool synced = now_local(&day, &wday, &minute);
+    uint32_t last[SCHED_MAX];
     xSemaphoreTake(s_mtx, portMAX_DELAY);
-    memcpy(s_progs, progs, (size_t)n * sizeof(*progs));
-    s_n = n; s_opts = *o;
     for (int i = 0; i < SCHED_MAX; i++)
-        s_last[i] = (i < n && synced && sched_minute_for(&s_progs[i], i, day, &s_opts) < minute) ? day : SCHED_NEVER;
+        last[i] = i < n ? sched_carry_last(&progs[i], i, s_progs, s_last, s_n, synced, day, minute, o) : SCHED_NEVER;
+    memcpy(s_progs, progs, (size_t)n * sizeof(*progs));
+    memcpy(s_last, last, sizeof(last));
+    s_n = n; s_opts = *o;
     xSemaphoreGive(s_mtx);
 }
 

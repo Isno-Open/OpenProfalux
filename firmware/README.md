@@ -100,7 +100,7 @@ seul** sur la version précédente ; l'onglet **OTA** le signale.
 Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assistant (ou quand il est en panne).
 - Jusqu'à **16 programmes** : une heure, des jours de la semaine, une cible (volet, centrale ou zone) et une
   action (ouvrir, fermer, stop, ou une position en % de fermeture, vers un volet seulement). Jamais un portail,
-  ni une centrale qui en contient un : un horaire ne doit pas ouvrir le portail en ton absence.
+  ni une centrale ou une zone qui en ferait bouger un : un horaire ne doit pas ouvrir le portail en ton absence.
 - **Simulation de présence** : quand tu pars, l'heure des programmes à « heure variable » change chaque jour
   au hasard dans l'écart choisi (±20 min par défaut). Les autres gardent leur heure exacte ; la case est
   grisée tant que la simulation est coupée. L'onglet affiche l'heure réelle du jour.

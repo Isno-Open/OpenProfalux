@@ -33,7 +33,8 @@ typedef enum {
     SCHED_TARGET_CENTRAL = 1,
     SCHED_TARGET_ZONE = 2,
     SCHED_TARGET_NOT_SHUTTER = 3,    /* portail */
-    SCHED_TARGET_CENTRAL_MIXED = 4,  /* centrale qui contient un portail */
+    SCHED_TARGET_CENTRAL_MIXED = 4,  /* centrale qui atteint un portail (membre, ou suiveur d'une zone membre) */
+    SCHED_TARGET_ZONE_MIXED = 5,     /* zone qui fait suivre un portail */
 } sched_target_kind_t;
 
 typedef struct {
@@ -76,6 +77,29 @@ int sched_next(const sched_prog_t *progs, int n, uint32_t day, int wday, int min
 /* Controle d'un programme saisi : NULL s'il est correct, sinon la raison, en clair. Une position
  * ne vise qu'un volet ; un portail, ou une centrale qui en contient un, est refuse. */
 const char *sched_check(const sched_prog_t *p, sched_target_kind_t target_kind);
+
+/* Un appareil, vu par la programmation : de quoi savoir jusqu'ou un ordre va (shutters_target_kind remplit la
+ * table, sous le verrou des volets ; les chaines restent celles des volets). */
+typedef struct {
+    const char *id;
+    bool        central;   /* centrale : l'ordre part a chaque membre */
+    bool        shutter;   /* un volet (sinon un portail, ou un autre type) */
+    const char *members;   /* liste "a,b" : membres d'une centrale, suiveurs d'une zone ; NULL ou vide : aucun */
+} sched_device_t;
+
+/* Nature d'une cible, d'apres TOUS les appareils qu'un ordre atteint : la cible, les membres d'une centrale, et
+ * les suiveurs d'une zone (ils obeissent a sa trame), y compris ceux d'une zone membre d'une centrale. Le type
+ * passe d'abord : un portail qui a des suiveurs reste un portail. Un seul appareil qui n'est pas un volet suffit
+ * a refuser. Memes parcours que shutters_cmd (centrale) et zone_follow (zone). */
+sched_target_kind_t sched_target_kind(const sched_device_t *devs, int n, const char *id);
+
+/* Jour de derniere execution d'un programme qu'on enregistre (old : la liste remplacee, old_last ses jours).
+ * Un programme identique de l'ancienne liste (meme cible, action, valeur et heure, a n'importe quelle place :
+ * en supprimer un decale les suivants) garde le sien : reenregistrer ne relance pas un programme deja execute.
+ * Sinon, « fait » si son heure du jour est deja passee (enregistrer a 07:31 un programme de 07:30 ne le lance
+ * pas), jamais sinon, ou sans heure synchronisee. */
+uint32_t sched_carry_last(const sched_prog_t *p, int idx, const sched_prog_t *old, const uint32_t *old_last, int n_old,
+                          bool synced, uint32_t day, int minute, const sched_opts_t *o);
 
 /* Un nombre lu dans le JSON (un double) en entier : vrai s'il est entier et dans [lo, hi], et *out
  * le recoit. Convertir en int un double hors de ses bornes (ou NaN) est un comportement indefini :

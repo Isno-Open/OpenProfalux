@@ -244,6 +244,9 @@ void app_main(void) {
     if (wifi_bridge_net_reboots() && esp_reset_reason() == ESP_RST_SW)
         ESP_LOGW(TAG, "redemarre par le garde-fou reseau (passerelle muette) : %u fois depuis la mise sous tension", wifi_bridge_net_reboots());
 
+    /* 0. Heure locale : avant les horaires, qui la lisent des le demarrage (sans attendre le reseau). */
+    wifi_bridge_set_local_time_zone();
+
     /* 1. NVS */
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {

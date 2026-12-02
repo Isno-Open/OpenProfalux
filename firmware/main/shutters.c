@@ -1379,22 +1379,16 @@ uint16_t shutters_virt_counter_for_serial(uint32_t serial) {
     return 0;
 }
 
-/* Un portail n'a rien a faire dans un horaire (l'ouvrir en ton absence) : il est signale, et une
- * centrale qui en contient un aussi, puisqu'elle diffuse l'ordre a ses membres. */
+/* Un portail n'a rien a faire dans un horaire (l'ouvrir en ton absence). La regle est dans l'unite pure
+ * (sched_target_kind, testee) : elle suit l'ordre partout ou il va (membres d'une centrale, suiveurs d'une
+ * zone). Ici, on lui donne les volets, sous le verrou : les chaines de la table restent les leurs. */
 sched_target_kind_t shutters_target_kind(const char *id) {
+    sched_device_t devs[SH_MAX_VOLETS];
     LOCK();
-    const volet_t *v = (id && *id) ? find_volet(id) : NULL;
-    sched_target_kind_t k = SCHED_TARGET_NONE;
-    if (v && v->central) {
-        k = SCHED_TARGET_CENTRAL;
-        char mid[SH_ID_LEN];
-        for (const char *p = cfg_members_next(v->members, mid); p; p = cfg_members_next(p, mid)) {
-            const volet_t *m = find_volet(mid);
-            if (m && !m->central && !is_zone(m) && m->type != TYPE_VOLET) { k = SCHED_TARGET_CENTRAL_MIXED; break; }
-        }
-    } else if (v) {
-        k = is_zone(v) ? SCHED_TARGET_ZONE : v->type != TYPE_VOLET ? SCHED_TARGET_NOT_SHUTTER : SCHED_TARGET_SHUTTER;
-    }
+    int n = s_nvolets;
+    for (int i = 0; i < n; i++)
+        devs[i] = (sched_device_t){ s_volets[i].id, s_volets[i].central, s_volets[i].type == TYPE_VOLET, s_volets[i].members };
+    sched_target_kind_t k = sched_target_kind(devs, n, id);
     UNLOCK();
     return k;
 }
