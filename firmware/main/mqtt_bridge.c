@@ -1,4 +1,6 @@
 #include "mqtt_bridge.h"
+#include "mqtt_rx.h"
+#include "sched_text.h"
 #include "hardware_config.h"
 #include "mqtt_tls_policy.h"
 #include "memprobe.h"
@@ -270,6 +272,11 @@ static void retry_cb(void *arg) {
 
 /* Topic base, set at start */
 #define TOPIC_BASE "openprofalux"
+/* Plus grand message reassemble quand esp-mqtt le livre en morceaux (mqtt_rx.h) : la liste des horaires
+ * (sched/set) fait environ 2 Ko pour SCHED_MAX programmes ; le double laisse de la marge sans ouvrir la porte
+ * a un message demesure. */
+#define MQTT_RX_MAX 4096
+static mqtt_rx_t s_rx_local, s_rx_cloud;
 
 static void publish_log(const char *level, const char *msg) {
     if (!s_mqtt) return;
@@ -297,6 +304,7 @@ static void handle_incoming(const char *topic, int tlen, const char *data, int d
         || strncmp(t, TOPIC_BASE "/update/", strlen(TOPIC_BASE "/update/")) == 0     /* install MAJ via HA */
         || strncmp(t, TOPIC_BASE "/remote/", strlen(TOPIC_BASE "/remote/")) == 0     /* telecommandes connues (portail) */
         || strncmp(t, TOPIC_BASE "/ignored/", strlen(TOPIC_BASE "/ignored/")) == 0   /* telecommandes ignorees (portail) */
+        || strncmp(t, TOPIC_BASE "/" SCHED_TOPIC_ROOT, strlen(TOPIC_BASE "/" SCHED_TOPIC_ROOT)) == 0   /* horaires (HA, portail) */
         || strcmp(t, TOPIC_BASE "/ota/rollback") == 0) {                              /* retour arriere (portail) */
         if (s_hdl.on_message) s_hdl.on_message(t, data, dlen);
         return;
@@ -362,6 +370,9 @@ static void mqtt_event_cb(void *arg, esp_event_base_t base, int32_t id, void *ev
             esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/remote/+/set", 1);     /* telecommandes : supprimer, ignorer */
             esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/remote/+/config", 1);  /* telecommandes : renommer */
             esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/ignored/+/set", 1);    /* telecommandes ignorees : reaccepter */
+            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/" SCHED_TOPIC_SET, 1);           /* horaires : la liste entiere */
+            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/" SCHED_TOPIC_PRESENCE_SET, 1);  /* horaires : simulation de presence */
+            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/" SCHED_TOPIC_PROGRAM "+" SCHED_PROGRAM_SET_SUFFIX, 1);   /* un programme */
             /* PAS d'abonnement a frames/log/# : le ring est deja persiste en SPIFFS (load_ring au boot).
              * S'y abonner = l'ESP s'auto-inonde de ses propres trames retained (jeu qui grossit sans fin)
              * au boot -> la tache MQTT traite ce flot en prenant le LOCK pendant que la discovery publie
@@ -373,6 +384,7 @@ static void mqtt_event_cb(void *arg, esp_event_base_t base, int32_t id, void *ev
         case MQTT_EVENT_DISCONNECTED:
             turn_give(&s_turn_local);
             s_connected = false;
+            mqtt_rx_release(&s_rx_local);   /* un message coupe par la deconnexion ne s'achevera pas : rend sa memoire */
             if (s_retry_timer) {
                 ESP_LOGW(TAG, "MQTT deconnecte : nouvel essai dans %u s", (unsigned)(s_retry_ms / 1000));
                 esp_timer_stop(s_retry_timer);
@@ -389,7 +401,17 @@ static void mqtt_event_cb(void *arg, esp_event_base_t base, int32_t id, void *ev
                 esp_mqtt_client_publish(s_mqtt, s_avail_topic, PRESENCE_ONLINE, 0, 1, 1);
                 break;
             }
-            handle_incoming(evt->topic, evt->topic_len, evt->data, evt->data_len);
+            /* un message en morceaux (plus grand que le tampon d'esp-mqtt) est reassemble avant d'etre traite */
+            switch (mqtt_rx_feed(&s_rx_local, evt->topic, evt->topic_len, evt->data, evt->data_len,
+                                 evt->current_data_offset, evt->total_data_len, MQTT_RX_MAX)) {
+            case MQTT_RX_PASS: handle_incoming(evt->topic, evt->topic_len, evt->data, evt->data_len); break;
+            case MQTT_RX_DONE:
+                handle_incoming(s_rx_local.topic, (int)strlen(s_rx_local.topic), s_rx_local.buf, s_rx_local.total);
+                mqtt_rx_release(&s_rx_local);
+                break;
+            case MQTT_RX_DROP: ESP_LOGW(TAG, "message en morceaux ignore (plus de %d o, ou incomplet)", MQTT_RX_MAX); break;
+            case MQTT_RX_WAIT: break;
+            }
             break;
         case MQTT_EVENT_ERROR:
             turn_give(&s_turn_local);
@@ -589,6 +611,7 @@ void mqtt_bridge_stop(void) {
     /* retire de sa file AVANT l'arret : une publication en cours se termine, la suivante ne part plus */
     esp_mqtt_client_handle_t c = outbox_detach(&s_out_local);
     if (c) { esp_mqtt_client_stop(c); esp_mqtt_client_destroy(c); }
+    mqtt_rx_release(&s_rx_local);   /* client detruit, sa tache aussi : plus aucun morceau ne peut arriver */
     turn_give(&s_turn_local);   /* arrete en pleine attente ou poignee de main */
     free_tls_certs();
 }
@@ -737,6 +760,9 @@ static void mqtt_cloud_event_cb(void *arg, esp_event_base_t base, int32_t id, vo
             snprintf(sub, sizeof(sub), "%s/remote/+/set", s_cloud_base);         esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* telecommandes */
             snprintf(sub, sizeof(sub), "%s/remote/+/config", s_cloud_base);      esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
             snprintf(sub, sizeof(sub), "%s/ignored/+/set", s_cloud_base);        esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
+            snprintf(sub, sizeof(sub), "%s/" SCHED_TOPIC_SET, s_cloud_base);          esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* horaires (portail) */
+            snprintf(sub, sizeof(sub), "%s/" SCHED_TOPIC_PRESENCE_SET, s_cloud_base); esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
+            snprintf(sub, sizeof(sub), "%s/" SCHED_TOPIC_PROGRAM "+" SCHED_PROGRAM_SET_SUFFIX, s_cloud_base); esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
             snprintf(sub, sizeof(sub), "%s/backup/get", s_cloud_base);           esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* sauvegarde (portail) */
             snprintf(sub, sizeof(sub), "%s/cloud/forget", s_cloud_base);         esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* retire du compte (portail) */
             snprintf(sub, sizeof(sub), "%s/cloud/name", s_cloud_base);           esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* nom sur le portail */
@@ -748,6 +774,7 @@ static void mqtt_cloud_event_cb(void *arg, esp_event_base_t base, int32_t id, vo
             turn_give(&s_turn_cloud);
             if (s_cloud_connected) s_cloud_drops++;
             s_cloud_connected = false;
+            mqtt_rx_release(&s_rx_cloud);   /* un message coupe par la deconnexion ne s'achevera pas : rend sa memoire */
             break;
         case MQTT_EVENT_DATA: {
             if (is_own_offline(evt->topic, evt->topic_len, evt->data, evt->data_len, s_cloud_avail)) {
@@ -755,8 +782,25 @@ static void mqtt_cloud_event_cb(void *arg, esp_event_base_t base, int32_t id, vo
                 esp_mqtt_client_publish(s_mqtt_cloud, s_cloud_avail, PRESENCE_ONLINE, 0, 1, 1);
                 break;
             }
+            /* comme en local : un message en morceaux est reassemble, puis traite comme un seul */
+            const char *ctopic = evt->topic, *cdata = evt->data; int ctlen = evt->topic_len, cdlen = evt->data_len;
+            mqtt_rx_rc_t rx = mqtt_rx_feed(&s_rx_cloud, evt->topic, evt->topic_len, evt->data, evt->data_len,
+                                           evt->current_data_offset, evt->total_data_len, MQTT_RX_MAX);
+            if (rx == MQTT_RX_DROP) { ESP_LOGW(TAG, "cloud : message en morceaux ignore (plus de %d o, ou incomplet)", MQTT_RX_MAX); break; }
+            if (rx == MQTT_RX_WAIT) break;
+            if (rx == MQTT_RX_DONE) { ctopic = s_rx_cloud.topic; ctlen = (int)strlen(s_rx_cloud.topic); cdata = s_rx_cloud.buf; cdlen = s_rx_cloud.total; }
             char lt[192];
-            if (!local_topic_from_cloud(evt->topic, evt->topic_len, s_cloud_base, lt, sizeof(lt))) break;
+            bool mapped = local_topic_from_cloud(ctopic, ctlen, s_cloud_base, lt, sizeof(lt));
+            if (rx == MQTT_RX_DONE && mapped && strncmp(lt, TOPIC_BASE "/" SCHED_TOPIC_ROOT, strlen(TOPIC_BASE "/" SCHED_TOPIC_ROOT))) {
+                /* seuls les horaires ont besoin d'un message long : le reste garde son chemin d'origine, en un morceau */
+                mapped = false;
+            }
+            if (!mapped) { if (rx == MQTT_RX_DONE) mqtt_rx_release(&s_rx_cloud); break; }
+            if (rx == MQTT_RX_DONE) {
+                handle_incoming(lt, (int)strlen(lt), cdata, cdlen);
+                mqtt_rx_release(&s_rx_cloud);
+                break;
+            }
             /* une demande de sauvegarde retenue sur le broker se rejouerait a chaque connexion : ignoree */
             if (!strcmp(lt, BACKUP_GET_PATH)) { if (!evt->retain) cloud_backup_reply(); break; }
             if (!strcmp(lt, CLOUD_NAME_PATH)) {
@@ -816,6 +860,7 @@ void mqtt_cloud_stop(void) {
     /* retire de sa file AVANT l'arret : une publication en cours se termine, la suivante ne part plus */
     esp_mqtt_client_handle_t c = outbox_detach(&s_out_cloud);
     if (c) { esp_mqtt_client_stop(c); esp_mqtt_client_destroy(c); }
+    mqtt_rx_release(&s_rx_cloud);   /* client detruit, sa tache aussi : plus aucun morceau ne peut arriver */
     turn_give(&s_turn_cloud);   /* arrete en pleine attente ou poignee de main */
     free(s_cloud_ca);   s_cloud_ca   = NULL;
     free(s_cloud_cert); s_cloud_cert = NULL;

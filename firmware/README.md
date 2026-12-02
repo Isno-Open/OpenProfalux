@@ -115,6 +115,19 @@ Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assi
 - Enregistrer est tout ou rien : si la mémoire du boîtier ne peut pas les garder, les horaires d'avant restent en
   place et l'onglet le dit. En NVS, ils sont gardés en binaire (500 o au plus pour 16 programmes) ; le JSON reste
   le format de l'API et de la sauvegarde.
+- **Home Assistant et le portail cloud** : le boîtier annonce un interrupteur « Simulation de présence » et un par
+  programme, nommé par son libellé (« Programme 1 : lun.-ven. 07:30 ouvrir Chambre Parents »). Le portail montre
+  les mêmes interrupteurs dans l'onglet Horaires de la page du boîtier. Les programmes se composent toujours
+  dans l'onglet du boîtier. En MQTT, sous `openprofalux/` :
+
+  | Topic | Sens | Contenu |
+  |---|---|---|
+  | `sched/state` | publié, retenu | `{"presence","ecart","max","programmes":[{"index","actif","libelle"}]}` |
+  | `sched/set` | reçu | la liste entière, le même JSON que `POST /api/sched` (mêmes refus) |
+  | `sched/presence/set` | reçu | `ON` ou `OFF` |
+  | `sched/program/<n>/set` | reçu | `ON` ou `OFF`, `n` = 1 pour le premier ; activer recontrôle la cible |
+
+  Tout changement, d'où qu'il vienne (onglet, HA, portail, restauration), est écrit, appliqué, puis republié.
 
 ## Premier démarrage
 1. Pas de Wi-Fi configuré → l'ESP32 ouvre un point d'accès **ouvert** `OpenProfalux_XXXX`

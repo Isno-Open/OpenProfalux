@@ -434,7 +434,7 @@ jobs:
         run: |
           cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
              -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all \
-             -I main -I ../../main main/test_main.c ../../main/sched.c \
+             -I main -I ../../main main/test_main.c ../../main/sched.c ../../main/sched_text.c ../../main/mqtt_rx.c \
              -o sched_host_test
           ./sched_host_test
 
@@ -448,6 +448,11 @@ jobs:
           sed -i 's/const char \*why = sched_check(&p, shutters_target_kind(p.target));/const char *why = NULL;/' "$mut/sched_task.c"
           if cmp -s ../../main/sched_task.c "$mut/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut"; then echo "le controle n'a pas vu le recontrole retire"; exit 1; fi
+          # HA et le portail : retirer l'APPEL qui les abonne aux changements doit faire echouer le controle
+          mut2=$(mktemp -d); cp -r ../../main/. "$mut2"
+          sed -i 's/    sched_set_change_cb(on_sched_change);/    (void)0;/' "$mut2/shutters.c"
+          if cmp -s ../../main/shutters.c "$mut2/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut2"; then echo "le controle n'a pas vu l'abonnement aux horaires retire"; exit 1; fi
 
   # Le nom mDNS du boitier (mdns_name.c) : nettoyage du nom choisi, nom par defaut a suffixe
   # pour un boitier neuf. Voir firmware/test/mdns-name.
@@ -550,6 +555,15 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm test
+      # Horaires : retirer l'APPEL qui lit sched/state doit faire echouer les essais
+      - name: temoin de mutation des horaires du portail
+        working-directory: cloud-plugin
+        run: |
+          cp src/index.ts /tmp/index.ts.orig
+          sed -i 's/  if (schedule) return schedule;/  if (schedule) void 0;/' src/index.ts
+          if cmp -s /tmp/index.ts.orig src/index.ts; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if npm test; then echo "les essais n'ont pas vu la lecture des horaires retiree"; exit 1; fi
+          cp /tmp/index.ts.orig src/index.ts
 
   # La confirmation d'une trame recue par une seconde identique (rx_confirm.c) :
   # voir firmware/test/rx-confirm/README.md. Pure, un simple gcc suffit (issue #39).

@@ -62,12 +62,13 @@ if "sched_same_program(&s_progs[i], &p)" not in task:
 if re.search(r"\bshutters_cmd\(", task):
     errors.append("la tache envoie un ordre hors de shutters_cmd_synced (verrou d'emission entre cartes)")
 
-for sig, label in (("sched_set_rc_t sched_set_json(", "l'enregistrement"), ("esp_err_t sched_import(", "la restauration")):
+# l'enregistrement (API, MQTT) passe par commit, controle plus bas ; commit et la restauration ecrivent d'abord
+for sig, label in (("static sched_set_rc_t commit(", "l'enregistrement"), ("esp_err_t sched_import(", "la restauration")):
     b = body(task_src, sig)
     save, apply_ = b.find("save_nvs("), b.find("apply(")
     if save < 0 or apply_ < 0 or apply_ < save:
         errors.append(f"{label} applique les horaires avant de les ecrire en NVS")
-    elif not re.search(r"if \((rc == SCHED_SET_OK && )?saved == ESP_OK\) apply\(", b):
+    elif not re.search(r"if \(saved == ESP_OK\) \{? ?apply\(", b) and not re.search(r"if \(save_nvs\([^)]*\) != ESP_OK\) \{[^}]*return SCHED_SET_NOT_SAVED;\s*\}\s*apply\(", b):
         errors.append(f"{label} applique les horaires meme quand l'ecriture en NVS echoue")
 
 export = body(shutters, "char *shutters_export_json(void)")
@@ -121,6 +122,67 @@ for method, handler in (("HTTP_GET", "h_sched_get"), ("HTTP_POST", "h_sched_post
 if not re.search(r"if \(!js\) return httpd_resp_send_err\(r, HTTPD_500_INTERNAL_SERVER_ERROR",
                  body(web, "static esp_err_t h_sched_get(")):
     errors.append("GET /api/sched repond sans les horaires quand la memoire manque (au lieu d'une erreur)")
+
+# ── Horaires vers Home Assistant et le portail (sched_text.c, mqtt_rx.c) ──
+bridge = (main / "mqtt_bridge.c").read_text(encoding="utf-8")
+commit = body(task_src, "static sched_set_rc_t commit(")
+if not commit or not (0 <= commit.find("save_nvs(") < commit.find("apply(") < commit.find("changed();")):
+    errors.append("un changement d'horaires n'est pas ecrit en NVS, puis applique, puis annonce (commit)")
+for sig, what in (("sched_set_rc_t sched_set_json(", "la liste entiere"), ("sched_set_rc_t sched_set_presence(", "la presence"),
+                  ("sched_set_rc_t sched_set_program_on(", "un programme")):
+    if "commit(" not in body(task_src, sig):
+        errors.append(f"{what} ne passe pas par commit (ecrire, appliquer, annoncer)")
+if "sched_check(&tmp[idx], shutters_target_kind(" not in body(task_src, "sched_set_rc_t sched_set_program_on("):
+    errors.append("activer un programme par MQTT ne recontrole pas sa cible")
+imp = body(task_src, "esp_err_t sched_import(")
+if "changed();" not in imp:
+    errors.append("une restauration ne republie pas les horaires (changed)")
+init = body(shutters, "void shutters_init(void)")
+if "sched_set_change_cb(on_sched_change);" not in init:
+    errors.append("shutters_init n'abonne pas HA et le portail aux changements d'horaires")
+msg = body(shutters, "void shutters_mqtt_on_message(")
+for need, what in (("sched_set_json(body", "sched/set n'appelle pas sched_set_json (le meme chemin que l'API)"),
+                   ("sched_set_presence(on == 1", "sched/presence/set n'appelle pas sched_set_presence"),
+                   ("sched_set_program_on(idx, on == 1", "sched/program/<n>/set n'appelle pas sched_set_program_on"),
+                   ("sched_switch_payload(data, len)", "les commandes ciblees ne passent pas par sched_switch_payload (regle testee)"),
+                   ("sched_program_from_topic(topic", "le numero de programme n'est pas lu par sched_program_from_topic (regle testee)")):
+    if need not in msg:
+        errors.append(what)
+pub = body(shutters, "static void publish_sched(")
+if "sched_state_json(" not in pub or "pub_defer(OPF_ROOT SCHED_TOPIC_STATE" not in pub or "sched_label(" not in pub:
+    errors.append("publish_sched ne publie pas l'etat (sched_state_json) ou les libelles (sched_label)")
+if 'pub_defer(topic, "", 1, 1);' not in pub:
+    errors.append("un programme disparu garde son interrupteur HA (annonce non effacee)")
+if "publish_sched(true, false);" not in body(shutters, "static void announce_all(void)"):
+    errors.append("la connexion au broker local n'annonce pas les horaires a HA")
+if "publish_sched(false, true);" not in body(shutters, "static void resync_all(void)"):
+    errors.append("la connexion au cloud ne republie pas les horaires au portail")
+if "publish_sched(true, false)" not in body(shutters, "static void bulk_task(void *arg)"):
+    errors.append("un changement d'horaires n'est pas republie (bulk_task)")
+for topic in ("SCHED_TOPIC_SET", "SCHED_TOPIC_PRESENCE_SET", "SCHED_TOPIC_PROGRAM"):
+    if bridge.count(topic) < 2:
+        errors.append(f"abonnement {topic} absent (broker local ou cloud)")
+if 'TOPIC_BASE "/" SCHED_TOPIC_ROOT' not in body(bridge, "static void handle_incoming("):
+    errors.append("les topics des horaires ne sont pas routes vers shutters")
+if bridge.count("mqtt_rx_release(&s_rx_local)") < 3 or bridge.count("mqtt_rx_release(&s_rx_cloud)") < 3:
+    errors.append("un message coupe n'est pas libere (fin, deconnexion, arret du client), local et cloud")
+if "s_sched_announced = SCHED_MAX;" not in body(shutters, "static void announce_all(void)"):
+    errors.append("une reconnexion locale n'efface pas toutes les places au-dela de la liste (effacement perdu)")
+if bridge.count("mqtt_rx_feed(") < 2:
+    errors.append("un message en morceaux n'est pas reassemble (mqtt_rx_feed, local et cloud) : sched/set arriverait coupe")
+
+# Ecrivains serialises (revue Codex de #171) : lire, modifier, ecrire d'un seul tenant, et jamais le verrou des volets
+# en tenant celui des ecrivains (la restauration les prend dans l'autre ordre).
+for sig in ("sched_set_rc_t sched_set_json(", "sched_set_rc_t sched_set_presence(", "sched_set_rc_t sched_set_program_on(", "esp_err_t sched_import("):
+    b = body(task_src, sig)
+    take, give, com = b.find("writer_take();"), b.rfind("writer_give();"), max(b.find("commit("), b.find("save_nvs("))
+    if take < 0 or give < 0 or not (take < com < give):
+        errors.append(f"{sig.split('(')[0].split()[-1]} ecrit les horaires hors du verrou des ecrivains")
+    elif "shutters_target_kind(" in b[take:give]:
+        errors.append(f"{sig.split('(')[0].split()[-1]} prend le verrou des volets en tenant celui des ecrivains (interblocage avec la restauration)")
+pon = body(task_src, "sched_set_rc_t sched_set_program_on(")
+if pon.find("sched_snapshot(", pon.find("writer_take();")) < 0:
+    errors.append("sched_set_program_on ne relit pas la liste sous le verrou des ecrivains")
 
 for e in errors:
     print("FAIL", e)

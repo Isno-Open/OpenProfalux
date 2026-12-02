@@ -4,6 +4,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "sched.h"
+#include "sched_text.h"
+#include "mqtt_rx.h"
 
 static int g_fail = 0;
 static void check(bool ok, const char *name) {
@@ -267,6 +269,57 @@ int main(void) {
     nb = -7;
     check(sched_unpack(buf, len - 1, back, &nb, &ob) != 0 && sched_unpack(buf, len + 1, back, &nb, &ob) != 0
           && sched_unpack(NULL, 0, back, &nb, &ob) != 0 && nb == -7, "T15 taille fausse (tronque, en trop, vide) : refuse");
+
+    /* T16 libelles pour HA et le portail (sched_text.c) */
+    char lb[SCHED_LABEL_LEN];
+    check(sched_days_text(SCHED_ALL_DAYS, lb, sizeof(lb)) > 0 && !strcmp(lb, "tous les jours"), "T16 tous les jours");
+    check(sched_days_text(WEEKDAYS, lb, sizeof(lb)) > 0 && !strcmp(lb, "lun.-ven."), "T16 lun.-ven. (intervalle)");
+    check(sched_days_text(0x60, lb, sizeof(lb)) > 0 && !strcmp(lb, "sam., dim."), "T16 deux jours : liste, pas intervalle");
+    check(sched_days_text(0x15, lb, sizeof(lb)) > 0 && !strcmp(lb, "lun., mer., ven."), "T16 jours epars");
+    check(sched_days_text(0x47, lb, sizeof(lb)) > 0 && !strcmp(lb, "lun.-mer., dim."), "T16 intervalle puis jour seul");
+    check(sched_days_text(0, lb, sizeof(lb)) > 0 && !strcmp(lb, "aucun jour"), "T16 aucun jour");
+    check(sched_days_text(WEEKDAYS, lb, 5) == -1, "T16 tampon trop petit : -1");
+    sched_prog_t lp = prog(WEEKDAYS, 7, 30, SCHED_UP, false);
+    strcpy(lp.target, "Chambre Parents");
+    check(sched_label(&lp, lb, sizeof(lb)) > 0 && !strcmp(lb, "lun.-ven. 07:30 ouvrir Chambre Parents"), "T16 libelle ouvrir");
+    lp = prog(SCHED_ALL_DAYS, 21, 0, SCHED_POS, false); lp.value = 30; strcpy(lp.target, "Salon");
+    check(sched_label(&lp, lb, sizeof(lb)) > 0 && !strcmp(lb, "tous les jours 21:00 position 30 % Salon"), "T16 libelle position");
+    check(sched_label(&lp, lb, 10) == -1, "T16 libelle trop long pour le tampon : -1, rien de tronque");
+    lp.action = SCHED_ACTION_COUNT;
+    check(sched_label(&lp, lb, sizeof(lb)) == -1, "T16 action inconnue : -1");
+    memset(lp.target, 'x', sizeof(lp.target)); lp.action = SCHED_DOWN; lp.days = SCHED_ALL_DAYS;
+    check(sched_label(&lp, lb, sizeof(lb)) > 0 && strlen(lb) < sizeof(lb), "T16 cible sans zero final : bornee, pas de debordement");
+
+    /* T17 commandes ciblees (HA, portail) */
+    check(sched_switch_payload("ON", 2) == 1 && sched_switch_payload("OFF", 3) == 0, "T17 ON / OFF");
+    check(sched_switch_payload("on", 2) == -1 && sched_switch_payload("ONN", 3) == -1 && sched_switch_payload("1", 1) == -1
+          && sched_switch_payload("", 0) == -1 && sched_switch_payload(NULL, 2) == -1 && sched_switch_payload("ON", 1) == -1,
+          "T17 tout le reste refuse (casse, longueur, 1, vide)");
+    check(sched_program_from_topic("1/set") == 0 && sched_program_from_topic("16/set") == SCHED_MAX - 1, "T17 programme 1 et 16");
+    check(sched_program_from_topic("0/set") == -1 && sched_program_from_topic("17/set") == -1 && sched_program_from_topic("01/set") == -1
+          && sched_program_from_topic("-1/set") == -1 && sched_program_from_topic("1/state") == -1 && sched_program_from_topic("1") == -1
+          && sched_program_from_topic("1/set/x") == -1 && sched_program_from_topic("99999999999/set") == -1 && sched_program_from_topic(NULL) == -1,
+          "T17 index hors bornes, zero en tete, signe, autre suffixe : refuse");
+
+    /* T18 reassemblage d'un message MQTT en morceaux (mqtt_rx.c) */
+    mqtt_rx_t rx; memset(&rx, 0, sizeof(rx));
+    const char *T = "openprofalux/sched/set";
+    int tl = (int)strlen(T);
+    check(mqtt_rx_feed(&rx, T, tl, "abc", 3, 0, 3, 64) == MQTT_RX_PASS && !rx.buf, "T18 un seul morceau : passe tel quel");
+    check(mqtt_rx_feed(&rx, T, tl, "abc", 3, 0, 7, 64) == MQTT_RX_WAIT && mqtt_rx_feed(&rx, NULL, 0, "de", 2, 3, 7, 64) == MQTT_RX_WAIT
+          && mqtt_rx_feed(&rx, NULL, 0, "fg", 2, 5, 7, 64) == MQTT_RX_DONE && !strcmp(rx.buf, "abcdefg") && rx.total == 7
+          && !strcmp(rx.topic, T), "T18 trois morceaux : message complet, topic du premier");
+    mqtt_rx_release(&rx);
+    check(!rx.buf && rx.total == 0, "T18 libere");
+    check(mqtt_rx_feed(&rx, T, tl, "abc", 3, 0, 100, 64) == MQTT_RX_DROP && mqtt_rx_feed(&rx, NULL, 0, "de", 2, 3, 100, 64) == MQTT_RX_DROP
+          && !rx.buf, "T18 trop grand : tous ses morceaux ignores");
+    check(mqtt_rx_feed(&rx, NULL, 0, "de", 2, 3, 7, 64) == MQTT_RX_DROP && !rx.buf, "T18 morceau orphelin (sans debut) : ignore");
+    check(mqtt_rx_feed(&rx, T, tl, "abc", 3, 0, 7, 64) == MQTT_RX_WAIT && mqtt_rx_feed(&rx, NULL, 0, "fg", 2, 5, 7, 64) == MQTT_RX_DROP
+          && !rx.buf, "T18 morceau hors ordre : message abandonne, rien d'invente");
+    check(mqtt_rx_feed(&rx, T, tl, "abc", 3, 0, 7, 64) == MQTT_RX_WAIT && mqtt_rx_feed(&rx, NULL, 0, "defgh", 5, 3, 7, 64) == MQTT_RX_DROP
+          && !rx.buf, "T18 morceau qui deborde du total : abandonne");
+    check(mqtt_rx_feed(&rx, T, tl, "ab", 2, 0, 5, 64) == MQTT_RX_WAIT && mqtt_rx_feed(&rx, T, tl, "xyz", 3, 0, 3, 64) == MQTT_RX_PASS
+          && !rx.buf, "T18 un nouveau message entier remplace un reassemblage inacheve");
 
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTout passe\n", g_fail);
     return g_fail ? 1 : 0;

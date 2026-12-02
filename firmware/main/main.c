@@ -116,7 +116,7 @@ static void load_config(void) {
     }
     /* Nom d'appareil vide -> defaut : sinon client_id MQTT vide + topic de disponibilite
      * qui ne coincide pas avec la decouverte HA. */
-    if (!s_device_name[0]) strlcpy(s_device_name, "openprofalux", sizeof(s_device_name));
+    if (!s_device_name[0]) strlcpy(s_device_name, DEVICE_NAME_DEFAULT, sizeof(s_device_name));
 }
 
 /* Publish state JSON (heartbeat : etat liaison + heap libre) */

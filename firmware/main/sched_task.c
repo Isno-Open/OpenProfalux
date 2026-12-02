@@ -5,6 +5,7 @@
 #include <time.h>
 #include "sched_task.h"
 #include "sched.h"
+#include "sched_text.h"
 #include "shutters.h"
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -19,9 +20,6 @@ static const char *TAG = "horaires";
 /* sched_action_t -> commande de shutters_cmd_synced, valeur du champ « action » de l'API. */
 static const char *const ACTION_CMD[SCHED_ACTION_COUNT] = {
     [SCHED_UP] = "up", [SCHED_DOWN] = "down", [SCHED_STOP] = "stop", [SCHED_POS] = "pos" };
-static const char *const ACTION_TXT[SCHED_ACTION_COUNT] = {
-    [SCHED_UP] = "ouvrir", [SCHED_DOWN] = "fermer", [SCHED_STOP] = "stop", [SCHED_POS] = "position" };
-static const char *const DAY_TXT[7] = { "lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim." };   /* 0 = lundi */
 #define TIME_SYNCED_MIN 1600000000   /* en dessous : heure pas encore synchronisee (SNTP) */
 /* Cles NVS (espace cfg). Les horaires y sont en binaire (sched_pack) ; NVS_KEY_JSON est la chaine JSON des
  * versions de developpement, relue une fois au demarrage puis effacee. */
@@ -32,6 +30,14 @@ static const char *const DAY_TXT[7] = { "lun.", "mar.", "mer.", "jeu.", "ven.", 
  * (shutters_target_kind, shutters_cmd_synced hors verrou), car la restauration appelle sched_import
  * en tenant celui des volets : l'ordre inverse les bloquerait l'un l'autre. */
 static SemaphoreHandle_t s_mtx;
+/* Verrou des ECRIVAINS (API, MQTT local et cloud, restauration) : lire l'etat, le modifier, l'ecrire et l'appliquer
+ * forment une seule operation. Sans lui, une commande ciblee qui copie la liste, puis une autre qui change un
+ * programme, puis la premiere qui enregistre sa copie, effacait le changement de la seconde (revue Codex de #171).
+ * Ordre : il peut etre pris SOUS le verrou des volets (la restauration), donc on ne prend JAMAIS celui des volets en
+ * le tenant : les controles de cible (shutters_target_kind) se font avant. Il englobe s_mtx, jamais l'inverse. */
+static SemaphoreHandle_t s_wr;
+static void writer_take(void) { if (s_wr) xSemaphoreTake(s_wr, portMAX_DELAY); }
+static void writer_give(void) { if (s_wr) xSemaphoreGive(s_wr); }
 static sched_prog_t s_progs[SCHED_MAX];
 static int s_n;
 static sched_opts_t s_opts = { false, SCHED_JITTER_DEF };
@@ -43,6 +49,11 @@ static sched_opts_t s_opts = { false, SCHED_JITTER_DEF };
 static RTC_NOINIT_ATTR uint32_t s_last_magic;
 static RTC_NOINIT_ATTR uint32_t s_last[SCHED_MAX];
 
+/* Prevenu apres chaque changement applique (API, MQTT, restauration) : HA et le portail republient l'etat. */
+static sched_change_cb_t s_on_change;
+void sched_set_change_cb(sched_change_cb_t cb) { s_on_change = cb; }
+static void changed(void) { if (s_on_change) s_on_change(); }
+
 static bool now_local(uint32_t *day, int *wday, int *minute) {
     time_t now = time(NULL);
     if (now < TIME_SYNCED_MIN) return false;
@@ -51,11 +62,6 @@ static bool now_local(uint32_t *day, int *wday, int *minute) {
     *wday = (t.tm_wday + 6) % 7;          /* 0 = lundi */
     *minute = t.tm_hour * 60 + t.tm_min;
     return true;
-}
-
-static void hhmm(int m, char out[6]) {
-    unsigned u = (m < 0) ? 0u : (m >= SCHED_DAY_MINUTES) ? SCHED_DAY_MINUTES - 1u : (unsigned)m;   /* borne : 2 chiffres de chaque cote */
-    snprintf(out, 6, "%02u:%02u", (u / 60u) % 24u, u % 60u);
 }
 
 /* ── JSON : le meme format dans l'API et dans l'export ──
@@ -69,7 +75,7 @@ static cJSON *to_json(const sched_prog_t *progs, int n, const sched_opts_t *o) {
               && (arr = cJSON_AddArrayToObject(root, "programmes"));
     for (int i = 0; ok && i < n; i++) {
         const sched_prog_t *p = &progs[i];
-        char h[6]; hhmm(p->minute, h);
+        char h[6]; sched_hhmm(p->minute, h);
         cJSON *e = cJSON_CreateObject();
         if (!e || !cJSON_AddItemToArray(arr, e)) { cJSON_Delete(e); ok = false; break; }   /* e appartient a root ensuite */
         ok = cJSON_AddBoolToObject(e, "actif", p->on) && cJSON_AddNumberToObject(e, "jours", p->days)
@@ -230,10 +236,10 @@ static void task(void *arg) {
                     ESP_LOGW(TAG, "horaire %d : %s occupe, nouvel essai", i + 1, p.target);
                     continue;
                 }
-                char h[6]; hhmm(at, h);
+                char h[6]; sched_hhmm(at, h);
                 char extra[24] = "";
                 if (p.action == SCHED_POS) snprintf(extra, sizeof(extra), " %d %%", p.value);
-                if (rc == 0) ESP_LOGI(TAG, "horaire %d : %s %s%s a %s%s", i + 1, p.target, ACTION_TXT[p.action], extra, h,
+                if (rc == 0) ESP_LOGI(TAG, "horaire %d : %s %s%s a %s%s", i + 1, p.target, SCHED_ACTION_TXT[p.action], extra, h,
                                       at != p.minute ? " (simulation de presence)" : "");
                 else ESP_LOGW(TAG, "horaire %d : '%s' a refuse l'ordre (%d), rien execute", i + 1, p.target, rc);
             }
@@ -244,9 +250,11 @@ static void task(void *arg) {
 
 void sched_start(void) {
     s_mtx = xSemaphoreCreateMutex();
-    /* Sans verrou, rien ne tient (API, sauvegarde, tache) : arret net et journalise ici, plutot qu'un plantage plus
-     * tard sur un verrou nul. Au demarrage, la memoire ne manque pas en temps normal. */
+    s_wr = xSemaphoreCreateMutex();
+    /* Sans verrous, rien ne tient (API, MQTT, sauvegarde, tache) : arret net et journalise ici, plutot qu'un
+     * plantage plus tard sur un verrou nul. Au demarrage, la memoire ne manque pas en temps normal. */
     configASSERT(s_mtx);
+    configASSERT(s_wr);
     if (s_last_magic != LAST_MAGIC) {
         for (int i = 0; i < SCHED_MAX; i++) s_last[i] = SCHED_NEVER;
         s_last_magic = LAST_MAGIC;
@@ -308,8 +316,8 @@ char *sched_status_json(void) {
               && cJSON_AddNumberToObject(lim, "ecart_min", SCHED_JITTER_MIN) && cJSON_AddNumberToObject(lim, "ecart_max", SCHED_JITTER_MAX)
               && cJSON_AddNumberToObject(lim, "position_max", SCHED_POS_MAX);
     if (ok && synced) {
-        char h[6], now[16]; hhmm(minute, h);
-        snprintf(now, sizeof(now), "%s %s", DAY_TXT[wday], h);
+        char h[6], now[16]; sched_hhmm(minute, h);
+        snprintf(now, sizeof(now), "%s %s", SCHED_DAY_TXT[wday], h);
         ok = cJSON_AddStringToObject(root, "maintenant", now) != NULL;
     }
     cJSON *arr = ok ? cJSON_GetObjectItem(root, "programmes") : NULL;
@@ -318,22 +326,35 @@ char *sched_status_json(void) {
         sched_target_kind_t kind = shutters_target_kind(cp[i].target);   /* hors du verrou des horaires */
         ok = e && cJSON_AddNumberToObject(e, "cible_type", kind);
         if (ok && synced && (cp[i].days & (1u << wday))) {
-            char h[6]; hhmm(sched_minute_for(&cp[i], i, day, &o), h);
+            char h[6]; sched_hhmm(sched_minute_for(&cp[i], i, day, &o), h);
             ok = cJSON_AddStringToObject(e, "aujourdhui", h) && cJSON_AddBoolToObject(e, "fait", last[i] == day);
         }
     }
     int d = 0, at = 0;
     int i = ok && synced ? sched_next(cp, n, day, wday, minute, &o, last, &d, &at) : -1;
     if (i >= 0) {
-        char h[6]; hhmm(at, h);
+        char h[6]; sched_hhmm(at, h);
         cJSON *next = cJSON_AddObjectToObject(root, "prochain");
         ok = next && cJSON_AddNumberToObject(next, "programme", i + 1) && cJSON_AddNumberToObject(next, "dans_jours", d)
-             && cJSON_AddStringToObject(next, "jour", DAY_TXT[(wday + d) % 7]) && cJSON_AddStringToObject(next, "heure", h);
+             && cJSON_AddStringToObject(next, "jour", SCHED_DAY_TXT[(wday + d) % 7]) && cJSON_AddStringToObject(next, "heure", h);
     }
     char *js = ok ? cJSON_PrintUnformatted(root) : NULL;
     cJSON_Delete(root);
     free(cp);
     return js;
+}
+
+/* Le chemin unique d'un changement : ecrire d'abord, n'appliquer que ce qui est ecrit (tout ou rien), puis prevenir.
+ * L'API, les commandes MQTT (liste entiere ou commande ciblee) et HA y passent tous. */
+static sched_set_rc_t commit(const sched_prog_t *progs, int n, const sched_opts_t *o, char *err, size_t errlen) {
+    if (save_nvs(progs, n, o) != ESP_OK) {
+        snprintf(err, errlen, "horaires non enregistrés : mémoire du boîtier pleine ou en erreur, rien n'a changé");
+        return SCHED_SET_NOT_SAVED;
+    }
+    apply(progs, n, o);
+    ESP_LOGI(TAG, "horaires enregistres : %d programme(s), simulation de presence %s", n, o->presence ? "ACTIVE" : "inactive");
+    changed();
+    return SCHED_SET_OK;
 }
 
 sched_set_rc_t sched_set_json(const char *body, char *err, size_t errlen) {
@@ -343,17 +364,56 @@ sched_set_rc_t sched_set_json(const char *body, char *err, size_t errlen) {
     cJSON *root = body ? cJSON_Parse(body) : NULL;
     sched_set_rc_t rc = parse(root, tmp, &n, &o, true, err, errlen) == 0 ? SCHED_SET_OK : SCHED_SET_REFUSED;   /* cibles verifiees hors verrou */
     cJSON_Delete(root);
-    /* Tout ou rien : ecrire d'abord, n'appliquer que ce qui est ecrit. */
-    esp_err_t saved = rc == SCHED_SET_OK ? save_nvs(tmp, n, &o) : ESP_OK;
-    if (rc == SCHED_SET_OK && saved == ESP_OK) apply(tmp, n, &o);
-    else if (rc == SCHED_SET_OK) {
-        snprintf(err, errlen, "horaires non enregistrés : mémoire du boîtier pleine ou en erreur, rien n'a changé");
-        rc = SCHED_SET_NOT_SAVED;
-    }
+    if (rc == SCHED_SET_OK) { writer_take(); rc = commit(tmp, n, &o, err, errlen); writer_give(); }   /* liste entiere : rien a relire */
     free(tmp);
-    if (rc != SCHED_SET_OK) return rc;
-    ESP_LOGI(TAG, "horaires enregistres : %d programme(s), simulation de presence %s", n, o.presence ? "ACTIVE" : "inactive");
-    return SCHED_SET_OK;
+    return rc;
+}
+
+int sched_snapshot(sched_prog_t *progs, sched_opts_t *o) {
+    if (!s_mtx) { *o = s_opts; return 0; }   /* avant sched_start (le reseau demarre apres, voir main.c) : rien */
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    int n = s_n;
+    memcpy(progs, s_progs, (size_t)n * sizeof(*progs));
+    *o = s_opts;
+    xSemaphoreGive(s_mtx);
+    return n;
+}
+
+sched_set_rc_t sched_set_presence(bool on, char *err, size_t errlen) {
+    sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
+    if (!tmp) { snprintf(err, errlen, "mémoire du boîtier insuffisante"); return SCHED_SET_NOT_SAVED; }
+    writer_take();   /* lire, modifier, ecrire : d'un seul tenant */
+    sched_opts_t o; int n = sched_snapshot(tmp, &o);
+    o.presence = on;
+    sched_set_rc_t rc = commit(tmp, n, &o, err, errlen);
+    writer_give();
+    free(tmp);
+    return rc;
+}
+
+sched_set_rc_t sched_set_program_on(int idx, bool on, char *err, size_t errlen) {
+    sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
+    if (!tmp) { snprintf(err, errlen, "mémoire du boîtier insuffisante"); return SCHED_SET_NOT_SAVED; }
+    sched_opts_t o; int n = sched_snapshot(tmp, &o);
+    sched_set_rc_t rc = SCHED_SET_REFUSED;
+    if (idx < 0 || idx >= n) { snprintf(err, errlen, "programme %d absent", idx + 1); free(tmp); return rc; }
+    /* Activer : la cible doit encore se programmer, comme a la saisie (un portail ajoute a une centrale). Le
+     * controle prend le verrou des volets : AVANT celui des ecrivains (voir s_wr). */
+    char target[SCHED_TARGET_LEN];
+    memcpy(target, tmp[idx].target, sizeof(target));
+    const char *why = on ? sched_check(&tmp[idx], shutters_target_kind(target)) : NULL;
+    if (why) { snprintf(err, errlen, "programme %d : %s", idx + 1, why); free(tmp); return rc; }
+    writer_take();
+    n = sched_snapshot(tmp, &o);   /* relu sous le verrou : la liste a pu changer depuis le controle */
+    if (idx >= n || strncmp(tmp[idx].target, target, SCHED_TARGET_LEN)) {
+        snprintf(err, errlen, "programme %d modifié entre-temps, rien n'a changé", idx + 1);
+    } else {
+        tmp[idx].on = on;
+        rc = commit(tmp, n, &o, err, errlen);
+    }
+    writer_give();
+    free(tmp);
+    return rc;
 }
 
 int sched_export(cJSON **out) {
@@ -391,9 +451,12 @@ esp_err_t sched_import(const cJSON *h) {
         free(tmp);
         return why;
     }
-    /* Tout ou rien, comme a l'enregistrement : ecrire d'abord, n'appliquer que ce qui est ecrit. */
+    /* Tout ou rien, comme a l'enregistrement : ecrire d'abord, n'appliquer que ce qui est ecrit. Sous le verrou des
+     * ecrivains, pris ici sous celui des volets (ordre permis, voir s_wr). */
+    writer_take();
     esp_err_t saved = save_nvs(tmp, n, &o);
-    if (saved == ESP_OK) apply(tmp, n, &o);
+    if (saved == ESP_OK) { apply(tmp, n, &o); changed(); }   /* sous le verrou des volets : le rappel n'en prend aucun */
+    writer_give();
     free(tmp);
     ESP_LOGI(TAG, "restauration : %d programme(s)%s", n, saved == ESP_OK ? "" : " (NON enregistres, horaires actuels gardes)");
     return saved;

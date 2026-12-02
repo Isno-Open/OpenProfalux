@@ -57,3 +57,14 @@ python3 check_wiring.py            # rend 1 au premier défaut
 ```
 
 La CI le relance sur une copie où le recontrôle de la cible est retiré : il doit alors échouer.
+
+## Horaires vers Home Assistant et le portail
+
+- `sched_text.c` (T16, T17) : le libellé lisible d'un programme (« lun.-ven. 07:30 ouvrir Chambre Parents ») et la
+  lecture des commandes ciblées (`ON` / `OFF`, numéro de programme dans `sched/program/<n>/set`).
+- `mqtt_rx.c` (T18) : le réassemblage d'un message MQTT livré en morceaux par esp-mqtt (tampon de 1 Ko), sans quoi
+  `sched/set`, environ 2 Ko pour 16 programmes, arrivait coupé.
+- `check_wiring.py` refuse aussi : un changement qui n'est pas écrit en NVS, puis appliqué, puis annoncé (`commit`) ;
+  une commande MQTT qui contourne `sched_task` ou les règles testées ; un programme disparu qui garde son
+  interrupteur HA ; une connexion (locale ou cloud) qui ne republie pas les horaires ; un abonnement ou un
+  réassemblage manquant. Témoin de mutation en CI : retirer `sched_set_change_cb(on_sched_change)`.
