@@ -113,7 +113,8 @@ Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assi
   sauvegarde aux horaires illisibles est refusée en entier, avant de rien changer. « Revenir à la config
   d'avant » ne touche pas aux horaires, comme pour la table d'enrôlement.
 - Enregistrer est tout ou rien : si la mémoire du boîtier ne peut pas les garder, les horaires d'avant restent en
-  place et l'onglet le dit.
+  place et l'onglet le dit. En NVS, ils sont gardés en binaire (500 o au plus pour 16 programmes) ; le JSON reste
+  le format de l'API et de la sauvegarde.
 
 ## Premier démarrage
 1. Pas de Wi-Fi configuré → l'ESP32 ouvre un point d'accès **ouvert** `OpenProfalux_XXXX`

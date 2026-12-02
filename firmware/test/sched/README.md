@@ -32,6 +32,7 @@ du JSON converti en entier avant d'être borné (T12).
 | T12 | un nombre du JSON (jours, écart, position) borné avant d'être converti : bornes comprises, hors bornes, NaN, 1e300 et valeurs non entières refusés, sans rien ramener dans les bornes |
 | T13 | réenregistrer ne relance pas un programme déjà exécuté (liste inchangée, autre programme modifié, programme décalé par une suppression) ; un programme nouveau ou changé part à son heure |
 | T14 | nature d'une cible d'après tout ce que l'ordre atteint : un portail à suiveurs reste un portail, une zone qui fait suivre un portail est refusée, une centrale qui atteint un portail (membre, ou suiveur d'une zone membre) aussi |
+| T15 | enregistrement binaire en NVS : 16 programmes aux cibles de 23 caractères en 500 o, relus à l'identique ; format inconnu, taille fausse, valeurs hors bornes ou cible sans zéro final refusés sans rien rendre |
 
 ## Le câblage
 
@@ -44,7 +45,10 @@ Le banc prouve les décisions, pas que le firmware s'en sert. `check_wiring.py` 
   un échec d'écriture ;
 - que la nature d'une cible vient de la règle testée (`sched_target_kind`), et que l'enregistrement garde les
   exécutions du jour par `sched_carry_last` ;
-- que le fuseau horaire est posé avant `sched_start()`, que `sched_start()` suit `shutters_init()`, et que les routes `/api/sched` existent, la lecture répondant une
+- que les horaires sont écrits en NVS en binaire (`sched_pack`, `nvs_set_blob`, jamais en chaîne) et relus au
+  démarrage par `sched_unpack` ;
+- que `sched_start()` vient après tout ce dont un ordre a besoin (fuseau horaire, volets, identité des volets
+  enrôlés, TE et options d'émission, radios secondaires) et avant le serveur web, et que les routes `/api/sched` existent, la lecture répondant une
   erreur (pas `{}`) faute de mémoire.
 
 ```bash

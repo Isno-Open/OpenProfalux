@@ -18,6 +18,16 @@ static sched_prog_t prog(uint8_t days, int h, int m, uint8_t action, bool vary) 
     return p;
 }
 
+/* Un enregistrement binaire abime a un ou deux octets (at2 < 0 : un seul) est-il refuse, sans rien rendre ? */
+static bool unpack_refuses(const uint8_t *src, size_t len, int at1, uint8_t v1, int at2, uint8_t v2) {
+    uint8_t copy[SCHED_PACK_MAX];
+    sched_prog_t out[SCHED_MAX]; int n = -7; sched_opts_t o = { false, 0 };
+    memcpy(copy, src, len);
+    copy[at1] = v1;
+    if (at2 >= 0) copy[at2] = v2;
+    return sched_unpack(copy, len, out, &n, &o) != 0 && n == -7 && o.jitter == 0;
+}
+
 #define WEEKDAYS 0x1F
 #define MONDAY   0x01
 #define SUNDAY   0x40
@@ -200,6 +210,43 @@ int main(void) {
           "T14 une centrale qui atteint un portail (membre, portail a suiveurs, suiveur d'une zone membre) : refusee");
     check(sched_target_kind(devs, nd, "Centrale de centrales") == SCHED_TARGET_CENTRAL,
           "T14 une centrale membre d'une centrale n'est pas parcourue (shutters_cmd ne diffuse pas a une centrale)");
+
+    /* T15 : enregistrement binaire en NVS (relecture de Shad107 sur b785e4f : la chaine JSON de 16 programmes
+     * devait tenir dans une seule page de la NVS). */
+    sched_prog_t full[SCHED_MAX], back[SCHED_MAX];
+    for (int i = 0; i < SCHED_MAX; i++) {
+        full[i] = prog((uint8_t)(1 + i % 0x7F), i % 24, (i * 7) % 60, (uint8_t)(i % SCHED_ACTION_COUNT), i % 2);
+        full[i].value = (uint8_t)(i * 6); full[i].on = i % 3 != 0;
+        memset(full[i].target, 0, sizeof(full[i].target));
+        snprintf(full[i].target, sizeof(full[i].target), "Volet chambre parent%03d", i);   /* 23 caracteres */
+    }
+    const sched_opts_t away30 = { true, 30 };
+    uint8_t buf[SCHED_PACK_MAX + 8];
+    size_t len = sched_pack(full, SCHED_MAX, &away30, buf, sizeof(buf));
+    int nb = -1; sched_opts_t ob = { false, 0 };
+    bool same = len == SCHED_PACK_MAX && sched_unpack(buf, len, back, &nb, &ob) == 0 && nb == SCHED_MAX && ob.presence && ob.jitter == 30;
+    for (int i = 0; same && i < SCHED_MAX; i++)
+        same = back[i].on == full[i].on && back[i].days == full[i].days && back[i].minute == full[i].minute
+               && back[i].action == full[i].action && back[i].value == full[i].value && back[i].vary == full[i].vary
+               && !strcmp(back[i].target, full[i].target);
+    check(same && SCHED_PACK_MAX <= 512, "T15 16 programmes aux cibles de 23 caracteres : 500 o, relus a l'identique");
+    nb = -1; check(sched_pack(full, 0, &home, buf, sizeof(buf)) == SCHED_PACK_HEADER && sched_unpack(buf, SCHED_PACK_HEADER, back, &nb, &ob) == 0
+                   && nb == 0 && sched_pack(full, SCHED_MAX, &home, buf, SCHED_PACK_MAX - 1) == 0 && sched_pack(full, SCHED_MAX + 1, &home, buf, sizeof(buf)) == 0,
+                   "T15 liste vide ; tampon trop petit ou trop de programmes : rien d'ecrit");
+    len = sched_pack(full, 2, &home, buf, sizeof(buf));
+    const int H = SCHED_PACK_HEADER;
+    check(unpack_refuses(buf, len, 0, SCHED_PACK_FORMAT + 1, -1, 0) && unpack_refuses(buf, len, 1, SCHED_MAX + 1, -1, 0)
+          && unpack_refuses(buf, len, 2, 2, -1, 0) && unpack_refuses(buf, len, 3, SCHED_JITTER_MAX + 1, -1, 0)
+          && unpack_refuses(buf, len, 3, SCHED_JITTER_MIN - 1, -1, 0),
+          "T15 en-tete abime (format inconnu, trop de programmes, presence 2, ecart 61 ou 4) : refuse");
+    check(unpack_refuses(buf, len, H + 2, 0xA0, H + 3, 0x05) && unpack_refuses(buf, len, H + 1, 0x80, -1, 0)
+          && unpack_refuses(buf, len, H + 1, 0, -1, 0) && unpack_refuses(buf, len, H + 4, SCHED_ACTION_COUNT, -1, 0)
+          && unpack_refuses(buf, len, H + 4, SCHED_POS, H + 5, 101) && unpack_refuses(buf, len, H + 0, 2, -1, 0)
+          && unpack_refuses(buf, len, H + 7 + SCHED_TARGET_LEN - 1, 'x', -1, 0) && unpack_refuses(buf, len, H + 7, 0, -1, 0),
+          "T15 programme abime (heure 24:00, jour 0x80, aucun jour, action inconnue, position 101, actif 2, cible sans zero final ou vide) : refuse");
+    nb = -7;
+    check(sched_unpack(buf, len - 1, back, &nb, &ob) != 0 && sched_unpack(buf, len + 1, back, &nb, &ob) != 0
+          && sched_unpack(NULL, 0, back, &nb, &ob) != 0 && nb == -7, "T15 taille fausse (tronque, en trop, vide) : refuse");
 
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTout passe\n", g_fail);
     return g_fail ? 1 : 0;

@@ -320,7 +320,6 @@ void app_main(void) {
     memprobe("boot-radio");
     shutters_set_update_auto(s_upd_auto);   /* avant shutters_init : la 1re verification en tient compte */
     shutters_init();
-    sched_start();   /* programmation horaire : apres les volets (ses cibles) */
     memprobe("boot-volets");
     pfx_enrol_init();   /* identite virtuelle 0x067 (apprentissage sans telecommande, experimental) */
     if (s_log_frames) shutters_set_log_frames(true);
@@ -357,6 +356,12 @@ void app_main(void) {
         }
         if (rok) nvs_close(rh);
     }
+    /* Programmation horaire : apres les volets (ses cibles), l'identite des volets enroles et TOUS les reglages
+     * radio (TE, options, radios secondaires). Un programme rattrape juste apres un redemarrage peut emettre des
+     * le lancement : avant ces reglages, il partirait avec le TE par defaut, le moteur ne le comprendrait pas, et
+     * il serait pourtant note fait pour la journee. Avant le serveur web : /api/sched et la sauvegarde prennent
+     * le verrou des horaires, cree ici. */
+    sched_start();
     /* Resume des radios au boot (issue #95) : visible dans la console serie du testeur, pour
      * confirmer que CHAQUE puce declaree repond, sur quelle bande et quelle porteuse. */
     ESP_LOGW(TAG, "radios declarees par la carte : %d", cc1101_radio_count());

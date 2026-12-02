@@ -9,8 +9,11 @@ laissait le banc vert. Ce controle lit le code et refuse :
     ou qui ne les importe pas, ou dont l'echec d'ecriture ne remonte pas ;
   - une nature de cible calculee ailleurs que dans la regle testee (sched_target_kind) ;
   - un enregistrement qui recalcule les executions du jour sans sched_carry_last (second ordre le meme jour) ;
-  - un demarrage sans sched_start() apres shutters_init(), ou qui lance les horaires avant d'avoir pose le
-    fuseau horaire (horaires evalues en UTC tant que le reseau n'est pas la) ;
+  - des horaires ecrits en NVS autrement qu'en binaire (sched_pack, nvs_set_blob) : une chaine de 16 programmes
+    devait tenir dans une seule page de la NVS ; ou un demarrage qui ne les relit pas par sched_unpack ;
+  - un demarrage qui lance les horaires avant ce dont un ordre a besoin (volets, identite des volets enroles,
+    reglages radio : TE, options, radios secondaires) ou avant le fuseau horaire, ou apres le serveur web (qui
+    prend leur verrou) ;
   - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire.
 
   python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
@@ -74,12 +77,21 @@ if sched_imp < 0:
 if not re.search(r"if \(saved == ESP_OK\) saved = sched_saved;", imp):
     errors.append("un echec d'ecriture des horaires a la restauration ne remonte pas (nvs)")
 
-if not re.search(r"shutters_init\(\);\s*sched_start\(\);", boot):
-    errors.append("le demarrage ne lance pas sched_start() juste apres shutters_init()")
 app = body(boot, "void app_main(void)")
-tz, start = app.find("wifi_bridge_set_local_time_zone();"), app.find("sched_start();")
-if tz < 0 or start < 0 or tz > start:
-    errors.append("le demarrage lance les horaires avant d'avoir pose le fuseau horaire")
+start = app.find("sched_start();")
+if start < 0:
+    errors.append("le demarrage ne lance pas sched_start()")
+else:
+    # Ce dont un ordre a besoin, pose avant ; le serveur web (qui prend le verrou des horaires), apres.
+    for need, why in (("wifi_bridge_set_local_time_zone();", "le fuseau horaire"), ("shutters_init();", "les volets"),
+                      ("pfx_enrol_init();", "l'identite des volets enroles"), ("cc1101_set_tx_te(", "le TE d'emission"),
+                      ("cc1101_set_tx_rmt(", "les options d'emission"), ("radio_apply(", "les reglages des radios secondaires")):
+        at = app.rfind(need)
+        if at < 0 or at > start:
+            errors.append(f"le demarrage lance les horaires avant {why}")
+    web_at = app.find("web_ui_start();")
+    if web_at < 0 or web_at < start:
+        errors.append("le serveur web demarre avant les horaires (verrou des horaires pas encore cree)")
 if 'setenv("TZ"' not in body((main / "wifi_bridge.c").read_text(encoding="utf-8"), "void wifi_bridge_set_local_time_zone(void)"):
     errors.append("wifi_bridge_set_local_time_zone ne pose pas TZ")
 
@@ -88,6 +100,13 @@ if "sched_target_kind(devs, n, id)" not in kind or "is_zone(" in kind or "->type
     errors.append("shutters_target_kind classe la cible elle-meme au lieu d'appeler sched_target_kind (regle testee)")
 if "sched_carry_last(" not in body(task_src, "static void apply("):
     errors.append("l'enregistrement recalcule les executions du jour sans sched_carry_last")
+save_body = body(task_src, "static esp_err_t save_nvs(")
+if "sched_pack(" not in save_body or "nvs_set_blob(h, NVS_KEY" not in save_body:
+    errors.append("les horaires ne sont pas ecrits en binaire (sched_pack, nvs_set_blob)")
+if "nvs_set_str(" in task_src:
+    errors.append("des horaires ecrits en chaine (nvs_set_str) : une chaine doit tenir dans une seule page de la NVS")
+if "sched_unpack(" not in body(task_src, "void sched_start(void)"):
+    errors.append("le demarrage ne relit pas les horaires par sched_unpack")
 
 for method, handler in (("HTTP_GET", "h_sched_get"), ("HTTP_POST", "h_sched_post")):
     if not re.search(r'reg\(s, "/api/sched",\s*' + method + r",\s*" + handler + r"\)", web):

@@ -23,6 +23,10 @@ static const char *const ACTION_TXT[SCHED_ACTION_COUNT] = {
     [SCHED_UP] = "ouvrir", [SCHED_DOWN] = "fermer", [SCHED_STOP] = "stop", [SCHED_POS] = "position" };
 static const char *const DAY_TXT[7] = { "lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim." };   /* 0 = lundi */
 #define TIME_SYNCED_MIN 1600000000   /* en dessous : heure pas encore synchronisee (SNTP) */
+/* Cles NVS (espace cfg). Les horaires y sont en binaire (sched_pack) ; NVS_KEY_JSON est la chaine JSON des
+ * versions de developpement, relue une fois au demarrage puis effacee. */
+#define NVS_KEY      "sched_bin"
+#define NVS_KEY_JSON "sched"
 
 /* Verrou des horaires. Ordre : on ne prend JAMAIS le verrou des volets en le tenant
  * (shutters_target_kind, shutters_cmd_synced hors verrou), car la restauration appelle sched_import
@@ -139,22 +143,28 @@ static int parse(const cJSON *root, sched_prog_t *progs, int *n, sched_opts_t *o
     return 0;
 }
 
-/* Ecrit les horaires en NVS. Rend l'erreur, pour que rien ne soit applique sans etre ecrit : un horaire
- * actif en memoire mais perdu au redemarrage tromperait l'utilisateur (meme regle que la restauration). */
+/* Efface une cle, absente comprise. */
+static esp_err_t erase_key(nvs_handle_t h, const char *key) {
+    esp_err_t e = nvs_erase_key(h, key);
+    return e == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : e;
+}
+/* Ecrit les horaires en NVS, en binaire (sched_pack, 500 o au plus) : une chaine JSON (environ 2 Ko pour 16
+ * programmes) devait tenir dans une seule page de la NVS, un blob peut s'etendre sur plusieurs. Rend l'erreur,
+ * pour que rien ne soit applique sans etre ecrit : un horaire actif en memoire mais perdu au redemarrage
+ * tromperait l'utilisateur (meme regle que la restauration). */
 static esp_err_t save_nvs(const sched_prog_t *progs, int n, const sched_opts_t *o) {
     nvs_handle_t h;
     esp_err_t e = nvs_open("cfg", NVS_READWRITE, &h);
     if (e == ESP_OK) {
         if (n == 0 && !o->presence && o->jitter == SCHED_JITTER_DEF) {
-            e = nvs_erase_key(h, "sched");   /* rien a garder : la NVS reste comme avant */
-            if (e == ESP_ERR_NVS_NOT_FOUND) e = ESP_OK;
+            e = erase_key(h, NVS_KEY);   /* rien a garder : la NVS reste comme avant */
         } else {
-            cJSON *root = to_json(progs, n, o);
-            char *js = root ? cJSON_PrintUnformatted(root) : NULL;
-            cJSON_Delete(root);
-            e = js ? nvs_set_str(h, "sched", js) : ESP_ERR_NO_MEM;
-            free(js);
+            uint8_t *buf = malloc(SCHED_PACK_MAX);   /* sur le tas : il ne sert qu'un instant */
+            size_t len = buf ? sched_pack(progs, n, o, buf, SCHED_PACK_MAX) : 0;
+            e = len ? nvs_set_blob(h, NVS_KEY, buf, len) : ESP_ERR_NO_MEM;
+            free(buf);
         }
+        if (e == ESP_OK) e = erase_key(h, NVS_KEY_JSON);   /* l'ancienne chaine, s'il en reste une */
         if (e == ESP_OK) e = nvs_commit(h);
         nvs_close(h);
     }
@@ -226,27 +236,35 @@ void sched_start(void) {
         for (int i = 0; i < SCHED_MAX; i++) s_last[i] = SCHED_NEVER;
         s_last_magic = LAST_MAGIC;
     }
+    sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
+    int n = 0; sched_opts_t o = s_opts;
+    bool loaded = false, from_json = false;
     nvs_handle_t h; size_t sz = 0;
-    if (nvs_open("cfg", NVS_READONLY, &h) == ESP_OK) {
-        if (nvs_get_str(h, "sched", NULL, &sz) == ESP_OK && sz > 1) {
-            char *js = malloc(sz);
-            if (js && nvs_get_str(h, "sched", js, &sz) == ESP_OK) {
-                cJSON *root = cJSON_Parse(js);
-                sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
-                int n = 0; sched_opts_t o = s_opts; char err[96] = "memoire";
-                if (tmp && parse(root, tmp, &n, &o, false, err, sizeof(err)) == 0) {
-                    xSemaphoreTake(s_mtx, portMAX_DELAY);
-                    memcpy(s_progs, tmp, (size_t)n * sizeof(*tmp)); s_n = n; s_opts = o;
-                    xSemaphoreGive(s_mtx);   /* s_last garde ce qui a deja tourne (RTC) */
-                    ESP_LOGI(TAG, "%d programme(s), simulation de presence %s", n, o.presence ? "ACTIVE" : "inactive");
-                } else ESP_LOGE(TAG, "horaires illisibles en NVS (%s) : ignores", err);
-                free(tmp);
-                cJSON_Delete(root);
-            }
+    if (tmp && nvs_open("cfg", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_blob(h, NVS_KEY, NULL, &sz) == ESP_OK) {
+            uint8_t *buf = sz <= SCHED_PACK_MAX ? malloc(sz) : NULL;
+            loaded = buf && nvs_get_blob(h, NVS_KEY, buf, &sz) == ESP_OK && sched_unpack(buf, sz, tmp, &n, &o) == 0;
+            free(buf);
+            if (!loaded) ESP_LOGE(TAG, "horaires illisibles en NVS (%u o) : ignores", (unsigned)sz);
+        } else if (nvs_get_str(h, NVS_KEY_JSON, NULL, &sz) == ESP_OK && sz > 1) {
+            /* Versions de developpement : la liste en JSON texte, relue ici puis reecrite en binaire. */
+            char *js = malloc(sz); char err[96] = "memoire";
+            cJSON *root = js && nvs_get_str(h, NVS_KEY_JSON, js, &sz) == ESP_OK ? cJSON_Parse(js) : NULL;
+            loaded = from_json = parse(root, tmp, &n, &o, false, err, sizeof(err)) == 0;
+            if (!loaded) ESP_LOGE(TAG, "horaires illisibles en NVS (%s) : ignores", err);
+            cJSON_Delete(root);
             free(js);
         }
         nvs_close(h);
     }
+    if (loaded) {
+        xSemaphoreTake(s_mtx, portMAX_DELAY);
+        memcpy(s_progs, tmp, (size_t)n * sizeof(*tmp)); s_n = n; s_opts = o;
+        xSemaphoreGive(s_mtx);   /* s_last garde ce qui a deja tourne (RTC) */
+        ESP_LOGI(TAG, "%d programme(s), simulation de presence %s", n, o.presence ? "ACTIVE" : "inactive");
+        if (from_json && save_nvs(tmp, n, &o) == ESP_OK) ESP_LOGI(TAG, "horaires reecrits en binaire");
+    }
+    free(tmp);
     xTaskCreate(task, "horaires", 6144, NULL, 4, NULL);
 }
 

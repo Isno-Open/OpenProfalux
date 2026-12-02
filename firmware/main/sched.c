@@ -129,3 +129,37 @@ uint32_t sched_carry_last(const sched_prog_t *p, int idx, const sched_prog_t *ol
     for (int j = 0; j < n_old; j++) if (same_order(&old[j], p)) return old_last[j];
     return synced && sched_minute_for(p, idx, day, o) < minute ? day : SCHED_NEVER;
 }
+
+size_t sched_pack(const sched_prog_t *progs, int n, const sched_opts_t *o, uint8_t *buf, size_t cap) {
+    size_t len = SCHED_PACK_HEADER + (size_t)(n < 0 ? 0 : n) * SCHED_PACK_PROG;
+    if (n < 0 || n > SCHED_MAX || len > cap) return 0;
+    buf[0] = SCHED_PACK_FORMAT; buf[1] = (uint8_t)n; buf[2] = o->presence ? 1 : 0; buf[3] = o->jitter;
+    for (int i = 0; i < n; i++) {
+        const sched_prog_t *p = &progs[i];
+        uint8_t *r = buf + SCHED_PACK_HEADER + (size_t)i * SCHED_PACK_PROG;
+        r[0] = p->on ? 1 : 0; r[1] = p->days; r[2] = (uint8_t)(p->minute & 0xFF); r[3] = (uint8_t)(p->minute >> 8);
+        r[4] = p->action; r[5] = p->value; r[6] = p->vary ? 1 : 0;
+        memset(r + 7, 0, SCHED_TARGET_LEN);
+        memcpy(r + 7, p->target, strnlen(p->target, SCHED_TARGET_LEN - 1));
+    }
+    return len;
+}
+
+int sched_unpack(const uint8_t *buf, size_t len, sched_prog_t *progs, int *n, sched_opts_t *o) {
+    if (!buf || len < SCHED_PACK_HEADER || buf[0] != SCHED_PACK_FORMAT || buf[1] > SCHED_MAX || buf[2] > 1) return -1;
+    int count = buf[1];
+    if (len != SCHED_PACK_HEADER + (size_t)count * SCHED_PACK_PROG) return -1;
+    if (buf[3] < SCHED_JITTER_MIN || buf[3] > SCHED_JITTER_MAX) return -1;
+    for (int i = 0; i < count; i++) {
+        const uint8_t *r = buf + SCHED_PACK_HEADER + (size_t)i * SCHED_PACK_PROG;
+        if (r[0] > 1 || r[6] > 1 || r[7 + SCHED_TARGET_LEN - 1] != 0) return -1;   /* cible terminee par un zero */
+        sched_prog_t *p = &progs[i];
+        memset(p, 0, sizeof(*p));
+        p->on = r[0]; p->days = r[1]; p->minute = (uint16_t)(r[2] | (r[3] << 8));
+        p->action = r[4]; p->value = r[5]; p->vary = r[6];
+        memcpy(p->target, r + 7, SCHED_TARGET_LEN);
+        if (p->days > SCHED_ALL_DAYS || sched_check(p, SCHED_TARGET_SHUTTER)) return -1;
+    }
+    *n = count; o->presence = buf[2]; o->jitter = buf[3];
+    return 0;
+}

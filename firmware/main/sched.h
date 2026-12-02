@@ -9,6 +9,7 @@
  *
  * Unite PURE (aucune dependance ESP-IDF) : testee sur PC, cf firmware/test/sched. */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define SCHED_MAX         16
@@ -100,6 +101,24 @@ sched_target_kind_t sched_target_kind(const sched_device_t *devs, int n, const c
  * pas), jamais sinon, ou sans heure synchronisee. */
 uint32_t sched_carry_last(const sched_prog_t *p, int idx, const sched_prog_t *old, const uint32_t *old_last, int n_old,
                           bool synced, uint32_t day, int minute, const sched_opts_t *o);
+
+/* Enregistrement en NVS, en binaire : bien plus petit que le JSON (500 o au plus, au lieu d'environ 2 Ko), et un
+ * blob peut s'etendre sur plusieurs pages de la NVS, une chaine non. Format numerote, independant de l'agencement
+ * des structures en memoire :
+ *   en-tete (SCHED_PACK_HEADER o) : format (SCHED_PACK_FORMAT), nombre de programmes, presence (0/1), ecart ;
+ *   puis chaque programme (SCHED_PACK_PROG o) : actif (0/1), jours, minute (2 o, poids faible d'abord), action,
+ *   valeur, varier (0/1), cible (SCHED_TARGET_LEN o, completee de zeros).
+ * Le JSON reste le format de l'API et de la sauvegarde. */
+#define SCHED_PACK_FORMAT 1
+#define SCHED_PACK_HEADER 4
+#define SCHED_PACK_PROG   (7 + SCHED_TARGET_LEN)
+#define SCHED_PACK_MAX    (SCHED_PACK_HEADER + SCHED_MAX * SCHED_PACK_PROG)
+/* Ecrit la liste dans buf ; rend la taille ecrite, 0 si n est hors bornes ou buf trop petit. */
+size_t sched_pack(const sched_prog_t *progs, int n, const sched_opts_t *o, uint8_t *buf, size_t cap);
+/* Relit un enregistrement : 0 si le format est connu, la taille exacte, l'ecart borne et chaque programme valide
+ * (sched_check, comme a la saisie, cible non verifiee : les volets peuvent ne pas etre encore la) ; -1 sinon, et
+ * *n, *o restent tels quels (progs peut avoir ete ecrit en partie). */
+int sched_unpack(const uint8_t *buf, size_t len, sched_prog_t *progs, int *n, sched_opts_t *o);
 
 /* Un nombre lu dans le JSON (un double) en entier : vrai s'il est entier et dans [lo, hi], et *out
  * le recoit. Convertir en int un double hors de ses bornes (ou NaN) est un comportement indefini :
