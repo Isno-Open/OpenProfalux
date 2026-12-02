@@ -38,8 +38,8 @@ esp_err_t ota_upload_begin(size_t total_bytes);
 esp_err_t ota_upload_data(const void *data, size_t len);
 esp_err_t ota_upload_end(void);
 esp_err_t ota_upload_abort(void);
-/* Suivi du telechargement par URL (ota_pull_from_url) : debut, chaque morceau, echec. Le succes
- * se termine par un redemarrage, la version installee suffit alors a le dire. */
+/* Suivi du telechargement par URL (ota_pull_from_url) : debut, chaque morceau, echec, et
+ * OTA_STATE_REBOOTING juste avant le redemarrage. */
 typedef void (*ota_progress_cb_t)(ota_state_t state, uint32_t written, uint32_t total);
 void ota_set_progress_cb(ota_progress_cb_t cb);
 bool ota_busy(void);   /* une image est en cours de reception, de verification ou d'application */

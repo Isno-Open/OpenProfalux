@@ -4,6 +4,7 @@ prouve pas que le firmware s'en SERT. Ce controle lit le code et refuse :
   - un etat publie vers HA qui ne passe pas par ha_update_state_json (pas de progression) ;
   - un suiveur de telechargement non enregistre (ota_set_progress_cb) ;
   - un telechargement qui ne signale ni ses morceaux ni ses echecs (progress()) ;
+  - une fin d'installation qui laisse HA « en cours » quand la version qui demarre ne le publie pas ;
   - un ordre « Installer » qui ne passe pas par ha_install_decide ;
   - une verification GitHub qui oublie l'installation qui l'attendait.
 
@@ -46,6 +47,11 @@ fails = len(re.findall(r"status\.state = OTA_STATE_FAILED;", pull))
 signalled = len(re.findall(r"status\.state = OTA_STATE_FAILED; progress\(\);", pull))
 if fails == 0 or fails != signalled:
     errors.append(f"ota_pull_from_url : {fails - signalled} echec(s) sur {fails} non signale(s) a HA")
+
+if not re.search(r"status\.state = OTA_STATE_REBOOTING;\s*progress\(\);", pull):
+    errors.append("ota_pull_from_url ne signale pas la fin avant de redemarrer")
+if not re.search(r"state == OTA_STATE_REBOOTING\)\s*\{[^}]*s_upd_pct = HA_UPDATE_IDLE;", body(sh, "static void on_ota_progress(")):
+    errors.append("le suiveur laisse HA « en cours » au redemarrage")
 
 msg = body(sh, "void shutters_mqtt_on_message(")
 if not re.search(r'if \(!strcmp\(topic, "openprofalux/update/install"\)\) \{\s*update_install\(\);', msg):

@@ -2379,10 +2379,14 @@ static void publish_update_state(void) {
     if (ha_update_state_json(pl, sizeof(pl), &st) < 0) { ESP_LOGE(TAG, "etat update : tampon trop petit"); return; }
     pub_defer("openprofalux/update/state", pl, 0, 1);
 }
-/* Suiveur du telechargement (ota_set_progress_cb) : tache de l'OTA, hors LOCK. */
+/* Suiveur du telechargement (ota_set_progress_cb) : tache de l'OTA, hors LOCK.
+ * La fin (echec OU redemarrage) remet HA a l'etat normal AVANT que le boitier ne redemarre : la
+ * version qui demarre ensuite peut etre une ancienne (retour en arriere, version anterieure a ce
+ * suivi) qui ne publie pas in_progress, et HA garderait alors « en cours (100 %) » sans fin
+ * (constate le 2026-12-02 sur l'ATOM, revenu a une version de test). */
 static void on_ota_progress(ota_state_t state, uint32_t written, uint32_t total) {
-    if (state == OTA_STATE_FAILED) {
-        ESP_LOGW(TAG, "MAJ interrompue : HA repasse a l'etat normal");
+    if (state == OTA_STATE_FAILED || state == OTA_STATE_REBOOTING) {
+        if (state == OTA_STATE_FAILED) ESP_LOGW(TAG, "MAJ interrompue : HA repasse a l'etat normal");
         s_upd_pct = HA_UPDATE_IDLE;
     } else {
         int pct = ha_update_percent(written, total);

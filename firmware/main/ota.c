@@ -293,6 +293,7 @@ esp_err_t ota_pull_from_url(const char *url)
     err = esp_https_ota_finish(handle);
     if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
     status.state = OTA_STATE_REBOOTING;
+    progress();   /* fin de l'installation, publiee AVANT le redemarrage (voir on_ota_progress) */
     vTaskDelay(pdMS_TO_TICKS(3000));
     esp_restart();
     return ESP_OK;
