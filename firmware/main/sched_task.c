@@ -244,25 +244,34 @@ static void task(void *arg) {
 
 void sched_start(void) {
     s_mtx = xSemaphoreCreateMutex();
+    /* Sans verrou, rien ne tient (API, sauvegarde, tache) : arret net et journalise ici, plutot qu'un plantage plus
+     * tard sur un verrou nul. Au demarrage, la memoire ne manque pas en temps normal. */
+    configASSERT(s_mtx);
     if (s_last_magic != LAST_MAGIC) {
         for (int i = 0; i < SCHED_MAX; i++) s_last[i] = SCHED_NEVER;
         s_last_magic = LAST_MAGIC;
     }
+    /* Chaque echec est journalise : des horaires enregistres mais pas charges ne doivent pas passer pour une liste vide. */
     sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
+    if (!tmp) ESP_LOGE(TAG, "memoire insuffisante au demarrage : horaires enregistres NON charges (gardes en NVS)");
     int n = 0; sched_opts_t o = s_opts;
     bool loaded = false, from_json = false;
     nvs_handle_t h; size_t sz = 0;
     if (tmp && nvs_open("cfg", NVS_READONLY, &h) == ESP_OK) {
         if (nvs_get_blob(h, NVS_KEY, NULL, &sz) == ESP_OK) {
             uint8_t *buf = sz <= SCHED_PACK_MAX ? malloc(sz) : NULL;
-            loaded = buf && nvs_get_blob(h, NVS_KEY, buf, &sz) == ESP_OK && sched_unpack(buf, sz, tmp, &n, &o) == 0;
+            if (sz <= SCHED_PACK_MAX && !buf) {
+                ESP_LOGE(TAG, "memoire insuffisante au demarrage : horaires enregistres NON charges (gardes en NVS)");
+            } else {
+                loaded = buf && nvs_get_blob(h, NVS_KEY, buf, &sz) == ESP_OK && sched_unpack(buf, sz, tmp, &n, &o) == 0;
+                if (!loaded) ESP_LOGE(TAG, "horaires illisibles en NVS (%u o) : ignores", (unsigned)sz);
+            }
             free(buf);
-            if (!loaded) ESP_LOGE(TAG, "horaires illisibles en NVS (%u o) : ignores", (unsigned)sz);
         } else if (nvs_get_str(h, NVS_KEY_JSON, NULL, &sz) == ESP_OK && sz > 1) {
             /* Versions de developpement : la liste en JSON texte, relue ici puis reecrite en binaire. */
-            char *js = malloc(sz); char err[96] = "memoire";
+            char *js = malloc(sz); char err[96] = "memoire insuffisante";
             cJSON *root = js && nvs_get_str(h, NVS_KEY_JSON, js, &sz) == ESP_OK ? cJSON_Parse(js) : NULL;
-            loaded = from_json = parse(root, tmp, &n, &o, false, err, sizeof(err)) == 0;
+            loaded = from_json = js && parse(root, tmp, &n, &o, false, err, sizeof(err)) == 0;
             if (!loaded) ESP_LOGE(TAG, "horaires illisibles en NVS (%s) : ignores", err);
             cJSON_Delete(root);
             free(js);
@@ -277,7 +286,8 @@ void sched_start(void) {
         if (from_json && save_nvs(tmp, n, &o) == ESP_OK) ESP_LOGI(TAG, "horaires reecrits en binaire");
     }
     free(tmp);
-    xTaskCreate(task, "horaires", 6144, NULL, 4, NULL);
+    if (xTaskCreate(task, "horaires", 6144, NULL, 4, NULL) != pdPASS)
+        ESP_LOGE(TAG, "tache des horaires NON lancee (memoire insuffisante) : aucun programme ne partira");
 }
 
 char *sched_status_json(void) {
