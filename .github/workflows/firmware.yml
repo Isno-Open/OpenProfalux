@@ -418,6 +418,37 @@ jobs:
           if cmp -s ../../main/cloud_grant.c "$mut/cloud_grant.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut"; then echo "le controle n'a pas vu l'appel retire"; exit 1; fi
 
+  # La programmation horaire (sched.c) : jours, rattrapage, une fois par jour, simulation de
+  # presence, pas de portail. Voir firmware/test/sched. Pur, un simple gcc suffit.
+  banc-sched:
+    name: Banc de test de la programmation horaire
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      # UndefinedBehaviorSanitizer avec float-cast-overflow (que -fsanitize=undefined n'active pas avec
+      # gcc) : un nombre du JSON converti en entier AVANT d'etre borne n'est vu que par lui.
+      - name: sched (gcc + AddressSanitizer + UndefinedBehaviorSanitizer)
+        working-directory: firmware/test/sched
+        run: |
+          cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
+             -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all \
+             -I main -I ../../main main/test_main.c ../../main/sched.c \
+             -o sched_host_test
+          ./sched_host_test
+
+      # Le banc prouve les decisions, ce controle prouve qu'elles sont APPELEES (tache, enregistrement,
+      # sauvegarde, demarrage, routes).
+      - name: cablage de la programmation horaire, et son temoin de mutation
+        working-directory: firmware/test/sched
+        run: |
+          python3 check_wiring.py
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/const char \*why = sched_check(&p, shutters_target_kind(p.target));/const char *why = NULL;/' "$mut/sched_task.c"
+          if cmp -s ../../main/sched_task.c "$mut/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut"; then echo "le controle n'a pas vu le recontrole retire"; exit 1; fi
+
   # Le nom mDNS du boitier (mdns_name.c) : nettoyage du nom choisi, nom par defaut a suffixe
   # pour un boitier neuf. Voir firmware/test/mdns-name.
   banc-mdns-name:

@@ -14,6 +14,7 @@
 #include "radio.h"
 #include "rf_capture.h"   /* capture OOK brute + rejeu (issue #95) */
 #include "ota.h"
+#include "sched_task.h"
 #include "mqtt_bridge.h"       /* mqtt_cert_write / mqtt_cert_len (certificats TLS en NVS) */
 #include "cloud_enroll.h"      /* cloud_bundle_ok : validation du bundle d'appairage (testée) */
 #include "wifi_bridge.h"
@@ -1062,6 +1063,33 @@ static esp_err_t h_ota_upload(httpd_req_t *r) {
     httpd_resp_sendstr(r, "{\"ok\":1}");
     ota_upload_end();   /* vérifie + reboot */
     return ESP_OK;
+}
+/* ── /api/sched : programmation horaire (sched_task.c) ── */
+static esp_err_t h_sched_get(httpd_req_t *r) {
+    char *js = sched_status_json();
+    /* Sans memoire, une erreur : un {} ferait croire a l'interface qu'il n'y a aucun programme, et
+     * l'enregistrer effacerait les horaires. */
+    if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "memoire");
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = httpd_resp_sendstr(r, js);
+    free(js);
+    return e;
+}
+static esp_err_t h_sched_post(httpd_req_t *r) {
+    char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    char err[128] = "";
+    sched_set_rc_t rc = sched_set_json(body, err, sizeof(err));
+    free(body);
+    httpd_resp_set_type(r, "application/json");
+    if (rc == SCHED_SET_OK) return httpd_resp_sendstr(r, "{\"ok\":1}");
+    httpd_resp_set_status(r, rc == SCHED_SET_REFUSED ? "400 Bad Request" : "500 Internal Server Error");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "ok", 0);
+    cJSON_AddStringToObject(o, "err", err);
+    char *js = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+    esp_err_t e = httpd_resp_sendstr(r, js ? js : "{\"ok\":0}");
+    free(js);
+    return e;
 }
 /* ── /api/ota/rollback : rebascule sur la partition precedente (comme OpenXtraflame) ── */
 static esp_err_t h_ota_rollback(httpd_req_t *r) {
@@ -2145,6 +2173,8 @@ void web_ui_start(void) {
     reg(s, "/api/ota/check",    HTTP_POST, h_ota_check);
     reg(s, "/api/ota/upload",   HTTP_POST, h_ota_upload);
     reg(s, "/api/ota/rollback", HTTP_POST, h_ota_rollback);
+    reg(s, "/api/sched",        HTTP_GET,  h_sched_get);
+    reg(s, "/api/sched",        HTTP_POST, h_sched_post);
     reg(s, "/api/ota/pull",     HTTP_POST, h_ota_pull);
     reg(s, "/api/frames",       HTTP_GET,  h_frames);
     reg(s, "/api/rf",           HTTP_GET,  h_rf);

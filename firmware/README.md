@@ -15,6 +15,7 @@ existante (capture + rejeu) : le moteur accepte le rejeu (rolling code non contr
 - **Capture de trames** optionnelle vers MQTT (dédup par serial).
 - **OTA** : upload web + pull MQTT, 2 partitions ; **retour automatique** à la version précédente si la nouvelle plante au démarrage (voir plus bas), et bouton « Version précédente ».
 - **Config UI** : Wi-Fi + MQTT (persistés en NVS).
+- **Horaires** : programmation dans le boîtier (heure, jours, simulation de présence), sans Home Assistant.
 
 ## Matériel
 Une carte ESP32 (M5Stack ATOM Lite, DevKit, D1 mini, Olimex ESP32-POE, ISNO Super : tableau dans
@@ -94,6 +95,26 @@ seul** sur la version précédente ; l'onglet **OTA** le signale.
   Windows (PowerShell) : `esptool.exe --chip esp32 --port COM4 --baud 115200 write_flash 0x0 openprofalux-m5-atom-lite-bootloader.bin`.
   ISNO Super : `--chip esp32s3`. Depuis les sources : `idf.py -B build-<carte> -p /dev/ttyUSB0 -b 115200 bootloader-flash`.
   Le `-full.bin` le donne aussi, mais il efface la configuration (exporter la sauvegarde avant).
+
+## Programmation horaire
+Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assistant (ou quand il est en panne).
+- Jusqu'à **16 programmes** : une heure, des jours de la semaine, une cible (volet, centrale ou zone) et une
+  action (ouvrir, fermer, stop, ou une position en % de fermeture, vers un volet seulement). Jamais un portail,
+  ni une centrale ou une zone qui en ferait bouger un : un horaire ne doit pas ouvrir le portail en ton absence.
+- **Simulation de présence** : quand tu pars, l'heure des programmes à « heure variable » change chaque jour
+  au hasard dans l'écart choisi (±20 min par défaut). Les autres gardent leur heure exacte ; la case est
+  grisée tant que la simulation est coupée. L'onglet affiche l'heure réelle du jour.
+- Chaque ordre passe par le même chemin que les boutons : la position et Home Assistant restent à jour. Si la
+  radio du volet est occupée, l'ordre est retenté pendant le rattrapage.
+- Rien ne part tant que l'heure n'est pas synchronisée (Internet). Un programme manqué de plus de 2 min
+  (boîtier débranché) n'est pas rattrapé ; chacun ne tourne qu'une fois par jour, même au passage à
+  l'heure d'hiver. Une heure comprise entre 2 h et 3 h du matin n'existe pas le jour du passage à l'heure d'été.
+- Les horaires font partie de la sauvegarde (Système → Sauvegarde) et reviennent à la restauration. Une
+  sauvegarde aux horaires illisibles est refusée en entier, avant de rien changer. « Revenir à la config
+  d'avant » ne touche pas aux horaires, comme pour la table d'enrôlement.
+- Enregistrer est tout ou rien : si la mémoire du boîtier ne peut pas les garder, les horaires d'avant restent en
+  place et l'onglet le dit. En NVS, ils sont gardés en binaire (500 o au plus pour 16 programmes) ; le JSON reste
+  le format de l'API et de la sauvegarde.
 
 ## Premier démarrage
 1. Pas de Wi-Fi configuré → l'ESP32 ouvre un point d'accès **ouvert** `OpenProfalux_XXXX`

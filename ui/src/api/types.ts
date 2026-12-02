@@ -1,7 +1,7 @@
 // Les contrats echanges avec le firmware (web_ui.c, shutters.c, ota.c...) : un type par reponse ou par corps
 // envoye. Les noms de champs sont ceux du JSON du firmware (des donnees, pas des identifiants : ils restent tels
 // quels). Les fausses donnees (mock*.ts) sont verifiees contre ces memes types.
-import type { Command, Flag, TxFieldName } from '../domain';
+import type { Command, Flag, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
 export interface OkReply { ok?: number; err?: string }
@@ -54,6 +54,30 @@ export interface Status {
   rf: RfFrame[];
   wifi?: WifiStatus;
   mqtt?: boolean;
+}
+
+/* /api/sched (sched_task.c) : un programme, tel qu'il s'enregistre (jours : bit 0 = lundi). */
+export interface SchedProgram {
+  actif: boolean;
+  jours: number;
+  heure: string;        // HH:MM, heure locale
+  cible: string;        // volet, centrale ou zone
+  action: SchedAction;
+  position: number;     // % de fermeture, pour une position
+  varier: boolean;      // heure decalee en simulation de presence
+}
+/* Le meme, relu : nature de la cible, heure reelle du jour et execution du jour (si coche aujourd'hui). */
+export interface SchedProgramStatus extends SchedProgram { cible_type?: TargetKind; aujourdhui?: string; fait?: boolean }
+export interface SchedNext { programme: number; dans_jours: number; jour: string; heure: string }
+export interface SchedUpdate { presence: boolean; ecart: number; programmes: SchedProgram[] }
+/* Les bornes du boitier (sched.h), relues plutot que recopiees. */
+export interface SchedLimits { programmes: number; ecart_min: number; ecart_max: number; position_max: number }
+export interface SchedStatus extends SchedUpdate {
+  programmes: SchedProgramStatus[];
+  limites?: SchedLimits;
+  synchro: boolean;     // heure prise sur Internet (SNTP) : sans elle, rien ne s'execute
+  maintenant?: string;  // « mar. 09:00 »
+  prochain?: SchedNext;
 }
 
 /* Corps de /api/shutter. */

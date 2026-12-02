@@ -1,5 +1,7 @@
 #include "wifi_bridge.h"
+#include <stdlib.h>   /* setenv */
 #include <string.h>
+#include <time.h>     /* tzset */
 #include <esp_wifi.h>
 #include <esp_event.h>
 #include <esp_netif.h>
@@ -223,7 +225,6 @@ static void wifi_event_cb(void *arg, esp_event_base_t base, int32_t id, void *da
         static bool s_sntp = false;
         if (!s_sntp) {
             s_sntp = true;
-            setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1); tzset();   /* Europe/Paris (heure d'ete auto) */
             esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
             esp_sntp_setservername(0, "pool.ntp.org");
             esp_sntp_init();
@@ -428,4 +429,12 @@ void wifi_bridge_get_ip(char *buf, int len) {
     if (netif && esp_netif_get_ip_info(netif, &info) == 0) {
         snprintf(buf, len, IPSTR, IP2STR(&info.ip));
     } else strncpy(buf, "0.0.0.0", len);
+}
+
+/* Heure locale : Europe/Paris, heure d'ete comprise. Posee au demarrage, et non a la premiere adresse : apres un
+ * redemarrage logiciel, l'horloge garde l'heure sans reseau, et les horaires (sched_task.c) la lisent aussitot. */
+#define LOCAL_TIME_ZONE "CET-1CEST,M3.5.0,M10.5.0/3"
+void wifi_bridge_set_local_time_zone(void) {
+    setenv("TZ", LOCAL_TIME_ZONE, 1);
+    tzset();
 }

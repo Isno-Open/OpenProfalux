@@ -4,10 +4,17 @@
 // ouvert, 100 = ferme). Les captures, l'enrolement et le calage reussissent apres un court delai, comme si on
 // appuyait bien sur la telecommande.
 import profilesTable from '../../../firmware/main/web/profiles.json';   // la vraie table, source unique
-import { BAND, BRAND, COMMAND, FLAG, PROTOCOL, TRISTATE, TX_FIELD, type Command } from '../domain';
+import {
+  ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
+  TX_FIELD, type Command, type TargetKind,
+} from '../domain';
+import { isIntIn, targetKindOf } from '../schedules';
 import type realApi from './real';
 import type { CaptureRequest, CaptureResult } from './real';
-import type { Device, LearnedCommand, OkReply, PfxState, Profiles, RadioSummary, RfFrame, Session, ShutterOrder, Status } from './types';
+import type {
+  Device, LearnedCommand, OkReply, PfxState, Profiles, RadioSummary, RfFrame, SchedNext, SchedProgram, SchedStatus, SchedUpdate,
+  Session, ShutterOrder, Status,
+} from './types';
 
 const WRONG_PASSWORD = 'faux';   // le seul mot de passe refuse en mode mock (essai de l'ecran de connexion)
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
@@ -119,6 +126,61 @@ const okWith = <T extends object>(extra: T): OkReply & T => ({ ok: 1, ...extra }
 /* La table est verifiee contre le contrat : un champ de profiles.json qui s'en ecarte casse la verification. */
 const PROFILES: Profiles = profilesTable;
 
+/* Programmations : trois exemples. Les fausses donnees sont un mardi a 09:00 (bit 1 des jours). */
+const schedules: SchedUpdate = {
+  presence: false, ecart: SCHED_LIMITS.jitterDefault,
+  programmes: [
+    { actif: true, jours: 31, heure: '07:30', cible: 'Général', action: SCHED_ACTION.up, position: 0, varier: false },
+    { actif: true, jours: 127, heure: '19:30', cible: 'Salon', action: SCHED_ACTION.position, position: 70, varier: true },
+    { actif: false, jours: 96, heure: '09:30', cible: 'Bureau', action: SCHED_ACTION.up, position: 0, varier: false },
+  ],
+};
+const MOCK_DAY = { bit: 1 << 1, name: 'mar.', nextName: 'mer.', now: '09:00' } as const;
+/* Nature d'une cible : la regle de l'onglet (schedules.ts), comme sched_target_kind. */
+const targetKind = (id: string): TargetKind => targetKindOf(find, id);
+/* Les refus de sched.c (sched_check) et de sched_task.c (parse), mot pour mot, dans le meme ordre. */
+function scheduleRefusal(body: SchedUpdate): string | null {
+  if (!isIntIn(body.ecart, SCHED_LIMITS.jitterMin, SCHED_LIMITS.jitterMax)) {
+    return `écart de présence absent ou hors de ${SCHED_LIMITS.jitterMin} à ${SCHED_LIMITS.jitterMax} min`;
+  }
+  if (body.programmes.length > SCHED_LIMITS.programs) return `${SCHED_LIMITS.programs} programmes au plus`;
+  for (const [i, p] of body.programmes.entries()) {
+    const prefix = `programme ${i + 1} : `;
+    const isPosition = p.action === SCHED_ACTION.position;
+    if (!isIntIn(p.jours, 0, ALL_DAYS_MASK)) return `${prefix}jours invalides`;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.heure)) return `${prefix}heure invalide`;
+    if (isPosition && !isIntIn(p.position, 0, SCHED_LIMITS.positionMax)) return `${prefix}position absente ou hors de 0 à ${SCHED_LIMITS.positionMax} %`;
+    if (!(p.jours & ALL_DAYS_MASK)) return `${prefix}aucun jour coché`;
+    if (!p.cible) return `${prefix}aucune cible`;
+    const kind = targetKind(p.cible);
+    if (kind === TARGET_KIND.none) return `${prefix}cible introuvable (volet renommé ou supprimé ?)`;
+    if (kind === TARGET_KIND.notShutter) return `${prefix}un portail ne se programme pas (volets, centrales et zones seulement)`;
+    if (kind === TARGET_KIND.centralMixed) return `${prefix}cette centrale contient un portail : elle ne se programme pas`;
+    if (kind === TARGET_KIND.zoneMixed) return `${prefix}cette zone fait suivre un portail : elle ne se programme pas`;
+    if (isPosition && kind === TARGET_KIND.central) return `${prefix}position impossible vers une centrale`;
+    if (isPosition && kind === TARGET_KIND.zone) return `${prefix}position impossible vers une zone`;
+  }
+  return null;
+}
+/* Comme sched_status_json : l'heure du jour des programmes coches aujourd'hui, et le prochain declenchement. */
+function scheduleStatus(): SchedStatus {
+  const programs = schedules.programmes.map((p: SchedProgram) => ({
+    ...copy(p), cible_type: targetKind(p.cible),
+    ...(p.jours & MOCK_DAY.bit ? { aujourdhui: p.heure, fait: p.heure < MOCK_DAY.now } : {}),
+  }));
+  const active = programs.map((p, i) => ({ p, i })).filter(x => x.p.actif);
+  const today = active.filter(x => x.p.jours & MOCK_DAY.bit && x.p.heure > MOCK_DAY.now)
+    .sort((a, b) => (a.p.heure < b.p.heure ? -1 : 1))[0];
+  const first = active[0];
+  const next: SchedNext | undefined = today ? { programme: today.i + 1, dans_jours: 0, jour: MOCK_DAY.name, heure: today.p.heure }
+    : first ? { programme: first.i + 1, dans_jours: 1, jour: MOCK_DAY.nextName, heure: first.p.heure } : undefined;
+  return {
+    presence: schedules.presence, ecart: schedules.ecart, programmes: programs, synchro: true, maintenant: `${MOCK_DAY.name} ${MOCK_DAY.now}`,
+    limites: { programmes: SCHED_LIMITS.programs, ecart_min: SCHED_LIMITS.jitterMin, ecart_max: SCHED_LIMITS.jitterMax, position_max: SCHED_LIMITS.positionMax },
+    ...(next ? { prochain: next } : {}),
+  };
+}
+
 export default {
   async session() { return { ...session }; },
   async login(pass: string) {
@@ -154,6 +216,16 @@ export default {
   },
 
   /* ── Appareils ── */
+  /* ── Programmations ── */
+  async schedules(): Promise<SchedStatus> { await wait(150); return scheduleStatus(); },
+  async saveSchedules(body: SchedUpdate) {
+    await wait(300);
+    const refusal = scheduleRefusal(body);
+    if (refusal) return Promise.reject(refusal);
+    Object.assign(schedules, copy(body));
+    return ok();
+  },
+
   async radios() { return copy(radios); },
   /* Detection : la radio 868 entend la telecommande, la 433 rien. */
   async listen(radio: number) {

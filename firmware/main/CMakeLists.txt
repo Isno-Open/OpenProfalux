@@ -94,6 +94,8 @@ idf_component_register(
         "req_guard.c"
         "ota.c"
         "ota_rollback.c"
+        "sched.c"
+        "sched_task.c"
         "cloud_topic.c"
         "cover_attrs.c"
         "cloud_enroll.c"

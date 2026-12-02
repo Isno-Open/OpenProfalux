@@ -79,6 +79,7 @@ export const FAILURE = {
   github: 'github',            // verification GitHub finie sans resultat
   start: 'start',              // l'operation n'a pas demarre
   refused: 'refused',          // refus metier sans raison
+  format: 'format',            // reponse sans le contenu attendu
 } as const;
 export type Failure = ValueOf<typeof FAILURE>;
 export const HTTP_UNAUTHORIZED = 401;
@@ -95,7 +96,7 @@ export type ButtonVariant = ValueOf<typeof BUTTON>;
 /* Onglets et sections : les ancres d'adresse d'aujourd'hui (#control, #remotes/add, #sys/log...), qui sont des
    donnees (favoris, liens de la documentation, portail captif /#wifi). */
 export const TAB = {
-  control: 'control', remotes: 'remotes', network: 'reseau', ota: 'ota', system: 'sys', support: 'support', about: 'about',
+  control: 'control', schedule: 'sched', remotes: 'remotes', network: 'reseau', ota: 'ota', system: 'sys', support: 'support', about: 'about',
 } as const;
 export type TabId = ValueOf<typeof TAB>;
 export const SECTION = {
@@ -107,6 +108,20 @@ export const SECTION = {
 export type SectionId = ValueOf<typeof SECTION>;
 /* Suite d'adresse qui ouvre la capture sur un appareil existant (#remotes/learn/-/<nom>). */
 export const EXISTING_DEVICE = '-';
+
+/* Programmations (/api/sched, sched_task.c) : l'action d'un programme (champ action, une commande de volet) et
+   la nature de sa cible (champ cible_type, memes valeurs que sched_target_kind_t dans sched.h). Un portail, ou
+   une centrale qui en contient un, ne se programme pas ; une position ne vise qu'un volet. */
+export const SCHED_ACTION = { up: COMMAND.up, down: COMMAND.down, stop: COMMAND.stop, position: COMMAND.position } as const;
+export type SchedAction = ValueOf<typeof SCHED_ACTION>;
+export const TARGET_KIND = { none: -1, shutter: 0, central: 1, zone: 2, notShutter: 3, centralMixed: 4, zoneMixed: 5 } as const;
+export type TargetKind = ValueOf<typeof TARGET_KIND>;
+/* Bornes du firmware (sched.h) : nombre de programmes, ecart de la simulation de presence en minutes, position
+   en % de fermeture. Le boitier les envoie (champ limites de /api/sched) : ces valeurs ne servent qu'en repli. */
+export const SCHED_LIMITS = { programs: 16, jitterMin: 5, jitterMax: 60, jitterDefault: 20, positionMax: 100 } as const;
+/* Jours d'un programme (champ jours) : bit 0 = lundi ... bit 6 = dimanche. */
+export const WEEKDAYS_MASK = 0x1F;
+export const ALL_DAYS_MASK = 0x7F;
 
 /* Champs d'emission reglables (cles de /api/volet/txparams). */
 export const TX_FIELD = { frequency: 'freq_khz', te: 'te_us', repeat: 'tx_rpt', rmt: 'tx_rmt', frameBits: 'frame_bits' } as const;

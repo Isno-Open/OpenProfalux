@@ -1,0 +1,390 @@
+/* sched_task : voir sched_task.h. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "sched_task.h"
+#include "sched.h"
+#include "shutters.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "nvs.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+_Static_assert(SCHED_TARGET_LEN == SH_ID_LEN, "sched.h : SCHED_TARGET_LEN doit valoir SH_ID_LEN");
+
+static const char *TAG = "horaires";
+/* sched_action_t -> commande de shutters_cmd_synced, valeur du champ « action » de l'API. */
+static const char *const ACTION_CMD[SCHED_ACTION_COUNT] = {
+    [SCHED_UP] = "up", [SCHED_DOWN] = "down", [SCHED_STOP] = "stop", [SCHED_POS] = "pos" };
+static const char *const ACTION_TXT[SCHED_ACTION_COUNT] = {
+    [SCHED_UP] = "ouvrir", [SCHED_DOWN] = "fermer", [SCHED_STOP] = "stop", [SCHED_POS] = "position" };
+static const char *const DAY_TXT[7] = { "lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim." };   /* 0 = lundi */
+#define TIME_SYNCED_MIN 1600000000   /* en dessous : heure pas encore synchronisee (SNTP) */
+/* Cles NVS (espace cfg). Les horaires y sont en binaire (sched_pack) ; NVS_KEY_JSON est la chaine JSON des
+ * versions de developpement, relue une fois au demarrage puis effacee. */
+#define NVS_KEY      "sched_bin"
+#define NVS_KEY_JSON "sched"
+
+/* Verrou des horaires. Ordre : on ne prend JAMAIS le verrou des volets en le tenant
+ * (shutters_target_kind, shutters_cmd_synced hors verrou), car la restauration appelle sched_import
+ * en tenant celui des volets : l'ordre inverse les bloquerait l'un l'autre. */
+static SemaphoreHandle_t s_mtx;
+static sched_prog_t s_progs[SCHED_MAX];
+static int s_n;
+static sched_opts_t s_opts = { false, SCHED_JITTER_DEF };
+
+/* Jour de la derniere execution, par programme. En RTC_NOINIT : survit a un redemarrage voulu
+ * comme a un plantage, donc pas de double ordre si le boitier redemarre juste apres un programme
+ * (le rattrapage le relancerait). Perdu a la coupure de courant : sans importance. */
+#define LAST_MAGIC 0x48525331u   /* "HRS1" */
+static RTC_NOINIT_ATTR uint32_t s_last_magic;
+static RTC_NOINIT_ATTR uint32_t s_last[SCHED_MAX];
+
+static bool now_local(uint32_t *day, int *wday, int *minute) {
+    time_t now = time(NULL);
+    if (now < TIME_SYNCED_MIN) return false;
+    struct tm t; localtime_r(&now, &t);
+    *day = sched_day(t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+    *wday = (t.tm_wday + 6) % 7;          /* 0 = lundi */
+    *minute = t.tm_hour * 60 + t.tm_min;
+    return true;
+}
+
+static void hhmm(int m, char out[6]) {
+    unsigned u = (m < 0) ? 0u : (m >= SCHED_DAY_MINUTES) ? SCHED_DAY_MINUTES - 1u : (unsigned)m;   /* borne : 2 chiffres de chaque cote */
+    snprintf(out, 6, "%02u:%02u", (u / 60u) % 24u, u % 60u);
+}
+
+/* ── JSON : le meme format dans l'API et dans l'export ──
+ * {"presence":false,"ecart":20,"programmes":[{"actif":true,"jours":31,"heure":"07:30",
+ *   "cible":"Volet bureau","action":"down","position":0,"varier":true}]}  (jours : bit 0 = lundi)
+ * Chaque ajout est controle : sans memoire, NULL plutot qu'un document incomplet (un programme ou un champ en
+ * moins), qui partirait pour entier dans une sauvegarde ou vers l'interface. */
+static cJSON *to_json(const sched_prog_t *progs, int n, const sched_opts_t *o) {
+    cJSON *root = cJSON_CreateObject(), *arr = NULL;
+    bool ok = root && cJSON_AddBoolToObject(root, "presence", o->presence) && cJSON_AddNumberToObject(root, "ecart", o->jitter)
+              && (arr = cJSON_AddArrayToObject(root, "programmes"));
+    for (int i = 0; ok && i < n; i++) {
+        const sched_prog_t *p = &progs[i];
+        char h[6]; hhmm(p->minute, h);
+        cJSON *e = cJSON_CreateObject();
+        if (!e || !cJSON_AddItemToArray(arr, e)) { cJSON_Delete(e); ok = false; break; }   /* e appartient a root ensuite */
+        ok = cJSON_AddBoolToObject(e, "actif", p->on) && cJSON_AddNumberToObject(e, "jours", p->days)
+             && cJSON_AddStringToObject(e, "heure", h) && cJSON_AddStringToObject(e, "cible", p->target)
+             && cJSON_AddStringToObject(e, "action", ACTION_CMD[p->action]) && cJSON_AddNumberToObject(e, "position", p->value)
+             && cJSON_AddBoolToObject(e, "varier", p->vary);
+    }
+    if (!ok) { cJSON_Delete(root); return NULL; }
+    return root;
+}
+
+/* Un champ booleen obligatoire : vrai s'il est present et booleen (*out recoit sa valeur). L'API remplace tout : un
+ * champ absent ou mal type (1, "oui") est refuse, jamais remplace en silence par une valeur par defaut. */
+static bool bool_field(const cJSON *o, const char *key, bool *out) {
+    const cJSON *v = cJSON_GetObjectItem(o, key);
+    *out = cJSON_IsTrue(v);
+    return cJSON_IsBool(v);
+}
+
+/* Lit un document horaires. check_targets : verifier que chaque cible existe (saisie) ; a la
+ * restauration et au demarrage, les volets peuvent ne pas etre encore la : on garde tout. */
+static int parse(const cJSON *root, sched_prog_t *progs, int *n, sched_opts_t *o, bool check_targets,
+                 char *err, size_t errlen) {
+    if (!cJSON_IsObject(root)) { snprintf(err, errlen, "format"); return -1; }
+    /* Le document remplace TOUT : chaque champ est obligatoire. Un corps partiel (sans la liste, ou sans l'ecart)
+     * effacerait sinon les programmes ou remettrait l'ecart par defaut, sans le dire. */
+    if (!bool_field(root, "presence", &o->presence)) { snprintf(err, errlen, "presence absente ou invalide"); return -1; }
+    /* Les nombres sont bornes AVANT d'etre convertis (sched_int_in), et rien n'est ramene en
+     * silence dans les bornes : une valeur hors bornes est refusee, avec la raison. */
+    const cJSON *jit = cJSON_GetObjectItem(root, "ecart");
+    int j = SCHED_JITTER_DEF;
+    if (!(cJSON_IsNumber(jit) && sched_int_in(jit->valuedouble, SCHED_JITTER_MIN, SCHED_JITTER_MAX, &j))) {
+        snprintf(err, errlen, "écart de présence absent ou hors de %d à %d min", SCHED_JITTER_MIN, SCHED_JITTER_MAX);
+        return -1;
+    }
+    o->jitter = (uint8_t)j;
+    const cJSON *arr = cJSON_GetObjectItem(root, "programmes");
+    int k = 0;
+    if (!cJSON_IsArray(arr)) { snprintf(err, errlen, "liste des programmes absente"); return -1; }
+    if (cJSON_GetArraySize(arr) > SCHED_MAX) { snprintf(err, errlen, "%d programmes au plus", SCHED_MAX); return -1; }
+    const cJSON *e;
+    cJSON_ArrayForEach(e, arr) {
+        sched_prog_t *p = &progs[k];
+        memset(p, 0, sizeof(*p));
+        if (!cJSON_IsObject(e)) { snprintf(err, errlen, "programme %d : format", k + 1); return -1; }
+        if (!bool_field(e, "actif", &p->on) || !bool_field(e, "varier", &p->vary)) {
+            snprintf(err, errlen, "programme %d : actif ou varier absent ou invalide", k + 1); return -1;
+        }
+        const cJSON *days = cJSON_GetObjectItem(e, "jours");
+        int d = 0;
+        if (!(cJSON_IsNumber(days) && sched_int_in(days->valuedouble, 0, SCHED_ALL_DAYS, &d))) {
+            snprintf(err, errlen, "programme %d : jours invalides", k + 1); return -1;
+        }
+        p->days = (uint8_t)d;
+        int hh = -1, mm = -1, used = 0;
+        const char *time_str = cJSON_GetStringValue(cJSON_GetObjectItem(e, "heure"));
+        if (!time_str || sscanf(time_str, "%2d:%2d%n", &hh, &mm, &used) != 2 || time_str[used]
+            || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+            snprintf(err, errlen, "programme %d : heure invalide", k + 1); return -1;
+        }
+        p->minute = (uint16_t)(hh * 60 + mm);
+        const char *c = cJSON_GetStringValue(cJSON_GetObjectItem(e, "cible"));
+        if (!c || strlen(c) >= sizeof(p->target)) { snprintf(err, errlen, "programme %d : cible invalide", k + 1); return -1; }
+        strcpy(p->target, c);
+        const char *a = cJSON_GetStringValue(cJSON_GetObjectItem(e, "action"));
+        p->action = SCHED_ACTION_COUNT;   /* inconnue : refusee par sched_check */
+        for (int i = 0; a && i < SCHED_ACTION_COUNT; i++) if (!strcmp(a, ACTION_CMD[i])) p->action = (uint8_t)i;
+        /* La position : obligatoire et bornee pour l'action position (absente, elle partirait a 0 %, grand ouvert) ;
+         * ailleurs elle ne sert pas, et une valeur hors bornes compte pour 0. */
+        const cJSON *pos = cJSON_GetObjectItem(e, "position");
+        int v = 0;
+        if (!(cJSON_IsNumber(pos) && sched_int_in(pos->valuedouble, 0, SCHED_POS_MAX, &v))) {
+            if (p->action == SCHED_POS) {
+                snprintf(err, errlen, "programme %d : position absente ou hors de 0 à %d %%", k + 1, SCHED_POS_MAX); return -1;
+            }
+            v = 0;
+        }
+        p->value = (uint8_t)v;
+        const char *why = sched_check(p, check_targets ? shutters_target_kind(p->target) : SCHED_TARGET_SHUTTER);
+        if (why) { snprintf(err, errlen, "programme %d : %s", k + 1, why); return -1; }
+        k++;
+    }
+    *n = k;
+    return 0;
+}
+
+/* Efface une cle, absente comprise. */
+static esp_err_t erase_key(nvs_handle_t h, const char *key) {
+    esp_err_t e = nvs_erase_key(h, key);
+    return e == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : e;
+}
+/* Ecrit les horaires en NVS, en binaire (sched_pack, 500 o au plus) : une chaine JSON (environ 2 Ko pour 16
+ * programmes) devait tenir dans une seule page de la NVS, un blob peut s'etendre sur plusieurs. Rend l'erreur,
+ * pour que rien ne soit applique sans etre ecrit : un horaire actif en memoire mais perdu au redemarrage
+ * tromperait l'utilisateur (meme regle que la restauration). */
+static esp_err_t save_nvs(const sched_prog_t *progs, int n, const sched_opts_t *o) {
+    nvs_handle_t h;
+    esp_err_t e = nvs_open("cfg", NVS_READWRITE, &h);
+    if (e == ESP_OK) {
+        if (n == 0 && !o->presence && o->jitter == SCHED_JITTER_DEF) {
+            e = erase_key(h, NVS_KEY);   /* rien a garder : la NVS reste comme avant */
+        } else {
+            uint8_t *buf = malloc(SCHED_PACK_MAX);   /* sur le tas : il ne sert qu'un instant */
+            size_t len = buf ? sched_pack(progs, n, o, buf, SCHED_PACK_MAX) : 0;
+            e = len ? nvs_set_blob(h, NVS_KEY, buf, len) : ESP_ERR_NO_MEM;
+            free(buf);
+        }
+        if (e == ESP_OK) e = erase_key(h, NVS_KEY_JSON);   /* l'ancienne chaine, s'il en reste une */
+        if (e == ESP_OK) e = nvs_commit(h);
+        nvs_close(h);
+    }
+    if (e != ESP_OK) ESP_LOGE(TAG, "enregistrement NVS : %s", esp_err_to_name(e));
+    return e;
+}
+
+/* Remplace les horaires en memoire. Les jours de derniere execution viennent de sched_carry_last : chaque
+ * programme inchange garde le sien (reenregistrer ne le relance pas), un programme dont l'heure du jour est deja
+ * passee est note « fait aujourd'hui » (enregistrer a 07:31 un programme de 07:30 ne le lance pas). */
+static void apply(const sched_prog_t *progs, int n, const sched_opts_t *o) {
+    uint32_t day = 0; int wday = 0, minute = 0;
+    bool synced = now_local(&day, &wday, &minute);
+    uint32_t last[SCHED_MAX];
+    for (int i = 0; i < SCHED_MAX; i++) last[i] = SCHED_NEVER;
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    sched_carry_last(progs, n, s_progs, s_last, s_n, synced, day, minute, o, last);
+    memcpy(s_progs, progs, (size_t)n * sizeof(*progs));
+    memcpy(s_last, last, sizeof(last));
+    s_n = n; s_opts = *o;
+    xSemaphoreGive(s_mtx);
+}
+
+static void task(void *arg) {
+    (void)arg;
+    for (;;) {
+        uint32_t day; int wday, minute;
+        if (now_local(&day, &wday, &minute)) {
+            for (int i = 0; i < SCHED_MAX; i++) {
+                sched_prog_t p = { 0 }; int at = 0; bool go = false; uint32_t prev = SCHED_NEVER;
+                xSemaphoreTake(s_mtx, portMAX_DELAY);
+                if (i < s_n && sched_due(&s_progs[i], i, day, wday, minute, &s_opts, s_last[i])) {
+                    prev = s_last[i];
+                    s_last[i] = day; p = s_progs[i]; at = sched_minute_for(&p, i, day, &s_opts); go = true;
+                }
+                xSemaphoreGive(s_mtx);
+                if (!go) continue;
+                /* La cible a pu changer depuis l'enregistrement (portail ajoute a une centrale) : on
+                 * recontrole. Hors de tout verrou des horaires, comme l'ordre qui suit. */
+                const char *why = sched_check(&p, shutters_target_kind(p.target));
+                if (why) { ESP_LOGW(TAG, "horaire %d : %s, rien execute", i + 1, why); continue; }
+                /* Le meme chemin que l'interface et HA (verrou d'emission partage entre cartes). */
+                int rc = shutters_cmd_synced(p.target, ACTION_CMD[p.action], p.value);
+                if (rc == SH_CMD_BUSY) {
+                    /* Radio de ce volet occupee : nouvel essai dans 5 s, dans le rattrapage de
+                     * SCHED_CATCHUP minutes, si le programme n'a pas change entre-temps. */
+                    xSemaphoreTake(s_mtx, portMAX_DELAY);
+                    if (i < s_n && s_last[i] == day && sched_same_program(&s_progs[i], &p)) s_last[i] = prev;
+                    xSemaphoreGive(s_mtx);
+                    ESP_LOGW(TAG, "horaire %d : %s occupe, nouvel essai", i + 1, p.target);
+                    continue;
+                }
+                char h[6]; hhmm(at, h);
+                char extra[24] = "";
+                if (p.action == SCHED_POS) snprintf(extra, sizeof(extra), " %d %%", p.value);
+                if (rc == 0) ESP_LOGI(TAG, "horaire %d : %s %s%s a %s%s", i + 1, p.target, ACTION_TXT[p.action], extra, h,
+                                      at != p.minute ? " (simulation de presence)" : "");
+                else ESP_LOGW(TAG, "horaire %d : '%s' a refuse l'ordre (%d), rien execute", i + 1, p.target, rc);
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
+}
+
+void sched_start(void) {
+    s_mtx = xSemaphoreCreateMutex();
+    if (s_last_magic != LAST_MAGIC) {
+        for (int i = 0; i < SCHED_MAX; i++) s_last[i] = SCHED_NEVER;
+        s_last_magic = LAST_MAGIC;
+    }
+    sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
+    int n = 0; sched_opts_t o = s_opts;
+    bool loaded = false, from_json = false;
+    nvs_handle_t h; size_t sz = 0;
+    if (tmp && nvs_open("cfg", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_blob(h, NVS_KEY, NULL, &sz) == ESP_OK) {
+            uint8_t *buf = sz <= SCHED_PACK_MAX ? malloc(sz) : NULL;
+            loaded = buf && nvs_get_blob(h, NVS_KEY, buf, &sz) == ESP_OK && sched_unpack(buf, sz, tmp, &n, &o) == 0;
+            free(buf);
+            if (!loaded) ESP_LOGE(TAG, "horaires illisibles en NVS (%u o) : ignores", (unsigned)sz);
+        } else if (nvs_get_str(h, NVS_KEY_JSON, NULL, &sz) == ESP_OK && sz > 1) {
+            /* Versions de developpement : la liste en JSON texte, relue ici puis reecrite en binaire. */
+            char *js = malloc(sz); char err[96] = "memoire";
+            cJSON *root = js && nvs_get_str(h, NVS_KEY_JSON, js, &sz) == ESP_OK ? cJSON_Parse(js) : NULL;
+            loaded = from_json = parse(root, tmp, &n, &o, false, err, sizeof(err)) == 0;
+            if (!loaded) ESP_LOGE(TAG, "horaires illisibles en NVS (%s) : ignores", err);
+            cJSON_Delete(root);
+            free(js);
+        }
+        nvs_close(h);
+    }
+    if (loaded) {
+        xSemaphoreTake(s_mtx, portMAX_DELAY);
+        memcpy(s_progs, tmp, (size_t)n * sizeof(*tmp)); s_n = n; s_opts = o;
+        xSemaphoreGive(s_mtx);   /* s_last garde ce qui a deja tourne (RTC) */
+        ESP_LOGI(TAG, "%d programme(s), simulation de presence %s", n, o.presence ? "ACTIVE" : "inactive");
+        if (from_json && save_nvs(tmp, n, &o) == ESP_OK) ESP_LOGI(TAG, "horaires reecrits en binaire");
+    }
+    free(tmp);
+    xTaskCreate(task, "horaires", 6144, NULL, 4, NULL);
+}
+
+char *sched_status_json(void) {
+    /* Copies de travail sur le tas, pas en statique : elles ne servent qu'un instant. */
+    sched_prog_t *cp = malloc(SCHED_MAX * sizeof(*cp));
+    if (!cp) return NULL;
+    uint32_t last[SCHED_MAX]; int n; sched_opts_t o;
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    n = s_n; o = s_opts; memcpy(cp, s_progs, SCHED_MAX * sizeof(*cp)); memcpy(last, s_last, sizeof(last));
+    xSemaphoreGive(s_mtx);
+    uint32_t day = 0; int wday = 0, minute = 0;
+    bool synced = now_local(&day, &wday, &minute);
+    /* Comme to_json : chaque ajout est controle, et sans memoire la reponse est une erreur, pas un etat tronque. */
+    cJSON *root = to_json(cp, n, &o), *lim = NULL;
+    bool ok = root && cJSON_AddBoolToObject(root, "synchro", synced)
+              /* Les bornes du boitier : l'interface les lit au lieu de les recopier. */
+              && (lim = cJSON_AddObjectToObject(root, "limites")) && cJSON_AddNumberToObject(lim, "programmes", SCHED_MAX)
+              && cJSON_AddNumberToObject(lim, "ecart_min", SCHED_JITTER_MIN) && cJSON_AddNumberToObject(lim, "ecart_max", SCHED_JITTER_MAX)
+              && cJSON_AddNumberToObject(lim, "position_max", SCHED_POS_MAX);
+    if (ok && synced) {
+        char h[6], now[16]; hhmm(minute, h);
+        snprintf(now, sizeof(now), "%s %s", DAY_TXT[wday], h);
+        ok = cJSON_AddStringToObject(root, "maintenant", now) != NULL;
+    }
+    cJSON *arr = ok ? cJSON_GetObjectItem(root, "programmes") : NULL;
+    for (int i = 0; ok && i < n; i++) {
+        cJSON *e = cJSON_GetArrayItem(arr, i);
+        sched_target_kind_t kind = shutters_target_kind(cp[i].target);   /* hors du verrou des horaires */
+        ok = e && cJSON_AddNumberToObject(e, "cible_type", kind);
+        if (ok && synced && (cp[i].days & (1u << wday))) {
+            char h[6]; hhmm(sched_minute_for(&cp[i], i, day, &o), h);
+            ok = cJSON_AddStringToObject(e, "aujourdhui", h) && cJSON_AddBoolToObject(e, "fait", last[i] == day);
+        }
+    }
+    int d = 0, at = 0;
+    int i = ok && synced ? sched_next(cp, n, day, wday, minute, &o, last, &d, &at) : -1;
+    if (i >= 0) {
+        char h[6]; hhmm(at, h);
+        cJSON *next = cJSON_AddObjectToObject(root, "prochain");
+        ok = next && cJSON_AddNumberToObject(next, "programme", i + 1) && cJSON_AddNumberToObject(next, "dans_jours", d)
+             && cJSON_AddStringToObject(next, "jour", DAY_TXT[(wday + d) % 7]) && cJSON_AddStringToObject(next, "heure", h);
+    }
+    char *js = ok ? cJSON_PrintUnformatted(root) : NULL;
+    cJSON_Delete(root);
+    free(cp);
+    return js;
+}
+
+sched_set_rc_t sched_set_json(const char *body, char *err, size_t errlen) {
+    sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
+    if (!tmp) { snprintf(err, errlen, "mémoire du boîtier insuffisante"); return SCHED_SET_NOT_SAVED; }
+    int n = 0; sched_opts_t o = { false, SCHED_JITTER_DEF };
+    cJSON *root = body ? cJSON_Parse(body) : NULL;
+    sched_set_rc_t rc = parse(root, tmp, &n, &o, true, err, errlen) == 0 ? SCHED_SET_OK : SCHED_SET_REFUSED;   /* cibles verifiees hors verrou */
+    cJSON_Delete(root);
+    /* Tout ou rien : ecrire d'abord, n'appliquer que ce qui est ecrit. */
+    esp_err_t saved = rc == SCHED_SET_OK ? save_nvs(tmp, n, &o) : ESP_OK;
+    if (rc == SCHED_SET_OK && saved == ESP_OK) apply(tmp, n, &o);
+    else if (rc == SCHED_SET_OK) {
+        snprintf(err, errlen, "horaires non enregistrés : mémoire du boîtier pleine ou en erreur, rien n'a changé");
+        rc = SCHED_SET_NOT_SAVED;
+    }
+    free(tmp);
+    if (rc != SCHED_SET_OK) return rc;
+    ESP_LOGI(TAG, "horaires enregistres : %d programme(s), simulation de presence %s", n, o.presence ? "ACTIVE" : "inactive");
+    return SCHED_SET_OK;
+}
+
+int sched_export(cJSON **out) {
+    *out = NULL;
+    sched_prog_t *cp = malloc(SCHED_MAX * sizeof(*cp));
+    if (!cp) return -1;
+    int n; sched_opts_t o;
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    n = s_n; o = s_opts; memcpy(cp, s_progs, SCHED_MAX * sizeof(*cp));
+    xSemaphoreGive(s_mtx);
+    if (n) *out = to_json(cp, n, &o);
+    free(cp);
+    return n && !*out ? -1 : 0;   /* des programmes, mais pas de memoire pour les ecrire : une erreur, pas une absence */
+}
+
+int sched_backup_check(const cJSON *h, char *err, size_t errlen) {
+    if (!h) return 0;   /* sauvegarde sans horaires : rien a verifier */
+    sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
+    if (!tmp) { snprintf(err, errlen, "mémoire"); return -1; }
+    int n = 0; sched_opts_t o = { false, SCHED_JITTER_DEF };
+    int rc = parse(h, tmp, &n, &o, false, err, errlen);   /* les volets restaures ne sont pas encore la */
+    free(tmp);
+    if (rc != 0) ESP_LOGE(TAG, "restauration refusee : horaires illisibles (%s)", err);
+    return rc;
+}
+
+esp_err_t sched_import(const cJSON *h) {
+    if (!h) return ESP_OK;   /* absente : horaires actuels gardes */
+    sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
+    int n = 0; sched_opts_t o = { false, SCHED_JITTER_DEF }; char err[96] = "memoire";
+    if (!tmp || parse(h, tmp, &n, &o, false, err, sizeof(err)) != 0) {
+        /* sched_backup_check l'a deja refuse en temps normal : seul un manque de memoire arrive ici. */
+        ESP_LOGE(TAG, "restauration : horaires illisibles (%s), horaires actuels gardes", err);
+        esp_err_t why = tmp ? ESP_ERR_INVALID_ARG : ESP_ERR_NO_MEM;
+        free(tmp);
+        return why;
+    }
+    /* Tout ou rien, comme a l'enregistrement : ecrire d'abord, n'appliquer que ce qui est ecrit. */
+    esp_err_t saved = save_nvs(tmp, n, &o);
+    if (saved == ESP_OK) apply(tmp, n, &o);
+    free(tmp);
+    ESP_LOGI(TAG, "restauration : %d programme(s)%s", n, saved == ESP_OK ? "" : " (NON enregistres, horaires actuels gardes)");
+    return saved;
+}

@@ -11,6 +11,7 @@ import OpToast from './components/base/OpToast.vue';
 import AppHeader from './components/domain/AppHeader.vue';
 import LoginScreen from './components/domain/LoginScreen.vue';
 import ShuttersView from './views/ShuttersView.vue';
+import SchedulesView from './views/SchedulesView.vue';
 import DevicesView from './views/DevicesView.vue';
 import NetworkView from './views/NetworkView.vue';
 import OtaView from './views/OtaView.vue';
@@ -53,6 +54,7 @@ onMounted(start);
     <main class="content">
       <OpSubtabs v-if="visibleSections.length" :items="visibleSections" :active="activeSection" @choose="id => navigate(`${route.tab}/${id}`)" />
       <ShuttersView v-if="route.tab === TAB.control" />
+      <SchedulesView v-else-if="route.tab === TAB.schedule" />
       <DevicesView v-else-if="route.tab === TAB.remotes" />
       <NetworkView v-else-if="route.tab === TAB.network" />
       <OtaView v-else-if="route.tab === TAB.ota" />

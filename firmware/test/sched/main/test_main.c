@@ -1,0 +1,273 @@
+/* Banc de test de sched (programmation horaire, simulation de presence), sur PC.
+ * Voir README.md. Rend 0 si tout passe, 1 sinon. */
+#include <stdbool.h>
+#include <stdio.h>
+#include <string.h>
+#include "sched.h"
+
+static int g_fail = 0;
+static void check(bool ok, const char *name) {
+    printf(ok ? "  ok   %s\n" : "  FAIL %s\n", name);
+    if (!ok) g_fail++;
+}
+
+static sched_prog_t prog(uint8_t days, int h, int m, uint8_t action, bool vary) {
+    sched_prog_t p; memset(&p, 0, sizeof(p));
+    p.on = true; p.days = days; p.minute = (uint16_t)(h * 60 + m); p.action = action; p.vary = vary;
+    strcpy(p.target, "Volet bureau");
+    return p;
+}
+
+/* Un enregistrement binaire abime a un ou deux octets (at2 < 0 : un seul) est-il refuse, sans rien rendre ? */
+static bool unpack_refuses(const uint8_t *src, size_t len, int at1, uint8_t v1, int at2, uint8_t v2) {
+    uint8_t copy[SCHED_PACK_MAX];
+    sched_prog_t out[SCHED_MAX]; int n = -7; sched_opts_t o = { false, 0 };
+    memcpy(copy, src, len);
+    copy[at1] = v1;
+    if (at2 >= 0) copy[at2] = v2;
+    return sched_unpack(copy, len, out, &n, &o) != 0 && n == -7 && o.jitter == 0;
+}
+
+#define WEEKDAYS 0x1F
+#define MONDAY   0x01
+#define SUNDAY   0x40
+
+int main(void) {
+    const sched_opts_t home = { false, SCHED_JITTER_DEF };   /* sans simulation de presence */
+    const sched_opts_t away = { true, SCHED_JITTER_DEF };    /* simulation de presence active */
+    const uint32_t J = 20746;   /* mardi 2026-10-20 */
+    printf("Banc sched\n");
+
+    /* T0 : numero du jour civil, et jour de la semaine qui en decoule. */
+    check(sched_day(1970, 1, 1) == 0 && sched_day(2026, 10, 20) == J && sched_day(2000, 2, 29) == 11016
+          && sched_day(2026, 3, 29) == 20541, "T0 numero du jour civil (1970, 2026, 29 fevrier, heure d'ete)");
+
+    /* T1 : heure exacte, jours coches. */
+    sched_prog_t p = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false);
+    check(sched_due(&p, 0, J, 1, 450, &home, SCHED_NEVER), "T1 mardi 07:30 : part");
+    check(!sched_due(&p, 0, J, 5, 450, &home, SCHED_NEVER) && !sched_due(&p, 0, J, 6, 450, &home, SCHED_NEVER),
+          "T1 samedi et dimanche non coches : ne part pas");
+    check(!sched_due(&p, 0, J, 1, 449, &home, SCHED_NEVER), "T1 07:29 : pas encore");
+
+    /* T2 : rattrapage de SCHED_CATCHUP minutes, jamais plus. */
+    check(sched_due(&p, 0, J, 1, 451, &home, SCHED_NEVER) && sched_due(&p, 0, J, 1, 452, &home, SCHED_NEVER)
+          && !sched_due(&p, 0, J, 1, 453, &home, SCHED_NEVER), "T2 rattrapage : 07:31 et 07:32 oui, 07:33 non");
+
+    /* T3 : une seule fois par jour ; le lendemain, de nouveau. */
+    check(!sched_due(&p, 0, J, 1, 450, &home, J) && sched_due(&p, 0, J + 1, 2, 450, &home, J),
+          "T3 deja execute aujourd'hui : non ; demain : oui");
+
+    /* T4 : heure repetee du passage a l'heure d'hiver (02:30 vu deux fois le 25/10). */
+    sched_prog_t n = prog(SUNDAY, 2, 30, SCHED_UP, false);
+    bool first = sched_due(&n, 1, 20751, 6, 150, &home, SCHED_NEVER);
+    check(first && !sched_due(&n, 1, 20751, 6, 150, &home, 20751), "T4 02:30 repete : une seule execution");
+
+    /* T5 : inactif : jamais. */
+    sched_prog_t off = p; off.on = false;
+    check(!sched_due(&off, 0, J, 1, 450, &home, SCHED_NEVER), "T5 programme inactif : jamais");
+
+    /* T6 : decalage de presence borne, stable, et des deux cotes. */
+    bool bounded = true, stable = true, neg = false, pos = false;
+    for (uint32_t d = J; d < J + 400; d++)
+        for (int i = 0; i < SCHED_MAX; i++) {
+            int o = sched_offset(d, i, 20);
+            if (o < -20 || o > 20) bounded = false;
+            if (o != sched_offset(d, i, 20)) stable = false;
+            if (o < 0) neg = true;
+            if (o > 0) pos = true;
+        }
+    check(bounded && stable && neg && pos && sched_offset(J, 0, 0) == 0,
+          "T6 decalage dans [-20, +20], stable, des deux cotes ; ecart 0 = aucun");
+    check(sched_offset(J, 0, 20) != sched_offset(J + 1, 0, 20) || sched_offset(J, 0, 20) != sched_offset(J + 2, 0, 20),
+          "T6 le decalage change d'un jour a l'autre");
+
+    /* T7 : seulement en absence, et pour les programmes « varier ». */
+    sched_prog_t v = prog(WEEKDAYS, 7, 30, SCHED_UP, true);
+    int today_at = 450 + sched_offset(J, 3, SCHED_JITTER_DEF);
+    check(sched_minute_for(&v, 3, J, &away) == today_at && sched_minute_for(&v, 3, J, &home) == 450
+          && sched_minute_for(&p, 3, J, &away) == 450, "T7 decale en absence et si « varier », sinon heure fixe");
+    check(sched_due(&v, 3, J, 1, today_at, &away, SCHED_NEVER), "T7 part a l'heure decalee du jour");
+
+    /* T8 : pas de passage a la veille ni au lendemain. */
+    sched_prog_t early = prog(SCHED_ALL_DAYS, 0, 5, SCHED_UP, true), late = prog(SCHED_ALL_DAYS, 23, 55, SCHED_DOWN, true);
+    bool in_day = true;
+    for (uint32_t d = J; d < J + 400; d++) {
+        int a = sched_minute_for(&early, 0, d, &away), b = sched_minute_for(&late, 1, d, &away);
+        if (a < 0 || a >= SCHED_DAY_MINUTES || b < 0 || b >= SCHED_DAY_MINUTES) in_day = false;
+    }
+    check(in_day, "T8 00:05 et 23:55 decales : toujours dans la journee");
+
+    /* T9 : prochain declenchement. */
+    sched_prog_t list[3] = { prog(WEEKDAYS, 7, 30, SCHED_UP, false), prog(WEEKDAYS, 21, 0, SCHED_DOWN, false),
+                            prog(MONDAY, 12, 0, SCHED_POS, false) };
+    int dd = -1, at = -1;
+    int i = sched_next(list, 3, J, 1, 600, &home, NULL, &dd, &at);
+    check(i == 1 && dd == 0 && at == 1260, "T9 mardi 10:00 : prochain = 21:00 aujourd'hui");
+    i = sched_next(list, 3, J, 1, 1300, &home, NULL, &dd, &at);
+    check(i == 0 && dd == 1 && at == 450, "T9 mardi 21:40 : prochain = mercredi 07:30");
+    uint32_t last[3] = { SCHED_NEVER, J, SCHED_NEVER };
+    i = sched_next(list, 3, J, 1, 1260, &home, last, &dd, &at);
+    check(i == 0 && dd == 1, "T9 21:00 deja execute : on passe au lendemain");
+    sched_prog_t monday_only = prog(MONDAY, 8, 0, SCHED_UP, false);
+    i = sched_next(&monday_only, 1, J + 5, 6, 900, &home, NULL, &dd, &at);
+    check(i == 0 && dd == 1 && at == 480, "T9 dimanche : prochain = lundi (changement de semaine)");
+    sched_prog_t none = monday_only; none.on = false;
+    check(sched_next(&none, 1, J, 1, 0, &home, NULL, &dd, &at) == -1, "T9 aucun programme actif : -1");
+
+    /* T10 : controle des saisies. */
+    sched_prog_t c = prog(WEEKDAYS, 7, 30, SCHED_POS, false); c.value = 30;
+    check(!sched_check(&c, SCHED_TARGET_SHUTTER) && sched_check(&c, SCHED_TARGET_CENTRAL) && sched_check(&c, SCHED_TARGET_ZONE)
+          && sched_check(&c, SCHED_TARGET_NONE),
+          "T10 position : permise vers un volet, refusee vers une centrale, une zone, une cible introuvable");
+    sched_prog_t up = prog(WEEKDAYS, 7, 30, SCHED_UP, false);
+    check(!sched_check(&up, SCHED_TARGET_CENTRAL) && !sched_check(&up, SCHED_TARGET_ZONE), "T10 ouvrir vers une centrale ou une zone : permis");
+    sched_prog_t bad = up; bad.days = 0;
+    sched_prog_t bad2 = up; bad2.minute = 1440;
+    sched_prog_t bad3 = c; bad3.value = 101;
+    sched_prog_t bad4 = up; bad4.target[0] = 0;
+    check(sched_check(&bad, SCHED_TARGET_SHUTTER) && sched_check(&bad2, SCHED_TARGET_SHUTTER)
+          && sched_check(&bad3, SCHED_TARGET_SHUTTER) && sched_check(&bad4, SCHED_TARGET_SHUTTER),
+          "T10 aucun jour, heure 24:00, position 101 %, cible vide : refuses");
+
+    /* T11 : pas de portail dans un horaire, ni d'une centrale qui en contient un, quelle que soit l'action. */
+    sched_prog_t stop = prog(WEEKDAYS, 7, 30, SCHED_STOP, false);
+    check(sched_check(&up, SCHED_TARGET_NOT_SHUTTER) && sched_check(&stop, SCHED_TARGET_NOT_SHUTTER)
+          && sched_check(&c, SCHED_TARGET_NOT_SHUTTER),
+          "T11 portail : refuse (ouvrir, stop, position)");
+    check(sched_check(&up, SCHED_TARGET_CENTRAL_MIXED) && sched_check(&stop, SCHED_TARGET_CENTRAL_MIXED)
+          && strstr(sched_check(&up, SCHED_TARGET_CENTRAL_MIXED), "portail"),
+          "T11 centrale qui contient un portail : refusee, avec la raison");
+
+    /* T12 : un nombre du JSON en entier, borne AVANT la conversion (une conversion hors bornes est un
+     * comportement indefini), sans rien ramener en silence dans les bornes. */
+    int out = -7;
+    check(sched_int_in(0, 0, SCHED_POS_MAX, &out) && out == 0 && sched_int_in(100, 0, SCHED_POS_MAX, &out) && out == 100
+          && sched_int_in(SCHED_JITTER_MIN, SCHED_JITTER_MIN, SCHED_JITTER_MAX, &out) && out == SCHED_JITTER_MIN,
+          "T12 bornes comprises : 0 et 100 % ; ecart minimal");
+    out = -7;
+    check(!sched_int_in(101, 0, SCHED_POS_MAX, &out) && !sched_int_in(-1, 0, SCHED_POS_MAX, &out)
+          && !sched_int_in(4, SCHED_JITTER_MIN, SCHED_JITTER_MAX, &out) && !sched_int_in(61, SCHED_JITTER_MIN, SCHED_JITTER_MAX, &out)
+          && out == -7, "T12 hors bornes (101 %, -1 %, ecart 4 et 61) : refuses, sortie intacte");
+    double nan = 0.0 / 0.0;
+    check(!sched_int_in(nan, 0, SCHED_POS_MAX, &out) && !sched_int_in(1e300, 0, SCHED_ALL_DAYS, &out)
+          && !sched_int_in(-1e300, 0, SCHED_ALL_DAYS, &out) && !sched_int_in(4294967296.0, 0, SCHED_ALL_DAYS, &out)
+          && out == -7, "T12 NaN, 1e300, -1e300, 2^32 : refuses sans conversion");
+    check(!sched_int_in(20.5, SCHED_JITTER_MIN, SCHED_JITTER_MAX, &out) && !sched_int_in(31.25, 0, SCHED_ALL_DAYS, &out)
+          && out == -7, "T12 valeurs non entieres (20.5, 31.25) : refusees");
+    check(!sched_int_in(SCHED_ALL_DAYS + 1, 0, SCHED_ALL_DAYS, &out) && sched_int_in(SCHED_ALL_DAYS, 0, SCHED_ALL_DAYS, &out)
+          && out == SCHED_ALL_DAYS, "T12 jours : 0x7F accepte, 0x80 refuse (plus de masque silencieux)");
+
+    /* T13 : reenregistrer ne relance pas un programme deja execute (revues Codex de #167 sur bc717e8 et 6ce6163). */
+    sched_prog_t a = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false), b = prog(WEEKDAYS, 20, 0, SCHED_UP, false);
+    sched_prog_t olds[2] = { a, b };
+    uint32_t old_last[2] = { J, SCHED_NEVER }, got[SCHED_MAX];   /* a a tourne aujourd'hui a 07:30, b pas encore */
+    sched_carry_last(olds, 2, olds, old_last, 2, true, J, 450, &home, got);
+    check(got[0] == J && got[1] == SCHED_NEVER, "T13 liste inchangee enregistree a 07:30 : le programme de 07:30 garde « fait » (pas de second ordre)");
+    sched_prog_t b2 = prog(WEEKDAYS, 21, 0, SCHED_UP, false), news[2] = { a, b2 };
+    sched_carry_last(news, 2, olds, old_last, 2, true, J, 450, &home, got);
+    check(got[0] == J && got[1] == SCHED_NEVER, "T13 un autre programme modifie : celui de 07:30 garde « fait », le modifie partira a son heure");
+    sched_prog_t moved[1] = { a };
+    sched_carry_last(moved, 1, (sched_prog_t[]){ b, a }, (uint32_t[]){ SCHED_NEVER, J }, 2, true, J, 450, &home, got);
+    check(got[0] == J, "T13 retrouve a une autre place (un programme supprime avant lui) : garde « fait »");
+    sched_prog_t a_later = prog(WEEKDAYS, 7, 45, SCHED_DOWN, false), a_other = a, a_off = a;
+    strcpy(a_other.target, "Volet salon"); a_off.on = false;
+    sched_prog_t changed[3] = { a_later, a_other, a_off };
+    sched_carry_last(changed, 3, olds, old_last, 2, true, J, 450, &home, got);
+    check(got[0] == SCHED_NEVER && got[1] == SCHED_NEVER && got[2] == SCHED_NEVER,
+          "T13 heure, cible ou etat change : c'est un autre programme, il ne reprend pas « fait »");
+    sched_carry_last((sched_prog_t[]){ a_later }, 1, olds, old_last, 2, true, J, 470, &home, got);
+    uint32_t passed = got[0];
+    sched_carry_last((sched_prog_t[]){ a_later }, 1, olds, old_last, 2, false, J, 470, &home, got);
+    check(passed == J && got[0] == SCHED_NEVER, "T13 nouveau programme dont l'heure est passee : « fait » ; sans heure synchronisee : jamais");
+    /* Le cas de Codex : meme ordre a 07:30, l'un fixe (deja execute), l'autre a heure variable (prevu plus tard
+     * aujourd'hui) ; reenregistres a 07:35, chacun garde SON jour. */
+    sched_prog_t fixed = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false), varied = prog(WEEKDAYS, 7, 30, SCHED_DOWN, true), pair[2] = { fixed, varied };
+    uint32_t pair_last[2] = { J, SCHED_NEVER };
+    sched_carry_last(pair, 2, pair, pair_last, 2, true, J, 455, &away, got);
+    check(got[0] == J && got[1] == SCHED_NEVER, "T13 meme ordre, l'un fixe execute, l'autre a heure variable pas encore : chacun garde le sien");
+    sched_prog_t reordered[2] = { varied, fixed };
+    sched_carry_last(reordered, 2, pair, pair_last, 2, true, J, 455, &away, got);
+    check(got[0] == SCHED_NEVER && got[1] == J, "T13 le meme cas, programmes intervertis : chacun retrouve SON ancien (pas celui de la meme place)");
+    sched_prog_t dup[2] = { a, a };
+    sched_carry_last(dup, 2, (sched_prog_t[]){ a }, (uint32_t[]){ J }, 1, true, J, 450, &home, got);
+    check(got[0] == J && got[1] == SCHED_NEVER, "T13 programme duplique : la copie ne reprend pas « fait » de l'original");
+    sched_prog_t twins[2] = { a, a };
+    sched_carry_last(twins, 2, twins, (uint32_t[]){ J, SCHED_NEVER }, 2, true, J, 450, &home, got);
+    uint32_t t0 = got[0], t1 = got[1];
+    sched_carry_last((sched_prog_t[]){ a }, 1, twins, (uint32_t[]){ SCHED_NEVER, J }, 2, true, J, 450, &home, got);
+    check(t0 == J && t1 == SCHED_NEVER && got[0] == SCHED_NEVER, "T13 deux programmes identiques : un ancien ne sert qu'une fois, a la meme place d'abord");
+    check(sched_same_program(&a, &a) && !sched_same_program(&fixed, &varied) && !sched_same_program(&a, &a_off) && !sched_same_program(&a, &a_other),
+          "T13 programmes identiques en tout seulement (heure variable, etat et cible compris)");
+
+    /* T14 : la nature d'une cible suit l'ordre partout ou il va (revue Codex de #167 : un portail a suiveurs
+     * etait classe zone, et une centrale qui le contenait passait). */
+    const sched_device_t devs[] = {
+        { "Salon", false, true, NULL },
+        { "Cuisine", false, true, "" },
+        { "Portail", false, false, NULL },
+        { "Portail zone", false, false, "Salon" },              /* un portail qui a des suiveurs */
+        { "Zone portail", false, true, "Cuisine, Portail" },    /* une zone qui fait suivre un portail */
+        { "Zone volets", false, true, "Cuisine" },
+        { "Tous", true, true, "Salon,Zone volets" },
+        { "Avec portail zone", true, true, "Salon,Portail zone" },
+        { "Avec zone portail", true, true, "Salon,Zone portail" },
+        { "Avec portail", true, true, "Portail" },
+        { "Centrale de centrales", true, true, "Avec portail,Salon" },   /* une centrale ne diffuse pas a une autre */
+    };
+    const int nd = (int)(sizeof(devs) / sizeof(devs[0]));
+    check(sched_target_kind(devs, nd, "Salon") == SCHED_TARGET_SHUTTER && sched_target_kind(devs, nd, "Cuisine") == SCHED_TARGET_SHUTTER
+          && sched_target_kind(devs, nd, "Zone volets") == SCHED_TARGET_ZONE && sched_target_kind(devs, nd, "Tous") == SCHED_TARGET_CENTRAL
+          && sched_target_kind(devs, nd, "Inconnu") == SCHED_TARGET_NONE && sched_target_kind(devs, nd, "") == SCHED_TARGET_NONE,
+          "T14 volet, zone de volets, centrale de volets, introuvable : classes");
+    check(sched_target_kind(devs, nd, "Portail") == SCHED_TARGET_NOT_SHUTTER && sched_target_kind(devs, nd, "Portail zone") == SCHED_TARGET_NOT_SHUTTER,
+          "T14 un portail, meme avec des suiveurs : portail (le type passe d'abord)");
+    check(sched_target_kind(devs, nd, "Zone portail") == SCHED_TARGET_ZONE_MIXED
+          && strstr(sched_check(&p, SCHED_TARGET_ZONE_MIXED), "portail"),
+          "T14 une zone qui fait suivre un portail : refusee, avec la raison");
+    check(sched_target_kind(devs, nd, "Avec portail") == SCHED_TARGET_CENTRAL_MIXED
+          && sched_target_kind(devs, nd, "Avec portail zone") == SCHED_TARGET_CENTRAL_MIXED
+          && sched_target_kind(devs, nd, "Avec zone portail") == SCHED_TARGET_CENTRAL_MIXED,
+          "T14 une centrale qui atteint un portail (membre, portail a suiveurs, suiveur d'une zone membre) : refusee");
+    check(sched_target_kind(devs, nd, "Centrale de centrales") == SCHED_TARGET_CENTRAL,
+          "T14 une centrale membre d'une centrale n'est pas parcourue (shutters_cmd ne diffuse pas a une centrale)");
+
+    /* T15 : enregistrement binaire en NVS (relecture de Shad107 sur b785e4f : la chaine JSON de 16 programmes
+     * devait tenir dans une seule page de la NVS). */
+    sched_prog_t full[SCHED_MAX], back[SCHED_MAX];
+    for (int i = 0; i < SCHED_MAX; i++) {
+        full[i] = prog((uint8_t)(1 + i % 0x7F), i % 24, (i * 7) % 60, (uint8_t)(i % SCHED_ACTION_COUNT), i % 2);
+        full[i].value = (uint8_t)(i * 6); full[i].on = i % 3 != 0;
+        memset(full[i].target, 0, sizeof(full[i].target));
+        snprintf(full[i].target, sizeof(full[i].target), "Volet chambre parent%03d", i);   /* 23 caracteres */
+    }
+    const sched_opts_t away30 = { true, 30 };
+    uint8_t buf[SCHED_PACK_MAX + 8];
+    size_t len = sched_pack(full, SCHED_MAX, &away30, buf, sizeof(buf));
+    int nb = -1; sched_opts_t ob = { false, 0 };
+    bool same = len == SCHED_PACK_MAX && sched_unpack(buf, len, back, &nb, &ob) == 0 && nb == SCHED_MAX && ob.presence && ob.jitter == 30;
+    for (int i = 0; same && i < SCHED_MAX; i++)
+        same = back[i].on == full[i].on && back[i].days == full[i].days && back[i].minute == full[i].minute
+               && back[i].action == full[i].action && back[i].value == full[i].value && back[i].vary == full[i].vary
+               && !strcmp(back[i].target, full[i].target);
+    check(same && SCHED_PACK_MAX <= 512, "T15 16 programmes aux cibles de 23 caracteres : 500 o, relus a l'identique");
+    nb = -1; check(sched_pack(full, 0, &home, buf, sizeof(buf)) == SCHED_PACK_HEADER && sched_unpack(buf, SCHED_PACK_HEADER, back, &nb, &ob) == 0
+                   && nb == 0 && sched_pack(full, SCHED_MAX, &home, buf, SCHED_PACK_MAX - 1) == 0 && sched_pack(full, SCHED_MAX + 1, &home, buf, sizeof(buf)) == 0,
+                   "T15 liste vide ; tampon trop petit ou trop de programmes : rien d'ecrit");
+    len = sched_pack(full, 2, &home, buf, sizeof(buf));
+    const int H = SCHED_PACK_HEADER;
+    check(unpack_refuses(buf, len, 0, SCHED_PACK_FORMAT + 1, -1, 0) && unpack_refuses(buf, len, 1, SCHED_MAX + 1, -1, 0)
+          && unpack_refuses(buf, len, 2, 2, -1, 0) && unpack_refuses(buf, len, 3, SCHED_JITTER_MAX + 1, -1, 0)
+          && unpack_refuses(buf, len, 3, SCHED_JITTER_MIN - 1, -1, 0),
+          "T15 en-tete abime (format inconnu, trop de programmes, presence 2, ecart 61 ou 4) : refuse");
+    check(unpack_refuses(buf, len, H + 2, 0xA0, H + 3, 0x05) && unpack_refuses(buf, len, H + 1, 0x80, -1, 0)
+          && unpack_refuses(buf, len, H + 1, 0, -1, 0) && unpack_refuses(buf, len, H + 4, SCHED_ACTION_COUNT, -1, 0)
+          && unpack_refuses(buf, len, H + 4, SCHED_POS, H + 5, 101) && unpack_refuses(buf, len, H + 0, 2, -1, 0)
+          && unpack_refuses(buf, len, H + 7 + SCHED_TARGET_LEN - 1, 'x', -1, 0) && unpack_refuses(buf, len, H + 7, 0, -1, 0),
+          "T15 programme abime (heure 24:00, jour 0x80, aucun jour, action inconnue, position 101, actif 2, cible sans zero final ou vide) : refuse");
+    nb = -7;
+    check(sched_unpack(buf, len - 1, back, &nb, &ob) != 0 && sched_unpack(buf, len + 1, back, &nb, &ob) != 0
+          && sched_unpack(NULL, 0, back, &nb, &ob) != 0 && nb == -7, "T15 taille fausse (tronque, en trop, vide) : refuse");
+
+    printf(g_fail ? "\n%d test(s) en echec\n" : "\nTout passe\n", g_fail);
+    return g_fail ? 1 : 0;
+}

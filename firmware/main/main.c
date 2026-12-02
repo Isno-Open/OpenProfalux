@@ -29,6 +29,7 @@
 #include "pfx_enrol.h"
 #include "web_ui.h"
 #include "ota.h"
+#include "sched_task.h"
 #include <esp_timer.h>
 #include <esp_mac.h>
 #include "mdns.h"
@@ -243,6 +244,9 @@ void app_main(void) {
     if (wifi_bridge_net_reboots() && esp_reset_reason() == ESP_RST_SW)
         ESP_LOGW(TAG, "redemarre par le garde-fou reseau (passerelle muette) : %u fois depuis la mise sous tension", wifi_bridge_net_reboots());
 
+    /* 0. Heure locale : avant les horaires, qui la lisent des le demarrage (sans attendre le reseau). */
+    wifi_bridge_set_local_time_zone();
+
     /* 1. NVS */
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -352,6 +356,12 @@ void app_main(void) {
         }
         if (rok) nvs_close(rh);
     }
+    /* Programmation horaire : apres les volets (ses cibles), l'identite des volets enroles et TOUS les reglages
+     * radio (TE, options, radios secondaires). Un programme rattrape juste apres un redemarrage peut emettre des
+     * le lancement : avant ces reglages, il partirait avec le TE par defaut, le moteur ne le comprendrait pas, et
+     * il serait pourtant note fait pour la journee. Avant le serveur web : /api/sched et la sauvegarde prennent
+     * le verrou des horaires, cree ici. */
+    sched_start();
     /* Resume des radios au boot (issue #95) : visible dans la console serie du testeur, pour
      * confirmer que CHAQUE puce declaree repond, sur quelle bande et quelle porteuse. */
     ESP_LOGW(TAG, "radios declarees par la carte : %d", cc1101_radio_count());
