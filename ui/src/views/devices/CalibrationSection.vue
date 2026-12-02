@@ -2,7 +2,8 @@
 // Calibrer la position : le moteur ne renvoie pas sa position, on mesure le temps de course pour estimer le
 // pourcentage. Au chronometre (demarrer, puis « arrive ») ou a la main. Le chronometre part AU CLIC, et « Arrive »
 // envoie STOP : comme l'interface d'avant, sans attendre la radio (un STOP ne doit pas etre avale).
-import { reactive, ref } from 'vue';
+import { reactive, ref, watch } from 'vue';
+import { state } from '../../store';
 import { COMMAND } from '../../domain';
 
 type Direction = typeof COMMAND.up | typeof COMMAND.down;
@@ -17,11 +18,22 @@ const stopwatch = ref<{ direction: Direction; start: number; id: string } | null
 const drafts = reactive(new Map<string, Partial<Record<Direction, string>>>());
 /* Temps envoyes et pas encore confirmes par une relecture du statut, par volet (voir reconcile). */
 const pending = new Map<string, Record<Direction, string>>();
+/* Brouillons, envois en attente et chronometre sont ranges par NOM de volet, qu'un autre volet peut reprendre (supprime
+   puis recree, renomme). Des que le statut ne rapporte plus un volet, tout ce qui le concerne s'efface : ses temps ne
+   partiront jamais vers un autre moteur du meme nom. Surveille ici, au niveau du module, pour que cela vaille aussi
+   ecran de calibration ferme (suppression depuis Mes appareils, Home Assistant ou une restauration). */
+watch(() => state.status?.volets, volets => {
+  if (!volets) return;   // statut pas encore lu : on ne sait rien
+  const ids = new Set(volets.map(d => d.id));
+  for (const id of [...drafts.keys()]) if (!ids.has(id)) drafts.delete(id);
+  for (const id of [...pending.keys()]) if (!ids.has(id)) pending.delete(id);
+  if (stopwatch.value && !ids.has(stopwatch.value.id)) stopwatch.value = null;
+});
 </script>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from 'vue';
-import { state, refresh, toast, typeOf } from '../../store';
+import { computed, onMounted, onUnmounted } from 'vue';   // watch et state : importes par le bloc du module
+import { refresh, toast, typeOf } from '../../store';
 import { navigate } from '../../router';
 import api from '../../api/index';
 import type { Device } from '../../api/types';
@@ -38,10 +50,16 @@ const shutters = computed(() => (state.status?.volets ?? []).filter(d => !d.cent
 const id = ref<string | number>(stopwatch.value?.id ?? '');
 watch(shutters, list => { const first = list[0]; if (!id.value && first) id.value = first.id; }, { immediate: true });
 const shutter = computed(() => shutters.value.find(x => x.id === id.value) ?? null);
-/* Temps d'une direction, en secondes (texte des champs) : le brouillon du volet, sinon le temps enregistre. */
+/* Temps d'une direction, en secondes (texte des champs) : le brouillon du volet, sinon le temps enregistre. Les
+   millisecondes sont ecrites sans arrondi (20050 : « 20.05 », 20000 : « 20.0 ») : sinon, une fois le brouillon efface,
+   un nouvel enregistrement renverrait un temps arrondi que personne n'a saisi. */
+const msText = (ms: number): string => {
+  const frac = String(ms % 1000).padStart(3, '0').replace(/0+$/, '');
+  return `${Math.floor(ms / 1000)}.${frac || '0'}`;
+};
 const savedTime = (x: Device | null, direction: Direction): string => {
   const ms = x ? (direction === COMMAND.up ? x.travel_up_ms : x.travel_down_ms) : 0;
-  return ms ? (ms / 1000).toFixed(1) : '';
+  return ms ? msText(ms) : '';
 };
 const timeOf = (direction: Direction): string => drafts.get(String(id.value))?.[direction] ?? savedTime(shutter.value, direction);
 function setTime(shutterId: string, direction: Direction, value: string): void {
@@ -85,7 +103,18 @@ function start(direction: Direction): void {
   const run = { direction, start: performance.now(), id: String(id.value) };
   stopwatch.value = run;
   follow(run.start);
-  api.sendShutter({ id: run.id, cmd: direction }).catch(() => toast('Radio occupée, réessaie dans un instant'));
+  /* Le chronometre part au clic (comme l'interface d'avant). Si le boitier refuse l'ordre (radio occupee : HTTP 200
+     {"ok":0,"busy":1}, ou un echec), le volet n'est pas parti : on arrete ce chronometre, sinon il mesurerait un
+     mouvement qui n'a pas eu lieu. */
+  const abort = (text: string): void => {
+    /* Ce chronometre-ci seulement (un autre a pu partir depuis). Compare par son depart : la ref rend un objet observe
+       par Vue, jamais egal a run lui-meme. */
+    if (stopwatch.value?.start === run.start) { stopwatch.value = null; clearInterval(timer); }
+    toast(text);
+  };
+  api.sendShutter({ id: run.id, cmd: direction }).then(
+    r => { if (!r || r.ok === 0) abort(r?.busy ? 'Émission déjà en cours sur une autre carte, réessaie' : 'Refusé : le volet n\'est pas parti'); },
+    () => abort('Radio occupée, réessaie dans un instant'));
 }
 function arrived(): void {
   clearInterval(timer);

@@ -52,7 +52,7 @@ async function attach(serial: string, id: string): Promise<void> {
   try {
     const { learned, missing } = movesOf(await api.attachRemote(serial, id));
     toast(`Télécommande associée à « ${id} » : ${symbols(learned)} suivis${missing.length ? ` · ${symbols(missing)} absents du journal, appuie dessus puis recommence` : ''}`);
-    attaching.value = '';
+    if (attaching.value === serial) attaching.value = '';   // une autre association a pu s'ouvrir pendant l'attente
     refresh();
   } catch (e) { toast(`Refusé : ${e}`); }
 }
@@ -63,10 +63,10 @@ async function createDevice(serial: string): Promise<void> {
   if (!n || hasComma(n)) { toast('Donne un nom au volet, sans virgule'); return; }
   if (nameTooLong(n)) { toast(nameTooLongText()); return; }
   try {
-    const d = await api.deviceFromRemote(serial, n);
+    const d = await api.deviceFromRemote(serial, n);   // creating est relu apres l'attente : peut-etre une autre telecommande
     const { learned, missing } = movesOf(d);
     toast(`Volet « ${n} » créé : ${symbols(learned)} appris${missing.length ? ` · ${symbols(missing)} à apprendre` : ''}`);
-    creating.value = '';
+    if (creating.value === serial) creating.value = '';
     refresh();
   } catch (e) { toast(`Refusé : ${e}`); }
 }
