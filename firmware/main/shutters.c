@@ -2636,7 +2636,10 @@ static void announce_all(void) {
     pub_flush();                 /* publie la decouverte HORS LOCK (anti-deadlock a la connexion) */
     pub_bulk(&s_nvolets, announce_volet_at, false);
     pub_bulk(&s_nremotes, announce_batt_at, false);
-    publish_sched(true, false);  /* horaires : etat + interrupteurs HA (presence, un par programme) */
+    /* horaires : etat + interrupteurs HA. A chaque connexion, toutes les places au-dela de la liste sont effacees :
+     * un effacement perdu pendant une deconnexion (file d'envoi videe) serait sinon oublie pour de bon. */
+    s_sched_announced = SCHED_MAX;
+    publish_sched(true, false);
     /* NB : plus de flush en masse du ring ici. Les frames/log/<slot> sont QoS1 RETAINED
      * (le broker les garde deja) + persistees en SPIFFS ; re-pousser tout le ring (jusqu'a
      * 1000 QoS1) SOUS LOCK dans la tache MQTT tenait le LOCK trop longtemps -> httpd/commandes

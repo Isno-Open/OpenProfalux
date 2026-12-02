@@ -30,6 +30,14 @@ static const char *const ACTION_CMD[SCHED_ACTION_COUNT] = {
  * (shutters_target_kind, shutters_cmd_synced hors verrou), car la restauration appelle sched_import
  * en tenant celui des volets : l'ordre inverse les bloquerait l'un l'autre. */
 static SemaphoreHandle_t s_mtx;
+/* Verrou des ECRIVAINS (API, MQTT local et cloud, restauration) : lire l'etat, le modifier, l'ecrire et l'appliquer
+ * forment une seule operation. Sans lui, une commande ciblee qui copie la liste, puis une autre qui change un
+ * programme, puis la premiere qui enregistre sa copie, effacait le changement de la seconde (revue Codex de #171).
+ * Ordre : il peut etre pris SOUS le verrou des volets (la restauration), donc on ne prend JAMAIS celui des volets en
+ * le tenant : les controles de cible (shutters_target_kind) se font avant. Il englobe s_mtx, jamais l'inverse. */
+static SemaphoreHandle_t s_wr;
+static void writer_take(void) { if (s_wr) xSemaphoreTake(s_wr, portMAX_DELAY); }
+static void writer_give(void) { if (s_wr) xSemaphoreGive(s_wr); }
 static sched_prog_t s_progs[SCHED_MAX];
 static int s_n;
 static sched_opts_t s_opts = { false, SCHED_JITTER_DEF };
@@ -242,6 +250,7 @@ static void task(void *arg) {
 
 void sched_start(void) {
     s_mtx = xSemaphoreCreateMutex();
+    s_wr = xSemaphoreCreateMutex();
     if (s_last_magic != LAST_MAGIC) {
         for (int i = 0; i < SCHED_MAX; i++) s_last[i] = SCHED_NEVER;
         s_last_magic = LAST_MAGIC;
@@ -344,7 +353,7 @@ sched_set_rc_t sched_set_json(const char *body, char *err, size_t errlen) {
     cJSON *root = body ? cJSON_Parse(body) : NULL;
     sched_set_rc_t rc = parse(root, tmp, &n, &o, true, err, errlen) == 0 ? SCHED_SET_OK : SCHED_SET_REFUSED;   /* cibles verifiees hors verrou */
     cJSON_Delete(root);
-    if (rc == SCHED_SET_OK) rc = commit(tmp, n, &o, err, errlen);
+    if (rc == SCHED_SET_OK) { writer_take(); rc = commit(tmp, n, &o, err, errlen); writer_give(); }   /* liste entiere : rien a relire */
     free(tmp);
     return rc;
 }
@@ -362,9 +371,11 @@ int sched_snapshot(sched_prog_t *progs, sched_opts_t *o) {
 sched_set_rc_t sched_set_presence(bool on, char *err, size_t errlen) {
     sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
     if (!tmp) { snprintf(err, errlen, "mémoire du boîtier insuffisante"); return SCHED_SET_NOT_SAVED; }
+    writer_take();   /* lire, modifier, ecrire : d'un seul tenant */
     sched_opts_t o; int n = sched_snapshot(tmp, &o);
     o.presence = on;
     sched_set_rc_t rc = commit(tmp, n, &o, err, errlen);
+    writer_give();
     free(tmp);
     return rc;
 }
@@ -374,15 +385,22 @@ sched_set_rc_t sched_set_program_on(int idx, bool on, char *err, size_t errlen) 
     if (!tmp) { snprintf(err, errlen, "mémoire du boîtier insuffisante"); return SCHED_SET_NOT_SAVED; }
     sched_opts_t o; int n = sched_snapshot(tmp, &o);
     sched_set_rc_t rc = SCHED_SET_REFUSED;
-    if (idx < 0 || idx >= n) snprintf(err, errlen, "programme %d absent", idx + 1);
-    else {
+    if (idx < 0 || idx >= n) { snprintf(err, errlen, "programme %d absent", idx + 1); free(tmp); return rc; }
+    /* Activer : la cible doit encore se programmer, comme a la saisie (un portail ajoute a une centrale). Le
+     * controle prend le verrou des volets : AVANT celui des ecrivains (voir s_wr). */
+    char target[SCHED_TARGET_LEN];
+    memcpy(target, tmp[idx].target, sizeof(target));
+    const char *why = on ? sched_check(&tmp[idx], shutters_target_kind(target)) : NULL;
+    if (why) { snprintf(err, errlen, "programme %d : %s", idx + 1, why); free(tmp); return rc; }
+    writer_take();
+    n = sched_snapshot(tmp, &o);   /* relu sous le verrou : la liste a pu changer depuis le controle */
+    if (idx >= n || strncmp(tmp[idx].target, target, SCHED_TARGET_LEN)) {
+        snprintf(err, errlen, "programme %d modifié entre-temps, rien n'a changé", idx + 1);
+    } else {
         tmp[idx].on = on;
-        /* Activer : la cible doit encore se programmer, comme a la saisie (un portail ajoute a une centrale). Hors
-         * du verrou des horaires, comme parse. */
-        const char *why = on ? sched_check(&tmp[idx], shutters_target_kind(tmp[idx].target)) : NULL;
-        if (why) snprintf(err, errlen, "programme %d : %s", idx + 1, why);
-        else rc = commit(tmp, n, &o, err, errlen);
+        rc = commit(tmp, n, &o, err, errlen);
     }
+    writer_give();
     free(tmp);
     return rc;
 }
@@ -422,9 +440,12 @@ esp_err_t sched_import(const cJSON *h) {
         free(tmp);
         return why;
     }
-    /* Tout ou rien, comme a l'enregistrement : ecrire d'abord, n'appliquer que ce qui est ecrit. */
+    /* Tout ou rien, comme a l'enregistrement : ecrire d'abord, n'appliquer que ce qui est ecrit. Sous le verrou des
+     * ecrivains, pris ici sous celui des volets (ordre permis, voir s_wr). */
+    writer_take();
     esp_err_t saved = save_nvs(tmp, n, &o);
     if (saved == ESP_OK) { apply(tmp, n, &o); changed(); }   /* sous le verrou des volets : le rappel n'en prend aucun */
+    writer_give();
     free(tmp);
     ESP_LOGI(TAG, "restauration : %d programme(s)%s", n, saved == ESP_OK ? "" : " (NON enregistres, horaires actuels gardes)");
     return saved;

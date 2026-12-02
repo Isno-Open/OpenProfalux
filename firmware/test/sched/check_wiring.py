@@ -164,8 +164,25 @@ for topic in ("SCHED_TOPIC_SET", "SCHED_TOPIC_PRESENCE_SET", "SCHED_TOPIC_PROGRA
         errors.append(f"abonnement {topic} absent (broker local ou cloud)")
 if 'TOPIC_BASE "/" SCHED_TOPIC_ROOT' not in body(bridge, "static void handle_incoming("):
     errors.append("les topics des horaires ne sont pas routes vers shutters")
+if bridge.count("mqtt_rx_release(&s_rx_local)") < 3 or bridge.count("mqtt_rx_release(&s_rx_cloud)") < 3:
+    errors.append("un message coupe n'est pas libere (fin, deconnexion, arret du client), local et cloud")
+if "s_sched_announced = SCHED_MAX;" not in body(shutters, "static void announce_all(void)"):
+    errors.append("une reconnexion locale n'efface pas toutes les places au-dela de la liste (effacement perdu)")
 if bridge.count("mqtt_rx_feed(") < 2:
     errors.append("un message en morceaux n'est pas reassemble (mqtt_rx_feed, local et cloud) : sched/set arriverait coupe")
+
+# Ecrivains serialises (revue Codex de #171) : lire, modifier, ecrire d'un seul tenant, et jamais le verrou des volets
+# en tenant celui des ecrivains (la restauration les prend dans l'autre ordre).
+for sig in ("sched_set_rc_t sched_set_json(", "sched_set_rc_t sched_set_presence(", "sched_set_rc_t sched_set_program_on(", "esp_err_t sched_import("):
+    b = body(task_src, sig)
+    take, give, com = b.find("writer_take();"), b.rfind("writer_give();"), max(b.find("commit("), b.find("save_nvs("))
+    if take < 0 or give < 0 or not (take < com < give):
+        errors.append(f"{sig.split('(')[0].split()[-1]} ecrit les horaires hors du verrou des ecrivains")
+    elif "shutters_target_kind(" in b[take:give]:
+        errors.append(f"{sig.split('(')[0].split()[-1]} prend le verrou des volets en tenant celui des ecrivains (interblocage avec la restauration)")
+pon = body(task_src, "sched_set_rc_t sched_set_program_on(")
+if pon.find("sched_snapshot(", pon.find("writer_take();")) < 0:
+    errors.append("sched_set_program_on ne relit pas la liste sous le verrou des ecrivains")
 
 for e in errors:
     print("FAIL", e)

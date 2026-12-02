@@ -384,6 +384,7 @@ static void mqtt_event_cb(void *arg, esp_event_base_t base, int32_t id, void *ev
         case MQTT_EVENT_DISCONNECTED:
             turn_give(&s_turn_local);
             s_connected = false;
+            mqtt_rx_release(&s_rx_local);   /* un message coupe par la deconnexion ne s'achevera pas : rend sa memoire */
             if (s_retry_timer) {
                 ESP_LOGW(TAG, "MQTT deconnecte : nouvel essai dans %u s", (unsigned)(s_retry_ms / 1000));
                 esp_timer_stop(s_retry_timer);
@@ -610,6 +611,7 @@ void mqtt_bridge_stop(void) {
     /* retire de sa file AVANT l'arret : une publication en cours se termine, la suivante ne part plus */
     esp_mqtt_client_handle_t c = outbox_detach(&s_out_local);
     if (c) { esp_mqtt_client_stop(c); esp_mqtt_client_destroy(c); }
+    mqtt_rx_release(&s_rx_local);   /* client detruit, sa tache aussi : plus aucun morceau ne peut arriver */
     turn_give(&s_turn_local);   /* arrete en pleine attente ou poignee de main */
     free_tls_certs();
 }
@@ -772,6 +774,7 @@ static void mqtt_cloud_event_cb(void *arg, esp_event_base_t base, int32_t id, vo
             turn_give(&s_turn_cloud);
             if (s_cloud_connected) s_cloud_drops++;
             s_cloud_connected = false;
+            mqtt_rx_release(&s_rx_cloud);   /* un message coupe par la deconnexion ne s'achevera pas : rend sa memoire */
             break;
         case MQTT_EVENT_DATA: {
             if (is_own_offline(evt->topic, evt->topic_len, evt->data, evt->data_len, s_cloud_avail)) {
@@ -857,6 +860,7 @@ void mqtt_cloud_stop(void) {
     /* retire de sa file AVANT l'arret : une publication en cours se termine, la suivante ne part plus */
     esp_mqtt_client_handle_t c = outbox_detach(&s_out_cloud);
     if (c) { esp_mqtt_client_stop(c); esp_mqtt_client_destroy(c); }
+    mqtt_rx_release(&s_rx_cloud);   /* client detruit, sa tache aussi : plus aucun morceau ne peut arriver */
     turn_give(&s_turn_cloud);   /* arrete en pleine attente ou poignee de main */
     free(s_cloud_ca);   s_cloud_ca   = NULL;
     free(s_cloud_cert); s_cloud_cert = NULL;
