@@ -12,7 +12,8 @@
 //                              "mqtt":"hote:1883","reset":"software",...}      -> version, carte declaree, reseau, redemarrage
 //   system/ota                {"trial":false,"previous":"0.2.16","rollback":true} (retenu) -> essai, retour arriere
 //   <nom>/state               battement ~60 s {"rssi":-67,"free_heap":...,"min_heap":...,"up_s":...} -> sante
-//   update/state              {"installed_version","latest_version",...}       -> mise a jour
+//   update/state              {"installed_version","latest_version",           -> mise a jour, installation en cours
+//                              "in_progress":bool,"update_percentage":N|null} (retenu, depuis 0.2.20)
 //   listen/state              ON|OFF, ecoute radio permanente (retenu)          -> action possible (couper ou activer)
 //   backup/data               sauvegarde (JSON de /api/backup, NON retenue), en reponse a backup/get -> fichier
 // Le reste (etat texte, trames) n'a pas de fait correspondant : ignore.
@@ -22,7 +23,7 @@
 // memes bornes (profiles.json). Une centrale ou une zone publie aussi "role" et "members" dans attrs.
 import type { Plugin } from "../opencloudapp/server/src/plugin-types.js";
 import { PLUGIN_CATEGORY } from "../opencloudapp/server/src/plugin-contract.js";
-import { FACT, EVENT_LEVEL, FAMILY_CONTRACT, BOX_FILE_TYPE, type Fact, type FamilyDecl, type FamilyMessage } from "../opencloudapp/server/src/family-contract.js";
+import { FACT, EVENT_LEVEL, FAMILY_CONTRACT, BOX_FILE_TYPE, UPDATE_PERCENT_MAX, type Fact, type FamilyDecl, type FamilyMessage } from "../opencloudapp/server/src/family-contract.js";
 import { isNewerVersion } from "../opencloudapp/server/src/version.js";
 import { KINDS } from "./kinds.generated.js";
 import { CONTROL_ID, SETTING_ID, roleKindId } from "./ids.js";
@@ -35,6 +36,9 @@ export const ACTION_PAYLOAD: Readonly<Record<string, string>> = { [CONTROL_ID.up
 export const PRESENCE = { online: "online", offline: "offline", disabled: "disabled", forgotten: "forgotten" } as const;
 /** Actions sur le boitier entier : installer la derniere version (entite update de HA, payload_install),
  *  revenir a la version precedente (firmware, ota/rollback). */
+/** Champs de update/state qui suivent une installation (ha_update.c du firmware, ceux de l'entite
+ *  update de HA) : en cours ou non, et avancement en %, null hors installation. */
+export const UPDATE_FIELD = { inProgress: "in_progress", percent: "update_percentage" } as const;
 export const UPDATE_INSTALL = { control: "update", path: "update/install", payload: "INSTALL" } as const;
 export const ROLLBACK = { control: "rollback", path: "ota/rollback", payload: "ROLLBACK" } as const;
 /** Ecoute radio permanente (interrupteur « Ecoute RF permanente » du firmware, shutters.c) : le boitier
@@ -156,11 +160,16 @@ export function read({ path, payload, retained }: FamilyMessage): Fact[] {
     const u = json(payload);
     if (!u) return [];
     const inst = u.installed_version, latest = u.latest_version;
+    // un firmware d'avant 0.2.20 ne publie pas in_progress : rien n'est dit de l'installation
+    const busy = u[UPDATE_FIELD.inProgress], pct = u[UPDATE_FIELD.percent];
+    const installing = busy === true;
     return [{ fact: FACT.box,
       ...(typeof inst === "string" ? { firmware: inst } : {}),
       ...(typeof latest === "string" ? { latest } : {}),
-      // la meme regle que le portail : seulement vers plus recent
-      actions: { [UPDATE_INSTALL.control]: typeof inst === "string" && typeof latest === "string" && isNewerVersion(latest, inst) } }];
+      ...(typeof busy === "boolean" ? { update: { inProgress: busy,
+        ...(installing && num(pct) && pct >= 0 && pct <= UPDATE_PERCENT_MAX ? { percent: pct } : {}) } } : {}),
+      // la meme regle que le portail : seulement vers plus recent, et pas pendant une installation
+      actions: { [UPDATE_INSTALL.control]: !installing && typeof inst === "string" && typeof latest === "string" && isNewerVersion(latest, inst) } }];
   }
   if (path === "system/ota") {
     const o = json(payload);

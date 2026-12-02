@@ -231,6 +231,28 @@ test("mises a jour : installer seulement vers plus recent ; retour arriere quand
   assert.equal(boxState("openprofalux", BOX)!.previous, null);
 });
 
+test("installation en cours (0.2.20) : progression suivie, plus d'action Installer pendant ce temps", () => {
+  clearDeviceFamilies();
+  registerDeviceFamily(family);
+  const f = familyById("openprofalux")!;
+  const state = (busy: string, pct: string): string =>
+    `{"installed_version":"0.2.19","latest_version":"0.2.20","title":"OpenProfalux","release_url":"https://github.com/Isno-Open/OpenProfalux/releases","in_progress":${busy},"update_percentage":${pct}}`;
+  // charge reelle de ha_update_state_json, au repos : rien en cours, l'installation est proposee
+  assert.deepEqual(applyMessage(`${ROOT}/${BOX}/update/state`, state("false", "null"), true, 1)!.refused, []);
+  assert.equal(boxState("openprofalux", BOX)!.update, null);
+  assert.deepEqual(buildCommand(f, { box: BOX }, "update", null), { topic: `${ROOT}/${BOX}/update/install`, payload: "INSTALL", retain: false });
+  // pendant le telechargement
+  assert.deepEqual(applyMessage(`${ROOT}/${BOX}/update/state`, state("true", "45"), true, 1)!.refused, []);
+  assert.deepEqual(boxState("openprofalux", BOX)!.update, { inProgress: true, percent: 45 });
+  assert.ok("error" in buildCommand(f, { box: BOX }, "update", null), "deja en cours : pas une seconde installation");
+  // fin annoncee avant le redemarrage
+  applyMessage(`${ROOT}/${BOX}/update/state`, state("false", "null"), true, 1);
+  assert.equal(boxState("openprofalux", BOX)!.update, null);
+  // un firmware d'avant 0.2.20 : aucun fait d'installation
+  assert.ok(read({ box: BOX, path: "update/state", payload: '{"installed_version":"0.2.19","latest_version":"0.2.20"}', retained: true })
+    .every((x) => x.fact !== FACT.box || !("update" in x)));
+});
+
 test("ecoute permanente : etat reel lu sur listen/state, seule l'action qui le change est possible", () => {
   clearDeviceFamilies();
   registerDeviceFamily(family);
