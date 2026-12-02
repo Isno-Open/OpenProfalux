@@ -70,6 +70,7 @@ idf_component_register(
         "memprobe.c"
         "github_tag.c"
         "mqtt_tls_policy.c"
+        "ha_update.c"
         "shutters.c"
         "remote_battery.c"
         "cfg_store.c"

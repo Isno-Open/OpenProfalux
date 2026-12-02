@@ -35,6 +35,7 @@
 #include "hardware_config.h"
 #include "mqtt_bridge.h"
 #include "ota.h"
+#include "ha_update.h"
 #include "esp_app_desc.h"   /* esp_app_get_description()->version = version installee */
 #include "esp_wifi.h"
 #include "wifi_bridge.h"
@@ -2363,17 +2364,67 @@ bool shutters_prev_cfg_time(time_t *t) {
 
 /* ── Integration Home Assistant (MQTT) ── */
 /* Etat de l'entite update HA : version installee + derniere version GitHub connue. */
+/* Installation suivie par HA : HA_UPDATE_IDLE, ou le dernier pourcentage publie (ha_update.h). */
+static volatile int s_upd_pct = HA_UPDATE_IDLE;
+/* Un « Installer » arrive avant toute verification GitHub : la verification qu'il lance installe
+ * a sa fin (update_check_task). */
+static volatile bool s_upd_install_pending = false;
+/* Appele SOUS LOCK, comme pub_defer. */
 static void publish_update_state(void) {
     if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;   /* local OU cloud, comme les volets */
     const esp_app_desc_t *d = esp_app_get_description();
-    const char *inst = d ? d->version : "?";
-    const char *latest = ota_latest_version();
-    if (!latest || !latest[0]) latest = inst;   /* pas encore verifie -> aucune MAJ signalee */
-    char pl[288];
-    snprintf(pl, sizeof(pl),
-        "{\"installed_version\":\"%s\",\"latest_version\":\"%s\",\"title\":\"OpenProfalux\","
-        "\"release_url\":\"https://github.com/Isno-Open/OpenProfalux/releases\"}", inst, latest);
+    ha_update_state_t st = { .installed = d ? d->version : NULL, .latest = ota_latest_version(),
+                             .percent = s_upd_pct };
+    char pl[320];
+    if (ha_update_state_json(pl, sizeof(pl), &st) < 0) { ESP_LOGE(TAG, "etat update : tampon trop petit"); return; }
     pub_defer("openprofalux/update/state", pl, 0, 1);
+}
+/* Suiveur du telechargement (ota_set_progress_cb) : tache de l'OTA, hors LOCK.
+ * La fin (echec OU redemarrage) remet HA a l'etat normal AVANT que le boitier ne redemarre : la
+ * version qui demarre ensuite peut etre une ancienne (retour en arriere, version anterieure a ce
+ * suivi) qui ne publie pas in_progress, et HA garderait alors « en cours (100 %) » sans fin
+ * (constate le 2026-12-02 sur l'ATOM, revenu a une version de test). */
+static void on_ota_progress(ota_state_t state, uint32_t written, uint32_t total) {
+    if (state == OTA_STATE_FAILED || state == OTA_STATE_REBOOTING) {
+        if (state == OTA_STATE_FAILED) ESP_LOGW(TAG, "MAJ interrompue : HA repasse a l'etat normal");
+        s_upd_pct = HA_UPDATE_IDLE;
+    } else {
+        int pct = ha_update_percent(written, total);
+        if (!ha_update_should_publish(s_upd_pct, pct)) return;
+        s_upd_pct = pct;
+    }
+    LOCK(); publish_update_state(); UNLOCK();
+    pub_flush();
+}
+/* Ordre « Installer » de HA : installer, ou verifier d'abord, ou dire pourquoi rien ne se passe. */
+static void update_install(void) {
+    const esp_app_desc_t *d = esp_app_get_description();
+    switch (ha_install_decide(d ? d->version : NULL, ota_latest_version(), ota_latest_url(), ota_busy())) {
+    case HA_INSTALL_NOW:
+        ESP_LOGW(TAG, "HA -> installer MAJ %s : %s", ota_latest_version(), ota_latest_url());
+        /* « en cours » des le clic : la poignee de main TLS du telechargement prend ~8 s (ATOM) */
+        s_upd_pct = 0;
+        LOCK(); publish_update_state(); UNLOCK();
+        pub_flush();
+        if (!ota_pull_async(ota_latest_url())) {
+            ESP_LOGE(TAG, "HA -> installation non lancee (memoire)");
+            s_upd_pct = HA_UPDATE_IDLE;
+            LOCK(); publish_update_state(); UNLOCK();
+            pub_flush();
+        }
+        break;
+    case HA_INSTALL_AFTER_CHECK:
+        ESP_LOGW(TAG, "HA -> installer : aucune version GitHub connue, verification puis installation");
+        s_upd_install_pending = true;
+        shutters_update_check_now();   /* deja en cours : celle-la installera a sa fin */
+        break;
+    case HA_INSTALL_UP_TO_DATE:
+        ESP_LOGW(TAG, "HA -> installer : la version %s tourne deja", ota_latest_version());
+        break;
+    case HA_INSTALL_BUSY:
+        ESP_LOGW(TAG, "HA -> installer : une installation est deja en cours");
+        break;
+    }
 }
 /* Decouverte HA de l'entite update (plateforme MQTT update, meme device "openprofalux"). */
 static void announce_update(void) {
@@ -2528,12 +2579,7 @@ void shutters_mqtt_lost(void) {
 void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
     /* Entite update HA : HA publie "INSTALL" -> on lance l'OTA de la derniere version connue. */
     if (!strcmp(topic, "openprofalux/update/install")) {
-        if (ota_latest_url()[0]) {
-            ESP_LOGW(TAG, "HA -> installer MAJ %s : %s", ota_latest_version(), ota_latest_url());
-            ota_pull_async(ota_latest_url());   /* telecharge + reboot, hors de la tache MQTT (voir ota.c) */
-        } else {
-            ESP_LOGW(TAG, "HA -> install demande mais aucune version GitHub connue");
-        }
+        update_install();   /* telecharge + reboot, hors de la tache MQTT (voir ota.c) */
         return;
     }
     /* Retour a la version precedente (portail, avec confirmation cote utilisateur) : seulement si une
@@ -2791,7 +2837,15 @@ static void update_check_task(void *arg) {
     }
     s_upd_waiting = false;
     ota_check_github();
-    if (s_mqtt_ready) { publish_update_state(); pub_flush(); }
+    if (s_upd_install_pending) {   /* un « Installer » attendait cette verification */
+        s_upd_install_pending = false;
+        const esp_app_desc_t *d = esp_app_get_description();
+        if (ha_install_decide(d ? d->version : NULL, ota_latest_version(), ota_latest_url(), ota_busy()) == HA_INSTALL_NOW)
+            update_install();
+        else ESP_LOGW(TAG, "HA -> installer : rien a installer apres verification (%s)",
+                      ota_latest_url()[0] ? "a jour ou occupe" : "GitHub injoignable");
+    }
+    if (s_mqtt_ready) { LOCK(); publish_update_state(); UNLOCK(); pub_flush(); }   /* pub_defer : sous LOCK */
     /* Pile reellement consommee : UPD_STACK se regle sur ce releve (une ligne toutes les 6 h). */
     ESP_LOGI(TAG, "verification MAJ : pile %u/%u o utilises", (unsigned)(UPD_STACK - uxTaskGetStackHighWaterMark(NULL)),
              (unsigned)UPD_STACK);
@@ -2949,6 +3003,7 @@ void shutters_init(void) {
     ignore_load();
     purge_ghost_remotes_once();   /* une fois : fantomes d'avant la confirmation des trames (#39) */
     xTaskCreate(tick_task, "sh_tick", 4096, NULL, 5, NULL);
+    ota_set_progress_cb(on_ota_progress);   /* progression de l'installation vers HA (ha_update.h) */
     {   /* check GitHub -> entite update HA : minuterie, la tache nait a chaque echeance */
         const esp_timer_create_args_t ta = { .callback = update_timer_cb, .name = "sh_upd" };
         if (esp_timer_create(&ta, &s_upd_timer) == ESP_OK) esp_timer_start_once(s_upd_timer, UPD_FIRST_US);

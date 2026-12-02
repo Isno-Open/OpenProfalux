@@ -213,6 +213,19 @@ esp_err_t ota_upload_abort(void)
     return ESP_OK;
 }
 
+/* Suivi du telechargement depuis une URL (bouton de HA, « Installer depuis GitHub ») : appele a
+ * chaque morceau, au debut et a l'echec. Le suiveur decide seul de ce qu'il publie. */
+static ota_progress_cb_t s_progress_cb = NULL;
+void ota_set_progress_cb(ota_progress_cb_t cb) { s_progress_cb = cb; }
+static void progress(void) {
+    if (s_progress_cb) s_progress_cb(status.state, status.written_bytes, status.total_bytes);
+}
+bool ota_busy(void) {
+    ota_status_t st = {0}; ota_get_status(&st);
+    return st.state == OTA_STATE_RECEIVING || st.state == OTA_STATE_VERIFYING
+        || st.state == OTA_STATE_APPLYING || st.state == OTA_STATE_REBOOTING;
+}
+
 /* Telechargement dans sa PROPRE tache : appele depuis un message MQTT, il tournait dans la tache du
  * client ; mettre le cloud en pause (mqtt_cloud_pause) depuis la tache meme du client cloud l'aurait
  * bloque (l'arret attend la fin de cette tache). */
@@ -260,11 +273,15 @@ esp_err_t ota_pull_from_url(const char *url)
      * boitier redemarre ; chaque sortie en echec le rend. */
     bool turn = tls_turn_take(TLS_TURN_WAIT_MS);
     esp_err_t err = esp_https_ota_begin(&ota_cfg, &handle);
-    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; mqtt_cloud_resume(); return err; }
+    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
     status.state = OTA_STATE_RECEIVING;
     status.total_bytes = esp_https_ota_get_image_size(handle);
-    while ((err = esp_https_ota_perform(handle)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS)
+    status.written_bytes = 0;
+    progress();
+    while ((err = esp_https_ota_perform(handle)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
         status.written_bytes = esp_https_ota_get_image_len_read(handle);
+        progress();   /* le suiveur ne publie qu'a chaque pas (ha_update.h) */
+    }
     if (!esp_https_ota_is_complete_data_received(handle)) {
         /* La memoire au moment de l'arret : c'est elle qui a donne la cause de l'issue #163. */
         tls_pool_stats_t ps; tls_pool_stats(&ps);
@@ -272,10 +289,11 @@ esp_err_t ota_pull_from_url(const char *url)
                  esp_https_ota_get_image_len_read(handle), esp_err_to_name(err),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                  (unsigned)ps.free_now, (unsigned)ps.size, (unsigned)ps.free_min, (unsigned)ps.spills);
-        esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; mqtt_cloud_resume(); return err; }
+        esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
     err = esp_https_ota_finish(handle);
-    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; mqtt_cloud_resume(); return err; }
+    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
     status.state = OTA_STATE_REBOOTING;
+    progress();   /* fin de l'installation, publiee AVANT le redemarrage (voir on_ota_progress) */
     vTaskDelay(pdMS_TO_TICKS(3000));
     esp_restart();
     return ESP_OK;

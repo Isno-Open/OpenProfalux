@@ -554,6 +554,33 @@ jobs:
              -o mqtt_tls_host_test
           ./mqtt_tls_host_test
 
+  # L'entite « update » de Home Assistant (ha_update.c) : progression publiee pendant le
+  # telechargement, et clic « Installer » avant la premiere verification GitHub. Pur, gcc suffit ;
+  # le controle de cablage prouve que le firmware s'en sert. Voir firmware/test/ha-update.
+  banc-ha-update:
+    name: Banc de test de la mise a jour depuis Home Assistant
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: ha_update (gcc + AddressSanitizer)
+        working-directory: firmware/test/ha-update
+        run: |
+          cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address -g \
+             -I ../../main main/test_main.c ../../main/ha_update.c \
+             -o ha_update_host_test
+          ./ha_update_host_test
+
+      - name: cablage de l'entite update, et son temoin de mutation
+        working-directory: firmware/test/ha-update
+        run: |
+          python3 check_wiring.py
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/    ota_set_progress_cb(on_ota_progress);//' "$mut/shutters.c"
+          if cmp -s ../../main/shutters.c "$mut/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut"; then echo "le controle n'a pas vu l'appel retire"; exit 1; fi
+
   # Le codec logique Somfy RTS (somfy_rts.c) : somme de controle, obscurcissement en
   # cascade, aller-retour des champs, depliage Manchester. Pur, un simple gcc suffit.
   # Prepare le terrain du support Somfy RTS (issue #73) ; l'interop radio reste au banc.
