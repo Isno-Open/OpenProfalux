@@ -120,14 +120,23 @@ sched_target_kind_t sched_target_kind(const sched_device_t *devs, int n, const c
     return SCHED_TARGET_SHUTTER;
 }
 
-static bool same_order(const sched_prog_t *a, const sched_prog_t *b) {
-    return a->minute == b->minute && a->action == b->action && a->value == b->value && !strcmp(a->target, b->target);
+bool sched_same_program(const sched_prog_t *a, const sched_prog_t *b) {
+    return a->on == b->on && a->days == b->days && a->minute == b->minute && a->action == b->action
+        && a->value == b->value && a->vary == b->vary && !strncmp(a->target, b->target, SCHED_TARGET_LEN);
 }
 
-uint32_t sched_carry_last(const sched_prog_t *p, int idx, const sched_prog_t *old, const uint32_t *old_last, int n_old,
-                          bool synced, uint32_t day, int minute, const sched_opts_t *o) {
-    for (int j = 0; j < n_old; j++) if (same_order(&old[j], p)) return old_last[j];
-    return synced && sched_minute_for(p, idx, day, o) < minute ? day : SCHED_NEVER;
+void sched_carry_last(const sched_prog_t *progs, int n, const sched_prog_t *old, const uint32_t *old_last, int n_old,
+                      bool synced, uint32_t day, int minute, const sched_opts_t *o, uint32_t *last) {
+    bool used[SCHED_MAX] = { false }, set[SCHED_MAX] = { false };
+    if (n > SCHED_MAX) n = SCHED_MAX;
+    if (n_old > SCHED_MAX) n_old = SCHED_MAX;
+    for (int i = 0; i < n && i < n_old; i++)   /* a la meme place d'abord */
+        if (sched_same_program(&progs[i], &old[i])) { last[i] = old_last[i]; used[i] = set[i] = true; }
+    for (int i = 0; i < n; i++) {              /* puis a la premiere place libre */
+        for (int j = 0; !set[i] && j < n_old; j++)
+            if (!used[j] && sched_same_program(&progs[i], &old[j])) { last[i] = old_last[j]; used[j] = set[i] = true; }
+        if (!set[i]) last[i] = synced && sched_minute_for(&progs[i], i, day, o) < minute ? day : SCHED_NEVER;
+    }
 }
 
 size_t sched_pack(const sched_prog_t *progs, int n, const sched_opts_t *o, uint8_t *buf, size_t cap) {

@@ -58,28 +58,35 @@ static void hhmm(int m, char out[6]) {
     snprintf(out, 6, "%02u:%02u", (u / 60u) % 24u, u % 60u);
 }
 
-/* ── JSON : le meme format en NVS, dans l'API et dans l'export ──
+/* ── JSON : le meme format dans l'API et dans l'export ──
  * {"presence":false,"ecart":20,"programmes":[{"actif":true,"jours":31,"heure":"07:30",
- *   "cible":"Volet bureau","action":"down","position":0,"varier":true}]}  (jours : bit 0 = lundi) */
+ *   "cible":"Volet bureau","action":"down","position":0,"varier":true}]}  (jours : bit 0 = lundi)
+ * Chaque ajout est controle : sans memoire, NULL plutot qu'un document incomplet (un programme ou un champ en
+ * moins), qui partirait pour entier dans une sauvegarde ou vers l'interface. */
 static cJSON *to_json(const sched_prog_t *progs, int n, const sched_opts_t *o) {
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddBoolToObject(root, "presence", o->presence);
-    cJSON_AddNumberToObject(root, "ecart", o->jitter);
-    cJSON *arr = cJSON_AddArrayToObject(root, "programmes");
-    for (int i = 0; i < n; i++) {
+    cJSON *root = cJSON_CreateObject(), *arr = NULL;
+    bool ok = root && cJSON_AddBoolToObject(root, "presence", o->presence) && cJSON_AddNumberToObject(root, "ecart", o->jitter)
+              && (arr = cJSON_AddArrayToObject(root, "programmes"));
+    for (int i = 0; ok && i < n; i++) {
         const sched_prog_t *p = &progs[i];
         char h[6]; hhmm(p->minute, h);
         cJSON *e = cJSON_CreateObject();
-        cJSON_AddBoolToObject(e, "actif", p->on);
-        cJSON_AddNumberToObject(e, "jours", p->days);
-        cJSON_AddStringToObject(e, "heure", h);
-        cJSON_AddStringToObject(e, "cible", p->target);
-        cJSON_AddStringToObject(e, "action", ACTION_CMD[p->action]);
-        cJSON_AddNumberToObject(e, "position", p->value);
-        cJSON_AddBoolToObject(e, "varier", p->vary);
-        cJSON_AddItemToArray(arr, e);
+        if (!e || !cJSON_AddItemToArray(arr, e)) { cJSON_Delete(e); ok = false; break; }   /* e appartient a root ensuite */
+        ok = cJSON_AddBoolToObject(e, "actif", p->on) && cJSON_AddNumberToObject(e, "jours", p->days)
+             && cJSON_AddStringToObject(e, "heure", h) && cJSON_AddStringToObject(e, "cible", p->target)
+             && cJSON_AddStringToObject(e, "action", ACTION_CMD[p->action]) && cJSON_AddNumberToObject(e, "position", p->value)
+             && cJSON_AddBoolToObject(e, "varier", p->vary);
     }
+    if (!ok) { cJSON_Delete(root); return NULL; }
     return root;
+}
+
+/* Un champ booleen obligatoire : vrai s'il est present et booleen (*out recoit sa valeur). L'API remplace tout : un
+ * champ absent ou mal type (1, "oui") est refuse, jamais remplace en silence par une valeur par defaut. */
+static bool bool_field(const cJSON *o, const char *key, bool *out) {
+    const cJSON *v = cJSON_GetObjectItem(o, key);
+    *out = cJSON_IsTrue(v);
+    return cJSON_IsBool(v);
 }
 
 /* Lit un document horaires. check_targets : verifier que chaque cible existe (saisie) ; a la
@@ -87,29 +94,33 @@ static cJSON *to_json(const sched_prog_t *progs, int n, const sched_opts_t *o) {
 static int parse(const cJSON *root, sched_prog_t *progs, int *n, sched_opts_t *o, bool check_targets,
                  char *err, size_t errlen) {
     if (!cJSON_IsObject(root)) { snprintf(err, errlen, "format"); return -1; }
-    o->presence = cJSON_IsTrue(cJSON_GetObjectItem(root, "presence"));
+    /* Le document remplace TOUT : chaque champ est obligatoire. Un corps partiel (sans la liste, ou sans l'ecart)
+     * effacerait sinon les programmes ou remettrait l'ecart par defaut, sans le dire. */
+    if (!bool_field(root, "presence", &o->presence)) { snprintf(err, errlen, "presence absente ou invalide"); return -1; }
     /* Les nombres sont bornes AVANT d'etre convertis (sched_int_in), et rien n'est ramene en
      * silence dans les bornes : une valeur hors bornes est refusee, avec la raison. */
     const cJSON *jit = cJSON_GetObjectItem(root, "ecart");
     int j = SCHED_JITTER_DEF;
-    if (jit && !(cJSON_IsNumber(jit) && sched_int_in(jit->valuedouble, SCHED_JITTER_MIN, SCHED_JITTER_MAX, &j))) {
-        snprintf(err, errlen, "écart de présence hors de %d à %d min", SCHED_JITTER_MIN, SCHED_JITTER_MAX);
+    if (!(cJSON_IsNumber(jit) && sched_int_in(jit->valuedouble, SCHED_JITTER_MIN, SCHED_JITTER_MAX, &j))) {
+        snprintf(err, errlen, "écart de présence absent ou hors de %d à %d min", SCHED_JITTER_MIN, SCHED_JITTER_MAX);
         return -1;
     }
     o->jitter = (uint8_t)j;
     const cJSON *arr = cJSON_GetObjectItem(root, "programmes");
     int k = 0;
-    if (arr && !cJSON_IsArray(arr)) { snprintf(err, errlen, "format"); return -1; }
+    if (!cJSON_IsArray(arr)) { snprintf(err, errlen, "liste des programmes absente"); return -1; }
     if (cJSON_GetArraySize(arr) > SCHED_MAX) { snprintf(err, errlen, "%d programmes au plus", SCHED_MAX); return -1; }
     const cJSON *e;
     cJSON_ArrayForEach(e, arr) {
         sched_prog_t *p = &progs[k];
         memset(p, 0, sizeof(*p));
-        p->on = cJSON_IsTrue(cJSON_GetObjectItem(e, "actif"));
-        p->vary = cJSON_IsTrue(cJSON_GetObjectItem(e, "varier"));
+        if (!cJSON_IsObject(e)) { snprintf(err, errlen, "programme %d : format", k + 1); return -1; }
+        if (!bool_field(e, "actif", &p->on) || !bool_field(e, "varier", &p->vary)) {
+            snprintf(err, errlen, "programme %d : actif ou varier absent ou invalide", k + 1); return -1;
+        }
         const cJSON *days = cJSON_GetObjectItem(e, "jours");
         int d = 0;
-        if (days && !(cJSON_IsNumber(days) && sched_int_in(days->valuedouble, 0, SCHED_ALL_DAYS, &d))) {
+        if (!(cJSON_IsNumber(days) && sched_int_in(days->valuedouble, 0, SCHED_ALL_DAYS, &d))) {
             snprintf(err, errlen, "programme %d : jours invalides", k + 1); return -1;
         }
         p->days = (uint8_t)d;
@@ -126,13 +137,15 @@ static int parse(const cJSON *root, sched_prog_t *progs, int *n, sched_opts_t *o
         const char *a = cJSON_GetStringValue(cJSON_GetObjectItem(e, "action"));
         p->action = SCHED_ACTION_COUNT;   /* inconnue : refusee par sched_check */
         for (int i = 0; a && i < SCHED_ACTION_COUNT; i++) if (!strcmp(a, ACTION_CMD[i])) p->action = (uint8_t)i;
+        /* La position : obligatoire et bornee pour l'action position (absente, elle partirait a 0 %, grand ouvert) ;
+         * ailleurs elle ne sert pas, et une valeur hors bornes compte pour 0. */
         const cJSON *pos = cJSON_GetObjectItem(e, "position");
         int v = 0;
-        if (pos && !(cJSON_IsNumber(pos) && sched_int_in(pos->valuedouble, 0, SCHED_POS_MAX, &v))) {
+        if (!(cJSON_IsNumber(pos) && sched_int_in(pos->valuedouble, 0, SCHED_POS_MAX, &v))) {
             if (p->action == SCHED_POS) {
-                snprintf(err, errlen, "programme %d : position hors de 0 à %d %%", k + 1, SCHED_POS_MAX); return -1;
+                snprintf(err, errlen, "programme %d : position absente ou hors de 0 à %d %%", k + 1, SCHED_POS_MAX); return -1;
             }
-            v = 0;   /* la position ne sert qu'a l'action position : sans effet ailleurs */
+            v = 0;
         }
         p->value = (uint8_t)v;
         const char *why = sched_check(p, check_targets ? shutters_target_kind(p->target) : SCHED_TARGET_SHUTTER);
@@ -172,16 +185,16 @@ static esp_err_t save_nvs(const sched_prog_t *progs, int n, const sched_opts_t *
     return e;
 }
 
-/* Remplace les horaires en memoire. Le jour de derniere execution vient de sched_carry_last : un programme
- * inchange garde le sien (reenregistrer pendant sa minute ne le relance pas), un programme dont l'heure du jour
- * est deja passee est note « fait aujourd'hui » (enregistrer a 07:31 un programme de 07:30 ne le lance pas). */
+/* Remplace les horaires en memoire. Les jours de derniere execution viennent de sched_carry_last : chaque
+ * programme inchange garde le sien (reenregistrer ne le relance pas), un programme dont l'heure du jour est deja
+ * passee est note « fait aujourd'hui » (enregistrer a 07:31 un programme de 07:30 ne le lance pas). */
 static void apply(const sched_prog_t *progs, int n, const sched_opts_t *o) {
     uint32_t day = 0; int wday = 0, minute = 0;
     bool synced = now_local(&day, &wday, &minute);
     uint32_t last[SCHED_MAX];
+    for (int i = 0; i < SCHED_MAX; i++) last[i] = SCHED_NEVER;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
-    for (int i = 0; i < SCHED_MAX; i++)
-        last[i] = i < n ? sched_carry_last(&progs[i], i, s_progs, s_last, s_n, synced, day, minute, o) : SCHED_NEVER;
+    sched_carry_last(progs, n, s_progs, s_last, s_n, synced, day, minute, o, last);
     memcpy(s_progs, progs, (size_t)n * sizeof(*progs));
     memcpy(s_last, last, sizeof(last));
     s_n = n; s_opts = *o;
@@ -212,8 +225,7 @@ static void task(void *arg) {
                     /* Radio de ce volet occupee : nouvel essai dans 5 s, dans le rattrapage de
                      * SCHED_CATCHUP minutes, si le programme n'a pas change entre-temps. */
                     xSemaphoreTake(s_mtx, portMAX_DELAY);
-                    if (i < s_n && s_last[i] == day && s_progs[i].minute == p.minute && s_progs[i].action == p.action
-                        && !strcmp(s_progs[i].target, p.target)) s_last[i] = prev;
+                    if (i < s_n && s_last[i] == day && sched_same_program(&s_progs[i], &p)) s_last[i] = prev;
                     xSemaphoreGive(s_mtx);
                     ESP_LOGW(TAG, "horaire %d : %s occupe, nouvel essai", i + 1, p.target);
                     continue;
@@ -278,41 +290,37 @@ char *sched_status_json(void) {
     xSemaphoreGive(s_mtx);
     uint32_t day = 0; int wday = 0, minute = 0;
     bool synced = now_local(&day, &wday, &minute);
-    cJSON *root = to_json(cp, n, &o);
-    cJSON_AddBoolToObject(root, "synchro", synced);
-    /* Les bornes du boitier : l'interface les lit au lieu de les recopier. */
-    cJSON *lim = cJSON_AddObjectToObject(root, "limites");
-    cJSON_AddNumberToObject(lim, "programmes", SCHED_MAX);
-    cJSON_AddNumberToObject(lim, "ecart_min", SCHED_JITTER_MIN);
-    cJSON_AddNumberToObject(lim, "ecart_max", SCHED_JITTER_MAX);
-    cJSON_AddNumberToObject(lim, "position_max", SCHED_POS_MAX);
-    if (synced) {
+    /* Comme to_json : chaque ajout est controle, et sans memoire la reponse est une erreur, pas un etat tronque. */
+    cJSON *root = to_json(cp, n, &o), *lim = NULL;
+    bool ok = root && cJSON_AddBoolToObject(root, "synchro", synced)
+              /* Les bornes du boitier : l'interface les lit au lieu de les recopier. */
+              && (lim = cJSON_AddObjectToObject(root, "limites")) && cJSON_AddNumberToObject(lim, "programmes", SCHED_MAX)
+              && cJSON_AddNumberToObject(lim, "ecart_min", SCHED_JITTER_MIN) && cJSON_AddNumberToObject(lim, "ecart_max", SCHED_JITTER_MAX)
+              && cJSON_AddNumberToObject(lim, "position_max", SCHED_POS_MAX);
+    if (ok && synced) {
         char h[6], now[16]; hhmm(minute, h);
         snprintf(now, sizeof(now), "%s %s", DAY_TXT[wday], h);
-        cJSON_AddStringToObject(root, "maintenant", now);
+        ok = cJSON_AddStringToObject(root, "maintenant", now) != NULL;
     }
-    cJSON *arr = cJSON_GetObjectItem(root, "programmes");
-    for (int i = 0; i < n; i++) {
+    cJSON *arr = ok ? cJSON_GetObjectItem(root, "programmes") : NULL;
+    for (int i = 0; ok && i < n; i++) {
         cJSON *e = cJSON_GetArrayItem(arr, i);
         sched_target_kind_t kind = shutters_target_kind(cp[i].target);   /* hors du verrou des horaires */
-        cJSON_AddNumberToObject(e, "cible_type", kind);
-        if (synced && (cp[i].days & (1u << wday))) {
+        ok = e && cJSON_AddNumberToObject(e, "cible_type", kind);
+        if (ok && synced && (cp[i].days & (1u << wday))) {
             char h[6]; hhmm(sched_minute_for(&cp[i], i, day, &o), h);
-            cJSON_AddStringToObject(e, "aujourdhui", h);
-            cJSON_AddBoolToObject(e, "fait", last[i] == day);
+            ok = cJSON_AddStringToObject(e, "aujourdhui", h) && cJSON_AddBoolToObject(e, "fait", last[i] == day);
         }
     }
     int d = 0, at = 0;
-    int i = synced ? sched_next(cp, n, day, wday, minute, &o, last, &d, &at) : -1;
+    int i = ok && synced ? sched_next(cp, n, day, wday, minute, &o, last, &d, &at) : -1;
     if (i >= 0) {
         char h[6]; hhmm(at, h);
         cJSON *next = cJSON_AddObjectToObject(root, "prochain");
-        cJSON_AddNumberToObject(next, "programme", i + 1);
-        cJSON_AddNumberToObject(next, "dans_jours", d);
-        cJSON_AddStringToObject(next, "jour", DAY_TXT[(wday + d) % 7]);
-        cJSON_AddStringToObject(next, "heure", h);
+        ok = next && cJSON_AddNumberToObject(next, "programme", i + 1) && cJSON_AddNumberToObject(next, "dans_jours", d)
+             && cJSON_AddStringToObject(next, "jour", DAY_TXT[(wday + d) % 7]) && cJSON_AddStringToObject(next, "heure", h);
     }
-    char *js = cJSON_PrintUnformatted(root);
+    char *js = ok ? cJSON_PrintUnformatted(root) : NULL;
     cJSON_Delete(root);
     free(cp);
     return js;
@@ -338,16 +346,17 @@ sched_set_rc_t sched_set_json(const char *body, char *err, size_t errlen) {
     return SCHED_SET_OK;
 }
 
-cJSON *sched_export(void) {
+int sched_export(cJSON **out) {
+    *out = NULL;
     sched_prog_t *cp = malloc(SCHED_MAX * sizeof(*cp));
-    if (!cp) return NULL;
+    if (!cp) return -1;
     int n; sched_opts_t o;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     n = s_n; o = s_opts; memcpy(cp, s_progs, SCHED_MAX * sizeof(*cp));
     xSemaphoreGive(s_mtx);
-    cJSON *h = n ? to_json(cp, n, &o) : NULL;
+    if (n) *out = to_json(cp, n, &o);
     free(cp);
-    return h;
+    return n && !*out ? -1 : 0;   /* des programmes, mais pas de memoire pour les ecrire : une erreur, pas une absence */
 }
 
 int sched_backup_check(const cJSON *h, char *err, size_t errlen) {

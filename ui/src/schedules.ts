@@ -29,3 +29,7 @@ export function targetKindOf(find: (id: string) => Device | undefined, id: strin
   if (isZone(d)) return zoneMovesNonShutter(d) ? TARGET_KIND.zoneMixed : TARGET_KIND.zone;
   return TARGET_KIND.shutter;
 }
+
+/* Un entier dans les bornes, comme sched_int_in (sched.c) : rien n'est ramene en silence dans les bornes. */
+export const isIntIn = (v: unknown, lo: number, hi: number): v is number =>
+  typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;

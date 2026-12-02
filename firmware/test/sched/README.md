@@ -30,7 +30,7 @@ du JSON converti en entier avant d'être borné (T12).
 | T10 | contrôle des saisies : position refusée vers une centrale, une zone ou une cible introuvable |
 | T11 | un portail, ou une centrale qui en contient un, refusé quelle que soit l'action |
 | T12 | un nombre du JSON (jours, écart, position) borné avant d'être converti : bornes comprises, hors bornes, NaN, 1e300 et valeurs non entières refusés, sans rien ramener dans les bornes |
-| T13 | réenregistrer ne relance pas un programme déjà exécuté (liste inchangée, autre programme modifié, programme décalé par une suppression) ; un programme nouveau ou changé part à son heure |
+| T13 | réenregistrer ne relance pas un programme déjà exécuté : chaque programme identique en tout (heure variable, état et cible compris) reprend le jour de SON ancien, à la même place d'abord, un ancien ne servant qu'une fois (même ordre fixe et variable, programmes intervertis, programme dupliqué, suppression avant lui) ; un programme nouveau ou changé part à son heure |
 | T14 | nature d'une cible d'après tout ce que l'ordre atteint : un portail à suiveurs reste un portail, une zone qui fait suivre un portail est refusée, une centrale qui atteint un portail (membre, ou suiveur d'une zone membre) aussi |
 | T15 | enregistrement binaire en NVS : 16 programmes aux cibles de 23 caractères en 500 o, relus à l'identique ; format inconnu, taille fausse, valeurs hors bornes ou cible sans zéro final refusés sans rien rendre |
 
@@ -41,10 +41,11 @@ Le banc prouve les décisions, pas que le firmware s'en sert. `check_wiring.py` 
   d'envoyer l'ordre par `shutters_cmd_synced` ;
 - que l'enregistrement et la restauration écrivent en NVS avant d'appliquer, et n'appliquent rien si l'écriture
   échoue ;
-- que la sauvegarde exporte les horaires, et que la restauration les contrôle avant de rien changer, puis remonte
-  un échec d'écriture ;
-- que la nature d'une cible vient de la règle testée (`sched_target_kind`), et que l'enregistrement garde les
-  exécutions du jour par `sched_carry_last` ;
+- que la sauvegarde exporte les horaires et échoue (au lieu de partir sans eux) quand la mémoire manque pour les
+  écrire, et que la restauration les contrôle avant de rien changer, puis remonte un échec d'écriture ;
+- que la nature d'une cible vient de la règle testée (`sched_target_kind`), que l'enregistrement garde les
+  exécutions du jour par `sched_carry_last`, et que la nouvelle tentative (radio occupée) reconnaît le programme
+  en entier (`sched_same_program`) ;
 - que les horaires sont écrits en NVS en binaire (`sched_pack`, `nvs_set_blob`, jamais en chaîne) et relus au
   démarrage par `sched_unpack` ;
 - que `sched_start()` vient après tout ce dont un ordre a besoin (fuseau horaire, volets, identité des volets

@@ -22,12 +22,13 @@ typedef enum {
 } sched_set_rc_t;
 sched_set_rc_t sched_set_json(const char *body, char *err, size_t errlen);
 
-/* Sauvegarde : l'objet « horaires » de l'export, NULL s'il n'y a aucun programme (l'export
- * reste alors identique a l'octet). Restauration : remplace si present, NULL = inchange.
+/* Sauvegarde : *out recoit l'objet « horaires » de l'export, NULL s'il n'y a aucun programme (l'export reste alors
+ * identique a l'octet) ; rend -1 si des programmes existent mais que la memoire manque pour les ecrire : la
+ * sauvegarde doit alors echouer, et non partir sans eux. Restauration : remplace si present, NULL = inchange.
  * sched_backup_check d'abord, AVANT de toucher a la config : des horaires illisibles font refuser
  * toute la restauration (0 = lisibles ou absents). sched_import ecrit en NVS puis applique : rend
  * l'erreur d'ecriture (ESP_OK si absents). Les deux sont appeles sous le verrou des volets : ils
  * n'en reprennent aucun. */
-cJSON    *sched_export(void);
+int       sched_export(cJSON **out);
 int       sched_backup_check(const cJSON *h, char *err, size_t errlen);
 esp_err_t sched_import(const cJSON *h);

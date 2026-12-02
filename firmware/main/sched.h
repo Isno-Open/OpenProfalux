@@ -94,13 +94,17 @@ typedef struct {
  * a refuser. Memes parcours que shutters_cmd (centrale) et zone_follow (zone). */
 sched_target_kind_t sched_target_kind(const sched_device_t *devs, int n, const char *id);
 
-/* Jour de derniere execution d'un programme qu'on enregistre (old : la liste remplacee, old_last ses jours).
- * Un programme identique de l'ancienne liste (meme cible, action, valeur et heure, a n'importe quelle place :
- * en supprimer un decale les suivants) garde le sien : reenregistrer ne relance pas un programme deja execute.
- * Sinon, « fait » si son heure du jour est deja passee (enregistrer a 07:31 un programme de 07:30 ne le lance
- * pas), jamais sinon, ou sans heure synchronisee. */
-uint32_t sched_carry_last(const sched_prog_t *p, int idx, const sched_prog_t *old, const uint32_t *old_last, int n_old,
-                          bool synced, uint32_t day, int minute, const sched_opts_t *o);
+/* Deux programmes identiques en tout : actif, jours, heure, cible, action, valeur et heure variable. */
+bool sched_same_program(const sched_prog_t *a, const sched_prog_t *b);
+
+/* Jours de derniere execution d'une liste qu'on enregistre (last[0..n-1]), d'apres la liste remplacee (old et
+ * old_last). Chaque programme identique en tout a un ancien (sched_same_program) reprend le jour de CET ancien :
+ * a la meme place d'abord, puis a la premiere place libre (en supprimer un decale les suivants). Un ancien ne sert
+ * qu'une fois : deux programmes au meme ordre, l'un fixe et l'autre a heure variable, gardent chacun le leur.
+ * Reenregistrer ne relance donc pas un programme deja execute. Les autres : « fait » si leur heure du jour est
+ * passee (enregistrer a 07:31 un programme de 07:30 ne le lance pas), jamais sinon, ou sans heure synchronisee. */
+void sched_carry_last(const sched_prog_t *progs, int n, const sched_prog_t *old, const uint32_t *old_last, int n_old,
+                      bool synced, uint32_t day, int minute, const sched_opts_t *o, uint32_t *last);
 
 /* Enregistrement en NVS, en binaire : bien plus petit que le JSON (500 o au plus, au lieu d'environ 2 Ko), et un
  * blob peut s'etendre sur plusieurs pages de la NVS, une chaine non. Format numerote, independant de l'agencement

@@ -157,27 +157,47 @@ int main(void) {
     check(!sched_int_in(SCHED_ALL_DAYS + 1, 0, SCHED_ALL_DAYS, &out) && sched_int_in(SCHED_ALL_DAYS, 0, SCHED_ALL_DAYS, &out)
           && out == SCHED_ALL_DAYS, "T12 jours : 0x7F accepte, 0x80 refuse (plus de masque silencieux)");
 
-    /* T13 : reenregistrer ne relance pas un programme deja execute (revue Codex de #167). */
+    /* T13 : reenregistrer ne relance pas un programme deja execute (revues Codex de #167 sur bc717e8 et 6ce6163). */
     sched_prog_t a = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false), b = prog(WEEKDAYS, 20, 0, SCHED_UP, false);
     sched_prog_t olds[2] = { a, b };
-    uint32_t old_last[2] = { J, SCHED_NEVER };   /* a a tourne aujourd'hui a 07:30, b pas encore */
-    check(sched_carry_last(&a, 0, olds, old_last, 2, true, J, 450, &home) == J,
-          "T13 liste inchangee enregistree a 07:30 : le programme de 07:30 garde « fait » (pas de second ordre)");
+    uint32_t old_last[2] = { J, SCHED_NEVER }, got[SCHED_MAX];   /* a a tourne aujourd'hui a 07:30, b pas encore */
+    sched_carry_last(olds, 2, olds, old_last, 2, true, J, 450, &home, got);
+    check(got[0] == J && got[1] == SCHED_NEVER, "T13 liste inchangee enregistree a 07:30 : le programme de 07:30 garde « fait » (pas de second ordre)");
     sched_prog_t b2 = prog(WEEKDAYS, 21, 0, SCHED_UP, false), news[2] = { a, b2 };
-    check(sched_carry_last(&news[0], 0, olds, old_last, 2, true, J, 450, &home) == J
-          && sched_carry_last(&news[1], 1, olds, old_last, 2, true, J, 450, &home) == SCHED_NEVER,
-          "T13 un autre programme modifie : celui de 07:30 garde « fait », le modifie partira a son heure");
-    check(sched_carry_last(&a, 0, &olds[1], &old_last[1], 1, true, J, 450, &home) == SCHED_NEVER
-          && sched_carry_last(&a, 1, olds, old_last, 2, true, J, 450, &home) == J,
-          "T13 retrouve a une autre place (un programme supprime avant lui) : garde « fait »");
-    sched_prog_t a_later = prog(WEEKDAYS, 7, 45, SCHED_DOWN, false), a_other = a;
-    strcpy(a_other.target, "Volet salon");
-    check(sched_carry_last(&a_later, 0, olds, old_last, 2, true, J, 450, &home) == SCHED_NEVER
-          && sched_carry_last(&a_other, 0, olds, old_last, 2, true, J, 450, &home) == SCHED_NEVER,
-          "T13 heure ou cible changee : c'est un nouveau programme, il partira");
-    check(sched_carry_last(&a_later, 0, olds, old_last, 2, true, J, 470, &home) == J
-          && sched_carry_last(&a_later, 0, olds, old_last, 2, false, J, 470, &home) == SCHED_NEVER,
-          "T13 nouveau programme dont l'heure est passee : « fait » ; sans heure synchronisee : jamais");
+    sched_carry_last(news, 2, olds, old_last, 2, true, J, 450, &home, got);
+    check(got[0] == J && got[1] == SCHED_NEVER, "T13 un autre programme modifie : celui de 07:30 garde « fait », le modifie partira a son heure");
+    sched_prog_t moved[1] = { a };
+    sched_carry_last(moved, 1, (sched_prog_t[]){ b, a }, (uint32_t[]){ SCHED_NEVER, J }, 2, true, J, 450, &home, got);
+    check(got[0] == J, "T13 retrouve a une autre place (un programme supprime avant lui) : garde « fait »");
+    sched_prog_t a_later = prog(WEEKDAYS, 7, 45, SCHED_DOWN, false), a_other = a, a_off = a;
+    strcpy(a_other.target, "Volet salon"); a_off.on = false;
+    sched_prog_t changed[3] = { a_later, a_other, a_off };
+    sched_carry_last(changed, 3, olds, old_last, 2, true, J, 450, &home, got);
+    check(got[0] == SCHED_NEVER && got[1] == SCHED_NEVER && got[2] == SCHED_NEVER,
+          "T13 heure, cible ou etat change : c'est un autre programme, il ne reprend pas « fait »");
+    sched_carry_last((sched_prog_t[]){ a_later }, 1, olds, old_last, 2, true, J, 470, &home, got);
+    uint32_t passed = got[0];
+    sched_carry_last((sched_prog_t[]){ a_later }, 1, olds, old_last, 2, false, J, 470, &home, got);
+    check(passed == J && got[0] == SCHED_NEVER, "T13 nouveau programme dont l'heure est passee : « fait » ; sans heure synchronisee : jamais");
+    /* Le cas de Codex : meme ordre a 07:30, l'un fixe (deja execute), l'autre a heure variable (prevu plus tard
+     * aujourd'hui) ; reenregistres a 07:35, chacun garde SON jour. */
+    sched_prog_t fixed = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false), varied = prog(WEEKDAYS, 7, 30, SCHED_DOWN, true), pair[2] = { fixed, varied };
+    uint32_t pair_last[2] = { J, SCHED_NEVER };
+    sched_carry_last(pair, 2, pair, pair_last, 2, true, J, 455, &away, got);
+    check(got[0] == J && got[1] == SCHED_NEVER, "T13 meme ordre, l'un fixe execute, l'autre a heure variable pas encore : chacun garde le sien");
+    sched_prog_t reordered[2] = { varied, fixed };
+    sched_carry_last(reordered, 2, pair, pair_last, 2, true, J, 455, &away, got);
+    check(got[0] == SCHED_NEVER && got[1] == J, "T13 le meme cas, programmes intervertis : chacun retrouve SON ancien (pas celui de la meme place)");
+    sched_prog_t dup[2] = { a, a };
+    sched_carry_last(dup, 2, (sched_prog_t[]){ a }, (uint32_t[]){ J }, 1, true, J, 450, &home, got);
+    check(got[0] == J && got[1] == SCHED_NEVER, "T13 programme duplique : la copie ne reprend pas « fait » de l'original");
+    sched_prog_t twins[2] = { a, a };
+    sched_carry_last(twins, 2, twins, (uint32_t[]){ J, SCHED_NEVER }, 2, true, J, 450, &home, got);
+    uint32_t t0 = got[0], t1 = got[1];
+    sched_carry_last((sched_prog_t[]){ a }, 1, twins, (uint32_t[]){ SCHED_NEVER, J }, 2, true, J, 450, &home, got);
+    check(t0 == J && t1 == SCHED_NEVER && got[0] == SCHED_NEVER, "T13 deux programmes identiques : un ancien ne sert qu'une fois, a la meme place d'abord");
+    check(sched_same_program(&a, &a) && !sched_same_program(&fixed, &varied) && !sched_same_program(&a, &a_off) && !sched_same_program(&a, &a_other),
+          "T13 programmes identiques en tout seulement (heure variable, etat et cible compris)");
 
     /* T14 : la nature d'une cible suit l'ordre partout ou il va (revue Codex de #167 : un portail a suiveurs
      * etait classe zone, et une centrale qui le contenait passait). */

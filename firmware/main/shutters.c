@@ -2290,18 +2290,23 @@ esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
 
 /* ── Sauvegarde / restauration (telecommandes + noms + trames de reference + calibration) ── */
 char *shutters_export_json(void) {
+    /* Les horaires (sched_task.c), cle a part et seulement s'il y en a : sans programme, l'export reste identique a
+     * l'octet. Faute de memoire pour eux, ou pour les ajouter, la sauvegarde echoue (NULL : build_with_retry la
+     * refait, puis l'erreur remonte) au lieu de partir sans eux : restaurer ce fichier les perdrait. */
+    cJSON *h = NULL;
+    if (sched_export(&h) != 0) return NULL;
     LOCK();
     char *js = cfg_model_export(&s_model);
     UNLOCK();
     /* + la table d'enrolement des volets virtuels (cle a part, ignoree par cfg_model_import) */
     cJSON *root = js ? cJSON_Parse(js) : NULL;
-    if (!root) return js;
+    if (!root) {
+        if (!h) return js;   /* sans horaires a ajouter : comme avant */
+        cJSON_Delete(h); free(js); return NULL;
+    }
     free(js);
     cJSON_AddItemToObject(root, "pfx_enrol", pfx_enrol_export());
-    /* + les horaires (sched_task.c), cle a part et seulement s'il y en a : sans programme,
-     * l'export reste identique a l'octet. */
-    cJSON *h = sched_export();
-    if (h) cJSON_AddItemToObject(root, "horaires", h);
+    if (h && !cJSON_AddItemToObject(root, "horaires", h)) { cJSON_Delete(h); cJSON_Delete(root); return NULL; }
     js = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return js;

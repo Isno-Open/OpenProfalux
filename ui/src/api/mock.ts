@@ -8,7 +8,7 @@ import {
   ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
   TX_FIELD, type Command, type TargetKind,
 } from '../domain';
-import { targetKindOf } from '../schedules';
+import { isIntIn, targetKindOf } from '../schedules';
 import type realApi from './real';
 import type { CaptureRequest, CaptureResult } from './real';
 import type {
@@ -138,12 +138,10 @@ const schedules: SchedUpdate = {
 const MOCK_DAY = { bit: 1 << 1, name: 'mar.', nextName: 'mer.', now: '09:00' } as const;
 /* Nature d'une cible : la regle de l'onglet (schedules.ts), comme sched_target_kind. */
 const targetKind = (id: string): TargetKind => targetKindOf(find, id);
-/* Comme sched_int_in (sched.c) : un entier dans les bornes, rien n'est ramene en silence. */
-const isIntIn = (v: unknown, lo: number, hi: number): boolean => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
 /* Les refus de sched.c (sched_check) et de sched_task.c (parse), mot pour mot, dans le meme ordre. */
 function scheduleRefusal(body: SchedUpdate): string | null {
   if (!isIntIn(body.ecart, SCHED_LIMITS.jitterMin, SCHED_LIMITS.jitterMax)) {
-    return `écart de présence hors de ${SCHED_LIMITS.jitterMin} à ${SCHED_LIMITS.jitterMax} min`;
+    return `écart de présence absent ou hors de ${SCHED_LIMITS.jitterMin} à ${SCHED_LIMITS.jitterMax} min`;
   }
   if (body.programmes.length > SCHED_LIMITS.programs) return `${SCHED_LIMITS.programs} programmes au plus`;
   for (const [i, p] of body.programmes.entries()) {
@@ -151,7 +149,7 @@ function scheduleRefusal(body: SchedUpdate): string | null {
     const isPosition = p.action === SCHED_ACTION.position;
     if (!isIntIn(p.jours, 0, ALL_DAYS_MASK)) return `${prefix}jours invalides`;
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(p.heure)) return `${prefix}heure invalide`;
-    if (isPosition && !isIntIn(p.position, 0, SCHED_LIMITS.positionMax)) return `${prefix}position hors de 0 à ${SCHED_LIMITS.positionMax} %`;
+    if (isPosition && !isIntIn(p.position, 0, SCHED_LIMITS.positionMax)) return `${prefix}position absente ou hors de 0 à ${SCHED_LIMITS.positionMax} %`;
     if (!(p.jours & ALL_DAYS_MASK)) return `${prefix}aucun jour coché`;
     if (!p.cible) return `${prefix}aucune cible`;
     const kind = targetKind(p.cible);

@@ -6,7 +6,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { state, toast } from '../store';
 import api from '../api/index';
-import { targetKindOf } from '../schedules';
+import { isIntIn, targetKindOf } from '../schedules';
 import type { SchedProgram, SchedProgramStatus, SchedStatus, SchedUpdate } from '../api/types';
 import {
   BUTTON, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TONE, WEEKDAYS_MASK,
@@ -47,12 +47,16 @@ const limits = computed(() => {
 });
 const programs = ref<SchedProgram[]>([]);   // le brouillon, seul modifie par la saisie
 const loaded = ref(false);                   // brouillon rempli depuis le boitier : avant, rien ne se saisit
+const stale = ref(false);                    // derniere relecture ratee : l'etat affiche peut etre depasse
 const refusal = ref('');
 const sending = ref(false);
 
 /* Les cibles possibles, d'apres le statut : volets, centrales et zones. Jamais un portail, ni une centrale ou une
    zone qui en ferait bouger un (le boitier refuserait : un horaire ne doit pas ouvrir le portail en ton absence). */
 const devices = computed(() => state.status?.volets ?? []);
+/* Le statut des volets pas encore lu (ouverture directe de l'onglet) : on ne sait rien des cibles, et aucune ne doit
+   passer pour introuvable en attendant. */
+const statusKnown = computed(() => !!state.status);
 const byId = computed(() => new Map(devices.value.map(d => [d.id, d])));
 /* Comme sched_target_kind (sched.c) : la regle partagee avec les fausses donnees (schedules.ts). */
 const targetKind = (id: string): TargetKind => targetKindOf(i => byId.value.get(i), id);
@@ -86,10 +90,12 @@ async function read(withDraft: boolean): Promise<void> {
   if (ticket < applied) return;
   if (!d) {
     if (!loaded.value) refusal.value = 'Lecture des horaires impossible : le boîtier répond-il ?';
+    else stale.value = true;
     return;
   }
   applied = ticket;
   info.value = d;
+  stale.value = false;
   if (!withDraft && loaded.value) return;
   if (!loaded.value) refusal.value = '';
   presence.value = !!d.presence;
@@ -111,10 +117,9 @@ const header = computed<{ tone: Tone; text: string }>(() => {
   if (!d.synchro) return { tone: TONE.danger, text: 'Heure inconnue : rien ne s\'exécute tant que le boîtier n\'a pas pris l\'heure sur Internet.' };
   const next = d.prochain;
   const when = next ? (next.dans_jours === 0 ? 'aujourd\'hui' : next.dans_jours === 1 ? 'demain' : next.jour) : '';
-  return {
-    tone: TONE.ok,
-    text: `Heure du boîtier : ${d.maintenant}` + (next ? ` · prochain : programme ${next.programme}, ${when} à ${next.heure}` : ' · aucun programme à venir'),
-  };
+  const text = `Heure du boîtier : ${d.maintenant}` + (next ? ` · prochain : programme ${next.programme}, ${when} à ${next.heure}` : ' · aucun programme à venir');
+  /* Relecture ratee : l'heure et le prochain declenchement datent de la derniere lecture reussie, on le dit. */
+  return stale.value ? { tone: TONE.warning, text: `${text} · boîtier injoignable, état peut-être dépassé` } : { tone: TONE.ok, text };
 });
 
 /* L'etat du jour d'un programme du brouillon : ce que le boitier fait aujourd'hui avec la liste enregistree, relu
@@ -133,6 +138,9 @@ interface Hint { alert: boolean; text: string }
 function programHint(p: SchedProgram, i: number): Hint | null {
   const kind = targetKind(p.cible);
   const isPosition = p.action === SCHED_ACTION.position;
+  const today = todayOf(i);
+  const todayText = today?.aujourdhui ? `Aujourd'hui à ${today.aujourdhui}${today.fait ? ' · fait' : ''}` : '';
+  if (!statusKnown.value) return todayText ? { alert: false, text: todayText } : null;   // cibles pas encore connues
   if (kind === TARGET_KIND.none) return { alert: true, text: 'Cible introuvable (volet renommé ou supprimé ?) : choisis-en une autre.' };
   if (kind === TARGET_KIND.notShutter) return { alert: true, text: 'Un portail ne se programme pas : choisis un volet, une centrale ou une zone.' };
   if (kind === TARGET_KIND.centralMixed) return { alert: true, text: 'Cette centrale contient un portail : elle ne se programme pas.' };
@@ -140,8 +148,7 @@ function programHint(p: SchedProgram, i: number): Hint | null {
   if (isPosition && kind === TARGET_KIND.central) return { alert: true, text: 'Position impossible vers une centrale.' };
   if (isPosition && kind === TARGET_KIND.zone) return { alert: true, text: 'Position impossible vers une zone.' };
   const parts: string[] = [];
-  const today = todayOf(i);
-  if (today?.aujourdhui) parts.push(`Aujourd'hui à ${today.aujourdhui}${today.fait ? ' · fait' : ''}`);
+  if (todayText) parts.push(todayText);
   if (isPosition && !isCalibrated(p.cible)) parts.push('position approximative : volet non calibré');
   return parts.length ? { alert: false, text: parts.join(' · ') } : null;
 }
@@ -158,12 +165,10 @@ function addProgram(): void {
     position: DEFAULT_POSITION, varier: presence.value,
   });
 }
-/* Un entier dans les bornes, comme sched_int_in (sched.c). Rien n'est ramene en silence dans les bornes : une
-   valeur fausse est signalee, avec le texte du boitier, et rien ne part. */
-const isIntIn = (v: unknown, lo: number, hi: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi;
+/* Une valeur hors bornes (isIntIn, comme sched_int_in) est signalee, avec le texte du boitier, et rien ne part. */
 function inputProblem(): string {
   const l = limits.value;
-  if (!isIntIn(jitter.value, l.jitterMin, l.jitterMax)) return `écart de présence hors de ${l.jitterMin} à ${l.jitterMax} min`;
+  if (!isIntIn(jitter.value, l.jitterMin, l.jitterMax)) return `écart de présence absent ou hors de ${l.jitterMin} à ${l.jitterMax} min`;
   for (const [i, p] of programs.value.entries()) {
     if (p.action === SCHED_ACTION.position && !isIntIn(p.position, 0, l.positionMax)) return `programme ${i + 1} : position hors de 0 à ${l.positionMax} %`;
   }
@@ -219,7 +224,7 @@ async function save(): Promise<void> {
         </div>
         <div class="line">
           <select v-model="p.cible" class="op-input op-select target" :aria-label="`Cible du programme ${i + 1}`">
-            <option v-if="!isValidTarget(p.cible)" :value="p.cible">⚠️ {{ p.cible || '(aucune)' }}</option>
+            <option v-if="!statusKnown || !isValidTarget(p.cible)" :value="p.cible">{{ statusKnown ? '⚠️ ' : '' }}{{ p.cible || '(aucune)' }}</option>
             <optgroup v-for="g in groups" :key="g.label" :label="g.label">
               <option v-for="id in g.ids" :key="id" :value="id">{{ id }}</option>
             </optgroup>

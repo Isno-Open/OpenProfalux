@@ -5,9 +5,11 @@ laissait le banc vert. Ce controle lit le code et refuse :
   - une tache qui ne decide pas par sched_due, ou qui n'envoie pas l'ordre par shutters_cmd_synced ;
   - un ordre envoye sans recontroler la cible (sched_check sur shutters_target_kind) juste avant ;
   - un enregistrement ou une restauration qui applique les horaires avant de les avoir ecrits en NVS ;
-  - une sauvegarde sans les horaires, une restauration qui ne les controle pas AVANT de rien changer,
+  - une sauvegarde sans les horaires, ou qui part sans eux quand la memoire manque pour les ecrire (elle doit
+    echouer), une restauration qui ne les controle pas AVANT de rien changer,
     ou qui ne les importe pas, ou dont l'echec d'ecriture ne remonte pas ;
   - une nature de cible calculee ailleurs que dans la regle testee (sched_target_kind) ;
+  - une nouvelle tentative (radio occupee) qui reconnait le programme a une partie de ses champs seulement ;
   - un enregistrement qui recalcule les executions du jour sans sched_carry_last (second ordre le meme jour) ;
   - des horaires ecrits en NVS autrement qu'en binaire (sched_pack, nvs_set_blob) : une chaine de 16 programmes
     devait tenir dans une seule page de la NVS ; ou un demarrage qui ne les relit pas par sched_unpack ;
@@ -55,6 +57,8 @@ if order < 0:
     errors.append("la tache n'envoie pas l'ordre par shutters_cmd_synced")
 elif recheck < 0 or recheck > order:
     errors.append("la tache envoie l'ordre avant d'avoir recontrole la cible")
+if "sched_same_program(&s_progs[i], &p)" not in task:
+    errors.append("la nouvelle tentative (radio occupee) ne reconnait pas le programme en entier (sched_same_program)")
 if re.search(r"\bshutters_cmd\(", task):
     errors.append("la tache envoie un ordre hors de shutters_cmd_synced (verrou d'emission entre cartes)")
 
@@ -66,8 +70,11 @@ for sig, label in (("sched_set_rc_t sched_set_json(", "l'enregistrement"), ("esp
     elif not re.search(r"if \((rc == SCHED_SET_OK && )?saved == ESP_OK\) apply\(", b):
         errors.append(f"{label} applique les horaires meme quand l'ecriture en NVS echoue")
 
-if "sched_export()" not in body(shutters, "char *shutters_export_json(void)"):
-    errors.append("la sauvegarde n'exporte pas les horaires")
+export = body(shutters, "char *shutters_export_json(void)")
+if not re.search(r"if \(sched_export\(&h\) != 0\) return NULL;", export):
+    errors.append("la sauvegarde n'exporte pas les horaires, ou part sans eux quand la memoire manque pour les ecrire")
+if not re.search(r"if \(h && !cJSON_AddItemToObject\(root, \"horaires\", h\)\)", export):
+    errors.append("la sauvegarde ne verifie pas l'ajout des horaires au document")
 imp = body(shutters, "int shutters_import_json(")
 check, reset, sched_imp = imp.find("sched_backup_check("), imp.find("reset_state();"), imp.find("sched_import(")
 if check < 0 or reset < 0 or check > reset:
