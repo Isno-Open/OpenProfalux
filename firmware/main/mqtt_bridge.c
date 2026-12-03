@@ -616,9 +616,19 @@ static void diag_ctx(uint32_t c[MEMPROBE_CTX_N]) {
     c[4] = shutters_pub_bytes(); c[5] = tp.free_now;
     c[6] = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
 }
+/* Taille de la file d'esp-mqtt d'une connexion, -1 si absente : le client ne peut pas etre detruit pendant la
+ * lecture (o->use, comme outbox_drained), l'arret du cloud pouvant courir en meme temps (tache mqtt_cloud_ctl). */
+static int diag_client_outbox(outbox_t *o) {
+    if (!o->use) return -1;
+    xSemaphoreTake(o->use, portMAX_DELAY);
+    esp_mqtt_client_handle_t c = *o->client;
+    int n = c ? esp_mqtt_client_get_outbox_size(c) : -1;
+    xSemaphoreGive(o->use);
+    return n;
+}
 void mqtt_diag_outbox_log(void) {
     ESP_LOGW(TAG, "MEMOUTBOX esp-mqtt local=%d cloud=%d file local=%u cloud=%u",
-             s_mqtt ? esp_mqtt_client_get_outbox_size(s_mqtt) : -1, s_mqtt_cloud ? esp_mqtt_client_get_outbox_size(s_mqtt_cloud) : -1,
+             diag_client_outbox(&s_out_local), diag_client_outbox(&s_out_cloud),
              (unsigned)s_out_local.bytes, (unsigned)s_out_cloud.bytes);
 }
 #else
