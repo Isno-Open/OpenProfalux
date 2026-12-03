@@ -475,7 +475,7 @@ jobs:
           if python3 check_wiring.py "$mut6"; then echo "le controle n'a pas vu l'echec de publication sans nouvel essai"; exit 1; fi
           # Textes des horaires au fil de l'eau : retirer l'APPEL au redacteur de l'etat doit faire echouer le controle
           mut7=$(mktemp -d); cp -r ../../main/. "$mut7"
-          sed -i 's/    if (js \&\& sched_state_write(progs, n, o, js, len + 1) != len) { free(js); js = NULL; }/    (void)0;/' "$mut7/shutters.c"
+          sed -i 's/    if (js \&\& sched_state_write(progs, n, o, generation, js, len + 1) != len) { free(js); js = NULL; }/    (void)0;/' "$mut7/shutters.c"
           if cmp -s ../../main/shutters.c "$mut7/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut7"; then echo "le controle n'a pas vu l'etat des horaires sans son redacteur"; exit 1; fi
           # Generation : l'etat publie celle de sa copie, pas une autre
