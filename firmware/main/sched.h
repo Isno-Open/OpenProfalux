@@ -21,6 +21,13 @@
 #define SCHED_NEVER       0xFFFFFFFFu   /* jour de derniere execution : jamais */
 #define SCHED_DAY_MINUTES 1440          /* minutes d'une journee : 0..1439 */
 #define SCHED_ALL_DAYS    0x7F          /* les 7 bits de jours */
+/* Longueur au plus (zero final non compris) de la liste des horaires en JSON, celle de GET /api/sched et de
+ * sched/list (sched_status_json, sched_task.c), pour SCHED_MAX programmes dont chaque champ a sa plus longue
+ * ecriture (cibles de 23 caracteres de controle, 6 octets chacun une fois echappes). Le portail la renvoie telle
+ * quelle par sched/set : la reception MQTT reassemble donc jusqu'a cette taille (MQTT_RX_MAX, mqtt_bridge.c).
+ * firmware/test/sched-list mesure le pire cas et refuse un depassement, a l'emission comme au retour ; shutters.c
+ * verifie a la compilation que sched/list entre dans les files d'emission. Un texte plus long n'est jamais rendu. */
+#define SCHED_STATUS_JSON_MAX 5120
 #define SCHED_POS_MAX     100           /* position : % de fermeture, 0 = ouvert, 100 = ferme */
 
 typedef enum { SCHED_UP = 0, SCHED_DOWN, SCHED_STOP, SCHED_POS, SCHED_ACTION_COUNT } sched_action_t;

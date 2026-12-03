@@ -20,6 +20,7 @@ static const char *TAG = "horaires";
 /* sched_action_t -> commande de shutters_cmd_synced, valeur du champ « action » de l'API. */
 static const char *const ACTION_CMD[SCHED_ACTION_COUNT] = {
     [SCHED_UP] = "up", [SCHED_DOWN] = "down", [SCHED_STOP] = "stop", [SCHED_POS] = "pos" };
+#define CJSON_PREALLOC_MARGIN 5   /* octets de marge que demande cJSON_PrintPreallocated (cJSON.h) */
 #define TIME_SYNCED_MIN 1600000000   /* en dessous : heure pas encore synchronisee (SNTP) */
 /* Cles NVS (espace cfg). Les horaires y sont en binaire (sched_pack) ; NVS_KEY_JSON est la chaine JSON des
  * versions de developpement, relue une fois au demarrage puis effacee. */
@@ -338,7 +339,16 @@ char *sched_status_json(void) {
         ok = next && cJSON_AddNumberToObject(next, "programme", i + 1) && cJSON_AddNumberToObject(next, "dans_jours", d)
              && cJSON_AddStringToObject(next, "jour", SCHED_DAY_TXT[(wday + d) % 7]) && cJSON_AddStringToObject(next, "heure", h);
     }
-    char *js = ok ? cJSON_PrintUnformatted(root) : NULL;
+    /* Un seul tampon, a la longueur la plus grande (SCHED_STATUS_JSON_MAX) : cJSON n'a pas a doubler le sien en
+     * cours d'ecriture (jusqu'a 8 Ko pour 5), et un texte plus long est refuse au lieu de partir sur sched/list
+     * sans entrer dans les files d'emission (voir shutters.c). Rendu ensuite a sa juste taille. */
+    char *js = ok ? malloc(SCHED_STATUS_JSON_MAX + CJSON_PREALLOC_MARGIN) : NULL;
+    if (js && !(cJSON_PrintPreallocated(root, js, SCHED_STATUS_JSON_MAX + CJSON_PREALLOC_MARGIN, false)
+                && strlen(js) <= SCHED_STATUS_JSON_MAX)) {
+        ESP_LOGE(TAG, "liste des horaires plus longue que SCHED_STATUS_JSON_MAX (%d o) : non rendue", SCHED_STATUS_JSON_MAX);
+        free(js); js = NULL;
+    }
+    if (js) { char *fit = realloc(js, strlen(js) + 1); if (fit) js = fit; }
     cJSON_Delete(root);
     free(cp);
     return js;

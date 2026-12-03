@@ -123,6 +123,7 @@ Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assi
   | Topic | Sens | Contenu |
   |---|---|---|
   | `sched/state` | publié, retenu | `{"presence","ecart","max","programmes":[{"index","actif","libelle"}]}` |
+  | `sched/list` | publié, retenu | la liste complète, le même JSON que `GET /api/sched` (tous les champs de chaque programme, limites) : ce que le portail affiche et modifie, puis renvoie par `sched/set` |
   | `sched/set` | reçu | la liste entière, le même JSON que `POST /api/sched` (mêmes refus) |
   | `sched/presence/set` | reçu | `ON` ou `OFF` |
   | `sched/program/<n>/set` | reçu | `ON` ou `OFF`, `n` = 1 pour le premier ; activer recontrôle la cible |

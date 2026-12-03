@@ -12,7 +12,8 @@
 void   sched_start(void);
 
 /* GET /api/sched : heure du boitier, reglages, programmes (heure du jour, deja faits, cible
- * trouvee) et prochain declenchement. A liberer (free). */
+ * trouvee) et prochain declenchement. A liberer (free). Le meme texte part, retenu, sur sched/list (portail).
+ * Sa longueur au plus : SCHED_STATUS_JSON_MAX (sched.h). */
 char  *sched_status_json(void);
 
 /* POST /api/sched : remplace tout (presence, ecart, programmes), controle par sched_check, en tout

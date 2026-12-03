@@ -27,12 +27,15 @@ int sched_days_text(uint8_t days, char *buf, size_t len);
 int sched_label(const sched_prog_t *p, char *buf, size_t len);
 
 /* Topics des horaires, sous la racine des topics du boitier (« openprofalux/ ») :
- *   sched/state                etat retenu, publie a chaque changement (voir shutters.c)
+ *   sched/state                etat retenu, publie a chaque changement (voir shutters.c) : ce que lit HA
+ *   sched/list                 liste complete retenue, le JSON de GET /api/sched (sched_status_json), publiee avec
+ *                              sched/state : ce que lit le portail pour afficher et modifier les programmes
  *   sched/set                  la liste entiere, le meme JSON que POST /api/sched
  *   sched/presence/set         ON | OFF : simulation de presence
  *   sched/program/<n>/set      ON | OFF : programme n (1 = le premier) actif ou non */
 #define SCHED_TOPIC_ROOT         "sched/"
 #define SCHED_TOPIC_STATE        SCHED_TOPIC_ROOT "state"
+#define SCHED_TOPIC_LIST         SCHED_TOPIC_ROOT "list"
 #define SCHED_TOPIC_SET          SCHED_TOPIC_ROOT "set"
 #define SCHED_TOPIC_PRESENCE_SET SCHED_TOPIC_ROOT "presence/set"
 #define SCHED_TOPIC_PROGRAM      SCHED_TOPIC_ROOT "program/"
