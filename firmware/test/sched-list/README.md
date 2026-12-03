@@ -8,12 +8,20 @@ Ce banc compile `sched_task.c` **tel quel** sur PC, avec la vraie bibliothèque 
 besoin (NVS, verrous, journal) est remplacé par `main/stub/idf_stubs.h` : la NVS accepte tout, les verrous ne
 bloquent pas, la tâche des horaires ne tourne pas. Seul le texte produit est testé.
 
+Les textes des horaires (la liste, l'état `sched/state`, les annonces HA des interrupteurs) ne passent plus par un
+arbre cJSON : ils s'écrivent au fil de l'eau (`json_out.c`), en deux passes, la longueur puis le texte dans un
+tampon à sa juste taille. Mesuré le 2026-12-03 sur l'ATOM (ESP32 sans PSRAM, 30 Ko libres) : l'arbre de la liste de
+16 programmes coûtait environ 14 Ko d'un coup, le tas tombait à 16 o et la liste n'était plus publiée. Le texte, lui,
+ne doit pas changer d'un octet : `main/reference.c` garde, figée, l'ancienne fabrication par cJSON, et le banc compare
+les deux sur des listes tirées au hasard.
+
 ```bash
 sudo apt-get install -y libcjson-dev
 cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
    -fsanitize=address,undefined -fno-sanitize-recover=all \
    -I main/stub -I ../../main -I /usr/include/cjson \
-   main/test_main.c ../../main/sched_task.c ../../main/sched.c ../../main/sched_text.c ../../main/mqtt_rx.c \
+   main/test_main.c main/reference.c ../../main/sched_task.c ../../main/sched.c ../../main/sched_text.c \
+   ../../main/json_out.c ../../main/mqtt_rx.c \
    -lcjson -o sched_list_host_test
 ./sched_list_host_test
 ```
@@ -25,6 +33,10 @@ cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
 | T2 | la liste publiée, renvoyée telle quelle par `sched/set`, arrive en morceaux de 1 Ko (tampon d'esp-mqtt) : `mqtt_rx` la réassemble entière dans la limite `SCHED_STATUS_JSON_MAX` (celle de `MQTT_RX_MAX`, que `check_wiring.py` vérifie), puis elle est acceptée et ses programmes restent identiques (les champs calculés sont ignorés) |
 | T3 | des noms de volets ordinaires donnent un texte plus court que le pire cas |
 | T4 | sans programme : liste vide, limites présentes |
+| T5 | `sched_status_write` écrit le même texte que l'arbre cJSON d'avant (`reference.c`), à l'octet : liste vide, pire cas, et 5 000 listes tirées au hasard (0 à 16 programmes, cibles de tout octet non nul, contrôles, guillemets, UTF-8 et octets invalides, heure synchronisée ou non, toutes les natures de cible, jours déjà faits) |
+| T6 | `sched_state_write` (état `sched/state`, lu par HA), de même, sur 5 000 listes |
+| T7 | `sched_ha_switch_write` (annonce HA d'un interrupteur), de même, noms de tout octet |
+| T8 | un tampon trop court ne déborde pas : longueur entière rendue, début du texte, zéro final ; un niveau laissé ouvert, fermé de trop ou trop profond rend `JSON_OUT_BAD` |
 
 ## Ce qui garantit l'émission
 
@@ -44,4 +56,5 @@ posé à `SCHED_STATUS_JSON_MAX` dans `mqtt_bridge.c` : la plus longue liste pub
 Avant, 4 Ko : le pire cas (4 825 o) aurait été refusé au retour.
 
 Témoins de mutation en CI : abaisser `SCHED_STATUS_JSON_MAX` sous le pire cas mesuré fait échouer ce banc ;
-reposer `MQTT_RX_MAX` à 4 096 fait échouer `check_wiring.py`.
+reposer `MQTT_RX_MAX` à 4 096 fait échouer `check_wiring.py`. Retirer l'appel de la seconde passe de
+`sched_status_json`, ou l'échappement d'une chaîne dans `json_out.c`, fait échouer ce banc (T0 à T7).

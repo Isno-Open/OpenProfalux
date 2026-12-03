@@ -53,3 +53,42 @@ int sched_switch_payload(const char *data, int len);
  * n = 1), -1 si ce n'est pas « <n>/set » avec n de 1 a SCHED_MAX ecrit sans zero en tete. */
 #define SCHED_PROGRAM_SET_SUFFIX "/set"
 int sched_program_from_topic(const char *rest);
+
+/* Les textes publies vers HA, ecrits au fil de l'eau (json_out.h), sans arbre cJSON : meme texte a l'octet que
+ * l'arbre d'avant (firmware/test/sched-list le verifie). Chacun ecrit dans buf (cap octets, zero final compris ;
+ * buf NULL : compte seulement) et rend la longueur du texte, ecrit ou non, JSON_OUT_BAD s'il ne peut se dire
+ * (libelle trop long : rien de tronque n'est publie).
+ *
+ * Etat retenu sched/state, ce que lit HA :
+ *   {"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Salon"}]} */
+size_t sched_state_write(const sched_prog_t *progs, int n, const sched_opts_t *o, char *buf, size_t cap);
+
+/* Annonce HA d'un interrupteur des horaires (simulation de presence, ou un programme). Les textes du boitier
+ * (appareil, disponibilite) viennent de shutters.c, qui les partage avec ses autres annonces. */
+typedef struct {
+    const char *name, *unique_id, *command_topic, *state_topic, *value_template, *icon;
+    const char *availability_topic, *payload_available, *payload_not_available;
+    const char *device_identifier, *device_name, *manufacturer, *model;
+} sched_ha_switch_t;
+size_t sched_ha_switch_write(const sched_ha_switch_t *s, char *buf, size_t cap);
+
+/* Nouvel essai d'une publication des horaires perdue (etat, liste, annonces HA) : faute de memoire ou de place
+ * dans une file, rien ne repartait, et le portail gardait une liste retenue fausse. Mesure le 2026-12-03 sur
+ * l'ATOM : 16 programmes charges, sched/list publiee manquee, le broker gardait une liste de 0 programme, que le
+ * portail aurait renvoyee en entier (les 16 effaces). Le premier essai suit l'echec de SCHED_RETRY_FIRST_MS, puis
+ * le delai double a chaque nouvel echec, jusqu'a SCHED_RETRY_MAX_MS : on ne s'acharne pas sur un tas vide.
+ * shutters.c arme l'essai a l'echec et le consulte a chaque tour de sa boucle ; une publication complete reussie
+ * le desarme. Le temps est en millisecondes d'une horloge qui peut boucler (ticks FreeRTOS). */
+#define SCHED_RETRY_FIRST_MS  5000
+#define SCHED_RETRY_MAX_MS   60000
+typedef struct {
+    bool     armed;
+    uint32_t at_ms;      /* echeance, si arme */
+    uint32_t delay_ms;   /* delai du prochain echec ; 0 = premier */
+} sched_retry_t;
+/* Une publication a echoue a now_ms : arme l'essai, au delai suivant. Un essai deja arme garde son echeance et son delai. */
+void sched_retry_failed(sched_retry_t *r, uint32_t now_ms);
+/* Une publication complete est partie : plus rien a retenter, et le prochain echec repart du premier delai. */
+void sched_retry_done(sched_retry_t *r);
+/* Vrai, une seule fois, quand l'echeance d'un essai arme est atteinte (il est alors desarme). */
+bool sched_retry_due(sched_retry_t *r, uint32_t now_ms);

@@ -17,7 +17,12 @@ laissait le banc vert. Ce controle lit le code et refuse :
     reglages radio : TE, options, radios secondaires) ou avant le fuseau horaire, ou apres le serveur web (qui
     prend leur verrou) ;
   - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire ;
-  - une publication des horaires sans la liste complete (sched/list, le JSON de GET /api/sched pour le portail).
+  - une publication des horaires sans la liste complete (sched/list, le JSON de GET /api/sched pour le portail) ;
+  - une publication des horaires perdue (memoire, file pleine) sans nouvel essai : l'echec n'arme pas
+    sched_retry_failed, ou la boucle des volets ne consulte pas l'echeance (sched_retry_poll), ou l'echeance ne
+    redemande pas la publication ;
+  - des textes des horaires (liste, etat, annonces HA) fabriques par un arbre cJSON au lieu des redacteurs au fil
+    de l'eau (sched_status_write, sched_state_write, sched_ha_switch_write) : environ 14 Ko d'un coup pour la liste.
 
   python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
 """
@@ -154,9 +159,9 @@ if "sched_state_json(" not in pub or "pub_defer(OPF_ROOT SCHED_TOPIC_STATE" not 
     errors.append("publish_sched ne publie pas l'etat (sched_state_json) ou les libelles (sched_label)")
 # La liste complete (portail) : le JSON de GET /api/sched, par la MEME fonction (une seule definition du format),
 # publiee a chaque publication de l'etat (demarrage, API, sched/set, interrupteurs, connexions locale et cloud).
-if "publish_sched_list(cloud_only);" not in pub:
+if "if (!publish_sched_list(cloud_only)) ok = false;" not in pub:
     errors.append("publish_sched ne publie pas la liste complete des horaires (publish_sched_list) avec l'etat")
-lst = body(shutters, "static void publish_sched_list(bool cloud_only)")
+lst = body(shutters, "static bool publish_sched_list(bool cloud_only)")
 if ("sched_status_json()" not in lst or "pub_defer(OPF_ROOT SCHED_TOPIC_LIST" not in lst
         or "s_pub_cloud_only = cloud_only;" not in lst):
     errors.append("publish_sched_list ne publie pas sur sched/list le JSON de GET /api/sched (sched_status_json), "
@@ -198,6 +203,36 @@ for sig in ("sched_set_rc_t sched_set_json(", "sched_set_rc_t sched_set_presence
 pon = body(task_src, "sched_set_rc_t sched_set_program_on(")
 if pon.find("sched_snapshot(", pon.find("writer_take();")) < 0:
     errors.append("sched_set_program_on ne relit pas la liste sous le verrou des ecrivains")
+
+# Nouvel essai d'une publication perdue (regle testee dans sched_text.c, T19) : arme a l'echec, consulte par la
+# boucle des volets, et l'echeance redemande la publication complete.
+if "if (!ok) sched_publish_failed();" not in pub or pub.count("ok = false;") < 5:
+    errors.append("publish_sched n'arme pas de nouvel essai quand l'etat, la liste ou une annonce HA se perd")
+if "sched_publish_done();" not in pub:
+    errors.append("une publication complete reussie ne solde pas le nouvel essai")
+if "sched_retry_failed(&s_sched_retry" not in body(shutters, "static void sched_publish_failed(void)"):
+    errors.append("un echec de publication des horaires n'arme pas sched_retry_failed")
+poll = body(shutters, "static void sched_retry_poll(void) {")
+if "sched_retry_due(&s_sched_retry" not in poll or "if (due) on_sched_change();" not in poll:
+    errors.append("l'echeance du nouvel essai ne redemande pas la publication des horaires")
+if "sched_retry_poll();" not in body(shutters, "static void tick_task(void *arg)"):
+    errors.append("la boucle des volets (tick_task) ne consulte pas l'echeance du nouvel essai des horaires")
+if not re.search(r"if \(st && !pub_defer\(OPF_ROOT SCHED_TOPIC_STATE", pub):
+    errors.append("publish_sched ne voit pas l'etat perdu dans la file (pub_defer)")
+lst_queued = body(shutters, "static bool publish_sched_list(bool cloud_only)")
+if "return queued && delivered;" not in lst_queued:
+    errors.append("publish_sched_list ne dit pas que la liste s'est perdue (file ou envoi)")
+
+# Les textes des horaires s'ecrivent au fil de l'eau : plus d'arbre cJSON (14 Ko pour la liste de 16 programmes).
+for src, sig, writer, what in ((task_src, "char *sched_status_json(void)", "sched_status_write(&s, js, len + 1)", "la liste (sched/list, GET /api/sched)"),
+                               (shutters, "static char *sched_state_json(", "sched_state_write(progs, n, o, js, len + 1)", "l'etat (sched/state)"),
+                               (shutters, "static bool announce_sched_switch(", "sched_ha_switch_write(&sw, pl, len + 1)", "les annonces HA des horaires")):
+    b = body(src, sig)
+    if writer not in b or "cJSON_" in b:
+        errors.append(f"{what} n'est pas ecrit par son redacteur au fil de l'eau, ou repasse par un arbre cJSON")
+lst_body = body(shutters, "static bool publish_sched_list(bool cloud_only)")
+if not (0 <= lst_body.find("free(list);") < lst_body.find("pub_flush()")):
+    errors.append("publish_sched_list garde sa copie de la liste pendant l'envoi (une copie de plus par connexion)")
 
 for e in errors:
     print("FAIL", e)

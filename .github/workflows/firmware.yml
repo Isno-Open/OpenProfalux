@@ -434,7 +434,7 @@ jobs:
         run: |
           cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
              -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all \
-             -I main -I ../../main main/test_main.c ../../main/sched.c ../../main/sched_text.c ../../main/mqtt_rx.c \
+             -I main -I ../../main main/test_main.c ../../main/sched.c ../../main/sched_text.c ../../main/json_out.c ../../main/mqtt_rx.c \
              -o sched_host_test
           ./sched_host_test
 
@@ -455,7 +455,7 @@ jobs:
           if python3 check_wiring.py "$mut2"; then echo "le controle n'a pas vu l'abonnement aux horaires retire"; exit 1; fi
           # Le portail : retirer l'APPEL qui publie la liste complete (sched/list) doit faire echouer le controle
           mut3=$(mktemp -d); cp -r ../../main/. "$mut3"
-          sed -i 's/    publish_sched_list(cloud_only);/    (void)0;/' "$mut3/shutters.c"
+          sed -i 's/    if (!publish_sched_list(cloud_only)) ok = false;/    (void)0;/' "$mut3/shutters.c"
           if cmp -s ../../main/shutters.c "$mut3/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut3"; then echo "le controle n'a pas vu la publication de sched/list retiree"; exit 1; fi
           # Le retour par sched/set : une reception plus petite que la liste publiee doit faire echouer le controle
@@ -463,6 +463,21 @@ jobs:
           sed -i 's/^#define MQTT_RX_MAX SCHED_STATUS_JSON_MAX/#define MQTT_RX_MAX 4096/' "$mut4/mqtt_bridge.c"
           if cmp -s ../../main/mqtt_bridge.c "$mut4/mqtt_bridge.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut4"; then echo "le controle n'a pas vu la reception trop petite"; exit 1; fi
+          # Nouvel essai d'une publication perdue : retirer l'APPEL qui consulte l'echeance (tick_task), puis celui qui
+          # l'arme a l'echec (publish_sched), doit faire echouer le controle ; la regle elle-meme est testee (T19)
+          mut5=$(mktemp -d); cp -r ../../main/. "$mut5"
+          sed -i 's/^        sched_retry_poll();.*$/        (void)0;/' "$mut5/shutters.c"
+          if cmp -s ../../main/shutters.c "$mut5/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut5"; then echo "le controle n'a pas vu l'echeance du nouvel essai non consultee"; exit 1; fi
+          mut6=$(mktemp -d); cp -r ../../main/. "$mut6"
+          sed -i 's/    if (!ok) sched_publish_failed();/    (void)ok;/' "$mut6/shutters.c"
+          if cmp -s ../../main/shutters.c "$mut6/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut6"; then echo "le controle n'a pas vu l'echec de publication sans nouvel essai"; exit 1; fi
+          # Textes des horaires au fil de l'eau : retirer l'APPEL au redacteur de l'etat doit faire echouer le controle
+          mut7=$(mktemp -d); cp -r ../../main/. "$mut7"
+          sed -i 's/    if (js \&\& sched_state_write(progs, n, o, js, len + 1) != len) { free(js); js = NULL; }/    (void)0;/' "$mut7/shutters.c"
+          if cmp -s ../../main/shutters.c "$mut7/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut7"; then echo "le controle n'a pas vu l'etat des horaires sans son redacteur"; exit 1; fi
 
   # La liste des horaires publiee pour le portail (sched/list) : le texte de GET /api/sched, par sched_task.c
   # compile tel quel avec la vraie cJSON. Son pire cas doit tenir sous SCHED_STATUS_JSON_MAX, que shutters.c
@@ -484,7 +499,7 @@ jobs:
             cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
                -fsanitize=address,undefined -fno-sanitize-recover=all \
                -I main/stub -I "$1" -I /usr/include/cjson \
-               main/test_main.c "$1/sched_task.c" "$1/sched.c" "$1/sched_text.c" "$1/mqtt_rx.c" \
+               main/test_main.c main/reference.c "$1/sched_task.c" "$1/sched.c" "$1/sched_text.c" "$1/json_out.c" "$1/mqtt_rx.c" \
                -lcjson -o "$2"
           }
           build ../../main sched_list_host_test
@@ -495,6 +510,18 @@ jobs:
           if cmp -s ../../main/sched.h "$mut/sched.h"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           build "$mut" sched_list_mut
           if ./sched_list_mut; then echo "le banc n'a pas vu une borne sous le pire cas"; exit 1; fi
+          # Le texte ecrit au fil de l'eau doit etre celui de l'arbre cJSON d'avant (reference.c) : retirer l'APPEL de
+          # la seconde passe (sched_status_json), puis l'echappement d'une chaine (json_out.c), doit faire echouer le banc
+          mut2=$(mktemp -d); cp -r ../../main/. "$mut2"
+          sed -i 's/    } else if ((js = malloc(len + 1)) \&\& sched_status_write(\&s, js, len + 1) != len) {/    } else if ((js = calloc(1, len + 1)) \&\& 0) {/' "$mut2/sched_task.c"
+          if cmp -s ../../main/sched_task.c "$mut2/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          build "$mut2" sched_list_mut2
+          if ./sched_list_mut2; then echo "le banc n'a pas vu la liste non ecrite"; exit 1; fi
+          mut3=$(mktemp -d); cp -r ../../main/. "$mut3"
+          sed -i 's/^        if (\*p > 31 \&\& \*p != .*continue; }$/        { put(j, (char)*p); continue; }/' "$mut3/json_out.c"
+          if cmp -s ../../main/json_out.c "$mut3/json_out.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          build "$mut3" sched_list_mut3
+          if ./sched_list_mut3; then echo "le banc n'a pas vu une chaine non echappee"; exit 1; fi
 
   # Le nom mDNS du boitier (mdns_name.c) : nettoyage du nom choisi, nom par defaut a suffixe
   # pour un boitier neuf. Voir firmware/test/mdns-name.

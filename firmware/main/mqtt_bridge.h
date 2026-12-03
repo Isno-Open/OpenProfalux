@@ -52,7 +52,7 @@ void mqtt_cloud_forget_all(void);
 /* Mise a jour : met le cloud en pause (memoire), sans rien enregistrer ni annoncer ; true s'il tournait.
  * mqtt_cloud_resume le relance si la mise a jour n'aboutit pas (apres un redemarrage, il repart seul). */
 bool mqtt_cloud_pause(void);
-/* Publie vers le cloud SEUL (topic local reecrit), si actif ; -1 sinon. */
+/* Publie vers le cloud SEUL (topic local reecrit), si actif. Rend MQTT_PUB_QUEUED, MQTT_PUB_OFFLINE ou MQTT_PUB_LOST. */
 int mqtt_pub_cloud(const char *topic, const char *payload, int qos, int retain);
 /* Millisecondes depuis la derniere connexion du cloud ; UINT32_MAX si deconnecte ou jamais connecte. */
 uint32_t mqtt_cloud_connected_age_ms(void);
@@ -82,10 +82,17 @@ enum { MQTT_LOCAL_CA, MQTT_LOCAL_CERT, MQTT_LOCAL_KEY };
 extern const char *const MQTT_LOCAL_CERT_SLOT[MQTT_LOCAL_CERT_SLOTS];
 size_t mqtt_cert_len(const char *which);
 
+/* Issue d'une publication : deposee dans la file d'envoi, connexion absente (elle republie tout a son retour),
+ * ou perdue alors que la connexion est la (memoire, file pleine) : celle-la, l'emetteur peut la retenter. */
+#define MQTT_PUB_QUEUED   0
+#define MQTT_PUB_OFFLINE -1
+#define MQTT_PUB_LOST    -2
+
 /* Publish */
 int  mqtt_pub_state(const char *device_name, const char *json);
 int  mqtt_pub_system_status(void);
-/* Publish générique (topic libre). qos/retain passés tels quels. */
+/* Publish générique (topic libre). qos/retain passés tels quels. Vers le broker local et le cloud : MQTT_PUB_LOST
+ * si l'un des deux l'a perdu, sinon l'issue du local (MQTT_PUB_QUEUED, MQTT_PUB_OFFLINE). */
 int  mqtt_pub_raw(const char *topic, const char *payload, int qos, int retain);
 /* Pile restee libre au plus bas (octets) des taches d'envoi par file. */
 uint32_t mqtt_outbox_stack_free(void);

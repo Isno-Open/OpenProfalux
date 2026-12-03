@@ -6,7 +6,9 @@
 #include <string.h>
 #include "cJSON.h"
 #include "cloud_topic.h"   /* OPF_ROOT */
+#include "json_out.h"
 #include "mqtt_rx.h"
+#include "reference.h"
 #include "sched_task.h"
 #include "sched_text.h"
 #include "shutters.h"
@@ -16,6 +18,57 @@ static void check(bool ok, const char *name) {
     printf(ok ? "  ok   %s\n" : "  FAIL %s\n", name);
     if (!ok) g_fail++;
 }
+
+
+/* ── Comparaison a la reference figee (reference.c, les arbres cJSON d'avant json_out) ── */
+#define CASES        5000          /* listes tirees au hasard, par texte compare */
+#define SEED         0x5C4ED001u   /* graine fixe : un echec se rejoue a l'identique */
+#define DAY_FIRST    20000u        /* jours civils tires dans une plage quelconque */
+#define DAY_SPAN     4000u
+static uint32_t g_rng = SEED;
+static uint32_t rnd(uint32_t below) {   /* xorshift32, assez pour varier les entrees */
+    g_rng ^= g_rng << 13; g_rng ^= g_rng >> 17; g_rng ^= g_rng << 5;
+    return below ? g_rng % below : g_rng;
+}
+/* Un texte de 1 a max octets : souvent lisible, souvent n'importe quel octet non nul (controles, guillemet, barre
+ * oblique inverse, octets UTF-8 et invalides) : tout ce que l'echappement doit traiter comme cJSON. */
+static void random_text(char *out, size_t max) {
+    size_t len = 1 + rnd((uint32_t)max);
+    bool printable = rnd(2);
+    for (size_t i = 0; i < len; i++) out[i] = (char)(printable ? ' ' + rnd(95) : 1 + rnd(255));
+    out[len] = 0;
+}
+static void random_prog(sched_prog_t *p) {
+    memset(p, 0, sizeof(*p));
+    p->on = rnd(2); p->days = (uint8_t)rnd(SCHED_ALL_DAYS + 1); p->minute = (uint16_t)rnd(SCHED_DAY_MINUTES);
+    random_text(p->target, SCHED_TARGET_LEN - 1);
+    p->action = (uint8_t)rnd(SCHED_ACTION_COUNT); p->value = (uint8_t)rnd(UINT8_MAX + 1); p->vary = rnd(2);
+}
+static const sched_target_kind_t KINDS[] = { SCHED_TARGET_NONE, SCHED_TARGET_SHUTTER, SCHED_TARGET_CENTRAL, SCHED_TARGET_ZONE,
+                                             SCHED_TARGET_NOT_SHUTTER, SCHED_TARGET_CENTRAL_MIXED, SCHED_TARGET_ZONE_MIXED };
+typedef struct {
+    sched_prog_t progs[SCHED_MAX]; uint32_t last[SCHED_MAX]; sched_target_kind_t kinds[SCHED_MAX]; sched_status_t s;
+} status_case_t;
+static void random_status(status_case_t *c, int n) {
+    memset(c, 0, sizeof(*c));
+    c->s = (sched_status_t){ .progs = c->progs, .last = c->last, .kinds = c->kinds, .n = n,
+        .opts = { rnd(2), (uint8_t)(SCHED_JITTER_MIN + rnd(SCHED_JITTER_MAX - SCHED_JITTER_MIN + 1)) },
+        .synced = rnd(4) != 0, .day = DAY_FIRST + rnd(DAY_SPAN), .wday = (int)rnd(7), .minute = (int)rnd(SCHED_DAY_MINUTES) };
+    for (int i = 0; i < n; i++) {
+        random_prog(&c->progs[i]);
+        c->kinds[i] = KINDS[rnd(sizeof(KINDS) / sizeof(KINDS[0]))];
+        uint32_t pick = rnd(4);   /* deja fait aujourd'hui, hier, jamais, ou un jour quelconque */
+        c->last[i] = pick == 0 ? c->s.day : pick == 1 ? c->s.day - 1 : pick == 2 ? SCHED_NEVER : rnd(0);
+    }
+}
+/* Le texte du rédacteur (deux passes, comme le firmware) ; NULL si sa longueur ne peut se dire. */
+static char *written_status(const sched_status_t *s) {
+    size_t len = sched_status_write(s, NULL, 0);
+    char *js = len == JSON_OUT_BAD ? NULL : malloc(len + 1);
+    if (js && sched_status_write(s, js, len + 1) != len) { free(js); js = NULL; }
+    return js;
+}
+static bool same_text(const char *a, const char *b) { return a && b && !strcmp(a, b); }
 
 /* Les volets du firmware, vus d'ici : toute cible est un volet, et aucun ordre ne part (la tache n'est pas lancee). */
 sched_target_kind_t shutters_target_kind(const char *id) { (void)id; return SCHED_TARGET_SHUTTER; }
@@ -128,6 +181,86 @@ int main(void) {
     check(root && cJSON_GetArraySize(cJSON_GetObjectItem(root, "programmes")) == 0 && cJSON_GetObjectItem(root, "limites"),
           "T4 aucun programme : liste vide, limites presentes");
     cJSON_Delete(root); free(none);
+
+
+    /* T5 : la liste ecrite au fil de l'eau est celle de l'arbre cJSON d'avant, octet pour octet : pire cas, liste
+     * vide, et CASES listes tirees au hasard (0 a SCHED_MAX programmes, cibles de tout octet, heure synchronisee ou
+     * non, natures de cible, jours deja faits). */
+    status_case_t *c = malloc(sizeof(*c));
+    int same = 0, compared = 0; size_t longest = 0;
+    for (int k = 0; k < CASES + 2; k++) {
+        random_status(c, k == 0 ? 0 : k == 1 ? SCHED_MAX : (int)rnd(SCHED_MAX + 1));
+        if (k == 1) {   /* le pire cas de T0, entree a la main */
+            for (int i = 0; i < SCHED_MAX; i++) {
+                c->progs[i] = (sched_prog_t){ .on = true, .days = SCHED_ALL_DAYS, .minute = SCHED_DAY_MINUTES - 1,
+                                              .action = SCHED_DOWN, .value = SCHED_POS_MAX };
+                memset(c->progs[i].target, WORST_CHAR, TARGET_CHARS);
+                c->kinds[i] = SCHED_TARGET_NONE; c->last[i] = c->s.day;
+            }
+            c->s.synced = true; c->s.opts = (sched_opts_t){ false, SCHED_JITTER_MAX };
+        }
+        char *ref = ref_status_json(&c->s), *mine = written_status(&c->s);
+        compared++;
+        if (same_text(ref, mine)) same++;
+        else if (compared - same == 1) printf("       premier ecart (cas %d) :\n       ref  %s\n       neuf %s\n", k, ref, mine);
+        if (mine && strlen(mine) > longest) longest = strlen(mine);
+        free(ref); free(mine);
+    }
+    printf("       %d listes comparees, %d identiques a l'octet, la plus longue %zu o\n", compared, same, longest);
+    check(same == compared, "T5 sched_status_write : meme texte que l'arbre cJSON d'avant, a l'octet, sur toutes les listes");
+
+    /* T6 : l'etat publie pour HA (sched/state), de meme. */
+    same = 0;
+    for (int k = 0; k < CASES; k++) {
+        random_status(c, (int)rnd(SCHED_MAX + 1));
+        size_t len = sched_state_write(c->progs, c->s.n, &c->s.opts, NULL, 0);
+        char *mine = len == JSON_OUT_BAD ? NULL : malloc(len + 1);
+        if (mine && sched_state_write(c->progs, c->s.n, &c->s.opts, mine, len + 1) != len) { free(mine); mine = NULL; }
+        char *ref = ref_state_json(c->progs, c->s.n, &c->s.opts);
+        if (same_text(ref, mine)) same++;
+        free(ref); free(mine);
+    }
+    check(same == CASES, "T6 sched_state_write : meme texte que l'arbre cJSON d'avant, a l'octet");
+
+    /* T7 : l'annonce HA d'un interrupteur, de meme (noms de volets et du boitier de tout octet). */
+    same = 0;
+    for (int k = 0; k < CASES; k++) {
+        char name[64], dev[64], uid[32], tpl[64];
+        random_text(name, sizeof(name) - 1); random_text(dev, sizeof(dev) - 1);
+        random_text(uid, sizeof(uid) - 1); random_text(tpl, sizeof(tpl) - 1);
+        const sched_ha_switch_t sw = { .name = name, .unique_id = uid, .command_topic = SET_TOPIC, .state_topic = OPF_ROOT SCHED_TOPIC_STATE,
+            .value_template = tpl, .icon = "mdi:calendar-clock", .availability_topic = "openprofalux/op/status",
+            .payload_available = "online", .payload_not_available = "offline", .device_identifier = "openprofalux",
+            .device_name = dev, .manufacturer = "isno.fr", .model = "OpenProfalux" };
+        size_t len = sched_ha_switch_write(&sw, NULL, 0);
+        char *mine = len == JSON_OUT_BAD ? NULL : malloc(len + 1);
+        if (mine && sched_ha_switch_write(&sw, mine, len + 1) != len) { free(mine); mine = NULL; }
+        char *ref = ref_ha_switch_json(&sw);
+        if (same_text(ref, mine)) same++;
+        free(ref); free(mine);
+    }
+    check(same == CASES, "T7 sched_ha_switch_write : meme texte que l'arbre cJSON d'avant, a l'octet");
+
+    /* T8 : un tampon trop court ne deborde pas, rend la longueur entiere et un debut de texte termine par zero ;
+     * une imbrication fausse se dit (JSON_OUT_BAD) au lieu de rendre un texte casse. */
+    random_status(c, SCHED_MAX);
+    char *whole = written_status(&c->s);
+    size_t whole_len = whole ? strlen(whole) : 0, cap = whole_len / 2;
+    char *half = malloc(cap);
+    size_t told = half ? sched_status_write(&c->s, half, cap) : 0;
+    check(whole && half && told == whole_len && strlen(half) == cap - 1 && !strncmp(half, whole, cap - 1),
+          "T8 tampon trop court : longueur entiere rendue, debut du texte seul, zero final");
+    free(half); free(whole); free(c);
+    json_out_t j; char small[8];
+    json_out_init(&j, small, sizeof(small)); json_out_obj_begin(&j, NULL);
+    bool open_left = json_out_end(&j) == JSON_OUT_BAD;
+    json_out_init(&j, small, sizeof(small)); json_out_obj_end(&j);
+    bool closed_twice = json_out_end(&j) == JSON_OUT_BAD;
+    json_out_init(&j, NULL, 0);
+    for (int d = 0; d < JSON_OUT_DEPTH; d++) json_out_arr_begin(&j, NULL);
+    for (int d = 0; d < JSON_OUT_DEPTH; d++) json_out_arr_end(&j);
+    bool too_deep = json_out_end(&j) == JSON_OUT_BAD;
+    check(open_left && closed_twice && too_deep, "T8 niveau laisse ouvert, ferme de trop, ou trop profond : JSON_OUT_BAD");
 
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTous les tests sched-list passent\n", g_fail);
     return g_fail ? 1 : 0;

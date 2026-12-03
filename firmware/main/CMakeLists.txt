@@ -97,6 +97,7 @@ idf_component_register(
         "sched.c"
         "sched_task.c"
         "sched_text.c"
+        "json_out.c"
         "mqtt_rx.c"
         "cloud_topic.c"
         "cover_attrs.c"

@@ -14,6 +14,7 @@
 #include "sched_task.h"
 #include "mdns_name.h"       /* DEVICE_NAME_DEFAULT, DEVICE_LABEL_DEFAULT */
 #include "sched_text.h"     /* horaires vers HA et le portail : libelles, topics, commandes */
+#include "json_out.h"       /* JSON_OUT_BAD : textes des horaires ecrits au fil de l'eau */
 #include "cloud_topic.h"    /* OPF_ROOT, la racine des topics du boitier */
 #include "cover_attrs.h"    /* description d'un appareil pour le portail cloud (attrs) */
 #include <string.h>
@@ -223,43 +224,51 @@ static size_t   s_pub_bytes;
 static uint32_t s_pub_dropped;
 uint32_t shutters_pub_dropped(void) { return s_pub_dropped; }
 
-/* Empile une publication. Appele SOUS LOCK. Copie topic+payload sur le tas. */
-static void pub_defer(const char *topic, const char *payload, int qos, int retain) {
+/* Empile une publication. Appele SOUS LOCK. Copie topic+payload sur le tas. Rend faux si le message est perdu
+ * (memoire, budget) : qui doit le voir partir (les horaires) le retente. */
+static bool pub_defer(const char *topic, const char *payload, int qos, int retain) {
     if (retain) {
         for (pubmsg_t *e = s_pub_head; e; e = e->next) {
             if (!e->retain || strcmp(e->topic, topic)) continue;
             char *p = strdup(payload);
-            if (!p) { s_pub_dropped++; return; }
+            if (!p) { s_pub_dropped++; return false; }
             s_pub_bytes = s_pub_bytes - strlen(e->payload) + strlen(p);
             free(e->payload); e->payload = p; e->qos = qos;
             e->cloud_only = e->cloud_only && s_pub_cloud_only;   /* deja voulu en local : reste pour les deux */
-            return;
+            return true;
         }
     }
     size_t need = strlen(topic) + strlen(payload) + 2 + sizeof(pubmsg_t);
-    if (s_pub_bytes + need > PUB_DEFER_BUDGET) { s_pub_dropped++; return; }
+    if (s_pub_bytes + need > PUB_DEFER_BUDGET) { s_pub_dropped++; return false; }
     pubmsg_t *m = malloc(sizeof(*m));
-    if (!m) { s_pub_dropped++; return; }
+    if (!m) { s_pub_dropped++; return false; }
     m->next = NULL; m->qos = qos; m->retain = retain; m->cloud_only = s_pub_cloud_only;
     m->topic = strdup(topic); m->payload = strdup(payload);
-    if (!m->topic || !m->payload) { free(m->topic); free(m->payload); free(m); s_pub_dropped++; return; }
+    if (!m->topic || !m->payload) { free(m->topic); free(m->payload); free(m); s_pub_dropped++; return false; }
     if (s_pub_tail) s_pub_tail->next = m; else s_pub_head = m;
     s_pub_tail = m;
     s_pub_bytes += need;
+    return true;
 }
 
 /* Vide la file en publiant HORS LOCK. A appeler APRES chaque UNLOCK qui a empile
- * (jamais en tenant le LOCK : pub_flush reprend le LOCK pour detacher la file). */
-static void pub_flush(void) {
-    if (!s_pub_head) return;                 /* rapide : rien a publier (course benigne) */
+ * (jamais en tenant le LOCK : pub_flush reprend le LOCK pour detacher la file). Rend faux si un message s'est
+ * perdu en route vers une connexion etablie (MQTT_PUB_LOST : memoire, file pleine) ; une connexion absente n'est
+ * pas une perte, elle republie tout a son retour. */
+static bool pub_flush(void) {
+    if (!s_pub_head) return true;            /* rapide : rien a publier (course benigne) */
     LOCK(); pubmsg_t *m = s_pub_head; s_pub_head = s_pub_tail = NULL; s_pub_bytes = 0; UNLOCK();
+    bool delivered = true;
     while (m) {
         pubmsg_t *n = m->next;
-        if (m->cloud_only) { mqtt_pub_cloud(m->topic, m->payload, m->qos, m->retain); vTaskDelay(pdMS_TO_TICKS(CLOUD_RESYNC_GAP_MS)); }
-        else mqtt_pub_raw(m->topic, m->payload, m->qos, m->retain);
+        int rc;
+        if (m->cloud_only) { rc = mqtt_pub_cloud(m->topic, m->payload, m->qos, m->retain); vTaskDelay(pdMS_TO_TICKS(CLOUD_RESYNC_GAP_MS)); }
+        else rc = mqtt_pub_raw(m->topic, m->payload, m->qos, m->retain);
+        if (rc == MQTT_PUB_LOST) delivered = false;
         free(m->topic); free(m->payload); free(m);
         m = n;
     }
+    return delivered;
 }
 
 static void update_listening(void);   /* (defini plus bas) : allume le RX si volet appris OU option capture */
@@ -1285,6 +1294,7 @@ static void remotes_sync(void) {
 }
 
 static void bulk_spawn(void);   /* (defini plus bas) : annonces et republication demandees */
+static void sched_retry_poll(void);   /* (defini plus bas) : nouvel essai des horaires */
 
 /* ── Tache : suivi position + streaming du maintien ── */
 static void tick_task(void *arg) {
@@ -1293,6 +1303,7 @@ static void tick_task(void *arg) {
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
         bulk_spawn();     /* demande restee en attente faute de memoire : reessai (non bloquant) */
+        sched_retry_poll();   /* publication des horaires perdue : nouvel essai a l'echeance */
         LOCK();
         int64_t now = esp_timer_get_time();
         for (int i = 0; i < s_nvolets; i++) {
@@ -2505,44 +2516,59 @@ static int s_sched_announced = SCHED_MAX;   /* annonces HA de programmes faites 
  * SOUS le LOCK : il n'en prend aucun (bulk_spawn n'utilise qu'une section critique). */
 static void on_sched_change(void) { s_sched_pending = true; bulk_spawn(); }
 
+/* Nouvel essai d'une publication des horaires perdue (regle dans sched_text.h, testee) : arme par sh_bulk quand
+ * publish_sched echoue, consulte par tick_task a chaque tour, sous cette section critique. */
+static sched_retry_t s_sched_retry;
+static portMUX_TYPE s_sched_retry_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t sched_clock_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }   /* boucle tous les 49 jours */
+static void sched_publish_failed(void) {
+    taskENTER_CRITICAL(&s_sched_retry_mux);
+    sched_retry_failed(&s_sched_retry, sched_clock_ms());
+    uint32_t delay_ms = s_sched_retry.delay_ms;
+    taskEXIT_CRITICAL(&s_sched_retry_mux);
+    ESP_LOGW(TAG, "horaires : publication incomplete (memoire ou file pleine), nouvel essai dans %u s", (unsigned)(delay_ms / 1000));
+}
+static void sched_publish_done(void) {
+    taskENTER_CRITICAL(&s_sched_retry_mux);
+    sched_retry_done(&s_sched_retry);
+    taskEXIT_CRITICAL(&s_sched_retry_mux);
+}
+/* Echeance venue : la publication complete est redemandee, par le meme chemin qu'un changement (sh_bulk). */
+static void sched_retry_poll(void) {
+    taskENTER_CRITICAL(&s_sched_retry_mux);
+    bool due = sched_retry_due(&s_sched_retry, sched_clock_ms());
+    taskEXIT_CRITICAL(&s_sched_retry_mux);
+    if (due) on_sched_change();
+}
+
+/* Les textes des horaires vers HA s'ecrivent au fil de l'eau (sched_text.c, json_out.c), en deux passes : la
+ * longueur, puis le texte dans un tampon a sa juste taille. Un arbre cJSON coutait plusieurs fois le texte. */
 /* L'etat publie, sur le tas (a liberer), NULL sans memoire : jamais un etat tronque. */
 static char *sched_state_json(const sched_prog_t *progs, int n, const sched_opts_t *o) {
-    cJSON *root = cJSON_CreateObject(), *arr = NULL;
-    bool ok = root && cJSON_AddBoolToObject(root, "presence", o->presence) && cJSON_AddNumberToObject(root, "ecart", o->jitter)
-              && cJSON_AddNumberToObject(root, "max", SCHED_MAX) && (arr = cJSON_AddArrayToObject(root, "programmes"));
-    for (int i = 0; ok && i < n; i++) {
-        char label[SCHED_LABEL_LEN];
-        cJSON *e = cJSON_CreateObject();
-        if (!e || !cJSON_AddItemToArray(arr, e)) { cJSON_Delete(e); ok = false; break; }
-        ok = sched_label(&progs[i], label, sizeof(label)) >= 0 && cJSON_AddNumberToObject(e, "index", i + 1)
-             && cJSON_AddBoolToObject(e, "actif", progs[i].on) && cJSON_AddStringToObject(e, "libelle", label);
-    }
-    char *js = ok ? cJSON_PrintUnformatted(root) : NULL;
-    cJSON_Delete(root);
+    size_t len = sched_state_write(progs, n, o, NULL, 0);
+    char *js = len != JSON_OUT_BAD ? malloc(len + 1) : NULL;
+    if (js && sched_state_write(progs, n, o, js, len + 1) != len) { free(js); js = NULL; }
     return js;
 }
 
-/* Annonce HA d'un interrupteur des horaires (JSON par cJSON : un nom de volet peut contenir des guillemets).
- * Appele SOUS LOCK, comme pub_defer. */
-static void announce_sched_switch(const char *config_topic, const char *name, const char *uid, const char *command_topic,
+/* Annonce HA d'un interrupteur des horaires (un nom de volet peut contenir des guillemets : json_out les echappe).
+ * Appele SOUS LOCK, comme pub_defer. Rend faux si l'annonce n'est pas partie dans la file. */
+static bool announce_sched_switch(const char *config_topic, const char *name, const char *uid, const char *command_topic,
                                   const char *value_template, const char *icon) {
-    const char *devname = ha_device_label();
     char avail[64]; snprintf(avail, sizeof(avail), "openprofalux/%s/status", s_device);
-    cJSON *c = cJSON_CreateObject(), *dev = NULL, *ids = NULL;
-    bool ok = c && cJSON_AddStringToObject(c, "name", name) && cJSON_AddStringToObject(c, "unique_id", uid)
-              && cJSON_AddStringToObject(c, "object_id", uid) && cJSON_AddStringToObject(c, "command_topic", command_topic)
-              && cJSON_AddStringToObject(c, "state_topic", OPF_ROOT SCHED_TOPIC_STATE)
-              && cJSON_AddStringToObject(c, "value_template", value_template)
-              && cJSON_AddStringToObject(c, "payload_on", SCHED_SWITCH_ON) && cJSON_AddStringToObject(c, "payload_off", SCHED_SWITCH_OFF)
-              && cJSON_AddStringToObject(c, "icon", icon) && cJSON_AddStringToObject(c, "availability_topic", avail)
-              && cJSON_AddStringToObject(c, "payload_available", "online") && cJSON_AddStringToObject(c, "payload_not_available", "offline")
-              && (dev = cJSON_AddObjectToObject(c, "device")) && (ids = cJSON_AddArrayToObject(dev, "identifiers"))
-              && cJSON_AddItemToArray(ids, cJSON_CreateString(HA_DEVICE_IDENTIFIER)) && cJSON_AddStringToObject(dev, "name", devname)
-              && cJSON_AddStringToObject(dev, "manufacturer", "isno.fr") && cJSON_AddStringToObject(dev, "model", "OpenProfalux");
-    char *pl = ok ? cJSON_PrintUnformatted(c) : NULL;
-    cJSON_Delete(c);
-    if (pl) { pub_defer(config_topic, pl, 1, 1); free(pl); }
-    else ESP_LOGE(TAG, "horaires : annonce HA %s non construite (memoire)", uid);
+    const sched_ha_switch_t sw = {
+        .name = name, .unique_id = uid, .command_topic = command_topic, .state_topic = OPF_ROOT SCHED_TOPIC_STATE,
+        .value_template = value_template, .icon = icon,
+        .availability_topic = avail, .payload_available = "online", .payload_not_available = "offline",
+        .device_identifier = HA_DEVICE_IDENTIFIER, .device_name = ha_device_label(), .manufacturer = "isno.fr", .model = "OpenProfalux",
+    };
+    size_t len = sched_ha_switch_write(&sw, NULL, 0);
+    char *pl = len != JSON_OUT_BAD ? malloc(len + 1) : NULL;
+    if (pl && sched_ha_switch_write(&sw, pl, len + 1) != len) { free(pl); pl = NULL; }
+    if (!pl) { ESP_LOGE(TAG, "horaires : annonce HA %s non construite (memoire)", uid); return false; }
+    bool queued = pub_defer(config_topic, pl, 1, 1);
+    free(pl);
+    return queued;
 }
 
 /* La liste complete (portail), dans un lot a elle : jusqu'a quelques Ko pour 16 programmes, elle ne partage pas le
@@ -2556,44 +2582,52 @@ _Static_assert(MQTT_TOPIC_MAX + SCHED_STATUS_JSON_MAX + 2 + sizeof(pubmsg_t) <= 
                "sched/list n'entre plus dans la file differee (PUB_DEFER_BUDGET)");
 _Static_assert(MQTT_TOPIC_MAX + SCHED_STATUS_JSON_MAX + 2 <= MQTT_OUTBOX_BUDGET,
                "sched/list n'entre plus dans la file d'envoi (MQTT_OUTBOX_BUDGET)");
-static void publish_sched_list(bool cloud_only) {
+static bool publish_sched_list(bool cloud_only) {
     char *list = sched_status_json();
-    if (!list) { ESP_LOGE(TAG, "horaires : liste non publiee (memoire)"); return; }
+    if (!list) { ESP_LOGE(TAG, "horaires : liste non publiee (memoire)"); return false; }
     LOCK();
     s_pub_cloud_only = cloud_only;
-    pub_defer(OPF_ROOT SCHED_TOPIC_LIST, list, 0, 1);
+    bool queued = pub_defer(OPF_ROOT SCHED_TOPIC_LIST, list, 0, 1);
     s_pub_cloud_only = false;
     UNLOCK();
-    pub_flush();
-    free(list);
+    free(list);   /* copiee dans la file : rendue AVANT l'envoi, qui en fait une copie par connexion */
+    bool delivered = pub_flush();
+    if (!queued) ESP_LOGE(TAG, "horaires : liste non publiee (file)");
+    return queued && delivered;
 }
 
 #define SCHED_HA_ICON "mdi:calendar-clock"
 /* Publie l'etat des horaires (vers les deux brokers, ou le cloud seul a sa reconnexion) et, avec discovery, leurs
  * annonces HA. Un message par lot, vide hors LOCK avant le suivant (comme pub_bulk). Jamais sous le LOCK : la
- * copie des horaires prend leur propre verrou (ordre : jamais celui des horaires en tenant celui des volets). */
+ * copie des horaires prend leur propre verrou (ordre : jamais celui des horaires en tenant celui des volets).
+ * Un message perdu en route (memoire, file pleine) arme un nouvel essai de TOUT (sched_publish_failed) : l'etat,
+ * la liste et les annonces sont retenus, les republier ne change que ce qui manquait. */
 static void publish_sched(bool discovery, bool cloud_only) {
-    if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;
+    if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;   /* aucune connexion : chacune republie a son retour */
     sched_prog_t *progs = malloc(SCHED_MAX * sizeof(*progs));
-    if (!progs) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); return; }
+    if (!progs) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); sched_publish_failed(); return; }
+    bool ok = true;
     sched_opts_t o; int n = sched_snapshot(progs, &o);
     char *st = sched_state_json(progs, n, &o);
-    if (!st) ESP_LOGE(TAG, "horaires : etat non publie (memoire)");
+    if (!st) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); ok = false; }
     LOCK();
     s_pub_cloud_only = cloud_only;
-    if (st) pub_defer(OPF_ROOT SCHED_TOPIC_STATE, st, 0, 1);
+    if (st && !pub_defer(OPF_ROOT SCHED_TOPIC_STATE, st, 0, 1)) ok = false;
     s_pub_cloud_only = false;
     bool ha = discovery && s_mqtt_ready;   /* les annonces HA ne vont qu'au broker local */
-    if (ha) announce_sched_switch("homeassistant/switch/openprofalux_sched_presence/config", "Simulation de presence",
-                                  "openprofalux_sched_presence", OPF_ROOT SCHED_TOPIC_PRESENCE_SET,
-                                  "{{ '" SCHED_SWITCH_ON "' if value_json.presence else '" SCHED_SWITCH_OFF "' }}", SCHED_HA_ICON);
+    if (ha && !announce_sched_switch("homeassistant/switch/openprofalux_sched_presence/config", "Simulation de presence",
+                                     "openprofalux_sched_presence", OPF_ROOT SCHED_TOPIC_PRESENCE_SET,
+                                     "{{ '" SCHED_SWITCH_ON "' if value_json.presence else '" SCHED_SWITCH_OFF "' }}", SCHED_HA_ICON))
+        ok = false;
     UNLOCK();
-    pub_flush();
-    free(st);
-    publish_sched_list(cloud_only);
+    free(st);   /* copie dans la file */
+    if (!pub_flush()) ok = false;
+    if (!publish_sched_list(cloud_only)) ok = false;
     if (ha) {
         int upto = n > s_sched_announced ? n : s_sched_announced;
-        for (int i = 0; i < upto; i++) {
+        bool announced = true;
+        /* au premier echec, on s'arrete : le nouvel essai refait tout, inutile de presser un tas deja vide */
+        for (int i = 0; announced && i < upto; i++) {
             char topic[96], uid[48], cmd[96];
             snprintf(uid, sizeof(uid), "openprofalux_sched_%d", i + 1);
             snprintf(topic, sizeof(topic), "homeassistant/switch/%s/config", uid);
@@ -2606,16 +2640,20 @@ static void publish_sched(bool discovery, bool cloud_only) {
                 /* l'etat d'un programme dans la liste ; absent (liste raccourcie avant l'effacement) : OFF */
                 snprintf(tpl, sizeof(tpl), "{{ '" SCHED_SWITCH_ON "' if (value_json.programmes | length) >= %d and value_json.programmes[%d].actif"
                          " else '" SCHED_SWITCH_OFF "' }}", i + 1, i);
-                announce_sched_switch(topic, name, uid, cmd, tpl, SCHED_HA_ICON);
+                announced = announce_sched_switch(topic, name, uid, cmd, tpl, SCHED_HA_ICON);
             } else {
-                pub_defer(topic, "", 1, 1);   /* vide + retenu : HA retire l'interrupteur du programme disparu */
+                announced = pub_defer(topic, "", 1, 1);   /* vide + retenu : HA retire l'interrupteur du programme disparu */
             }
             UNLOCK();
-            pub_flush();
+            if (!pub_flush()) announced = false;
         }
-        s_sched_announced = n;
+        /* En echec, les places a effacer sont gardees : le nouvel essai les efface encore. */
+        s_sched_announced = announced ? n : upto;
+        if (!announced) ok = false;
     }
     free(progs);
+    if (!ok) sched_publish_failed();
+    else if (discovery && !cloud_only) sched_publish_done();   /* seule une publication complete solde un essai */
 }
 
 /* Une commande d'horaires refusee : l'etat est republie, pour que l'interrupteur (HA, portail) revienne a ce qui

@@ -321,6 +321,36 @@ int main(void) {
     check(mqtt_rx_feed(&rx, T, tl, "ab", 2, 0, 5, 64) == MQTT_RX_WAIT && mqtt_rx_feed(&rx, T, tl, "xyz", 3, 0, 3, 64) == MQTT_RX_PASS
           && !rx.buf, "T18 un nouveau message entier remplace un reassemblage inacheve");
 
+
+    /* T19 nouvel essai d'une publication des horaires perdue (sched_text.c) */
+    sched_retry_t r = { 0 };
+    const uint32_t r0 = 1000;
+    check(!sched_retry_due(&r, r0) && !sched_retry_due(&r, UINT32_MAX), "T19 rien d'arme : jamais d'essai");
+    sched_retry_failed(&r, r0);
+    check(!sched_retry_due(&r, r0 + SCHED_RETRY_FIRST_MS - 1) && sched_retry_due(&r, r0 + SCHED_RETRY_FIRST_MS)
+          && !sched_retry_due(&r, r0 + SCHED_RETRY_FIRST_MS + 1), "T19 premier echec : un essai, une fois, SCHED_RETRY_FIRST_MS apres");
+    uint32_t r_at = r0 + SCHED_RETRY_FIRST_MS, delay = SCHED_RETRY_FIRST_MS;
+    bool doubles = true;
+    for (int k = 0; k < 8; k++) {   /* l'essai echoue encore : le delai double, borne */
+        sched_retry_failed(&r, r_at);
+        delay = delay * 2 > SCHED_RETRY_MAX_MS ? SCHED_RETRY_MAX_MS : delay * 2;
+        doubles = doubles && !sched_retry_due(&r, r_at + delay - 1) && sched_retry_due(&r, r_at + delay);
+        r_at += delay;
+    }
+    check(doubles && delay == SCHED_RETRY_MAX_MS, "T19 echecs suivants : delai double jusqu'a SCHED_RETRY_MAX_MS, pas au-dela");
+    sched_retry_failed(&r, r_at);
+    sched_retry_failed(&r, r_at + 1);   /* un second echec avant l'essai ne le recule pas */
+    check(sched_retry_due(&r, r_at + SCHED_RETRY_MAX_MS) , "T19 deux echecs avant l'essai : une seule echeance, la premiere");
+    sched_retry_failed(&r, r_at);
+    sched_retry_done(&r);
+    check(!sched_retry_due(&r, UINT32_MAX - 1), "T19 publication complete : plus rien a retenter");
+    sched_retry_failed(&r, r_at);
+    check(!sched_retry_due(&r, r_at + SCHED_RETRY_FIRST_MS - 1) && sched_retry_due(&r, r_at + SCHED_RETRY_FIRST_MS),
+          "T19 apres une reussite, le delai repart du premier");
+    sched_retry_failed(&r, UINT32_MAX - 1000);   /* l'horloge boucle pendant l'attente */
+    check(!sched_retry_due(&r, UINT32_MAX) && sched_retry_due(&r, SCHED_RETRY_MAX_MS),
+          "T19 horloge qui boucle : l'echeance reste juste");
+
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTout passe\n", g_fail);
     return g_fail ? 1 : 0;
 }

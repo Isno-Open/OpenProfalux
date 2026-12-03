@@ -16,6 +16,25 @@ void   sched_start(void);
  * Sa longueur au plus : SCHED_STATUS_JSON_MAX (sched.h). */
 char  *sched_status_json(void);
 
+/* Ce que la liste publiee raconte, fige a un instant : les horaires et ce qui depend de l'heure. sched_status_json
+ * le remplit (copie sous le verrou, nature des cibles hors de lui) ; firmware/test/sched-list en fabrique a la main. */
+typedef struct {
+    const sched_prog_t        *progs;    /* n programmes */
+    int                        n;
+    sched_opts_t               opts;
+    const uint32_t            *last;     /* jour de derniere execution, par programme */
+    const sched_target_kind_t *kinds;    /* nature de chaque cible (shutters_target_kind) */
+    bool                       synced;   /* heure synchronisee : day, wday et minute valent quelque chose */
+    uint32_t                   day;      /* sched_day du jour */
+    int                        wday;     /* 0 = lundi */
+    int                        minute;   /* minute du jour */
+} sched_status_t;
+/* Ecrit le texte de GET /api/sched dans buf (cap octets, zero final compris ; buf NULL : compte seulement), au fil
+ * de l'eau (json_out.h), sans arbre cJSON. Rend sa longueur, ecrit ou non, JSON_OUT_BAD si elle ne peut se dire. */
+size_t sched_status_write(const sched_status_t *s, char *buf, size_t cap);
+/* Le mot de l'API d'une action (« up », « pos ») : NULL hors de sched_action_t. */
+const char *sched_action_word(int action);
+
 /* POST /api/sched : remplace tout (presence, ecart, programmes), controle par sched_check, en tout
  * ou rien : rien n'est applique si l'ecriture en NVS echoue. err recoit la raison, en clair. */
 typedef enum {
