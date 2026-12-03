@@ -94,11 +94,27 @@ int  mqtt_pub_system_status(void);
 /* Publish générique (topic libre). qos/retain passés tels quels. Vers le broker local et le cloud : MQTT_PUB_LOST
  * si l'un des deux l'a perdu, sinon l'issue du local (MQTT_PUB_QUEUED, MQTT_PUB_OFFLINE). */
 int  mqtt_pub_raw(const char *topic, const char *payload, int qos, int retain);
-/* Attend, au plus timeout_ms, que la connexion locale ait tout envoye : sa file vide, aucune publication en cours,
- * et plus rien dans la file d'esp-mqtt (QoS 1 en attente d'accuse du broker). Vrai si c'est le cas, ou si la
- * connexion est absente. Pour qui publie en rafale (annonces HA des horaires) : chaque message attend que le
- * precedent soit parti et accuse, au lieu d'empiler des copies sur un tas deja maigre. */
-bool mqtt_local_wait_drained(uint32_t timeout_ms);
+/* Publie un message RETENU en QoS 0, directement depuis payload, sans aucune copie (ni file differee, ni file
+ * d'envoi par connexion) : vers le broker local et le cloud, ou le cloud seul. Pour les gros messages (liste des
+ * horaires, 2,8 Ko pour 16 programmes) : passes par les files, ils etaient copies trois fois (file differee, puis
+ * une copie par connexion), et la copie manquait de memoire juste apres une reconnexion (mesure du 2026-12-03 sur
+ * l'ATOM : « message perdu (openprofalux/sched/list) » a chaque reconnexion, sans plus grand bloc libre de 3 Ko).
+ * Jamais depuis une tache esp-mqtt (verrous croises, voir mqtt_bridge.c) ni sous le LOCK des volets. Rend
+ * MQTT_PUB_LOST si une connexion etablie l'a perdu, sinon MQTT_PUB_QUEUED (envoye) ou MQTT_PUB_OFFLINE. */
+int mqtt_pub_retained_direct(const char *topic, const char *payload, bool cloud_only);
+/* Attend, au plus timeout_ms, que les deux connexions (locale et cloud) aient tout envoye : leur file vide, aucune
+ * publication en cours, et plus rien dans la file d'esp-mqtt (QoS 1 en attente d'accuse du broker). Vrai si c'est le
+ * cas (une connexion absente n'a rien en route), faux au bout du delai. Pour qui publie en rafale (annonces HA des
+ * appareils et des horaires, republication vers le cloud) : chaque lot attend que le precedent soit parti et accuse.
+ * Mesure du 2026-12-03 sur l'ATOM (memstage) : ce qui manque au tas pendant une rafale, ce ne sont pas les copies
+ * en file (2 Ko au plus) mais les trames en vol, chacune avec son tampon d'emission Wi-Fi (1 696 o), son
+ * chiffrement (1 532 o) et ses pbufs TCP ; attendre l'accuse, c'est attendre qu'elles soient rendues. */
+bool mqtt_wait_drained(uint32_t timeout_ms);
+/* Attente d'un lot, au plus : au-dela de l'accuse d'un message par un Wi-Fi lent (300 ms de RTT mesures sur
+ * l'ATOM, et les retransmissions TCP de 1 s). Passe le delai, l'emetteur publie quand meme. */
+#define MQTT_DRAIN_WAIT_MS 3000
+/* Build de diagnostic : taille reelle des files (esp-mqtt et envoi) dans le journal. Vide sinon. */
+void mqtt_diag_outbox_log(void);
 /* Pile restee libre au plus bas (octets) des taches d'envoi par file. */
 uint32_t mqtt_outbox_stack_free(void);
 /* Coupures du cloud (connecte -> deconnecte) et erreurs de connexion, depuis le demarrage. */

@@ -187,3 +187,4 @@ sched_target_kind_t shutters_target_kind(const char *id);
 #endif
 /* Publications perdues faute de place dans la file differee (voir PUB_DEFER_BUDGET). */
 uint32_t shutters_pub_dropped(void);
+uint32_t shutters_pub_bytes(void);   /* octets en attente dans la file differee (diagnostic) */

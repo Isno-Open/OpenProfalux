@@ -223,6 +223,7 @@ static pubmsg_t *s_pub_head, *s_pub_tail;   /* file simple, touchee UNIQUEMENT s
 static size_t   s_pub_bytes;
 static uint32_t s_pub_dropped;
 uint32_t shutters_pub_dropped(void) { return s_pub_dropped; }
+uint32_t shutters_pub_bytes(void) { return (uint32_t)s_pub_bytes; }
 
 /* Empile une publication. Appele SOUS LOCK. Copie topic+payload sur le tas. Rend faux si le message est perdu
  * (memoire, budget) : qui doit le voir partir (les horaires) le retente. */
@@ -1055,11 +1056,17 @@ static void announce_one(volet_t *v) {
     publish_volet_state(v);
 }
 
-/* Entites HA supplementaires (une seule fois, sous le meme appareil) :
- * - un SWITCH "Ecoute RF permanente" (on/off depuis HA),
- * - un CAPTEUR "Derniere trame RF" (voir les trames passer dans HA). */
-static void announce_extras(void) {
+/* Entites HA supplementaires (une seule fois, sous le meme appareil), une par lot (pub_bulk : chacune attend que
+ * la precedente soit partie et accusee) :
+ * - un SWITCH "Ecoute RF permanente" (on/off depuis HA), et son etat,
+ * - un CAPTEUR "Derniere trame RF" (voir les trames passer dans HA),
+ * - l'entite update (firmware). */
+enum { EXTRA_LISTEN, EXTRA_LAST_FRAME, EXTRA_UPDATE, EXTRA_COUNT };
+static const int s_extras_n = EXTRA_COUNT;
+static void announce_update(void);   /* (defini plus bas) : entite update HA */
+static void announce_extra_at(int i) {
     if (!s_mqtt_ready) return;
+    if (i == EXTRA_UPDATE) { announce_update(); return; }
     const char *devname = ha_device_label();
     char dev[320];
     snprintf(dev, sizeof(dev),
@@ -1067,18 +1074,21 @@ static void announce_extras(void) {
         "\"device\":{\"identifiers\":[\"openprofalux\"],\"name\":\"%s\",\"manufacturer\":\"isno.fr\",\"model\":\"OpenProfalux\"}",
         s_device, devname);
     char *pl = malloc(700); if (!pl) return;
-    snprintf(pl, 700,
-        "{\"name\":\"Ecoute RF permanente\",\"unique_id\":\"openprofalux_listen\",\"object_id\":\"openprofalux_listen\","
-        "\"command_topic\":\"openprofalux/listen/set\",\"state_topic\":\"openprofalux/listen/state\","
-        "\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:radio-tower\",%s}", dev);
-    pub_defer("homeassistant/switch/openprofalux_listen/config", pl, 1, 1);
-    snprintf(pl, 700,
-        "{\"name\":\"Derniere trame RF\",\"unique_id\":\"openprofalux_last_frame\",\"object_id\":\"openprofalux_last_frame\","
-        "\"state_topic\":\"openprofalux/frames/last\",\"value_template\":\"{{ value_json.hop }}\","
-        "\"json_attributes_topic\":\"openprofalux/frames/last\",\"icon\":\"mdi:remote\",%s}", dev);
-    pub_defer("homeassistant/sensor/openprofalux_last_frame/config", pl, 1, 1);
+    if (i == EXTRA_LISTEN) {
+        snprintf(pl, 700,
+            "{\"name\":\"Ecoute RF permanente\",\"unique_id\":\"openprofalux_listen\",\"object_id\":\"openprofalux_listen\","
+            "\"command_topic\":\"openprofalux/listen/set\",\"state_topic\":\"openprofalux/listen/state\","
+            "\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:radio-tower\",%s}", dev);
+        pub_defer("homeassistant/switch/openprofalux_listen/config", pl, 1, 1);
+        pub_defer("openprofalux/listen/state", s_log_frames ? "ON" : "OFF", 0, 1);
+    } else {
+        snprintf(pl, 700,
+            "{\"name\":\"Derniere trame RF\",\"unique_id\":\"openprofalux_last_frame\",\"object_id\":\"openprofalux_last_frame\","
+            "\"state_topic\":\"openprofalux/frames/last\",\"value_template\":\"{{ value_json.hop }}\","
+            "\"json_attributes_topic\":\"openprofalux/frames/last\",\"icon\":\"mdi:remote\",%s}", dev);
+        pub_defer("homeassistant/sensor/openprofalux_last_frame/config", pl, 1, 1);
+    }
     free(pl);
-    pub_defer("openprofalux/listen/state", s_log_frames ? "ON" : "OFF", 0, 1);
 }
 
 /* Efface la decouverte HA d'un cover : payload retenu vide sur le topic de config (HA
@@ -2572,39 +2582,28 @@ static bool announce_sched_switch(const char *config_topic, const char *name, co
     return queued;
 }
 
-/* La liste complete (portail), dans un lot a elle : jusqu'a quelques Ko pour 16 programmes, elle ne partage pas le
- * budget de la file (PUB_DEFER_BUDGET) avec l'etat. Construite hors LOCK, comme l'etat : sched_status_json lit la
- * nature des cibles (shutters_target_kind prend le LOCK). */
-/* Au plus long (SCHED_STATUS_JSON_MAX, garanti par firmware/test/sched-list), la liste et son topic le plus long
- * entrent en entier dans la file differee (PUB_DEFER_BUDGET) et dans la file d'envoi de chaque connexion
- * (MQTT_OUTBOX_BUDGET), meme seuls : sinon elle serait perdue a chaque publication. Au-dela, esp-mqtt envoie le
- * message par morceaux de son tampon (QoS 0, sans copie), et le broker ne limite pas la taille. */
-_Static_assert(MQTT_TOPIC_MAX + SCHED_STATUS_JSON_MAX + 2 + sizeof(pubmsg_t) <= PUB_DEFER_BUDGET,
-               "sched/list n'entre plus dans la file differee (PUB_DEFER_BUDGET)");
-_Static_assert(MQTT_TOPIC_MAX + SCHED_STATUS_JSON_MAX + 2 <= MQTT_OUTBOX_BUDGET,
-               "sched/list n'entre plus dans la file d'envoi (MQTT_OUTBOX_BUDGET)");
+/* La liste complete (portail) : jusqu'a quelques Ko pour 16 programmes. Construite hors LOCK, comme l'etat :
+ * sched_status_json lit la nature des cibles (shutters_target_kind prend le LOCK). Publiee DIRECTEMENT depuis son
+ * texte (mqtt_pub_retained_direct), sans passer par les files : par elles, elle etait copiee trois fois (file
+ * differee, puis une copie par connexion), et apres une reconnexion la copie ne trouvait plus de bloc de 2,8 Ko
+ * (mesure du 2026-12-03 sur l'ATOM, build de diagnostic : « message perdu (openprofalux/sched/list) » a chaque
+ * reconnexion). Le texte publie est le meme, en QoS 0 retenu comme avant ; seul le chemin change. Elle part apres
+ * l'etat, qui la precede encore dans la file : publish_sched attend que l'etat soit parti avant de l'appeler. */
 static bool publish_sched_list(bool cloud_only) {
     char *list = sched_status_json();
     if (!list) { ESP_LOGE(TAG, "horaires : liste non publiee (memoire)"); return false; }
-    LOCK();
-    s_pub_cloud_only = cloud_only;
-    bool queued = pub_defer(OPF_ROOT SCHED_TOPIC_LIST, list, 0, 1);
-    s_pub_cloud_only = false;
-    UNLOCK();
-    free(list);   /* copiee dans la file : rendue AVANT l'envoi, qui en fait une copie par connexion */
-    bool delivered = pub_flush();
-    if (!queued) ESP_LOGE(TAG, "horaires : liste non publiee (file)");
-    return queued && delivered;
+    int rc = mqtt_pub_retained_direct(OPF_ROOT SCHED_TOPIC_LIST, list, cloud_only);
+    free(list);
+    if (rc == MQTT_PUB_LOST) ESP_LOGE(TAG, "horaires : liste non publiee (envoi)");
+    return rc != MQTT_PUB_LOST;
 }
 
 #define SCHED_HA_ICON "mdi:calendar-clock"
 /* Avant chaque annonce HA des horaires (et avant de commencer, a la connexion, apres celles des appareils), on
- * attend que la connexion locale ait tout envoye et que le broker ait accuse ses QoS 1, au plus ce delai. Mesure
- * le 2026-12-03 sur l'ATOM (16 programmes, Wi-Fi a 300 ms de RTT) : les 17 annonces lancees d'un coup s'empilaient
- * dans la file d'envoi (6 Ko) et dans celle d'esp-mqtt (6 Ko), le tas tombait sous 100 o, et l'etat et la liste,
- * publies juste avant, ne trouvaient plus de quoi s'ecrire. Passe le delai, on publie quand meme : un echec arme
- * le nouvel essai. */
-#define SCHED_DRAIN_WAIT_MS 3000
+ * attend que les connexions aient tout envoye et que le broker ait accuse leurs QoS 1 (mqtt_wait_drained, au plus
+ * MQTT_DRAIN_WAIT_MS). Mesure le 2026-12-03 sur l'ATOM (16 programmes, Wi-Fi a 300 ms de RTT) : les 17 annonces
+ * lancees d'un coup faisaient tomber le tas sous 100 o, et l'etat et la liste, publies juste avant, ne trouvaient
+ * plus de quoi s'ecrire. Passe le delai, on publie quand meme : un echec arme le nouvel essai. */
 /* Publie l'etat des horaires (vers les deux brokers, ou le cloud seul a sa reconnexion) et, avec discovery, leurs
  * annonces HA. Un message par lot, vide hors LOCK avant le suivant (comme pub_bulk). Jamais sous le LOCK : la
  * copie des horaires prend leur propre verrou (ordre : jamais celui des horaires en tenant celui des volets).
@@ -2612,10 +2611,11 @@ static bool publish_sched_list(bool cloud_only) {
  * la liste et les annonces sont retenus, les republier ne change que ce qui manquait. */
 static void publish_sched(bool discovery, bool cloud_only) {
     if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;   /* aucune connexion : chacune republie a son retour */
-    if (discovery) mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);   /* les annonces d'avant (appareils, connexion) sont parties */
+    if (discovery) mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   /* les annonces d'avant (appareils, connexion) sont parties */
     sched_prog_t *progs = malloc(SCHED_MAX * sizeof(*progs));
     if (!progs) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); sched_publish_failed(); return; }
     bool ok = true;
+    memstage("S-attente");
     sched_opts_t o; uint32_t gen = 0; int n = sched_snapshot(progs, &o, &gen);
     char *st = sched_state_json(progs, n, &o, gen);
     if (!st) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); ok = false; }
@@ -2631,7 +2631,10 @@ static void publish_sched(bool discovery, bool cloud_only) {
     UNLOCK();
     free(st);   /* copie dans la file */
     if (!pub_flush()) ok = false;
+    memstage("S-etat");
+    mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   /* l'etat est parti : la liste, publiee hors file, ne le double pas */
     if (!publish_sched_list(cloud_only)) ok = false;
+    memstage("S-liste");
     if (ha) {
         int upto = n > s_sched_announced ? n : s_sched_announced;
         bool announced = true;
@@ -2640,7 +2643,7 @@ static void publish_sched(bool discovery, bool cloud_only) {
             char topic[96], uid[48], cmd[96];
             snprintf(uid, sizeof(uid), "openprofalux_sched_%d", i + 1);
             snprintf(topic, sizeof(topic), "homeassistant/switch/%s/config", uid);
-            mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);   /* une annonce a la fois : la precedente est partie et accusee */
+            mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   /* une annonce a la fois : la precedente est partie et accusee */
             LOCK();
             if (i < n) {
                 char label[SCHED_LABEL_LEN], name[SCHED_LABEL_LEN + 24], tpl[160];
@@ -2678,6 +2681,10 @@ static void sched_cmd_result(const char *what, sched_set_rc_t rc, const char *er
  * lot vide hors LOCK (pub_flush) avant le suivant. Tout empile d'un coup depassait PUB_DEFER_BUDGET
  * des une douzaine de volets : 24 volets aux noms courts perdaient 15 annonces, a chaque connexion,
  * sans reessai (revue de la PR #124). Un lot = un appareil, toujours tres en dessous du budget.
+ * Chaque lot attend que le precedent soit parti et accuse (mqtt_wait_drained) : mesure du 2026-12-03 sur
+ * l'ATOM (build de diagnostic, memstage), les annonces de 4 volets et 7 piles de telecommandes enchainees a
+ * la reconnexion faisaient tomber le tas a 16 o, non par les copies en file (2 Ko au plus) mais par les trames
+ * en vol sur les deux connexions (tampons Wi-Fi, chiffrement, pbufs TCP).
  * L'index est relu sous LOCK a chaque tour : la liste peut changer entre deux lots. */
 typedef void (*bulk_fn)(int i);
 static void announce_volet_at(int i) { announce_one(&s_volets[i]); }
@@ -2686,6 +2693,7 @@ static void resync_volet_at(int i)   { publish_volet_state(&s_volets[i]); }
 static void resync_batt_at(int i)    { publish_batt_state(&s_remotes[i]); }
 static void pub_bulk(const int *count, bulk_fn fn, bool cloud_only) {
     for (int i = 0;; i++) {
+        mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   /* un lot a la fois : le precedent est parti et accuse */
         LOCK();
         bool more = i < *count;
         if (more) { s_pub_cloud_only = cloud_only; fn(i); s_pub_cloud_only = false; }
@@ -2713,17 +2721,18 @@ void shutters_mqtt_announce(const char *device) {
 }
 
 static void announce_all(void) {
-    LOCK();
-    announce_extras();           /* switch "Ecoute RF permanente" + capteur "Derniere trame" */
-    announce_update();           /* entite update HA (firmware) */
-    UNLOCK();
-    pub_flush();                 /* publie la decouverte HORS LOCK (anti-deadlock a la connexion) */
+    memstage("A-debut");
+    pub_bulk(&s_extras_n, announce_extra_at, false);   /* ecoute RF, derniere trame, entite update (un lot chacune) */
+    memstage("A-extras");
     pub_bulk(&s_nvolets, announce_volet_at, false);
+    memstage("A-volets");
     pub_bulk(&s_nremotes, announce_batt_at, false);
+    memstage("A-piles");
     /* horaires : etat + interrupteurs HA. A chaque connexion, toutes les places au-dela de la liste sont effacees :
      * un effacement perdu pendant une deconnexion (file d'envoi videe) serait sinon oublie pour de bon. */
     s_sched_announced = SCHED_MAX;
     publish_sched(true, false);
+    memstage("A-horaires");
     /* NB : plus de flush en masse du ring ici. Les frames/log/<slot> sont QoS1 RETAINED
      * (le broker les garde deja) + persistees en SPIFFS ; re-pousser tout le ring (jusqu'a
      * 1000 QoS1) SOUS LOCK dans la tache MQTT tenait le LOCK trop longtemps -> httpd/commandes
@@ -2752,7 +2761,9 @@ static void resync_all(void) {
     s_pub_cloud_only = false;
     UNLOCK();
     pub_flush();
+    memstage("R-etats");
     publish_sched(false, true);  /* horaires (portail) */
+    memstage("R-horaires");
     ESP_LOGI(TAG, "cloud : etat de %d appareil(s), %d telecommande(s), version et ecoute republies", s_nvolets, s_nremotes);
 }
 

@@ -65,6 +65,7 @@ idf_component_register(
         "cc1101.c"
         "wifi_bridge.c"
         "mqtt_bridge.c"
+        "mqtt_subs.c"
         "tls_pool.c"
         "tls_budget.c"
         "memprobe.c"

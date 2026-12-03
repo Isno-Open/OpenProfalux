@@ -43,12 +43,13 @@ cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
 
 Mesuré le 2026-12-02 : 4 825 o au pire, 2 985 o avec des noms ordinaires de 23 caractères.
 
-La chaîne d'émission a deux files bornées, et un message qui ne tient pas dans l'une d'elles est perdu à chaque
-envoi : la file différée de `shutters.c` (`PUB_DEFER_BUDGET`, 6 Ko) et la file d'envoi de chaque connexion
-(`MQTT_OUTBOX_BUDGET`, 6 Ko, `mqtt_bridge.h`). `shutters.c` vérifie à la compilation que `SCHED_STATUS_JSON_MAX`,
-plus le topic le plus long (`MQTT_TOPIC_MAX`) et les surcoûts de chaque file, y entre. Ce banc vérifie que le texte
-réel ne dépasse pas `SCHED_STATUS_JSON_MAX`. Au-delà des files, esp-mqtt envoie un message plus grand que son tampon
-par morceaux (QoS 0, sans copie), et le broker ne limite pas la taille des messages.
+La liste ne passe plus par les files d'émission (bornées à 6 Ko chacune) : `publish_sched_list` la publie
+directement depuis son texte, connexion par connexion (`mqtt_pub_retained_direct`, `mqtt_bridge.c`), en QoS 0
+retenu, et esp-mqtt l'envoie par morceaux de son tampon, sans copie. Mesuré le 2026-12-03 sur l'ATOM : par les
+files, elle était copiée trois fois (file différée, puis une copie par connexion), et juste après une reconnexion
+la copie ne trouvait plus de bloc libre de 2,8 Ko (« message perdu (openprofalux/sched/list) »). Le broker ne
+limite pas la taille des messages. Ce banc vérifie que le texte réel ne dépasse pas `SCHED_STATUS_JSON_MAX`, la
+limite de réception ci-dessous.
 
 ## Et au retour
 

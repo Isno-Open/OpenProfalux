@@ -477,6 +477,8 @@ void app_main(void) {
         if (++hb >= 1200) { hb = 0;
             /* Premier battement (~60 s) : tout tourne, la RAM libre est representative. Le ring RF
              * et les sets de hops prennent leur taille d'apres elle (shutters_size_from_ram). */
+            memstage("battement");
+            mqtt_diag_outbox_log();
             memprobe("battement-avant");
             shutters_size_from_ram();
             memprobe("battement-anneau");
