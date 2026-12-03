@@ -2777,6 +2777,14 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
         sched_set_rc_t rc = SCHED_SET_NOT_SAVED;
         if (body) { memcpy(body, data, (size_t)len); body[len] = '\0'; rc = sched_set_json(body, err, sizeof(err)); }
         free(body);
+        /* Refus : la raison part d'abord (non retenue), puis sched/list est republiee telle quelle. Sans elle, le
+         * portail prendrait cette republication pour l'accord du boitier. */
+        if (rc != SCHED_SET_OK) {
+            LOCK();
+            pub_defer(OPF_ROOT SCHED_TOPIC_REFUSED, err, 0, 0);
+            UNLOCK();
+            pub_flush();
+        }
         sched_cmd_result("liste", rc, err);
         return;
     }

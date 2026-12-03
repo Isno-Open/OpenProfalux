@@ -117,14 +117,15 @@ Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assi
   le format de l'API et de la sauvegarde.
 - **Home Assistant et le portail cloud** : le boîtier annonce un interrupteur « Simulation de présence » et un par
   programme, nommé par son libellé (« Programme 1 : lun.-ven. 07:30 ouvrir Chambre Parents »). Le portail montre
-  les mêmes interrupteurs dans l'onglet Horaires de la page du boîtier. Les programmes se composent toujours
-  dans l'onglet du boîtier. En MQTT, sous `openprofalux/` :
+  la simulation de présence, et ses programmes dans l'onglet Horaires de la page du boîtier, où ils se composent
+  aussi : il lit `sched/list` et renvoie la liste entière par `sched/set`. En MQTT, sous `openprofalux/` :
 
   | Topic | Sens | Contenu |
   |---|---|---|
   | `sched/state` | publié, retenu | `{"presence","ecart","max","programmes":[{"index","actif","libelle"}]}` |
   | `sched/list` | publié, retenu | la liste complète, le même JSON que `GET /api/sched` (tous les champs de chaque programme, limites) : ce que le portail affiche et modifie, puis renvoie par `sched/set` |
   | `sched/set` | reçu | la liste entière, le même JSON que `POST /api/sched` (mêmes refus) |
+  | `sched/refused` | publié, non retenu | la raison d'un refus de `sched/set`, en clair, publiée avant `sched/list` |
   | `sched/presence/set` | reçu | `ON` ou `OFF` |
   | `sched/program/<n>/set` | reçu | `ON` ou `OFF`, `n` = 1 pour le premier ; activer recontrôle la cible |
 

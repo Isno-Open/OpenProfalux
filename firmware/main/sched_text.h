@@ -31,12 +31,16 @@ int sched_label(const sched_prog_t *p, char *buf, size_t len);
  *   sched/list                 liste complete retenue, le JSON de GET /api/sched (sched_status_json), publiee avec
  *                              sched/state : ce que lit le portail pour afficher et modifier les programmes
  *   sched/set                  la liste entiere, le meme JSON que POST /api/sched
+ *   sched/refused              NON retenu : la raison d'un refus de sched/set, en clair (le texte d'un refus de
+ *                              POST /api/sched), publiee AVANT la republication de sched/list : le portail sait
+ *                              ainsi que la liste republiee n'est pas celle qu'il a envoyee
  *   sched/presence/set         ON | OFF : simulation de presence
  *   sched/program/<n>/set      ON | OFF : programme n (1 = le premier) actif ou non */
 #define SCHED_TOPIC_ROOT         "sched/"
 #define SCHED_TOPIC_STATE        SCHED_TOPIC_ROOT "state"
 #define SCHED_TOPIC_LIST         SCHED_TOPIC_ROOT "list"
 #define SCHED_TOPIC_SET          SCHED_TOPIC_ROOT "set"
+#define SCHED_TOPIC_REFUSED      SCHED_TOPIC_ROOT "refused"
 #define SCHED_TOPIC_PRESENCE_SET SCHED_TOPIC_ROOT "presence/set"
 #define SCHED_TOPIC_PROGRAM      SCHED_TOPIC_ROOT "program/"
 
