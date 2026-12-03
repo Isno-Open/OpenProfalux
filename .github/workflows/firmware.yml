@@ -606,6 +606,10 @@ jobs:
           if cmp -s /tmp/index.ts.orig src/index.ts; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if npm test; then echo "les essais n'ont pas vu la lecture des horaires retiree"; exit 1; fi
           cp /tmp/index.ts.orig src/index.ts
+      # Horaires composes sur le portail (schedule-list.ts) : chaque controle retire A L'APPEL doit faire echouer les essais
+      - name: temoins de mutation de la liste des horaires
+        working-directory: cloud-plugin
+        run: bash test/mutations.sh
 
   # La confirmation d'une trame recue par une seconde identique (rx_confirm.c) :
   # voir firmware/test/rx-confirm/README.md. Pure, un simple gcc suffit (issue #39).

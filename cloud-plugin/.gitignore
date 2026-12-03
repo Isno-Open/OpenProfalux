@@ -2,3 +2,5 @@ node_modules/
 dist/
 # engendre depuis firmware/main/web/profiles.json (scripts/gen-kinds.ts)
 src/kinds.generated.ts
+# engendre depuis les sources C du firmware (scripts/gen-sched.ts)
+src/sched.generated.ts

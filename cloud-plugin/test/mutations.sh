@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Temoins de mutation des horaires du portail : chaque controle est retire A L'APPEL (pas dans sa regle), et les
+# essais doivent alors echouer. Un controle que personne n'appelle ne protege rien ; un essai qui reste vert sans
+# lui ne le mesure pas. Lance par la CI (banc-cloud-plugin) depuis cloud-plugin/, apres un npm test vert.
+#   bash test/mutations.sh
+set -u
+cd "$(dirname "$0")/.."
+
+failed=0
+# mutate <fichier> <texte exact> <remplacement> <ce que la mutation retire>
+mutate() {
+  local file="$1" from="$2" to="$3" what="$4"
+  cp "$file" "$file.orig"
+  if ! python3 - "$file" "$from" "$to" <<'EOF'
+import sys
+path, old, new = sys.argv[1:4]
+s = open(path, encoding="utf-8").read()
+if s.count(old) != 1:
+    sys.exit(f"motif trouve {s.count(old)} fois au lieu d'une : a mettre a jour")
+open(path, "w", encoding="utf-8").write(s.replace(old, new))
+EOF
+  then
+    echo "MUTATION NON APPLIQUEE : $what ($file)"; failed=1
+  elif ! npm run build >/dev/null 2>&1; then
+    # un temoin qui ne compile plus ne mesure rien : c'est un essai qui doit voir le controle manquer
+    echo "MUTATION QUI NE COMPILE PAS : $what ($file)"; failed=1
+  elif npm test >/dev/null 2>&1; then
+    echo "ESSAIS VERTS SANS : $what ($file)"; failed=1
+  else
+    echo "ok, les essais voient : $what"
+  fi
+  mv "$file.orig" "$file"
+}
+
+mutate src/index.ts "  if (list) return list;" "  if (list) void 0;" "la lecture de sched/list"
+mutate src/index.ts "  if (refusal) return refusal;" "  if (refusal) void 0;" "la lecture du refus (sched/refused)"
+mutate src/index.ts "noteScheduleDevice(box, device, { name, type, role })" "...[]" "les appareils du boitier comme options"
+mutate src/index.ts "noteScheduleDevice(box, device, null)" "...[]" "le retrait d'un appareil des options"
+mutate src/index.ts "  writeList: writeScheduleList," "  writeList: () => null," "l'envoi de la liste"
+mutate src/schedule-list.ts "return fitsBox(payload) ? { path: SCHED_TOPIC.set, payload } : null;" "return { path: SCHED_TOPIC.set, payload };" "la limite de taille du boitier"
+mutate src/schedule-list.ts ".filter(([id, k]) => PROGRAMMABLE.includes(k) || b.targets.has(id))" "" "l'exclusion des portails"
+mutate src/schedule-list.ts "const doc = boxes.get(target.box)?.doc;" "const doc = boxes.get(target.box)?.doc ?? { presence: false, jitter: SCHED_JITTER.min };" "le refus d'ecrire sans presence ni ecart lus"
+mutate src/schedule-list.ts "  b.doc = { presence, jitter };" "" "la presence et l'ecart gardes pour sched/set"
+mutate src/schedule-list.ts "|| !isAction(action) ||" "|| typeof action !== \"string\" ||" "le controle de l'ordre lu"
+mutate src/schedule-list.ts "!intIn(jitter, SCHED_JITTER.min, SCHED_JITTER.max)" "typeof jitter !== \"number\"" "les bornes de l'ecart lu"
+mutate src/schedules.ts "  for (let n = 1; n <= SCHED_MAX; n++) facts.push({ fact: FACT.gone, device: programDevice(n) });" "" "le retrait des anciennes cartes de programme"
+mutate scripts/gen-sched.ts "const w = words.get(n), t = texts.get(n);" "const w = words.get(n) ?? camel(n, \"SCHED_\"), t = texts.get(n);" "le refus d'un ordre sans mot dans le firmware (mot invente a la place)"
+
+exit $failed
