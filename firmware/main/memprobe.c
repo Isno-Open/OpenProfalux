@@ -107,7 +107,57 @@ void memtrace_poll(void) {
     s_ready = false;
 }
 
+/* ── Plus bas entre deux etapes (voir memstage) ── */
+#include <string.h>
+static memprobe_ctx_fn s_ctx_fn;
+static volatile uint32_t s_stage_low = UINT32_MAX;
+static uint32_t s_ctx_low[MEMPROBE_CTX_N];
+static const char *s_stage = "demarrage";
+static portMUX_TYPE s_stage_mux = portMUX_INITIALIZER_UNLOCKED;
+#define MEMSTAGE_SAMPLE_MS 2
+static void stage_sampler(void *arg) {
+    (void)arg;
+    for (;;) {
+        uint32_t f = esp_get_free_heap_size();
+        if (f < s_stage_low) {
+            uint32_t c[MEMPROBE_CTX_N] = {0};
+            if (s_ctx_fn) s_ctx_fn(c);
+            taskENTER_CRITICAL(&s_stage_mux);
+            if (f < s_stage_low) { s_stage_low = f; memcpy(s_ctx_low, c, sizeof(c)); }
+            taskEXIT_CRITICAL(&s_stage_mux);
+        }
+        vTaskDelay(pdMS_TO_TICKS(MEMSTAGE_SAMPLE_MS));
+    }
+}
+void memprobe_set_ctx(memprobe_ctx_fn fn) {
+    s_ctx_fn = fn;
+    static bool started;
+    if (!started) {
+        started = true;
+        heap_caps_monitor_local_minimum_free_size_start();
+        xTaskCreate(stage_sampler, "memstage", 2048, NULL, 20, NULL);
+    }
+}
+void memstage(const char *label) {
+    uint32_t c[MEMPROBE_CTX_N];
+    taskENTER_CRITICAL(&s_stage_mux);
+    uint32_t low = s_stage_low; memcpy(c, s_ctx_low, sizeof(c));
+    s_stage_low = UINT32_MAX;
+    const char *prev = s_stage; s_stage = label;
+    taskEXIT_CRITICAL(&s_stage_mux);
+    uint32_t exact = esp_get_minimum_free_heap_size();   /* local : depuis l'etape precedente */
+    heap_caps_monitor_local_minimum_free_size_stop();
+    heap_caps_monitor_local_minimum_free_size_start();
+    ESP_LOGW(TAG, "MEMSTAGE %s->%s t=%u min=%u ech=%u libre=%u bloc=%u ctx=%u,%u,%u,%u,%u,%u,%u", prev, label,
+             (unsigned)(esp_timer_get_time() / 1000), (unsigned)exact, (unsigned)low,
+             (unsigned)esp_get_free_heap_size(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
+             (unsigned)c[0], (unsigned)c[1], (unsigned)c[2], (unsigned)c[3], (unsigned)c[4], (unsigned)c[5],
+             (unsigned)c[6]);
+}
+
 #else
+void memstage(const char *label) { (void)label; }
+void memprobe_set_ctx(memprobe_ctx_fn fn) { (void)fn; }
 void memprobe(const char *label) { (void)label; }
 void memtrace_window(const char *why, uint32_t ms, bool leaks) { (void)why; (void)ms; (void)leaks; }
 void memtrace_poll(void) {}
