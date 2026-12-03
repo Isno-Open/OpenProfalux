@@ -86,11 +86,29 @@ type BoxSchedule = {
   targets: Map<string, TargetKind>;
   /** simulation de presence et ecart de la derniere liste : sched/set les exige */
   doc: { presence: boolean; jitter: number } | null;
+  /** par programme publie (meme rang), sa position de reserve hors ordre position, et ce qui l'identifie */
+  kept: readonly KeptPosition[];
 };
+/** Position qu'un programme hors ordre position garde sur le boitier (l'interface du boitier en met une a chaque
+ *  programme) : invisible dans l'editeur, elle est pourtant comparee par sched_same_program. La perdre a l'envoi
+ *  ferait passer le programme pour modifie, et sched_carry_last le rearmerait : enregistre pendant la minute ou il
+ *  vient de partir, il repartirait (revue Codex de #173, reproduit sur sched.c). */
+type KeptPosition = { key: string; position: number };
+/** Ce qui identifie un programme pour sched_same_program, position mise a part. */
+const programKey = (on: boolean, days: number, time: string, target: string, action: string, vary: boolean): string =>
+  JSON.stringify([on, days, time, target, action, vary]);
+/** La position de reserve d'un programme identique a un publie : au meme rang d'abord, puis au premier libre, chaque
+ *  publie ne servant qu'une fois (l'appariement de sched_carry_last). undefined : programme nouveau ou modifie. */
+function keptPosition(kept: readonly KeptPosition[], used: boolean[], index: number, key: string): number | undefined {
+  const at = kept[index]?.key === key && !used[index] ? index : kept.findIndex((k, i) => !used[i] && k.key === key);
+  if (at < 0) return undefined;
+  used[at] = true;
+  return kept[at]!.position;
+}
 const boxes = new Map<string, BoxSchedule>();
 const boxOf = (box: string): BoxSchedule => {
   let b = boxes.get(box);
-  if (!b) { b = { devices: new Map(), targets: new Map(), doc: null }; boxes.set(box, b); }
+  if (!b) { b = { devices: new Map(), targets: new Map(), doc: null, kept: [] }; boxes.set(box, b); }
   return b;
 };
 /** Oublie tout ce que le plugin garde des boitiers (essais). */
@@ -142,6 +160,7 @@ export function readScheduleList(box: string, path: string, payload: string): Fa
   if (typeof presence !== "boolean" || !intIn(jitter, SCHED_JITTER.min, SCHED_JITTER.max) || !Array.isArray(programs) || programs.length > SCHED_MAX) return [];
   const items: ListItem[] = [];
   const targets = new Map<string, TargetKind>();
+  const kept: KeptPosition[] = [];
   for (const p of programs) {
     if (!isObj(p)) return [];
     const on = p[FW_FIELD.on], days = p[FW_FIELD.days], time = p[FW_FIELD.time], target = p[FW_FIELD.target];
@@ -152,12 +171,15 @@ export function readScheduleList(box: string, path: string, payload: string): Fa
     const pos = action !== SCHED_ACTION.pos ? undefined : intIn(position, 0, SCHED_POS_MAX) ? position : null;
     if (pos === null) return [];
     targets.set(target, kind);
+    // hors ordre position, le firmware ramene une valeur hors bornes a 0 (sched_task.c parse) : la meme ici
+    kept.push({ key: programKey(on, days, time, target, action, vary), position: intIn(position, 0, SCHED_POS_MAX) ? position : 0 });
     items.push({ [LIST_KEY.enabled]: on, [LIST_KEY.device]: target, [LIST_KEY.order]: action,
       ...(pos !== undefined ? { [LIST_KEY.position]: pos } : {}), [LIST_KEY.time]: time, [LIST_KEY.days]: days, [LIST_KEY.vary]: vary });
   }
   const b = boxOf(box);
   b.doc = { presence, jitter };
   b.targets = targets;
+  b.kept = kept;
   return [{ fact: FACT.list, list: SCHED_LIST_ID, items, options: { [LIST_KEY.device]: deviceOptions(b) } }];
 }
 
@@ -176,18 +198,21 @@ export const fitsBox = (payload: string): boolean => new TextEncoder().encode(pa
  *  liste, presence et ecart du boitier pas encore lus, element mal forme, ou message trop long pour lui. */
 export function writeScheduleList(target: { box: string }, list: string, items: readonly ListItem[]): FamilyCommand | null {
   if (list !== SCHED_LIST_ID) return null;
-  const doc = boxes.get(target.box)?.doc;
-  if (!doc) return null;
+  const b = boxes.get(target.box);
+  const doc = b?.doc;
+  if (!b || !doc) return null;
   const programs: Record<string, ListValue>[] = [];
-  for (const it of items) {
+  const used: boolean[] = [];
+  for (const [index, it] of items.entries()) {
     const on = it[LIST_KEY.enabled], device = it[LIST_KEY.device], order = it[LIST_KEY.order], position = it[LIST_KEY.position];
     const time = it[LIST_KEY.time], days = it[LIST_KEY.days], vary = it[LIST_KEY.vary];
     if (typeof on !== "boolean" || typeof device !== "string" || !isAction(order) || typeof time !== "string" || typeof days !== "number" || typeof vary !== "boolean") return null;
     const isPos = order === SCHED_ACTION.pos;
     if (isPos && typeof position !== "number") return null;
-    // la position n'a de sens que pour l'ordre position : ailleurs, le firmware ne la lit pas (sched_task.c parse)
+    // hors ordre position, la position ne se saisit pas : celle que le programme inchange avait, sinon aucune
+    const pos = isPos && typeof position === "number" ? position : isPos ? undefined : keptPosition(b.kept, used, index, programKey(on, days, time, device, order, vary));
     programs.push({ [FW_FIELD.on]: on, [FW_FIELD.days]: days, [FW_FIELD.time]: time, [FW_FIELD.target]: device, [FW_FIELD.action]: order,
-      ...(isPos && typeof position === "number" ? { [FW_FIELD.position]: position } : {}), [FW_FIELD.vary]: vary });
+      ...(pos !== undefined ? { [FW_FIELD.position]: pos } : {}), [FW_FIELD.vary]: vary });
   }
   const payload = JSON.stringify({ [FW_FIELD.presence]: doc.presence, [FW_FIELD.jitter]: doc.jitter, [FW_FIELD.programs]: programs });
   return fitsBox(payload) ? { path: SCHED_TOPIC.set, payload } : null;

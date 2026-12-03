@@ -69,24 +69,37 @@ function enumMembers(src: string, file: string, name: string): [string, number][
 const camel = (cName: string, prefix: string): string =>
   cName.slice(prefix.length).toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 
+/** Identifiants C du firmware dont le generateur depend : declares ici une fois, chacun avec son role. */
+export const C_NAME = {
+  /** sentinelle de sched_action_t (nombre d'ordres), qui n'est pas un ordre */
+  actionCount: "SCHED_ACTION_COUNT",
+  /** prefixes retires pour nommer un ordre ou une nature de cible (SCHED_POS -> pos, SCHED_TARGET_ZONE -> zone) */
+  actionPrefix: "SCHED_",
+  targetKindPrefix: "SCHED_TARGET_",
+  /** le type qu'une horaire peut viser : shutters.c compare le type d'une cible a TYPE_VOLET */
+  shutterType: "TYPE_VOLET",
+  centralRole: "COVER_ROLE_CENTRAL",
+  zoneRole: "COVER_ROLE_ZONE",
+} as const;
+
 /** Ce que le plugin lit du firmware, verifie : chaque ordre a son mot et son libelle, chaque sujet existe. */
 export function schedOf(s: SchedSources) {
   const H = "sched.h", TH = "sched_text.h", TC = "sched_text.c", TK = "sched_task.c", CA = "cover_attrs.c";
-  const actions = enumMembers(s[H], H, "sched_action_t").filter(([n]) => n !== "SCHED_ACTION_COUNT");
+  const actions = enumMembers(s[H], H, "sched_action_t").filter(([n]) => n !== C_NAME.actionCount);
   const words = designated(s[TK], TK, "ACTION_CMD"), texts = designated(s[TC], TC, "SCHED_ACTION_TXT");
   const action: Record<string, string> = {}, actionText: Record<string, string> = {};
   for (const [n] of actions) {
     const w = words.get(n), t = texts.get(n);
     if (!w || !t) throw new Error(`ordre ${n} : mot (${TK} ACTION_CMD) ou libelle (${TC} SCHED_ACTION_TXT) absent`);
-    action[camel(n, "SCHED_")] = w;
-    actionText[camel(n, "SCHED_")] = t;
+    action[camel(n, C_NAME.actionPrefix)] = w;
+    actionText[camel(n, C_NAME.actionPrefix)] = t;
   }
-  const targetKind = Object.fromEntries(enumMembers(s[H], H, "sched_target_kind_t").map(([n, v]) => [camel(n, "SCHED_TARGET_"), v]));
+  const targetKind = Object.fromEntries(enumMembers(s[H], H, "sched_target_kind_t").map(([n, v]) => [camel(n, C_NAME.targetKindPrefix), v]));
   const types = designated(s[CA], CA, "DEV_TYPE_NAMES"), roles = designated(s[CA], CA, "COVER_ROLE_NAMES");
   // la regle du firmware : une cible est un volet si son type est TYPE_VOLET (shutters.c, shutters_target_kind)
-  const shutterType = types.get("TYPE_VOLET");
-  const central = roles.get("COVER_ROLE_CENTRAL"), zone = roles.get("COVER_ROLE_ZONE");
-  if (!shutterType || !central || !zone) throw new Error(`${CA} : nom du type TYPE_VOLET ou des roles centrale et zone absent`);
+  const shutterType = types.get(C_NAME.shutterType);
+  const central = roles.get(C_NAME.centralRole), zone = roles.get(C_NAME.zoneRole);
+  if (!shutterType || !central || !zone) throw new Error(`${CA} : nom du type ${C_NAME.shutterType} ou des roles centrale et zone absent`);
   return {
     max: intDefine(s[H], H, "SCHED_MAX"),
     positionMax: intDefine(s[H], H, "SCHED_POS_MAX"),

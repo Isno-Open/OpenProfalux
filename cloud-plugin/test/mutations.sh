@@ -39,11 +39,12 @@ mutate src/index.ts "noteScheduleDevice(box, device, null)" "...[]" "le retrait 
 mutate src/index.ts "  writeList: writeScheduleList," "  writeList: () => null," "l'envoi de la liste"
 mutate src/schedule-list.ts "return fitsBox(payload) ? { path: SCHED_TOPIC.set, payload } : null;" "return { path: SCHED_TOPIC.set, payload };" "la limite de taille du boitier"
 mutate src/schedule-list.ts ".filter(([id, k]) => PROGRAMMABLE.includes(k) || b.targets.has(id))" "" "l'exclusion des portails"
-mutate src/schedule-list.ts "const doc = boxes.get(target.box)?.doc;" "const doc = boxes.get(target.box)?.doc ?? { presence: false, jitter: SCHED_JITTER.min };" "le refus d'ecrire sans presence ni ecart lus"
+mutate src/schedule-list.ts "  const doc = b?.doc;" "  const doc = b?.doc ?? { presence: false, jitter: SCHED_JITTER.min };" "le refus d'ecrire sans presence ni ecart lus"
 mutate src/schedule-list.ts "  b.doc = { presence, jitter };" "" "la presence et l'ecart gardes pour sched/set"
 mutate src/schedule-list.ts "|| !isAction(action) ||" "|| typeof action !== \"string\" ||" "le controle de l'ordre lu"
 mutate src/schedule-list.ts "!intIn(jitter, SCHED_JITTER.min, SCHED_JITTER.max)" "typeof jitter !== \"number\"" "les bornes de l'ecart lu"
+mutate src/schedule-list.ts ": keptPosition(b.kept, used, index, programKey(on, days, time, device, order, vary));" ": undefined;" "la position de reserve d'un programme inchange"
 mutate src/schedules.ts "  for (let n = 1; n <= SCHED_MAX; n++) facts.push({ fact: FACT.gone, device: programDevice(n) });" "" "le retrait des anciennes cartes de programme"
-mutate scripts/gen-sched.ts "const w = words.get(n), t = texts.get(n);" "const w = words.get(n) ?? camel(n, \"SCHED_\"), t = texts.get(n);" "le refus d'un ordre sans mot dans le firmware (mot invente a la place)"
+mutate scripts/gen-sched.ts "const w = words.get(n), t = texts.get(n);" "const w = words.get(n) ?? camel(n, C_NAME.actionPrefix), t = texts.get(n);" "le refus d'un ordre sans mot dans le firmware (mot invente a la place)"
 
 exit $failed

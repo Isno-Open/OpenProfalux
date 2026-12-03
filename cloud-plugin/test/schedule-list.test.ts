@@ -4,7 +4,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { family } from "../src/index.js";
-import { SCHED_LIST, SCHED_LIST_ID, LIST_KEY, clearScheduleBoxes, writeScheduleList, readScheduleList, fitsBox } from "../src/schedule-list.js";
+import { SCHED_LIST, SCHED_LIST_ID, LIST_KEY, clearScheduleBoxes, noteScheduleDevice, writeScheduleList, readScheduleList, fitsBox } from "../src/schedule-list.js";
 import { SCHED_ACTION, SCHED_LIST_PAYLOAD_MAX, SCHED_MAX, SCHED_POS_MAX, SCHED_TOPIC } from "../src/sched.generated.js";
 import { schedOf, readSchedSources, SCHED_SOURCES, type SchedSources } from "../scripts/gen-sched.js";
 import { FACT, type ListItem } from "../opencloudapp/server/src/family-contract.js";
@@ -120,7 +120,7 @@ test("envoi : la liste modifiee part sur sched/set, non retenue, au format du fi
   assert.deepEqual([topic, retain], [`${ROOT}/${BOX}/${SCHED_TOPIC.set}`, false]);
   // presence et ecart : ceux que le boitier a publies (sched/set les exige) ; position seulement pour l'ordre position.
   // Ce texte, passe a sched_set_json (sched_task.c compile sur PC), est accepte (rc 0), mesure le 2026-12-03.
-  assert.equal(payload, '{"presence":true,"ecart":20,"programmes":[{"actif":true,"jours":31,"heure":"07:30","cible":"Chambre_Parents","action":"up","varier":true},'
+  assert.equal(payload, '{"presence":true,"ecart":20,"programmes":[{"actif":true,"jours":31,"heure":"07:30","cible":"Chambre_Parents","action":"up","position":50,"varier":true},'
     + '{"actif":false,"jours":127,"heure":"21:00","cible":"Salon","action":"pos","position":30,"varier":false},'
     + '{"actif":true,"jours":1,"heure":"12:00","cible":"Bureau","action":"stop","varier":false}]}');
   // le boitier republie sa liste (publication du moment, pas un retenu rejoue)
@@ -146,8 +146,26 @@ test("refus du boitier : sa raison, publiee sur sched/refused avant la republica
   assert.notDeepEqual(msg(SCHED_TOPIC.refused, "vieux refus", true).refused, []);
 });
 
+test("position de reserve : un programme inchange la garde (sched_same_program la compare), un modifie la perd", () => {
+  readScheduleList(BOX, SCHED_TOPIC.list, LIST);
+  const sent = (items: readonly ListItem[]): Record<string, unknown>[] =>
+    JSON.parse(writeScheduleList({ box: BOX }, SCHED_LIST_ID, items)!.payload).programmes;
+  // inchange : sa position de reserve (50, mise par l'interface du boitier) repart telle quelle
+  assert.equal(sent(ITEMS)[0]!.position, 50);
+  // deplace au deuxieme rang (un programme ajoute devant) : reconnu quand meme, comme sched_carry_last
+  const added: ListItem = { enabled: true, device: "Salon", order: SCHED_ACTION.down, time: "06:00", days: 31, vary: false };
+  assert.deepEqual(sent([added, ...ITEMS]).map((p) => p.position), [undefined, 50, 30, 0]);
+  // modifie (autre heure) : plus le meme programme, pas de position inventee
+  assert.equal(sent([{ ...ITEMS[0]!, time: "07:45" }])[0]!.position, undefined);
+  // deux programmes identiques : la position de reserve d'un publie ne sert qu'une fois
+  assert.deepEqual(sent([ITEMS[0]!, ITEMS[0]!]).map((p) => p.position), [50, undefined]);
+});
+
 test("ecriture refusee tant que le boitier n'a pas publie sa presence et son ecart", () => {
   assert.equal(writeScheduleList({ box: "opf-inconnu" }, SCHED_LIST_ID, ITEMS), null);
+  // boitier dont on connait deja les appareils, mais pas encore la liste
+  noteScheduleDevice("opf-sans-liste", "Salon", { name: "Salon", type: "volet", role: null });
+  assert.equal(writeScheduleList({ box: "opf-sans-liste" }, SCHED_LIST_ID, ITEMS), null);
   assert.equal(writeScheduleList({ box: BOX }, "autre", ITEMS), null);
 });
 
