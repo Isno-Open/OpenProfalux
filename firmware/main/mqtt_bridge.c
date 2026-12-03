@@ -196,6 +196,27 @@ uint32_t mqtt_outbox_stack_free(void) {
     return m;
 }
 
+#define DRAIN_POLL_MS 20   /* attente de mqtt_local_wait_drained entre deux regards */
+bool mqtt_local_wait_drained(uint32_t timeout_ms) {
+    outbox_t *o = &s_out_local;
+    TickType_t until = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+    for (;;) {
+        bool idle = true;
+        if (o->lock && o->use) {
+            xSemaphoreTake(o->use, portMAX_DELAY);   /* aucune publication en cours pendant le regard */
+            xSemaphoreTake(o->lock, portMAX_DELAY);
+            idle = o->count == 0;
+            xSemaphoreGive(o->lock);
+            esp_mqtt_client_handle_t c = *o->client;
+            if (idle && c && *o->connected) idle = esp_mqtt_client_get_outbox_size(c) == 0;
+            xSemaphoreGive(o->use);
+        }
+        if (idle) return true;
+        if ((int32_t)(until - xTaskGetTickCount()) <= 0) return false;
+        vTaskDelay(pdMS_TO_TICKS(DRAIN_POLL_MS));
+    }
+}
+
 /* Rend le client a detruire, apres l'avoir retire de sa file (qui ne le touchera plus). */
 static esp_mqtt_client_handle_t outbox_detach(outbox_t *o) {
     if (o->use) xSemaphoreTake(o->use, portMAX_DELAY);
@@ -211,7 +232,7 @@ static esp_mqtt_client_handle_t outbox_detach(outbox_t *o) {
  * topic, quelle que soit la lenteur de la connexion. Le reste attend sa place (OUTBOX_WAIT_MS)
  * dans la limite de OUTBOX_DEPTH messages et OUTBOX_BUDGET octets, puis est compte perdu. */
 static int outbox_send(outbox_t *o, const char *topic, const char *payload, int qos, int retain) {
-    if (!o->lock || !*o->client || !*o->connected) return -1;
+    if (!o->lock || !*o->client || !*o->connected) return MQTT_PUB_OFFLINE;
     if (!payload) payload = "";
     size_t need = strlen(topic) + strlen(payload) + 2;
     TickType_t until = xTaskGetTickCount() + pdMS_TO_TICKS(OUTBOX_WAIT_MS);
@@ -229,7 +250,7 @@ static int outbox_send(outbox_t *o, const char *topic, const char *payload, int 
                 xSemaphoreGive(o->lock);
                 if (!p) break;
                 xTaskNotifyGive(o->task);
-                return 0;
+                return MQTT_PUB_QUEUED;
             }
         }
         if (o->count < OUTBOX_DEPTH && o->bytes + need <= OUTBOX_BUDGET) {
@@ -240,7 +261,7 @@ static int outbox_send(outbox_t *o, const char *topic, const char *payload, int 
                 o->count++; o->bytes += need;
             }
             xSemaphoreGive(o->lock);
-            if (ok) { xTaskNotifyGive(o->task); return 0; }
+            if (ok) { xTaskNotifyGive(o->task); return MQTT_PUB_QUEUED; }
             free(m.topic); free(m.payload);
             break;
         }
@@ -250,7 +271,7 @@ static int outbox_send(outbox_t *o, const char *topic, const char *payload, int 
     }
     o->dropped++;   /* journal hors verrou : il peut republier (publish_log) dans cette file */
     ESP_LOGW(TAG, "%s : message perdu (%s), %u depuis le demarrage", o->task_name, topic, (unsigned)o->dropped);
-    return -1;
+    return MQTT_PUB_LOST;
 }
 
 /* Reconnexion espacee : 10 s, puis 20, 40, 80, et 2 min au plus ; 10 s des qu'une
@@ -535,11 +556,11 @@ static void free_tls_certs(void) {
  * testee sur PC (firmware/test/cloud-topic). */
 #include "cloud_topic.h"
 /* Publie aussi sur le cloud si actif, avec le topic réécrit. Ne touche jamais le client local. */
-static void cloud_pub(const char *local_topic, const char *payload, int qos, int retain) {
-    if (!s_mqtt_cloud) return;
+static int cloud_pub(const char *local_topic, const char *payload, int qos, int retain) {
+    if (!s_mqtt_cloud) return MQTT_PUB_OFFLINE;
     char ct[MQTT_TOPIC_MAX];
-    if (cloud_topic_from_local(local_topic, s_cloud_id, s_cloud_base, ct, sizeof(ct)))
-        outbox_send(&s_out_cloud, ct, payload, qos, retain);
+    if (!cloud_topic_from_local(local_topic, s_cloud_id, s_cloud_base, ct, sizeof(ct))) return MQTT_PUB_OFFLINE;   /* reste local */
+    return outbox_send(&s_out_cloud, ct, payload, qos, retain);
 }
 
 int mqtt_bridge_start(const char *broker_uri, const char *client_id, const char *user, const char *pass) {
@@ -627,9 +648,7 @@ int mqtt_pub_state(const char *device, const char *json) {
 }
 
 int mqtt_pub_cloud(const char *topic, const char *payload, int qos, int retain) {
-    if (!s_mqtt_cloud) return -1;
-    cloud_pub(topic, payload, qos, retain);
-    return 0;
+    return cloud_pub(topic, payload, qos, retain);
 }
 
 static int64_t s_cloud_connected_at_us = 0;
@@ -640,8 +659,9 @@ uint32_t mqtt_cloud_connected_age_ms(void) {
 }
 
 int mqtt_pub_raw(const char *topic, const char *payload, int qos, int retain) {
-    cloud_pub(topic, payload, qos, retain);  /* cloud (si actif) ; "homeassistant/..." reste local */
-    return outbox_send(&s_out_local, topic, payload, qos, retain);
+    int cloud = cloud_pub(topic, payload, qos, retain);  /* cloud (si actif) ; "homeassistant/..." reste local */
+    int local = outbox_send(&s_out_local, topic, payload, qos, retain);
+    return cloud == MQTT_PUB_LOST ? MQTT_PUB_LOST : local;
 }
 
 /* Cause du dernier redemarrage, en mot stable (le portail la traduit) : ce que dit esp_reset_reason. */

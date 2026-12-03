@@ -69,7 +69,10 @@ export interface SchedProgram {
 /* Le meme, relu : nature de la cible, heure reelle du jour et execution du jour (si coche aujourd'hui). */
 export interface SchedProgramStatus extends SchedProgram { cible_type?: TargetKind; aujourdhui?: string; fait?: boolean }
 export interface SchedNext { programme: number; dans_jours: number; jour: string; heure: string }
-export interface SchedUpdate { presence: boolean; ecart: number; programmes: SchedProgram[] }
+/* generation : celle de la liste lue, sur laquelle la saisie est composee. Le boitier la change a chaque changement
+   accepte et a chaque demarrage ; il refuse une liste envoyee avec une autre que la sienne (« liste perimee ») : un
+   changement fait ailleurs entre-temps (HA, portail) ne s'efface pas en silence. */
+export interface SchedUpdate { presence: boolean; ecart: number; programmes: SchedProgram[]; generation: number }
 /* Les bornes du boitier (sched.h), relues plutot que recopiees. */
 export interface SchedLimits { programmes: number; ecart_min: number; ecart_max: number; position_max: number }
 export interface SchedStatus extends SchedUpdate {

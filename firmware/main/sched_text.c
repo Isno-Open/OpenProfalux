@@ -1,5 +1,6 @@
 /* sched_text : voir sched_text.h. */
 #include "sched_text.h"
+#include "json_out.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -78,4 +79,71 @@ int sched_program_from_topic(const char *rest) {
     }
     if (strcmp(rest + i, SCHED_PROGRAM_SET_SUFFIX)) return -1;
     return n - 1;
+}
+
+size_t sched_state_write(const sched_prog_t *progs, int n, const sched_opts_t *o, uint32_t generation, char *buf, size_t cap) {
+    json_out_t j;
+    json_out_init(&j, buf, cap);
+    json_out_obj_begin(&j, NULL);
+    json_out_bool(&j, "presence", o->presence);
+    json_out_int(&j, "ecart", o->jitter);
+    json_out_int(&j, "max", SCHED_MAX);
+    json_out_arr_begin(&j, "programmes");
+    for (int i = 0; i < n; i++) {
+        char label[SCHED_LABEL_LEN];
+        if (sched_label(&progs[i], label, sizeof(label)) < 0) { json_out_end(&j); return JSON_OUT_BAD; }
+        json_out_obj_begin(&j, NULL);
+        json_out_int(&j, "index", i + 1);
+        json_out_bool(&j, "actif", progs[i].on);
+        json_out_str(&j, "libelle", label);
+        json_out_obj_end(&j);
+    }
+    json_out_arr_end(&j);
+    json_out_int(&j, SCHED_JSON_GENERATION, generation);
+    json_out_obj_end(&j);
+    return json_out_end(&j);
+}
+
+size_t sched_ha_switch_write(const sched_ha_switch_t *s, char *buf, size_t cap) {
+    json_out_t j;
+    json_out_init(&j, buf, cap);
+    json_out_obj_begin(&j, NULL);
+    json_out_str(&j, "name", s->name);
+    json_out_str(&j, "unique_id", s->unique_id);
+    json_out_str(&j, "object_id", s->unique_id);
+    json_out_str(&j, "command_topic", s->command_topic);
+    json_out_str(&j, "state_topic", s->state_topic);
+    json_out_str(&j, "value_template", s->value_template);
+    json_out_str(&j, "payload_on", SCHED_SWITCH_ON);
+    json_out_str(&j, "payload_off", SCHED_SWITCH_OFF);
+    json_out_str(&j, "icon", s->icon);
+    json_out_str(&j, "availability_topic", s->availability_topic);
+    json_out_str(&j, "payload_available", s->payload_available);
+    json_out_str(&j, "payload_not_available", s->payload_not_available);
+    json_out_obj_begin(&j, "device");
+    json_out_arr_begin(&j, "identifiers");
+    json_out_str(&j, NULL, s->device_identifier);
+    json_out_arr_end(&j);
+    json_out_str(&j, "name", s->device_name);
+    json_out_str(&j, "manufacturer", s->manufacturer);
+    json_out_str(&j, "model", s->model);
+    json_out_obj_end(&j);
+    json_out_obj_end(&j);
+    return json_out_end(&j);
+}
+
+void sched_retry_failed(sched_retry_t *r, uint32_t now_ms) {
+    if (r->armed) return;   /* un essai attend deja : le delai ne grandit qu'a un echec d'essai */
+    r->delay_ms = !r->delay_ms ? SCHED_RETRY_FIRST_MS
+                : r->delay_ms >= SCHED_RETRY_MAX_MS / 2 ? SCHED_RETRY_MAX_MS : r->delay_ms * 2;
+    r->armed = true;
+    r->at_ms = now_ms + r->delay_ms;
+}
+
+void sched_retry_done(sched_retry_t *r) { *r = (sched_retry_t){ 0 }; }
+
+bool sched_retry_due(sched_retry_t *r, uint32_t now_ms) {
+    if (!r->armed || (int32_t)(now_ms - r->at_ms) < 0) return false;
+    r->armed = false;
+    return true;
 }

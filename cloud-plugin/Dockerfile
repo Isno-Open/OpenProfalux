@@ -1,5 +1,6 @@
 # Image du plugin OpenProfalux pour le catalogue d'OpenCloudApp, construite depuis la RACINE du depot
-# (les types d'appareils viennent de firmware/main/web/profiles.json, leurs icones de ui/src/assets/icons.svg.txt) :
+# (les types d'appareils viennent de firmware/main/web/profiles.json, leurs icones de ui/src/assets/icons.svg.txt,
+# les bornes et les mots des horaires des sources C du firmware, scripts/gen-sched.ts SCHED_SOURCES) :
 #   git submodule update --init cloud-plugin/opencloudapp
 #   docker build -f cloud-plugin/Dockerfile -t <registre>/openprofalux-cloud-plugin:<version> .
 # Contrat de l'image (docs/PLUGINS.md d'OpenCloudApp) : /plugin/index.js, les modules qu'il importe et
@@ -10,6 +11,8 @@ WORKDIR /src
 COPY firmware/main/web/profiles.json ./firmware/main/web/profiles.json
 # les icones des types sont celles de la planche du boitier
 COPY ui/src/assets/icons.svg.txt ./ui/src/assets/icons.svg.txt
+# les horaires : ce que le firmware declare (nombre de programmes, bornes, ordres, sujets), lu par scripts/gen-sched.ts
+COPY firmware/main/sched.h firmware/main/sched_text.h firmware/main/sched_text.c firmware/main/sched_task.c firmware/main/cover_attrs.c ./firmware/main/
 COPY cloud-plugin/package.json cloud-plugin/package-lock.json ./cloud-plugin/
 RUN cd cloud-plugin && npm ci --no-audit --no-fund
 COPY cloud-plugin ./cloud-plugin

@@ -6,9 +6,11 @@
 #include "sched_task.h"
 #include "sched.h"
 #include "sched_text.h"
+#include "json_out.h"
 #include "shutters.h"
 #include "esp_attr.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -20,7 +22,6 @@ static const char *TAG = "horaires";
 /* sched_action_t -> commande de shutters_cmd_synced, valeur du champ « action » de l'API. */
 static const char *const ACTION_CMD[SCHED_ACTION_COUNT] = {
     [SCHED_UP] = "up", [SCHED_DOWN] = "down", [SCHED_STOP] = "stop", [SCHED_POS] = "pos" };
-#define CJSON_PREALLOC_MARGIN 5   /* octets de marge que demande cJSON_PrintPreallocated (cJSON.h) */
 #define TIME_SYNCED_MIN 1600000000   /* en dessous : heure pas encore synchronisee (SNTP) */
 /* Cles NVS (espace cfg). Les horaires y sont en binaire (sched_pack) ; NVS_KEY_JSON est la chaine JSON des
  * versions de developpement, relue une fois au demarrage puis effacee. */
@@ -42,6 +43,9 @@ static void writer_give(void) { if (s_wr) xSemaphoreGive(s_wr); }
 static sched_prog_t s_progs[SCHED_MAX];
 static int s_n;
 static sched_opts_t s_opts = { false, SCHED_JITTER_DEF };
+/* Generation de la liste (SCHED_JSON_GENERATION, sched.h) : tiree au demarrage, avancee par apply(), sous s_mtx. Ne
+ * change que sous le verrou des ecrivains aussi (apply n'est appele que par eux) : qui le tient la lit stable. */
+static uint32_t s_gen;
 
 /* Jour de la derniere execution, par programme. En RTC_NOINIT : survit a un redemarrage voulu
  * comme a un plantage, donc pas de double ordre si le boitier redemarre juste apres un programme
@@ -205,6 +209,7 @@ static void apply(const sched_prog_t *progs, int n, const sched_opts_t *o) {
     memcpy(s_progs, progs, (size_t)n * sizeof(*progs));
     memcpy(s_last, last, sizeof(last));
     s_n = n; s_opts = *o;
+    s_gen++;   /* un changement accepte : toute liste lue avant lui est perimee */
     xSemaphoreGive(s_mtx);
 }
 
@@ -256,6 +261,7 @@ void sched_start(void) {
      * plantage plus tard sur un verrou nul. Au demarrage, la memoire ne manque pas en temps normal. */
     configASSERT(s_mtx);
     configASSERT(s_wr);
+    s_gen = esp_random();   /* pas zero : voir SCHED_JSON_GENERATION (sched.h) */
     if (s_last_magic != LAST_MAGIC) {
         for (int i = 0; i < SCHED_MAX; i++) s_last[i] = SCHED_NEVER;
         s_last_magic = LAST_MAGIC;
@@ -299,58 +305,94 @@ void sched_start(void) {
         ESP_LOGE(TAG, "tache des horaires NON lancee (memoire insuffisante) : aucun programme ne partira");
 }
 
-char *sched_status_json(void) {
-    /* Copies de travail sur le tas, pas en statique : elles ne servent qu'un instant. */
-    sched_prog_t *cp = malloc(SCHED_MAX * sizeof(*cp));
-    if (!cp) return NULL;
-    uint32_t last[SCHED_MAX]; int n; sched_opts_t o;
-    xSemaphoreTake(s_mtx, portMAX_DELAY);
-    n = s_n; o = s_opts; memcpy(cp, s_progs, SCHED_MAX * sizeof(*cp)); memcpy(last, s_last, sizeof(last));
-    xSemaphoreGive(s_mtx);
-    uint32_t day = 0; int wday = 0, minute = 0;
-    bool synced = now_local(&day, &wday, &minute);
-    /* Comme to_json : chaque ajout est controle, et sans memoire la reponse est une erreur, pas un etat tronque. */
-    cJSON *root = to_json(cp, n, &o), *lim = NULL;
-    bool ok = root && cJSON_AddBoolToObject(root, "synchro", synced)
-              /* Les bornes du boitier : l'interface les lit au lieu de les recopier. */
-              && (lim = cJSON_AddObjectToObject(root, "limites")) && cJSON_AddNumberToObject(lim, "programmes", SCHED_MAX)
-              && cJSON_AddNumberToObject(lim, "ecart_min", SCHED_JITTER_MIN) && cJSON_AddNumberToObject(lim, "ecart_max", SCHED_JITTER_MAX)
-              && cJSON_AddNumberToObject(lim, "position_max", SCHED_POS_MAX);
-    if (ok && synced) {
-        char h[6], now[16]; sched_hhmm(minute, h);
-        snprintf(now, sizeof(now), "%s %s", SCHED_DAY_TXT[wday], h);
-        ok = cJSON_AddStringToObject(root, "maintenant", now) != NULL;
+const char *sched_action_word(int action) { return action >= 0 && action < SCHED_ACTION_COUNT ? ACTION_CMD[action] : NULL; }
+
+/* L'ordre des champs est celui que produisait l'arbre cJSON (to_json, puis les ajouts de l'etat) : le texte est le
+ * meme a l'octet, ce que firmware/test/sched-list verifie contre l'ancienne fabrication. */
+size_t sched_status_write(const sched_status_t *s, char *buf, size_t cap) {
+    json_out_t j;
+    json_out_init(&j, buf, cap);
+    json_out_obj_begin(&j, NULL);
+    json_out_bool(&j, "presence", s->opts.presence);
+    json_out_int(&j, "ecart", s->opts.jitter);
+    json_out_arr_begin(&j, "programmes");
+    for (int i = 0; i < s->n; i++) {
+        const sched_prog_t *p = &s->progs[i];
+        char h[6]; sched_hhmm(p->minute, h);
+        json_out_obj_begin(&j, NULL);
+        json_out_bool(&j, "actif", p->on);
+        json_out_int(&j, "jours", p->days);
+        json_out_str(&j, "heure", h);
+        json_out_str(&j, "cible", p->target);
+        json_out_str(&j, "action", sched_action_word(p->action));
+        json_out_int(&j, "position", p->value);
+        json_out_bool(&j, "varier", p->vary);
+        json_out_int(&j, "cible_type", s->kinds[i]);
+        if (s->synced && (p->days & (1u << s->wday))) {
+            sched_hhmm(sched_minute_for(p, i, s->day, &s->opts), h);
+            json_out_str(&j, "aujourdhui", h);
+            json_out_bool(&j, "fait", s->last[i] == s->day);
+        }
+        json_out_obj_end(&j);
     }
-    cJSON *arr = ok ? cJSON_GetObjectItem(root, "programmes") : NULL;
-    for (int i = 0; ok && i < n; i++) {
-        cJSON *e = cJSON_GetArrayItem(arr, i);
-        sched_target_kind_t kind = shutters_target_kind(cp[i].target);   /* hors du verrou des horaires */
-        ok = e && cJSON_AddNumberToObject(e, "cible_type", kind);
-        if (ok && synced && (cp[i].days & (1u << wday))) {
-            char h[6]; sched_hhmm(sched_minute_for(&cp[i], i, day, &o), h);
-            ok = cJSON_AddStringToObject(e, "aujourdhui", h) && cJSON_AddBoolToObject(e, "fait", last[i] == day);
+    json_out_arr_end(&j);
+    json_out_bool(&j, "synchro", s->synced);
+    /* Les bornes du boitier : l'interface les lit au lieu de les recopier. */
+    json_out_obj_begin(&j, "limites");
+    json_out_int(&j, "programmes", SCHED_MAX);
+    json_out_int(&j, "ecart_min", SCHED_JITTER_MIN);
+    json_out_int(&j, "ecart_max", SCHED_JITTER_MAX);
+    json_out_int(&j, "position_max", SCHED_POS_MAX);
+    json_out_obj_end(&j);
+    if (s->synced) {
+        char h[6], now[16]; sched_hhmm(s->minute, h);
+        snprintf(now, sizeof(now), "%s %s", SCHED_DAY_TXT[s->wday], h);
+        json_out_str(&j, "maintenant", now);
+        int d = 0, at = 0;
+        int i = sched_next(s->progs, s->n, s->day, s->wday, s->minute, &s->opts, s->last, &d, &at);
+        if (i >= 0) {
+            sched_hhmm(at, h);
+            json_out_obj_begin(&j, "prochain");
+            json_out_int(&j, "programme", i + 1);
+            json_out_int(&j, "dans_jours", d);
+            json_out_str(&j, "jour", SCHED_DAY_TXT[(s->wday + d) % 7]);
+            json_out_str(&j, "heure", h);
+            json_out_obj_end(&j);
         }
     }
-    int d = 0, at = 0;
-    int i = ok && synced ? sched_next(cp, n, day, wday, minute, &o, last, &d, &at) : -1;
-    if (i >= 0) {
-        char h[6]; sched_hhmm(at, h);
-        cJSON *next = cJSON_AddObjectToObject(root, "prochain");
-        ok = next && cJSON_AddNumberToObject(next, "programme", i + 1) && cJSON_AddNumberToObject(next, "dans_jours", d)
-             && cJSON_AddStringToObject(next, "jour", SCHED_DAY_TXT[(wday + d) % 7]) && cJSON_AddStringToObject(next, "heure", h);
-    }
-    /* Un seul tampon, a la longueur la plus grande (SCHED_STATUS_JSON_MAX) : cJSON n'a pas a doubler le sien en
-     * cours d'ecriture (jusqu'a 8 Ko pour 5), et un texte plus long est refuse au lieu de partir sur sched/list
-     * sans entrer dans les files d'emission (voir shutters.c). Rendu ensuite a sa juste taille. */
-    char *js = ok ? malloc(SCHED_STATUS_JSON_MAX + CJSON_PREALLOC_MARGIN) : NULL;
-    if (js && !(cJSON_PrintPreallocated(root, js, SCHED_STATUS_JSON_MAX + CJSON_PREALLOC_MARGIN, false)
-                && strlen(js) <= SCHED_STATUS_JSON_MAX)) {
+    json_out_int(&j, SCHED_JSON_GENERATION, s->generation);
+    json_out_obj_end(&j);
+    return json_out_end(&j);
+}
+
+/* Copie de travail de sched_status_json, sur le tas : elle ne sert qu'un instant. */
+typedef struct {
+    sched_prog_t        progs[SCHED_MAX];
+    uint32_t            last[SCHED_MAX];
+    sched_target_kind_t kinds[SCHED_MAX];
+} status_work_t;
+
+char *sched_status_json(void) {
+    status_work_t *w = malloc(sizeof(*w));
+    if (!w) return NULL;
+    sched_status_t s = { .progs = w->progs, .last = w->last, .kinds = w->kinds };
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    s.n = s_n; s.opts = s_opts; s.generation = s_gen; memcpy(w->progs, s_progs, sizeof(w->progs)); memcpy(w->last, s_last, sizeof(w->last));
+    xSemaphoreGive(s_mtx);
+    for (int i = 0; i < s.n; i++) w->kinds[i] = shutters_target_kind(w->progs[i].target);   /* hors du verrou des horaires */
+    s.synced = now_local(&s.day, &s.wday, &s.minute);
+    /* Deux passes : la longueur, puis le texte dans un tampon a sa juste taille. Plus d'arbre cJSON (environ 14 Ko
+     * pour 16 programmes), ni de tampon de SCHED_STATUS_JSON_MAX rendu ensuite : le plus grand bloc demande est le
+     * texte lui-meme. Un texte plus long que SCHED_STATUS_JSON_MAX est refuse au lieu de partir sur sched/list sans
+     * entrer dans les files d'emission (voir shutters.c). */
+    size_t len = sched_status_write(&s, NULL, 0);
+    char *js = NULL;
+    if (len == JSON_OUT_BAD || len > SCHED_STATUS_JSON_MAX) {
         ESP_LOGE(TAG, "liste des horaires plus longue que SCHED_STATUS_JSON_MAX (%d o) : non rendue", SCHED_STATUS_JSON_MAX);
-        free(js); js = NULL;
+    } else if ((js = malloc(len + 1)) && sched_status_write(&s, js, len + 1) != len) {
+        free(js); js = NULL;   /* les horaires sont copies : la seconde passe ecrit le meme texte, sinon rien */
     }
-    if (js) { char *fit = realloc(js, strlen(js) + 1); if (fit) js = fit; }
-    cJSON_Delete(root);
-    free(cp);
+    free(w);
     return js;
 }
 
@@ -367,24 +409,48 @@ static sched_set_rc_t commit(const sched_prog_t *progs, int n, const sched_opts_
     return SCHED_SET_OK;
 }
 
+/* La generation d'un document recu (SCHED_JSON_GENERATION) : vrai si elle est la, entiere, sur 32 bits. Bornee
+ * AVANT d'etre convertie (un 1e300 ne passe pas par un entier). */
+static bool generation_field(const cJSON *root, uint32_t *out) {
+    const cJSON *g = cJSON_GetObjectItem(root, SCHED_JSON_GENERATION);
+    if (!cJSON_IsNumber(g) || !(g->valuedouble >= 0 && g->valuedouble <= (double)UINT32_MAX)) return false;
+    *out = (uint32_t)g->valuedouble;
+    return (double)*out == g->valuedouble;
+}
+
 sched_set_rc_t sched_set_json(const char *body, char *err, size_t errlen) {
     sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
     if (!tmp) { snprintf(err, errlen, "mémoire du boîtier insuffisante"); return SCHED_SET_NOT_SAVED; }
     int n = 0; sched_opts_t o = { false, SCHED_JITTER_DEF };
+    uint32_t gen = 0;
     cJSON *root = body ? cJSON_Parse(body) : NULL;
     sched_set_rc_t rc = parse(root, tmp, &n, &o, true, err, errlen) == 0 ? SCHED_SET_OK : SCHED_SET_REFUSED;   /* cibles verifiees hors verrou */
+    if (rc == SCHED_SET_OK && !generation_field(root, &gen)) {
+        snprintf(err, errlen, "liste sans génération : relisez la liste du boîtier avant de l'envoyer");
+        rc = SCHED_SET_REFUSED;
+    }
     cJSON_Delete(root);
-    if (rc == SCHED_SET_OK) { writer_take(); rc = commit(tmp, n, &o, err, errlen); writer_give(); }   /* liste entiere : rien a relire */
+    if (rc == SCHED_SET_OK) {
+        writer_take();   /* comparer puis ecrire d'un seul tenant : aucun changement ne passe entre les deux */
+        if (gen != s_gen) {
+            snprintf(err, errlen, "liste périmée : les horaires ont changé sur le boîtier depuis sa lecture, rien n'a changé");
+            rc = SCHED_SET_REFUSED;
+        } else {
+            rc = commit(tmp, n, &o, err, errlen);   /* liste entiere : rien a relire */
+        }
+        writer_give();
+    }
     free(tmp);
     return rc;
 }
 
-int sched_snapshot(sched_prog_t *progs, sched_opts_t *o) {
-    if (!s_mtx) { *o = s_opts; return 0; }   /* avant sched_start (le reseau demarre apres, voir main.c) : rien */
+int sched_snapshot(sched_prog_t *progs, sched_opts_t *o, uint32_t *generation) {
+    if (!s_mtx) { *o = s_opts; if (generation) *generation = s_gen; return 0; }   /* avant sched_start (le reseau demarre apres, voir main.c) : rien */
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     int n = s_n;
     memcpy(progs, s_progs, (size_t)n * sizeof(*progs));
     *o = s_opts;
+    if (generation) *generation = s_gen;
     xSemaphoreGive(s_mtx);
     return n;
 }
@@ -393,7 +459,7 @@ sched_set_rc_t sched_set_presence(bool on, char *err, size_t errlen) {
     sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
     if (!tmp) { snprintf(err, errlen, "mémoire du boîtier insuffisante"); return SCHED_SET_NOT_SAVED; }
     writer_take();   /* lire, modifier, ecrire : d'un seul tenant */
-    sched_opts_t o; int n = sched_snapshot(tmp, &o);
+    sched_opts_t o; int n = sched_snapshot(tmp, &o, NULL);
     o.presence = on;
     sched_set_rc_t rc = commit(tmp, n, &o, err, errlen);
     writer_give();
@@ -404,7 +470,7 @@ sched_set_rc_t sched_set_presence(bool on, char *err, size_t errlen) {
 sched_set_rc_t sched_set_program_on(int idx, bool on, char *err, size_t errlen) {
     sched_prog_t *tmp = malloc(SCHED_MAX * sizeof(*tmp));
     if (!tmp) { snprintf(err, errlen, "mémoire du boîtier insuffisante"); return SCHED_SET_NOT_SAVED; }
-    sched_opts_t o; int n = sched_snapshot(tmp, &o);
+    sched_opts_t o; int n = sched_snapshot(tmp, &o, NULL);
     sched_set_rc_t rc = SCHED_SET_REFUSED;
     if (idx < 0 || idx >= n) { snprintf(err, errlen, "programme %d absent", idx + 1); free(tmp); return rc; }
     /* Activer : la cible doit encore se programmer, comme a la saisie (un portail ajoute a une centrale). Le
@@ -414,7 +480,7 @@ sched_set_rc_t sched_set_program_on(int idx, bool on, char *err, size_t errlen) 
     const char *why = on ? sched_check(&tmp[idx], shutters_target_kind(target)) : NULL;
     if (why) { snprintf(err, errlen, "programme %d : %s", idx + 1, why); free(tmp); return rc; }
     writer_take();
-    n = sched_snapshot(tmp, &o);   /* relu sous le verrou : la liste a pu changer depuis le controle */
+    n = sched_snapshot(tmp, &o, NULL);   /* relu sous le verrou : la liste a pu changer depuis le controle */
     if (idx >= n || strncmp(tmp[idx].target, target, SCHED_TARGET_LEN)) {
         snprintf(err, errlen, "programme %d modifié entre-temps, rien n'a changé", idx + 1);
     } else {
