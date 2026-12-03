@@ -196,6 +196,27 @@ uint32_t mqtt_outbox_stack_free(void) {
     return m;
 }
 
+#define DRAIN_POLL_MS 20   /* attente de mqtt_local_wait_drained entre deux regards */
+bool mqtt_local_wait_drained(uint32_t timeout_ms) {
+    outbox_t *o = &s_out_local;
+    TickType_t until = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+    for (;;) {
+        bool idle = true;
+        if (o->lock && o->use) {
+            xSemaphoreTake(o->use, portMAX_DELAY);   /* aucune publication en cours pendant le regard */
+            xSemaphoreTake(o->lock, portMAX_DELAY);
+            idle = o->count == 0;
+            xSemaphoreGive(o->lock);
+            esp_mqtt_client_handle_t c = *o->client;
+            if (idle && c && *o->connected) idle = esp_mqtt_client_get_outbox_size(c) == 0;
+            xSemaphoreGive(o->use);
+        }
+        if (idle) return true;
+        if ((int32_t)(until - xTaskGetTickCount()) <= 0) return false;
+        vTaskDelay(pdMS_TO_TICKS(DRAIN_POLL_MS));
+    }
+}
+
 /* Rend le client a detruire, apres l'avoir retire de sa file (qui ne le touchera plus). */
 static esp_mqtt_client_handle_t outbox_detach(outbox_t *o) {
     if (o->use) xSemaphoreTake(o->use, portMAX_DELAY);

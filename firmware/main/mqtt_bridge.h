@@ -94,6 +94,11 @@ int  mqtt_pub_system_status(void);
 /* Publish générique (topic libre). qos/retain passés tels quels. Vers le broker local et le cloud : MQTT_PUB_LOST
  * si l'un des deux l'a perdu, sinon l'issue du local (MQTT_PUB_QUEUED, MQTT_PUB_OFFLINE). */
 int  mqtt_pub_raw(const char *topic, const char *payload, int qos, int retain);
+/* Attend, au plus timeout_ms, que la connexion locale ait tout envoye : sa file vide, aucune publication en cours,
+ * et plus rien dans la file d'esp-mqtt (QoS 1 en attente d'accuse du broker). Vrai si c'est le cas, ou si la
+ * connexion est absente. Pour qui publie en rafale (annonces HA des horaires) : chaque message attend que le
+ * precedent soit parti et accuse, au lieu d'empiler des copies sur un tas deja maigre. */
+bool mqtt_local_wait_drained(uint32_t timeout_ms);
 /* Pile restee libre au plus bas (octets) des taches d'envoi par file. */
 uint32_t mqtt_outbox_stack_free(void);
 /* Coupures du cloud (connecte -> deconnecte) et erreurs de connexion, depuis le demarrage. */

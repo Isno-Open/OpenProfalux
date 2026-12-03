@@ -483,6 +483,11 @@ jobs:
           sed -i 's/sched_state_json(progs, n, \&o, gen)/sched_state_json(progs, n, \&o, 0)/' "$mut8/shutters.c"
           if cmp -s ../../main/shutters.c "$mut8/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut8"; then echo "le controle n'a pas vu l'etat sans la generation de sa copie"; exit 1; fi
+          # Annonces HA des horaires une a une : retirer l'APPEL qui attend la precedente doit faire echouer le controle
+          mut9=$(mktemp -d); cp -r ../../main/. "$mut9"
+          sed -i 's/^            mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);.*$/            (void)0;/' "$mut9/shutters.c"
+          if cmp -s ../../main/shutters.c "$mut9/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut9"; then echo "le controle n'a pas vu les annonces en rafale"; exit 1; fi
 
   # La liste des horaires publiee pour le portail (sched/list) : le texte de GET /api/sched, par sched_task.c
   # compile tel quel avec la vraie cJSON. Son pire cas doit tenir sous SCHED_STATUS_JSON_MAX, que shutters.c

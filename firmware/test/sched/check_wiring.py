@@ -18,6 +18,7 @@ laissait le banc vert. Ce controle lit le code et refuse :
     prend leur verrou) ;
   - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire ;
   - une publication des horaires sans la liste complete (sched/list, le JSON de GET /api/sched pour le portail) ;
+  - des annonces HA des horaires lancees en rafale, sans attendre que la precedente soit partie (mqtt_local_wait_drained) ;
   - un etat publie sans la generation de la copie qu'il decrit, ou un enregistrement qui ne compare pas la
     generation recue a la sienne sous le verrou des ecrivains ;
   - une publication des horaires perdue (memoire, file pleine) sans nouvel essai : l'echec n'arme pas
@@ -244,6 +245,14 @@ setj = body(task_src, "sched_set_rc_t sched_set_json(")
 take, cmp_at, com = setj.find("writer_take();"), setj.find("if (gen != s_gen)"), setj.find("commit(")
 if not (0 <= take < cmp_at < com):
     errors.append("sched_set_json ne compare pas la generation recue a la sienne sous le verrou des ecrivains, avant d'ecrire")
+
+# Annonces HA des horaires une a une : chacune attend que la precedente soit partie et accusee (mesure du 2026-12-03 :
+# lancees d'un coup, elles vidaient le tas). Le debut attend aussi les annonces des appareils, a la connexion.
+loop_at = pub.find("for (int i = 0; announced && i < upto; i++)")
+if loop_at < 0 or "mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);" not in pub[loop_at:]:
+    errors.append("les annonces HA des horaires partent en rafale, sans attendre que la precedente soit partie")
+if "if (discovery) mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);" not in pub:
+    errors.append("publish_sched commence sans attendre que les annonces d'avant soient parties")
 
 for e in errors:
     print("FAIL", e)

@@ -85,3 +85,8 @@ La CI le relance sur une copie où le recontrôle de la cible est retiré : il d
   n'arme pas l'essai, une boucle qui ne le consulte pas, une échéance qui ne redemande pas la publication, et des
   textes des horaires refaits par un arbre cJSON. Témoins de mutation en CI : retirer l'appel `sched_retry_poll()`
   de `tick_task`, l'appel `sched_publish_failed()` de `publish_sched`, puis l'appel au rédacteur de l'état.
+- Les annonces HA des horaires partent une à une (`mqtt_local_wait_drained`) : chacune attend que la précédente ait
+  quitté la file d'envoi locale et que le broker ait accusé ses QoS 1, au plus `SCHED_DRAIN_WAIT_MS`. Mesuré le
+  2026-12-03 sur l'ATOM : lancées d'un coup, les 17 annonces s'empilaient dans la file d'envoi et dans celle
+  d'esp-mqtt, et l'état et la liste publiés à la reconnexion ne trouvaient plus de mémoire. `check_wiring.py`
+  refuse une boucle d'annonces sans cette attente ; témoin de mutation en CI : retirer l'appel dans la boucle.

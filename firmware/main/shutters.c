@@ -2598,6 +2598,13 @@ static bool publish_sched_list(bool cloud_only) {
 }
 
 #define SCHED_HA_ICON "mdi:calendar-clock"
+/* Avant chaque annonce HA des horaires (et avant de commencer, a la connexion, apres celles des appareils), on
+ * attend que la connexion locale ait tout envoye et que le broker ait accuse ses QoS 1, au plus ce delai. Mesure
+ * le 2026-12-03 sur l'ATOM (16 programmes, Wi-Fi a 300 ms de RTT) : les 17 annonces lancees d'un coup s'empilaient
+ * dans la file d'envoi (6 Ko) et dans celle d'esp-mqtt (6 Ko), le tas tombait sous 100 o, et l'etat et la liste,
+ * publies juste avant, ne trouvaient plus de quoi s'ecrire. Passe le delai, on publie quand meme : un echec arme
+ * le nouvel essai. */
+#define SCHED_DRAIN_WAIT_MS 3000
 /* Publie l'etat des horaires (vers les deux brokers, ou le cloud seul a sa reconnexion) et, avec discovery, leurs
  * annonces HA. Un message par lot, vide hors LOCK avant le suivant (comme pub_bulk). Jamais sous le LOCK : la
  * copie des horaires prend leur propre verrou (ordre : jamais celui des horaires en tenant celui des volets).
@@ -2605,6 +2612,7 @@ static bool publish_sched_list(bool cloud_only) {
  * la liste et les annonces sont retenus, les republier ne change que ce qui manquait. */
 static void publish_sched(bool discovery, bool cloud_only) {
     if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;   /* aucune connexion : chacune republie a son retour */
+    if (discovery) mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);   /* les annonces d'avant (appareils, connexion) sont parties */
     sched_prog_t *progs = malloc(SCHED_MAX * sizeof(*progs));
     if (!progs) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); sched_publish_failed(); return; }
     bool ok = true;
@@ -2632,6 +2640,7 @@ static void publish_sched(bool discovery, bool cloud_only) {
             char topic[96], uid[48], cmd[96];
             snprintf(uid, sizeof(uid), "openprofalux_sched_%d", i + 1);
             snprintf(topic, sizeof(topic), "homeassistant/switch/%s/config", uid);
+            mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);   /* une annonce a la fois : la precedente est partie et accusee */
             LOCK();
             if (i < n) {
                 char label[SCHED_LABEL_LEN], name[SCHED_LABEL_LEN + 24], tpl[160];
