@@ -4,18 +4,25 @@
 // Ce que publie le firmware (shutters.c publish_sched_list, sched_task.c sched_status_json) :
 //   sched/list     RETENU, a chaque changement : le JSON de GET /api/sched
 //                  {"presence":false,"ecart":20,"programmes":[{"actif":true,"jours":31,"heure":"07:30","cible":"Salon",
-//                   "action":"up","position":0,"varier":false,"cible_type":0,...}],"limites":{...},...}
+//                   "action":"up","position":0,"varier":false,"cible_type":0,...}],"limites":{...},...,"generation":N}
 //   sched/refused  NON retenu : la raison d'un refus de sched/set, en clair, publiee AVANT la republication de
 //                  sched/list (sinon le portail prendrait celle-ci pour l'accord du boitier)
-// et ce qu'il accepte : sched/set, la liste ENTIERE, le JSON de POST /api/sched (presence, ecart et programmes,
-// tous obligatoires). Les bornes, les mots des ordres et les sujets sont lus dans le firmware (sched.generated.ts).
+// et ce qu'il accepte : sched/set, la liste ENTIERE, le JSON de POST /api/sched (presence, ecart, programmes et
+// generation, tous obligatoires). Les bornes, les mots des ordres et les sujets sont lus dans le firmware (sched.generated.ts).
 //
 // Le contrat ne passe a writeList() que les elements de la liste. Le firmware exige aussi la simulation de
 // presence et son ecart : le plugin garde donc, par boitier, ceux de la derniere liste publiee, et refuse
 // d'ecrire tant qu'il ne les a pas lus. Il garde aussi les appareils du boitier (cover/<id>/attrs) : ce sont
 // les options du choix « Appareil », que la liste publiee ne porte pas.
+//
+// GENERATION de la liste : le firmware la change a chaque changement accepte (et a chaque demarrage), et la
+// publie dans sched/state ET dans sched/list. Une liste dont la generation n'est pas celle du dernier sched/state
+// est PERIMEE : sa publication s'est perdue (mesure du 2026-12-03 sur l'ATOM, memoire epuisee : le broker gardait
+// une liste de 0 programme alors que le boitier en avait 16). Composer sur elle et la renvoyer entiere aurait
+// efface les programmes. writeList refuse donc d'ecrire sur une liste perimee, et le dit ; le firmware, lui,
+// refuse un sched/set dont la generation n'est pas la sienne (changement arrive entre la lecture et l'envoi).
 import { FACT, LIST_FIELD, WEEKDAY_PRESET, type BoxListDecl, type Fact, type FamilyCommand, type ListChoiceOption, type ListItem, type ListValue } from "../opencloudapp/server/src/family-contract.js";
-import { DEVICE_ROLE, SCHED_ACTION, SCHED_ACTION_TEXT, SCHED_JITTER, SCHED_LIST_PAYLOAD_MAX, SCHED_MAX, SCHED_POS_MAX, SCHED_TARGET_KIND, SCHED_TOPIC, SHUTTER_TYPE } from "./sched.generated.js";
+import { DEVICE_ROLE, SCHED_ACTION, SCHED_ACTION_TEXT, SCHED_GENERATION_FIELD, SCHED_JITTER, SCHED_LIST_PAYLOAD_MAX, SCHED_MAX, SCHED_POS_MAX, SCHED_TARGET_KIND, SCHED_TOPIC, SHUTTER_TYPE } from "./sched.generated.js";
 
 /** Texte affiche : en francais, y compris dans le champ `en` que le contrat exige (comme schedules.ts). */
 const fr = (text: string): { fr: string; en: string } => ({ fr: text, en: text });
@@ -27,6 +34,12 @@ export const LIST_KEY = { enabled: "enabled", device: "device", order: "order", 
 export const FW_FIELD = {
   presence: "presence", jitter: "ecart", programs: "programmes",
   on: "actif", days: "jours", time: "heure", target: "cible", action: "action", position: "position", vary: "varier", targetKind: "cible_type",
+  generation: SCHED_GENERATION_FIELD,
+} as const;
+/** Pourquoi writeList refuse d'ecrire : dit a l'utilisateur (le coeur rend le message d'une erreur levee). */
+export const WRITE_REFUSAL = {
+  stale: "liste périmée : le boîtier a changé ses programmes depuis cette liste, et sa nouvelle liste n'est pas encore arrivée. Rien n'a été envoyé ; réessayez dans un instant.",
+  noState: "état des horaires du boîtier pas encore reçu : impossible de vérifier que cette liste est à jour. Rien n'a été envoyé.",
 } as const;
 
 type SchedAction = (typeof SCHED_ACTION)[keyof typeof SCHED_ACTION];
@@ -84,8 +97,10 @@ type BoxSchedule = {
   devices: Map<string, ScheduleDevice>;
   /** cibles des programmes de la derniere liste, avec la nature que le BOITIER leur donne (cible_type) */
   targets: Map<string, TargetKind>;
-  /** simulation de presence et ecart de la derniere liste : sched/set les exige */
-  doc: { presence: boolean; jitter: number } | null;
+  /** simulation de presence, ecart et generation de la derniere liste : sched/set les exige */
+  doc: { presence: boolean; jitter: number; generation: number } | null;
+  /** generation du dernier sched/state ; null tant qu'il n'est pas lu (ou illisible) */
+  stateGeneration: number | null;
   /** par programme publie (meme rang), sa position de reserve hors ordre position, et ce qui l'identifie */
   kept: readonly KeptPosition[];
 };
@@ -108,7 +123,7 @@ function keptPosition(kept: readonly KeptPosition[], used: boolean[], index: num
 const boxes = new Map<string, BoxSchedule>();
 const boxOf = (box: string): BoxSchedule => {
   let b = boxes.get(box);
-  if (!b) { b = { devices: new Map(), targets: new Map(), doc: null, kept: [] }; boxes.set(box, b); }
+  if (!b) { b = { devices: new Map(), targets: new Map(), doc: null, stateGeneration: null, kept: [] }; boxes.set(box, b); }
   return b;
 };
 /** Oublie tout ce que le plugin garde des boitiers (essais). */
@@ -149,15 +164,25 @@ const json = (s: string): Record<string, unknown> | null => {
   try { const v: unknown = JSON.parse(s); return isObj(v) ? v : null; } catch { return null; }
 };
 const intIn = (v: unknown, lo: number, hi: number): v is number => typeof v === "number" && Number.isInteger(v) && v >= lo && v <= hi;
+/** Une generation : un entier positif ou nul (le firmware l'ecrit sur 32 bits), que le JSON garde exact. */
+const isGeneration = (v: unknown): v is number => intIn(v, 0, Number.MAX_SAFE_INTEGER);
 
+/** sched/state -> sa generation, gardee pour le boitier (le garde-fou de writeList) ; rien a rendre, readSchedule
+ *  (schedules.ts) en fait la carte. Un etat illisible ou sans generation oublie la precedente : on n'ecrit plus. */
+export function noteScheduleState(box: string, path: string, payload: string): void {
+  if (path !== SCHED_TOPIC.state) return;
+  const g = json(payload)?.[FW_FIELD.generation];
+  boxOf(box).stateGeneration = isGeneration(g) ? g : null;
+}
 /** sched/list -> la liste ENTIERE et ses options ; null si le chemin n'est pas celui-la ; [] si elle est illisible
  *  (jamais une liste amputee, qui effacerait sur le boitier ce qu'on n'a pas su lire). */
 export function readScheduleList(box: string, path: string, payload: string): Fact[] | null {
   if (path !== SCHED_TOPIC.list) return null;
   const o = json(payload);
   if (!o) return [];
-  const presence = o[FW_FIELD.presence], jitter = o[FW_FIELD.jitter], programs = o[FW_FIELD.programs];
-  if (typeof presence !== "boolean" || !intIn(jitter, SCHED_JITTER.min, SCHED_JITTER.max) || !Array.isArray(programs) || programs.length > SCHED_MAX) return [];
+  const presence = o[FW_FIELD.presence], jitter = o[FW_FIELD.jitter], programs = o[FW_FIELD.programs], generation = o[FW_FIELD.generation];
+  if (typeof presence !== "boolean" || !intIn(jitter, SCHED_JITTER.min, SCHED_JITTER.max) || !Array.isArray(programs) || programs.length > SCHED_MAX
+    || !isGeneration(generation)) return [];
   const items: ListItem[] = [];
   const targets = new Map<string, TargetKind>();
   const kept: KeptPosition[] = [];
@@ -177,7 +202,7 @@ export function readScheduleList(box: string, path: string, payload: string): Fa
       ...(pos !== undefined ? { [LIST_KEY.position]: pos } : {}), [LIST_KEY.time]: time, [LIST_KEY.days]: days, [LIST_KEY.vary]: vary });
   }
   const b = boxOf(box);
-  b.doc = { presence, jitter };
+  b.doc = { presence, jitter, generation };
   b.targets = targets;
   b.kept = kept;
   return [{ fact: FACT.list, list: SCHED_LIST_ID, items, options: { [LIST_KEY.device]: deviceOptions(b) } }];
@@ -194,13 +219,17 @@ export function readScheduleRefusal(path: string, payload: string): Fact[] | nul
 /** Le message entre-t-il dans ce que le boitier recoit (octets, pas caracteres : un nom accentue en prend deux) ? */
 export const fitsBox = (payload: string): boolean => new TextEncoder().encode(payload).length <= SCHED_LIST_PAYLOAD_MAX;
 
-/** Liste du portail (deja verifiee contre le schema par le coeur) -> sched/set, non retenu. null : pas cette
- *  liste, presence et ecart du boitier pas encore lus, element mal forme, ou message trop long pour lui. */
+/** Liste du portail (deja verifiee contre le schema par le coeur) -> sched/set, non retenu, avec la generation de
+ *  la liste sur laquelle elle est composee. null : pas cette liste, presence et ecart du boitier pas encore lus,
+ *  element mal forme, ou message trop long pour lui. Leve une erreur, que le coeur rend a l'utilisateur, si la
+ *  liste est perimee (sa generation n'est pas celle du dernier sched/state) ou si l'etat n'est pas encore lu. */
 export function writeScheduleList(target: { box: string }, list: string, items: readonly ListItem[]): FamilyCommand | null {
   if (list !== SCHED_LIST_ID) return null;
   const b = boxes.get(target.box);
   const doc = b?.doc;
   if (!b || !doc) return null;
+  if (b.stateGeneration === null) throw new Error(WRITE_REFUSAL.noState);
+  if (b.stateGeneration !== doc.generation) throw new Error(WRITE_REFUSAL.stale);
   const programs: Record<string, ListValue>[] = [];
   const used: boolean[] = [];
   for (const [index, it] of items.entries()) {
@@ -214,6 +243,7 @@ export function writeScheduleList(target: { box: string }, list: string, items: 
     programs.push({ [FW_FIELD.on]: on, [FW_FIELD.days]: days, [FW_FIELD.time]: time, [FW_FIELD.target]: device, [FW_FIELD.action]: order,
       ...(pos !== undefined ? { [FW_FIELD.position]: pos } : {}), [FW_FIELD.vary]: vary });
   }
-  const payload = JSON.stringify({ [FW_FIELD.presence]: doc.presence, [FW_FIELD.jitter]: doc.jitter, [FW_FIELD.programs]: programs });
+  const payload = JSON.stringify({ [FW_FIELD.presence]: doc.presence, [FW_FIELD.jitter]: doc.jitter, [FW_FIELD.programs]: programs,
+    [FW_FIELD.generation]: doc.generation });
   return fitsBox(payload) ? { path: SCHED_TOPIC.set, payload } : null;
 }

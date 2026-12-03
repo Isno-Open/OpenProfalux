@@ -4,7 +4,7 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { family } from "../src/index.js";
-import { SCHED_LIST, SCHED_LIST_ID, LIST_KEY, clearScheduleBoxes, noteScheduleDevice, writeScheduleList, readScheduleList, fitsBox } from "../src/schedule-list.js";
+import { SCHED_LIST, SCHED_LIST_ID, LIST_KEY, FW_FIELD, WRITE_REFUSAL, clearScheduleBoxes, noteScheduleDevice, noteScheduleState, writeScheduleList, readScheduleList, fitsBox } from "../src/schedule-list.js";
 import { SCHED_ACTION, SCHED_LIST_PAYLOAD_MAX, SCHED_MAX, SCHED_POS_MAX, SCHED_TOPIC } from "../src/sched.generated.js";
 import { schedOf, readSchedSources, SCHED_SOURCES, type SchedSources } from "../scripts/gen-sched.js";
 import { FACT, type ListItem } from "../opencloudapp/server/src/family-contract.js";
@@ -17,9 +17,14 @@ const BOX = "opf-2d5efba03f";
 const here = dirname(fileURLToPath(import.meta.url));
 const FW_MAIN = join(here, "../../../firmware/main");
 
-// Texte REEL de sched_status_json (sched_task.c compile tel quel sur PC avec les bouchons du banc
-// firmware/test/sched-list, le 2026-12-03), apres un POST de trois programmes : ce que le boitier publie sur sched/list.
-const LIST = '{"presence":true,"ecart":20,"programmes":[{"actif":true,"jours":31,"heure":"07:30","cible":"Chambre_Parents","action":"up","position":50,"varier":true,"cible_type":0,"aujourdhui":"07:28","fait":true},{"actif":false,"jours":127,"heure":"21:00","cible":"Salon","action":"pos","position":30,"varier":false,"cible_type":0,"aujourdhui":"21:00","fait":true},{"actif":true,"jours":96,"heure":"22:15","cible":"Tout","action":"down","position":0,"varier":false,"cible_type":1}],"synchro":true,"limites":{"programmes":16,"ecart_min":5,"ecart_max":60,"position_max":100},"maintenant":"jeu. 21:05","prochain":{"programme":1,"dans_jours":1,"jour":"ven.","heure":"07:28"}}';
+// Textes REELS du firmware (sched_task.c et sched_text.c compiles tels quels sur PC avec les bouchons du banc
+// firmware/test/sched-list, le 2026-12-03), apres un POST de trois programmes : ce que le boitier publie sur sched/list
+// et sur sched/state. Generation : le tirage du bouchon (2^32 - 2), avancee d'un pas par le POST.
+const GENERATION = 4294967295;
+const LIST = '{"presence":true,"ecart":20,"programmes":[{"actif":true,"jours":31,"heure":"07:30","cible":"Chambre_Parents","action":"up","position":50,"varier":true,"cible_type":0,"aujourdhui":"07:28","fait":true},{"actif":false,"jours":127,"heure":"21:00","cible":"Salon","action":"pos","position":30,"varier":false,"cible_type":0,"aujourdhui":"21:00","fait":true},{"actif":true,"jours":96,"heure":"22:15","cible":"Tout","action":"down","position":0,"varier":false,"cible_type":1}],"synchro":true,"limites":{"programmes":16,"ecart_min":5,"ecart_max":60,"position_max":100},"maintenant":"jeu. 22:24","prochain":{"programme":1,"dans_jours":1,"jour":"ven.","heure":"07:28"},"generation":4294967295}';
+const STATE = '{"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Chambre_Parents"},{"index":2,"actif":false,"libelle":"tous les jours 21:00 position 30 % Salon"},{"index":3,"actif":true,"libelle":"sam., dim. 22:15 fermer Tout"}],"generation":4294967295}';
+/** Le meme texte, a une autre generation (le boitier a change entre-temps, ou une publication s'est perdue). */
+const atGeneration = (text: string, g: number): string => { const d: Record<string, unknown> = JSON.parse(text); d[FW_FIELD.generation] = g; return JSON.stringify(d); };
 // Descriptions des appareils, au format de cover_attrs.c (releves du M5 dans plugin.test.ts)
 const ATTRS: readonly [string, string][] = [
   ["Chambre_Parents", '{"type":"volet","positional":true,"name":"Chambre Parents"}'],
@@ -104,12 +109,17 @@ test("liste illisible : rien plutot qu'une liste amputee", () => {
     variant((d) => { d.programmes[0]!.cible_type = 9; }),
     variant((d) => { d.programmes[0]!.cible = ""; }),
     variant((d) => { d.programmes = Array.from({ length: SCHED_MAX + 1 }, () => ({ ...base.programmes[0] })); }),
+    // sans generation, ou pas un entier positif : on ne saurait pas dire si elle est a jour
+    variant((d) => { delete d[FW_FIELD.generation]; }),
+    variant((d) => { d[FW_FIELD.generation] = -1; }),
+    variant((d) => { d[FW_FIELD.generation] = "12"; }),
   ];
   for (const p of bad) assert.deepEqual(readScheduleList(BOX, SCHED_TOPIC.list, p), [], p);
 });
 
 test("envoi : la liste modifiee part sur sched/set, non retenue, au format du firmware ; la republication l'enregistre", async () => {
   for (const [id, a] of ATTRS) msg(`cover/${id}/attrs`, a, true);
+  msg(SCHED_TOPIC.state, STATE, true);
   msg(SCHED_TOPIC.list, LIST, true);
   const edited: ListItem[] = [...ITEMS.slice(0, 2), { enabled: true, device: "Bureau", order: SCHED_ACTION.stop, time: "12:00", days: 1, vary: false }];
   const sent: [string, string, boolean][] = [];
@@ -118,11 +128,12 @@ test("envoi : la liste modifiee part sur sched/set, non retenue, au format du fi
   assert.equal(sent.length, 1);
   const [topic, payload, retain] = sent[0]!;
   assert.deepEqual([topic, retain], [`${ROOT}/${BOX}/${SCHED_TOPIC.set}`, false]);
-  // presence et ecart : ceux que le boitier a publies (sched/set les exige) ; position seulement pour l'ordre position.
-  // Ce texte, passe a sched_set_json (sched_task.c compile sur PC), est accepte (rc 0), mesure le 2026-12-03.
+  // presence, ecart et generation : ceux que le boitier a publies (sched/set les exige) ; position seulement pour
+  // l'ordre position. Ce texte, passe a sched_set_json (sched_task.c compile sur PC) dans l'etat qui a produit LIST,
+  // est accepte (rc 0), mesure le 2026-12-03.
   assert.equal(payload, '{"presence":true,"ecart":20,"programmes":[{"actif":true,"jours":31,"heure":"07:30","cible":"Chambre_Parents","action":"up","position":50,"varier":true},'
     + '{"actif":false,"jours":127,"heure":"21:00","cible":"Salon","action":"pos","position":30,"varier":false},'
-    + '{"actif":true,"jours":1,"heure":"12:00","cible":"Bureau","action":"stop","varier":false}]}');
+    + '{"actif":true,"jours":1,"heure":"12:00","cible":"Bureau","action":"stop","varier":false}],"generation":4294967295}');
   // le boitier republie sa liste (publication du moment, pas un retenu rejoue)
   const doc: { programmes: Record<string, unknown>[] } = JSON.parse(LIST);
   doc.programmes[2] = { actif: true, jours: 1, heure: "12:00", cible: "Bureau", action: "stop", position: 0, varier: false, cible_type: 0 };
@@ -133,6 +144,7 @@ test("envoi : la liste modifiee part sur sched/set, non retenue, au format du fi
 
 test("refus du boitier : sa raison, publiee sur sched/refused avant la republication, est rendue telle quelle", async () => {
   for (const [id, a] of ATTRS) msg(`cover/${id}/attrs`, a, true);
+  msg(SCHED_TOPIC.state, STATE, true);
   msg(SCHED_TOPIC.list, LIST, true);
   const edited: ListItem[] = [{ enabled: true, device: "Tout", order: SCHED_ACTION.pos, position: 40, time: "08:00", days: 31, vary: false }];
   const answer = sendBoxList(familyById(family.id)!, BOX, SCHED_LIST_ID, edited, { online: true, timeoutMs: 2000, publish: () => {} });
@@ -146,7 +158,44 @@ test("refus du boitier : sa raison, publiee sur sched/refused avant la republica
   assert.notDeepEqual(msg(SCHED_TOPIC.refused, "vieux refus", true).refused, []);
 });
 
+
+test("generation : une liste perimee (pas celle du dernier sched/state) ne s'ecrit pas, et l'utilisateur sait pourquoi", async () => {
+  for (const [id, a] of ATTRS) msg(`cover/${id}/attrs`, a, true);
+  // la liste retenue est restee a une generation ancienne : sa publication s'est perdue (memoire epuisee), le boitier
+  // a change ses programmes depuis. L'etat, lui, est parti.
+  msg(SCHED_TOPIC.list, atGeneration(LIST, GENERATION - 1), true);
+  msg(SCHED_TOPIC.state, STATE, true);
+  const sent: string[] = [];
+  const io = { online: true, timeoutMs: 2000, publish: (_t: string, p: string) => { sent.push(p); } };
+  const r = await sendBoxList(familyById(family.id)!, BOX, SCHED_LIST_ID, ITEMS, io);
+  assert.equal(r.outcome, LIST_SEND.invalid);
+  assert.match("error" in r ? r.error : "", new RegExp(WRITE_REFUSAL.stale.slice(0, 40)));
+  assert.deepEqual(sent, [], "rien n'est parti vers le boitier");
+  // la bonne liste arrive (nouvel essai du boitier) : l'ecriture repart, avec cette generation
+  msg(SCHED_TOPIC.list, LIST, true);
+  const ok = writeScheduleList({ box: BOX }, SCHED_LIST_ID, ITEMS);
+  assert.equal(ok && JSON.parse(ok.payload)[FW_FIELD.generation], GENERATION);
+  // l'etat avance seul (HA a bascule un programme) : la liste gardee redevient perimee jusqu'a la suivante
+  msg(SCHED_TOPIC.state, atGeneration(STATE, 0), true);
+  assert.throws(() => writeScheduleList({ box: BOX }, SCHED_LIST_ID, ITEMS), { message: WRITE_REFUSAL.stale });
+});
+
+test("generation : sans etat lu (ou illisible), on ne sait pas si la liste est a jour, on n'ecrit pas", () => {
+  readScheduleList(BOX, SCHED_TOPIC.list, LIST);
+  assert.throws(() => writeScheduleList({ box: BOX }, SCHED_LIST_ID, ITEMS), { message: WRITE_REFUSAL.noState });
+  noteScheduleState(BOX, SCHED_TOPIC.state, STATE);
+  assert.ok(writeScheduleList({ box: BOX }, SCHED_LIST_ID, ITEMS));
+  // un etat sans generation (firmware d'avant) fait oublier la precedente
+  noteScheduleState(BOX, SCHED_TOPIC.state, '{"presence":true,"ecart":20,"max":16,"programmes":[]}');
+  assert.throws(() => writeScheduleList({ box: BOX }, SCHED_LIST_ID, ITEMS), { message: WRITE_REFUSAL.noState });
+  // un autre sujet ne touche a rien
+  noteScheduleState(BOX, SCHED_TOPIC.state, STATE);
+  noteScheduleState(BOX, SCHED_TOPIC.list, atGeneration(STATE, 7));
+  assert.ok(writeScheduleList({ box: BOX }, SCHED_LIST_ID, ITEMS));
+});
+
 test("position de reserve : un programme inchange la garde (sched_same_program la compare), un modifie la perd", () => {
+  noteScheduleState(BOX, SCHED_TOPIC.state, STATE);
   readScheduleList(BOX, SCHED_TOPIC.list, LIST);
   const sent = (items: readonly ListItem[]): Record<string, unknown>[] =>
     JSON.parse(writeScheduleList({ box: BOX }, SCHED_LIST_ID, items)!.payload).programmes;
@@ -170,6 +219,7 @@ test("ecriture refusee tant que le boitier n'a pas publie sa presence et son eca
 });
 
 test("ecriture : jamais plus longue que ce que le boitier recoit sur sched/set (octets, accents compris)", () => {
+  noteScheduleState(BOX, SCHED_TOPIC.state, STATE);
   readScheduleList(BOX, SCHED_TOPIC.list, LIST);
   const item = (name: string): ListItem => ({ enabled: true, device: name, order: SCHED_ACTION.up, time: "07:30", days: 31, vary: false });
   const sized = (n: number, name: string): ListItem[] => Array.from({ length: n }, () => item(name));
@@ -198,6 +248,7 @@ test("generateur : une definition absente du firmware arrete la construction", (
   assert.throws(() => schedOf(without("sched.h", /^#define SCHED_MAX .*$/m)), /SCHED_MAX/);
   assert.throws(() => schedOf(without("sched_text.h", /^#define SCHED_TOPIC_REFUSED .*$/m)), /SCHED_TOPIC_REFUSED/);
   assert.throws(() => schedOf(without("sched_task.c", /\[SCHED_POS\] = "pos"/)), /SCHED_POS/);
+  assert.throws(() => schedOf(without("sched.h", /^#define SCHED_JSON_GENERATION .*$/m)), /SCHED_JSON_GENERATION/);
   assert.throws(() => schedOf(without("cover_attrs.c", /\[TYPE_VOLET\]\s*= "volet",/)), /TYPE_VOLET/);
 });
 

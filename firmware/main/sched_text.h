@@ -60,8 +60,10 @@ int sched_program_from_topic(const char *rest);
  * (libelle trop long : rien de tronque n'est publie).
  *
  * Etat retenu sched/state, ce que lit HA :
- *   {"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Salon"}]} */
-size_t sched_state_write(const sched_prog_t *progs, int n, const sched_opts_t *o, char *buf, size_t cap);
+ *   {"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Salon"}],
+ *    "generation":N}
+ * generation : celle de la liste (SCHED_JSON_GENERATION, sched.h), la meme que sched/list publiee avec lui. */
+size_t sched_state_write(const sched_prog_t *progs, int n, const sched_opts_t *o, uint32_t generation, char *buf, size_t cap);
 
 /* Annonce HA d'un interrupteur des horaires (simulation de presence, ou un programme). Les textes du boitier
  * (appareil, disponibilite) viennent de shutters.c, qui les partage avec ses autres annonces. */

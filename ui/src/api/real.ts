@@ -8,7 +8,8 @@ import type {
 } from './types';
 
 const isSchedStatus = (d: unknown): d is SchedStatus =>
-  typeof d === 'object' && d !== null && 'programmes' in d && Array.isArray(d.programmes);
+  typeof d === 'object' && d !== null && 'programmes' in d && Array.isArray(d.programmes)
+  && 'generation' in d && typeof d.generation === 'number';
 
 /* Rejet d'une capture : une autre telecommande que celle de l'appareil a ete entendue. */
 export interface OtherRemote { otherRemote: string }

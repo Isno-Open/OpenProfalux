@@ -478,6 +478,11 @@ jobs:
           sed -i 's/    if (js \&\& sched_state_write(progs, n, o, js, len + 1) != len) { free(js); js = NULL; }/    (void)0;/' "$mut7/shutters.c"
           if cmp -s ../../main/shutters.c "$mut7/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut7"; then echo "le controle n'a pas vu l'etat des horaires sans son redacteur"; exit 1; fi
+          # Generation : l'etat publie celle de sa copie, pas une autre
+          mut8=$(mktemp -d); cp -r ../../main/. "$mut8"
+          sed -i 's/sched_state_json(progs, n, \&o, gen)/sched_state_json(progs, n, \&o, 0)/' "$mut8/shutters.c"
+          if cmp -s ../../main/shutters.c "$mut8/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut8"; then echo "le controle n'a pas vu l'etat sans la generation de sa copie"; exit 1; fi
 
   # La liste des horaires publiee pour le portail (sched/list) : le texte de GET /api/sched, par sched_task.c
   # compile tel quel avec la vraie cJSON. Son pire cas doit tenir sous SCHED_STATUS_JSON_MAX, que shutters.c
@@ -522,6 +527,18 @@ jobs:
           if cmp -s ../../main/json_out.c "$mut3/json_out.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           build "$mut3" sched_list_mut3
           if ./sched_list_mut3; then echo "le banc n'a pas vu une chaine non echappee"; exit 1; fi
+          # Generation de la liste (T9) : retirer l'APPEL qui la compare a l'enregistrement, celui qui l'avance a chaque
+          # changement, puis son ecriture dans la liste, doit faire echouer le banc
+          gen_mut() {
+            m=$(mktemp -d); cp -r ../../main/. "$m"
+            sed -i "$2" "$m/$1"
+            if cmp -s "../../main/$1" "$m/$1"; then echo "mutation non appliquee : motif a mettre a jour ($3)"; exit 1; fi
+            build "$m" sched_list_gen
+            if ./sched_list_gen; then echo "le banc n'a pas vu : $3"; exit 1; fi
+          }
+          gen_mut sched_task.c 's/^        if (gen != s_gen) {$/        if (0) {/' "generation recue non comparee"
+          gen_mut sched_task.c 's/^    s_gen++;.*$/    (void)0;/' "generation qui n'avance pas"
+          gen_mut sched_task.c 's/^    json_out_int(\&j, SCHED_JSON_GENERATION, s->generation);$/    (void)0;/' "liste publiee sans generation"
 
   # Le nom mDNS du boitier (mdns_name.c) : nettoyage du nom choisi, nom par defaut a suffixe
   # pour un boitier neuf. Voir firmware/test/mdns-name.

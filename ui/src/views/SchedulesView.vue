@@ -34,6 +34,9 @@ const REFRESH_MS = 15000;
 
 const info = ref<SchedStatus | null>(null);   // derniere reponse du boitier : heure, prochain, programmes enregistres
 const presence = ref(false);
+/* Generation de la liste sur laquelle le brouillon est compose (pas celle des relectures) : elle part avec la liste,
+   et le boitier refuse si ses horaires ont change entre-temps. */
+const draftGeneration = ref<number | null>(null);
 const jitter = ref<number | ''>(SCHED_LIMITS.jitterDefault);   // '' : champ vide (v-model.number)
 /* Les bornes du boitier (champ limites), sinon celles de domain.ts. */
 const limits = computed(() => {
@@ -101,6 +104,7 @@ async function read(withDraft: boolean): Promise<void> {
   presence.value = !!d.presence;
   jitter.value = d.ecart || SCHED_LIMITS.jitterDefault;
   programs.value = d.programmes.map(editable);
+  draftGeneration.value = d.generation;
   loaded.value = true;
 }
 const load = (): Promise<void> => read(true);
@@ -178,7 +182,9 @@ async function save(): Promise<void> {
   refusal.value = '';
   const problem = inputProblem();
   if (problem) { refusal.value = `À corriger : ${problem}`; return; }
+  if (draftGeneration.value === null) { refusal.value = 'Horaires du boîtier pas encore lus : rien à enregistrer.'; return; }
   const body: SchedUpdate = {
+    generation: draftGeneration.value,
     presence: presence.value,
     ecart: Number(jitter.value),
     programmes: programs.value.map(p => ({

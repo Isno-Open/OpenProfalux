@@ -28,6 +28,7 @@ typedef struct {
     uint32_t                   day;      /* sched_day du jour */
     int                        wday;     /* 0 = lundi */
     int                        minute;   /* minute du jour */
+    uint32_t                   generation;   /* generation de la liste (SCHED_JSON_GENERATION, sched.h) */
 } sched_status_t;
 /* Ecrit le texte de GET /api/sched dans buf (cap octets, zero final compris ; buf NULL : compte seulement), au fil
  * de l'eau (json_out.h), sans arbre cJSON. Rend sa longueur, ecrit ou non, JSON_OUT_BAD si elle ne peut se dire. */
@@ -36,7 +37,8 @@ size_t sched_status_write(const sched_status_t *s, char *buf, size_t cap);
 const char *sched_action_word(int action);
 
 /* POST /api/sched : remplace tout (presence, ecart, programmes), controle par sched_check, en tout
- * ou rien : rien n'est applique si l'ecriture en NVS echoue. err recoit la raison, en clair. */
+ * ou rien : rien n'est applique si l'ecriture en NVS echoue. err recoit la raison, en clair. La generation de la
+ * liste lue (SCHED_JSON_GENERATION) est obligatoire : une autre que celle du boitier est refusee (liste perimee). */
 typedef enum {
     SCHED_SET_OK = 0,           /* enregistre et applique */
     SCHED_SET_REFUSED = -1,     /* refuse a la saisie (HTTP 400) : rien n'a change */
@@ -50,9 +52,10 @@ sched_set_rc_t sched_set_json(const char *body, char *err, size_t errlen);
 sched_set_rc_t sched_set_presence(bool on, char *err, size_t errlen);
 sched_set_rc_t sched_set_program_on(int idx, bool on, char *err, size_t errlen);
 
-/* Copie des horaires en vigueur (progs : SCHED_MAX places) ; rend le nombre de programmes. Prend le verrou des
- * horaires : jamais en tenant celui des volets (voir sched_task.c). */
-int sched_snapshot(sched_prog_t *progs, sched_opts_t *o);
+/* Copie des horaires en vigueur (progs : SCHED_MAX places) ; rend le nombre de programmes. *generation (si non
+ * NULL) recoit la generation de cette copie. Prend le verrou des horaires : jamais en tenant celui des volets (voir
+ * sched_task.c). */
+int sched_snapshot(sched_prog_t *progs, sched_opts_t *o, uint32_t *generation);
 
 /* Prevenu apres chaque changement applique : enregistrement (API, MQTT), commande ciblee, restauration. La
  * restauration le declenche SOUS le verrou des volets : le rappel ne doit en prendre aucun (poser une demande). */

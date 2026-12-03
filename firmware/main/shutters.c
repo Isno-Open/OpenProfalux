@@ -2499,7 +2499,8 @@ static void announce_update(void) {
 
 /* ── Programmation horaire vers Home Assistant et le portail (sched_task.c, sched_text.c) ──
  * Etat retenu OPF_ROOT SCHED_TOPIC_STATE, republie a chaque changement (API, MQTT, restauration) :
- *   {"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Salon"}]}
+ *   {"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Salon"}],
+ *    "generation":N}   (generation : SCHED_JSON_GENERATION, sched.h ; HA ne lit que presence et programmes)
  * HA : un interrupteur « Simulation de presence » et un par programme, sous le meme appareil. Un programme qui
  * disparait voit son annonce effacee (charge vide retenue) ; au premier envoi apres le demarrage, on ne sait pas
  * combien en avaient ete annonces : tout ce qui depasse la liste est efface. Le portail lit le meme etat
@@ -2544,10 +2545,10 @@ static void sched_retry_poll(void) {
 /* Les textes des horaires vers HA s'ecrivent au fil de l'eau (sched_text.c, json_out.c), en deux passes : la
  * longueur, puis le texte dans un tampon a sa juste taille. Un arbre cJSON coutait plusieurs fois le texte. */
 /* L'etat publie, sur le tas (a liberer), NULL sans memoire : jamais un etat tronque. */
-static char *sched_state_json(const sched_prog_t *progs, int n, const sched_opts_t *o) {
-    size_t len = sched_state_write(progs, n, o, NULL, 0);
+static char *sched_state_json(const sched_prog_t *progs, int n, const sched_opts_t *o, uint32_t generation) {
+    size_t len = sched_state_write(progs, n, o, generation, NULL, 0);
     char *js = len != JSON_OUT_BAD ? malloc(len + 1) : NULL;
-    if (js && sched_state_write(progs, n, o, js, len + 1) != len) { free(js); js = NULL; }
+    if (js && sched_state_write(progs, n, o, generation, js, len + 1) != len) { free(js); js = NULL; }
     return js;
 }
 
@@ -2607,8 +2608,8 @@ static void publish_sched(bool discovery, bool cloud_only) {
     sched_prog_t *progs = malloc(SCHED_MAX * sizeof(*progs));
     if (!progs) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); sched_publish_failed(); return; }
     bool ok = true;
-    sched_opts_t o; int n = sched_snapshot(progs, &o);
-    char *st = sched_state_json(progs, n, &o);
+    sched_opts_t o; uint32_t gen = 0; int n = sched_snapshot(progs, &o, &gen);
+    char *st = sched_state_json(progs, n, &o, gen);
     if (!st) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); ok = false; }
     LOCK();
     s_pub_cloud_only = cloud_only;

@@ -122,7 +122,7 @@ Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assi
 
   | Topic | Sens | Contenu |
   |---|---|---|
-  | `sched/state` | publié, retenu | `{"presence","ecart","max","programmes":[{"index","actif","libelle"}]}` |
+  | `sched/state` | publié, retenu | `{"presence","ecart","max","programmes":[{"index","actif","libelle"}],"generation"}` |
   | `sched/list` | publié, retenu | la liste complète, le même JSON que `GET /api/sched` (tous les champs de chaque programme, limites) : ce que le portail affiche et modifie, puis renvoie par `sched/set` |
   | `sched/set` | reçu | la liste entière, le même JSON que `POST /api/sched` (mêmes refus) |
   | `sched/refused` | publié, non retenu | la raison d'un refus de `sched/set`, en clair, publiée avant `sched/list` |
@@ -130,6 +130,14 @@ Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assi
   | `sched/program/<n>/set` | reçu | `ON` ou `OFF`, `n` = 1 pour le premier ; activer recontrôle la cible |
 
   Tout changement, d'où qu'il vienne (onglet, HA, portail, restauration), est écrit, appliqué, puis republié.
+  Une publication perdue faute de mémoire ou de place est retentée (5 s, puis jusqu'à 60 s).
+
+  **Génération** (`generation`) : un nombre que le boîtier change à chaque changement accepté et à chaque
+  démarrage (tirage du générateur matériel, puis compteur), publié dans `sched/state`, `sched/list` et
+  `GET /api/sched`. `sched/set` et `POST /api/sched` l'exigent et refusent une autre que celle du boîtier
+  (« liste périmée ») : une liste lue avant un changement fait ailleurs (HA, portail, autre onglet) ne l'efface
+  pas. Le portail, lui, n'écrit pas tant que la génération de `sched/list` n'est pas celle du dernier
+  `sched/state` (liste dont la publication s'est perdue). HA ne lit que `presence` et `programmes`.
 
 ## Premier démarrage
 1. Pas de Wi-Fi configuré → l'ESP32 ouvre un point d'accès **ouvert** `OpenProfalux_XXXX`

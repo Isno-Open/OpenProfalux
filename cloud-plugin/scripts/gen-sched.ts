@@ -106,6 +106,7 @@ export function schedOf(s: SchedSources) {
     jitterMin: intDefine(s[H], H, "SCHED_JITTER_MIN"),
     jitterMax: intDefine(s[H], H, "SCHED_JITTER_MAX"),
     listPayloadMax: intDefine(s[H], H, "SCHED_STATUS_JSON_MAX"),
+    generationField: strDefine(s[H], H, "SCHED_JSON_GENERATION"),
     action, actionText, targetKind,
     topic: {
       state: strDefine(s[TH], TH, "SCHED_TOPIC_STATE"),
@@ -139,6 +140,8 @@ export const SCHED_POS_MAX = ${d.positionMax};
 export const SCHED_JITTER = { min: ${d.jitterMin}, max: ${d.jitterMax} } as const;
 /** Plus long message que le boitier recoit sur sched/set, en octets (sched.h SCHED_STATUS_JSON_MAX = MQTT_RX_MAX). */
 export const SCHED_LIST_PAYLOAD_MAX = ${d.listPayloadMax};
+/** Champ de la generation de la liste, dans sched/state, sched/list et sched/set (sched.h SCHED_JSON_GENERATION). */
+export const SCHED_GENERATION_FIELD = ${JSON.stringify(d.generationField)};
 /** Mot de chaque ordre dans le JSON des horaires (sched_task.c ACTION_CMD), par membre de sched_action_t. */
 export const SCHED_ACTION = ${c(d.action)};
 /** Verbe de chaque ordre, tel que le boitier l'ecrit (sched_text.c SCHED_ACTION_TXT). */

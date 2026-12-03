@@ -81,7 +81,7 @@ int sched_program_from_topic(const char *rest) {
     return n - 1;
 }
 
-size_t sched_state_write(const sched_prog_t *progs, int n, const sched_opts_t *o, char *buf, size_t cap) {
+size_t sched_state_write(const sched_prog_t *progs, int n, const sched_opts_t *o, uint32_t generation, char *buf, size_t cap) {
     json_out_t j;
     json_out_init(&j, buf, cap);
     json_out_obj_begin(&j, NULL);
@@ -99,6 +99,7 @@ size_t sched_state_write(const sched_prog_t *progs, int n, const sched_opts_t *o
         json_out_obj_end(&j);
     }
     json_out_arr_end(&j);
+    json_out_int(&j, SCHED_JSON_GENERATION, generation);
     json_out_obj_end(&j);
     return json_out_end(&j);
 }

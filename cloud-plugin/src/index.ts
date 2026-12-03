@@ -15,7 +15,7 @@
 //   update/state              {"installed_version","latest_version",           -> mise a jour, installation en cours
 //                              "in_progress":bool,"update_percentage":N|null} (retenu, depuis 0.2.20)
 //   listen/state              ON|OFF, ecoute radio permanente (retenu)          -> action possible (couper ou activer)
-//   sched/state               {"presence","max","programmes":[{"index","actif","libelle"}]} (retenu) -> carte de la presence (schedules.ts)
+//   sched/state               {"presence","max","programmes":[{"index","actif","libelle"}],"generation"} (retenu) -> carte de la presence (schedules.ts), generation (schedule-list.ts)
 //   sched/list                le JSON de GET /api/sched (retenu)            -> liste Horaires, composee sur le portail (schedule-list.ts)
 //   sched/refused             raison d'un refus de sched/set (NON retenu)   -> refus de la liste envoyee
 //   backup/data               sauvegarde (JSON de /api/backup, NON retenue), en reponse a backup/get -> fichier
@@ -32,7 +32,7 @@ import { KINDS } from "./kinds.generated.js";
 import { CONTROL_ID, SETTING_ID, roleKindId } from "./ids.js";
 import { REMOTE_KINDS, REMOTE_NAME, readRemote, remoteCommand, remoteConfigure } from "./remotes.js";
 import { SCHED_KINDS, readSchedule, scheduleCommand } from "./schedules.js";
-import { SCHED_LIST, noteScheduleDevice, readScheduleList, readScheduleRefusal, writeScheduleList } from "./schedule-list.js";
+import { SCHED_LIST, noteScheduleDevice, noteScheduleState, readScheduleList, readScheduleRefusal, writeScheduleList } from "./schedule-list.js";
 
 /** Actions de la carte -> charge que le firmware attend sur cover/<id>/set. */
 export const ACTION_PAYLOAD: Readonly<Record<string, string>> = { [CONTROL_ID.up]: "OPEN", [CONTROL_ID.stop]: "STOP", [CONTROL_ID.down]: "CLOSE" };
@@ -105,6 +105,7 @@ export function read({ box, path, payload, retained }: FamilyMessage): Fact[] {
   const remote = readRemote(path, payload);
   if (remote) return remote;
   // avant le battement : « sched/state » a la forme « <x>/state » qu'il lit plus bas
+  noteScheduleState(box, path, payload);   // sa generation : la liste perimee ne s'ecrit pas (schedule-list.ts)
   const schedule = readSchedule(path, payload);
   if (schedule) return schedule;
   const list = readScheduleList(box, path, payload);

@@ -28,6 +28,18 @@
  * firmware/test/sched-list mesure le pire cas et refuse un depassement, a l'emission comme au retour ; shutters.c
  * verifie a la compilation que sched/list entre dans les files d'emission. Un texte plus long n'est jamais rendu. */
 #define SCHED_STATUS_JSON_MAX 5120
+/* Champ de la GENERATION de la liste des horaires : un nombre (32 bits) que le boitier change a chaque changement
+ * accepte (API, MQTT, commande ciblee, restauration) et a chaque demarrage. Publie dans sched/state (HA, portail),
+ * dans sched/list et GET /api/sched ; exige dans sched/set et POST /api/sched, qui sont refuses s'il n'est pas celui
+ * du boitier. Le portail compose la liste sur ce qu'il a lu, puis la renvoie ENTIERE : si sa lecture est perimee
+ * (une publication perdue faute de memoire, mesure du 2026-12-03 sur l'ATOM ; un changement fait par HA entre la
+ * lecture et l'envoi), la renvoyer effacerait ce qu'il n'a pas vu. Le portail refuse d'ecrire quand la generation
+ * de sched/list n'est pas celle du dernier sched/state ; le boitier refuse ce qui reste (changement entre-temps).
+ * Au demarrage, la generation part d'un tirage du generateur materiel (esp_random) et non de zero : un compteur
+ * remis a zero reprendrait des valeurs deja publiees avant le redemarrage, et une liste lue avant lui pourrait
+ * passer pour a jour. Un tirage sur 32 bits ne retombe sur une valeur recente qu'avec une chance sur quelques
+ * milliards ; la garder en NVS userait la memoire a chaque changement, sur une NVS deja pleine chez certains. */
+#define SCHED_JSON_GENERATION "generation"
 #define SCHED_POS_MAX     100           /* position : % de fermeture, 0 = ouvert, 100 = ferme */
 
 typedef enum { SCHED_UP = 0, SCHED_DOWN, SCHED_STOP, SCHED_POS, SCHED_ACTION_COUNT } sched_action_t;

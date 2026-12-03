@@ -18,6 +18,8 @@ laissait le banc vert. Ce controle lit le code et refuse :
     prend leur verrou) ;
   - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire ;
   - une publication des horaires sans la liste complete (sched/list, le JSON de GET /api/sched pour le portail) ;
+  - un etat publie sans la generation de la copie qu'il decrit, ou un enregistrement qui ne compare pas la
+    generation recue a la sienne sous le verrou des ecrivains ;
   - une publication des horaires perdue (memoire, file pleine) sans nouvel essai : l'echec n'arme pas
     sched_retry_failed, ou la boucle des volets ne consulte pas l'echeance (sched_retry_poll), ou l'echeance ne
     redemande pas la publication ;
@@ -225,7 +227,7 @@ if "return queued && delivered;" not in lst_queued:
 
 # Les textes des horaires s'ecrivent au fil de l'eau : plus d'arbre cJSON (14 Ko pour la liste de 16 programmes).
 for src, sig, writer, what in ((task_src, "char *sched_status_json(void)", "sched_status_write(&s, js, len + 1)", "la liste (sched/list, GET /api/sched)"),
-                               (shutters, "static char *sched_state_json(", "sched_state_write(progs, n, o, js, len + 1)", "l'etat (sched/state)"),
+                               (shutters, "static char *sched_state_json(", "sched_state_write(progs, n, o, generation, js, len + 1)", "l'etat (sched/state)"),
                                (shutters, "static bool announce_sched_switch(", "sched_ha_switch_write(&sw, pl, len + 1)", "les annonces HA des horaires")):
     b = body(src, sig)
     if writer not in b or "cJSON_" in b:
@@ -233,6 +235,15 @@ for src, sig, writer, what in ((task_src, "char *sched_status_json(void)", "sche
 lst_body = body(shutters, "static bool publish_sched_list(bool cloud_only)")
 if not (0 <= lst_body.find("free(list);") < lst_body.find("pub_flush()")):
     errors.append("publish_sched_list garde sa copie de la liste pendant l'envoi (une copie de plus par connexion)")
+
+# Generation de la liste (SCHED_JSON_GENERATION, sched.h) : l'etat publie celle de la copie qu'il decrit, la meme
+# que la liste publiee juste apres ; sched_set_json la compare sous le verrou des ecrivains (banc sched-list, T9).
+if "int n = sched_snapshot(progs, &o, &gen);" not in pub or "sched_state_json(progs, n, &o, gen)" not in pub:
+    errors.append("l'etat des horaires ne publie pas la generation de la copie qu'il decrit")
+setj = body(task_src, "sched_set_rc_t sched_set_json(")
+take, cmp_at, com = setj.find("writer_take();"), setj.find("if (gen != s_gen)"), setj.find("commit(")
+if not (0 <= take < cmp_at < com):
+    errors.append("sched_set_json ne compare pas la generation recue a la sienne sous le verrou des ecrivains, avant d'ecrire")
 
 for e in errors:
     print("FAIL", e)

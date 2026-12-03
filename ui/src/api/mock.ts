@@ -128,7 +128,7 @@ const PROFILES: Profiles = profilesTable;
 
 /* Programmations : trois exemples. Les fausses donnees sont un mardi a 09:00 (bit 1 des jours). */
 const schedules: SchedUpdate = {
-  presence: false, ecart: SCHED_LIMITS.jitterDefault,
+  presence: false, ecart: SCHED_LIMITS.jitterDefault, generation: 1,
   programmes: [
     { actif: true, jours: 31, heure: '07:30', cible: 'Général', action: SCHED_ACTION.up, position: 0, varier: false },
     { actif: true, jours: 127, heure: '19:30', cible: 'Salon', action: SCHED_ACTION.position, position: 70, varier: true },
@@ -176,6 +176,7 @@ function scheduleStatus(): SchedStatus {
     : first ? { programme: first.i + 1, dans_jours: 1, jour: MOCK_DAY.nextName, heure: first.p.heure } : undefined;
   return {
     presence: schedules.presence, ecart: schedules.ecart, programmes: programs, synchro: true, maintenant: `${MOCK_DAY.name} ${MOCK_DAY.now}`,
+    generation: schedules.generation,
     limites: { programmes: SCHED_LIMITS.programs, ecart_min: SCHED_LIMITS.jitterMin, ecart_max: SCHED_LIMITS.jitterMax, position_max: SCHED_LIMITS.positionMax },
     ...(next ? { prochain: next } : {}),
   };
@@ -222,7 +223,11 @@ export default {
     await wait(300);
     const refusal = scheduleRefusal(body);
     if (refusal) return Promise.reject(refusal);
-    Object.assign(schedules, copy(body));
+    /* sched_task.c : la generation se compare sous le verrou, apres le controle de la liste */
+    if (body.generation !== schedules.generation) {
+      return Promise.reject('liste périmée : les horaires ont changé sur le boîtier depuis sa lecture, rien n\'a changé');
+    }
+    Object.assign(schedules, copy(body), { generation: schedules.generation + 1 });
     return ok();
   },
 

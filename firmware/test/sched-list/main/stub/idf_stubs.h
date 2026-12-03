@@ -43,3 +43,6 @@ static inline int  xTaskCreate(void (*fn)(void *), const char *name, int stack, 
     (void)fn; (void)name; (void)stack; (void)arg; (void)prio; (void)h; return pdPASS;
 }
 static inline void vTaskDelay(uint32_t ticks) { (void)ticks; }
+/* Le tirage du demarrage (generation des horaires) : tout pres du haut, pour que le banc voie le passage a zero. */
+#define STUB_RANDOM 0xFFFFFFFEu
+static inline uint32_t esp_random(void) { return STUB_RANDOM; }
