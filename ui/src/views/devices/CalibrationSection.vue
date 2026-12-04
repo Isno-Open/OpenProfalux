@@ -22,9 +22,9 @@ const pending = new Map<string, Record<Direction, string>>();
    puis recree, renomme). Des que le statut ne rapporte plus un volet, tout ce qui le concerne s'efface : ses temps ne
    partiront jamais vers un autre moteur du meme nom. Surveille ici, au niveau du module, pour que cela vaille aussi
    ecran de calibration ferme (suppression depuis Mes appareils, Home Assistant ou une restauration). */
-watch(() => state.status?.volets, volets => {
-  if (!volets) return;   // statut pas encore lu : on ne sait rien
-  const ids = new Set(volets.map(d => d.id));
+watch(() => state.status?.volets, shutters => {
+  if (!shutters) return;   // statut pas encore lu : on ne sait rien
+  const ids = new Set(shutters.map(d => d.id));
   for (const id of [...drafts.keys()]) if (!ids.has(id)) drafts.delete(id);
   for (const id of [...pending.keys()]) if (!ids.has(id)) pending.delete(id);
   if (stopwatch.value && !ids.has(stopwatch.value.id)) stopwatch.value = null;
