@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // Les telecommandes captees par le boitier (meme celle d'un voisin), et celles qu'il ignore. Une telecommande
 // supprimee revient si elle est de nouveau captee ; une telecommande ignoree ne revient plus.
-import { computed, reactive, ref } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { state, refresh, toast, renameFailureText } from '../../store';
-import { hasComma, isSomfy } from '../../profiles';
+import { hasComma, isSomfy, nameMax, nameTooLong, nameTooLongText, fitName } from '../../profiles';
 import api from '../../api/index';
 import { BUTTON, COMMAND, TONE, type MoveCommand } from '../../domain';
 import OpCard from '../../components/base/OpCard.vue';
@@ -52,7 +52,7 @@ async function attach(serial: string, id: string): Promise<void> {
   try {
     const { learned, missing } = movesOf(await api.attachRemote(serial, id));
     toast(`Télécommande associée à « ${id} » : ${symbols(learned)} suivis${missing.length ? ` · ${symbols(missing)} absents du journal, appuie dessus puis recommence` : ''}`);
-    attaching.value = '';
+    if (attaching.value === serial) attaching.value = '';   // une autre association a pu s'ouvrir pendant l'attente
     refresh();
   } catch (e) { toast(`Refusé : ${e}`); }
 }
@@ -61,23 +61,37 @@ const MOVES: MoveCommand[] = [COMMAND.up, COMMAND.stop, COMMAND.down];
 async function createDevice(serial: string): Promise<void> {
   const n = deviceName.value.trim();
   if (!n || hasComma(n)) { toast('Donne un nom au volet, sans virgule'); return; }
+  if (nameTooLong(n)) { toast(nameTooLongText()); return; }
   try {
-    const d = await api.deviceFromRemote(serial, n);
+    const d = await api.deviceFromRemote(serial, n);   // creating est relu apres l'attente : peut-etre une autre telecommande
     const { learned, missing } = movesOf(d);
     toast(`Volet « ${n} » créé : ${symbols(learned)} appris${missing.length ? ` · ${symbols(missing)} à apprendre` : ''}`);
-    creating.value = '';
+    if (creating.value === serial) creating.value = '';
     refresh();
   } catch (e) { toast(`Refusé : ${e}`); }
 }
-/* Le nom en cours de saisie, par telecommande : le statut relu toutes les 3 s ne l'ecrase pas. Il redevient celui du
-   boitier une fois enregistre. */
-const drafts = reactive<Record<string, string>>({});
+/* Le nom en cours de saisie, par telecommande : le statut relu toutes les 3 s ne l'ecrase pas. Une Map, pas un objet :
+   aucune cle ne peut toucher a ses proprietes heritees. */
+const drafts = reactive(new Map<string, string>());
 async function rename(serial: string, name: string): Promise<void> {
-  await api.remoteRename(serial, name.trim()).catch(e => toast(renameFailureText(e)));
-  await refresh();
-  delete drafts[serial];
+  const sent = fitName(name);   // tel que le boitier le gardera
+  const saved = await api.remoteRename(serial, sent).then(() => true, e => { toast(renameFailureText(e)); return false; });
+  /* Brouillon inchange depuis l'envoi : refuse, il revient au nom du boitier ; enregistre, il prend le nom garde, que la
+     relecture confirmera. Une saisie faite pendant l'envoi reste. */
+  if (drafts.get(serial) === name) {
+    if (saved) drafts.set(serial, sent); else drafts.delete(serial);
+  }
+  refresh();
 }
-function onNameInput(serial: string, e: Event): void { if (e.target instanceof HTMLInputElement) drafts[serial] = e.target.value; }
+/* Un brouillon egal au nom du boitier n'a plus lieu d'etre : il s'efface a la relecture qui rapporte le nom envoye, pas
+   avant (refresh() ne relit rien s'il tourne deja, et une relecture peut echouer). Une saisie differente, faite pendant
+   l'envoi, reste. La comparaison est exacte, sans trim : un nom en cours de frappe qui ne differe que par une espace au
+   bout (« generale » puis « 2 ») n'est pas un nom enregistre ; apres un envoi reussi, le brouillon a deja pris le nom
+   garde (voir rename). */
+watch(() => state.status?.remotes, remotes => {
+  for (const [serial, draft] of drafts) if (draft === (remotes?.[serial] ?? '')) drafts.delete(serial);
+});
+function onNameInput(serial: string, e: Event): void { if (e.target instanceof HTMLInputElement) drafts.set(serial, e.target.value); }
 function onNameChange(serial: string, e: Event): void { if (e.target instanceof HTMLInputElement) rename(serial, e.target.value); }
 /* Sans confirmation : une telecommande supprimee revient d'un appui, une ignoree d'un clic sur sa croix. */
 async function remove(serial: string, name: string): Promise<void> {
@@ -105,7 +119,7 @@ async function unignore(serial: string): Promise<void> {
       <OpStatline v-if="full" :tone="TONE.danger"><b>Liste pleine :</b> une nouvelle télécommande ne pourra pas être enregistrée. Supprime une télécommande inutile.</OpStatline>
       <div v-for="[serial, name] in remotes" :key="serial" class="remote">
         <code class="serial">{{ serial }}</code>
-        <input class="op-input name" :value="drafts[serial] ?? name" placeholder="nom…" :aria-label="`Nom de la télécommande ${serial}`"
+        <input class="op-input name" :value="drafts.get(serial) ?? name" :maxlength="nameMax()" placeholder="nom…" :aria-label="`Nom de la télécommande ${serial}`"
                @input="e => onNameInput(serial, e)" @change="e => onNameChange(serial, e)">
         <span class="state">
           <SignalBars v-if="rssiOf(serial) != null" :rssi="rssiOf(serial) ?? 0" />
@@ -118,7 +132,7 @@ async function unignore(serial: string): Promise<void> {
                       @click="attach(serial, incomplete(serial))">Compléter le suivi</OpButton>
           </span>
           <span v-else-if="creating === serial" class="row creation">
-            <input v-model="deviceName" class="op-input" placeholder="nom du volet" aria-label="Nom du volet à créer"
+            <input v-model="deviceName" class="op-input" placeholder="nom du volet" aria-label="Nom du volet à créer" :maxlength="nameMax()"
                    @keydown.enter="createDevice(serial)" @keydown.esc="creating = ''">
             <OpButton small :variant="BUTTON.primary" @click="createDevice(serial)">Créer</OpButton>
           </span>

@@ -10,6 +10,31 @@ import { ICON, type IconName } from './icons';
 import { state } from './store';
 
 export const profiles = (): Profile[] => state.profiles?.profils ?? [];
+/* Longueur maximale d'un nom (appareil, telecommande), en octets : name_max de profiles.json (SH_ID_LEN - 1 cote
+   firmware). Le repli sert tant que profiles.json n'est pas lu, et contre un name_max a 0, qui refuserait tous les
+   noms. */
+const NAME_MAX_FALLBACK = 23;
+export const nameMax = (): number => state.profiles?.name_max || NAME_MAX_FALLBACK;
+/* Longueur d'un nom comme le firmware la compte : en octets UTF-8 (un accent en vaut deux). L'attribut maxlength d'un
+   champ compte des caracteres, il ne suffit pas. */
+const utf8 = new TextEncoder();
+const byteLength = (name: string): number => utf8.encode(name).length;
+/* Un nom d'appareil trop long : le firmware le tronquerait en silence a la creation (get_or_create), et l'appareil
+   ne porterait plus le nom saisi. L'interface le refuse avant l'envoi, comme le firmware le fait au renommage. */
+export const nameTooLong = (name: string): boolean => byteLength(name) > nameMax();
+export const nameTooLongText = (): string => `Nom trop long : ${nameMax()} octets au plus (un accent en compte deux)`;
+/* Un nom de telecommande tel que le firmware le garde : il le tronque en silence a nameMax() octets, au besoin au milieu
+   d'un caractere. Coupe ici sur une frontiere de caractere (sans espace au bord, meme apres la coupe), il est enregistre
+   tel quel, et l'ecran le retrouve. */
+export function fitName(name: string): string {
+  const max = nameMax();
+  let out = '';
+  for (const ch of name.trim()) {
+    if (byteLength(out + ch) > max) break;
+    out += ch;
+  }
+  return out.trimEnd();
+}
 export const types = (): Record<string, TypeEntry> => state.profiles?.types ?? {};
 
 /* Icone d'un type ou d'un role : le dessin de la planche que profiles.json NOMME (le portail cloud lit la meme

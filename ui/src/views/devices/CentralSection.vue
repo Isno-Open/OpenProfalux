@@ -3,7 +3,7 @@
 // apparait comme un volet, et en cover Home Assistant.
 import { computed, ref } from 'vue';
 import { state, refresh, toast } from '../../store';
-import { hasComma } from '../../profiles';
+import { hasComma, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
 import api from '../../api/index';
 import type { Device } from '../../api/types';
 import { BUTTON, ROLE, type Role } from '../../domain';
@@ -36,6 +36,7 @@ async function save(): Promise<void> {
   const n = name.value.trim();
   if (!n) { toast('Donne un nom à la centrale'); return; }
   if (hasComma(n)) { toast('La virgule n\'est pas permise dans un nom de volet'); return; }
+  if (nameTooLong(n)) { toast(nameTooLongText()); return; }
   if (!memberList().length) { toast('Coche au moins un volet'); return; }
   try { await api.saveCentral({ id: n, members: memberList() }); toast('Centrale enregistrée'); cancel(); refresh(); }
   catch (e) { toast(`Échec de l'enregistrement${typeof e === 'string' ? ` : ${e}` : ''}`); }
@@ -72,7 +73,7 @@ async function confirmDelete(id: string): Promise<void> {
     <OpCard :title="editing ? `Modifier « ${editing} »` : 'Nouvelle centrale'">
       <div class="form">
         <OpField label="Nom" control="central-name">
-          <input id="central-name" v-model="name" class="op-input" placeholder="ex : Tous les volets" :maxlength="state.profiles?.name_max || 23" :disabled="!!editing">
+          <input id="central-name" v-model="name" class="op-input" placeholder="ex : Tous les volets" :maxlength="nameMax()" :disabled="!!editing">
         </OpField>
         <OpField :label="rule.members_label || 'Volets pilotés'">
           <ChipPicker v-model="members" multiple :options="candidates" label="Volets pilotés" empty="Aucun volet à grouper pour l'instant." />

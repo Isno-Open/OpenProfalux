@@ -4,7 +4,7 @@
 import { computed, ref, watch } from 'vue';
 import { state, refresh, toast } from '../../store';
 import { navigate } from '../../router';
-import { profiles, types, typeKey, kindOf, profileOf, brandOf, mechanism, isSomfy, hasComma } from '../../profiles';
+import { profiles, types, typeKey, kindOf, profileOf, brandOf, mechanism, isSomfy, hasComma, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
 import api from '../../api/index';
 import type { Device } from '../../api/types';
 import { BUTTON, EXISTING_DEVICE, SECTION, TAB, TONE } from '../../domain';
@@ -59,6 +59,7 @@ async function rename(): Promise<void> {
   error.value = '';
   if (!next || next === props.device.id) return;
   if (hasComma(next)) { error.value = 'Pas de virgule dans le nom.'; return; }
+  if (nameTooLong(next)) { error.value = nameTooLongText(); return; }
   try { await api.rename(props.device.id, next); toast('Renommé'); emit('renamed', next); refresh(); }
   catch (e) { error.value = e === NAME_EXISTS ? 'Ce nom existe déjà.' : 'Échec du renommage.'; }
 }
@@ -106,7 +107,7 @@ async function remove(): Promise<void> {
     <OpField label="Nom de l'appareil" :control="`${uid}-name`"
              hint="Le nom sert d'identifiant (zones, centrales, entité Home Assistant) : le renommer met ces références à jour. Côté Home Assistant, une nouvelle entité apparaît.">
       <div class="row line">
-        <input :id="`${uid}-name`" v-model="name" class="op-input" :maxlength="state.profiles?.name_max || 23">
+        <input :id="`${uid}-name`" v-model="name" class="op-input" :maxlength="nameMax()">
         <OpButton :disabled="name.trim() === device.id" @click="rename">Renommer</OpButton>
       </div>
     </OpField>
