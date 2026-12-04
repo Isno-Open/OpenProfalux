@@ -18,7 +18,7 @@ laissait le banc vert. Ce controle lit le code et refuse :
     prend leur verrou) ;
   - des routes /api/sched absentes, ou une lecture qui repond {} faute de memoire ;
   - une publication des horaires sans la liste complete (sched/list, le JSON de GET /api/sched pour le portail) ;
-  - des annonces HA des horaires lancees en rafale, sans attendre que la precedente soit partie (mqtt_local_wait_drained) ;
+  - des annonces HA des horaires lancees en rafale, sans attendre que la precedente soit partie (mqtt_wait_drained) ;
   - un etat publie sans la generation de la copie qu'il decrit, ou un enregistrement qui ne compare pas la
     generation recue a la sienne sous le verrou des ecrivains ;
   - une publication des horaires perdue (memoire, file pleine) sans nouvel essai : l'echec n'arme pas
@@ -165,8 +165,8 @@ if "sched_state_json(" not in pub or "pub_defer(OPF_ROOT SCHED_TOPIC_STATE" not 
 if "if (!publish_sched_list(cloud_only)) ok = false;" not in pub:
     errors.append("publish_sched ne publie pas la liste complete des horaires (publish_sched_list) avec l'etat")
 lst = body(shutters, "static bool publish_sched_list(bool cloud_only)")
-if ("sched_status_json()" not in lst or "pub_defer(OPF_ROOT SCHED_TOPIC_LIST" not in lst
-        or "s_pub_cloud_only = cloud_only;" not in lst):
+if ("sched_status_json()" not in lst
+        or "mqtt_pub_retained_direct(OPF_ROOT SCHED_TOPIC_LIST, list, cloud_only)" not in lst):
     errors.append("publish_sched_list ne publie pas sur sched/list le JSON de GET /api/sched (sched_status_json), "
                   "ou pas vers le seul cloud a sa reconnexion")
 if "sched_status_json()" not in body(web, "static esp_err_t h_sched_get("):
@@ -179,9 +179,12 @@ if "publish_sched(false, true);" not in body(shutters, "static void resync_all(v
     errors.append("la connexion au cloud ne republie pas les horaires au portail")
 if "publish_sched(true, false)" not in body(shutters, "static void bulk_task(void *arg)"):
     errors.append("un changement d'horaires n'est pas republie (bulk_task)")
+# Les abonnements communs aux deux connexions (SUBS_COMMON, envoyes par subscribe_all au local et au cloud).
+subs_at = bridge.find("static const char *const SUBS_COMMON[] = {")
+subs_common = bridge[subs_at:bridge.find("};", subs_at)] if subs_at >= 0 else ""
 for topic in ("SCHED_TOPIC_SET", "SCHED_TOPIC_PRESENCE_SET", "SCHED_TOPIC_PROGRAM"):
-    if bridge.count(topic) < 2:
-        errors.append(f"abonnement {topic} absent (broker local ou cloud)")
+    if topic not in subs_common:
+        errors.append(f"abonnement {topic} absent des abonnements communs (broker local et cloud)")
 if 'TOPIC_BASE "/" SCHED_TOPIC_ROOT' not in body(bridge, "static void handle_incoming("):
     errors.append("les topics des horaires ne sont pas routes vers shutters")
 if bridge.count("mqtt_rx_release(&s_rx_local)") < 3 or bridge.count("mqtt_rx_release(&s_rx_cloud)") < 3:
@@ -223,8 +226,8 @@ if "sched_retry_poll();" not in body(shutters, "static void tick_task(void *arg)
 if not re.search(r"if \(st && !pub_defer\(OPF_ROOT SCHED_TOPIC_STATE", pub):
     errors.append("publish_sched ne voit pas l'etat perdu dans la file (pub_defer)")
 lst_queued = body(shutters, "static bool publish_sched_list(bool cloud_only)")
-if "return queued && delivered;" not in lst_queued:
-    errors.append("publish_sched_list ne dit pas que la liste s'est perdue (file ou envoi)")
+if "return rc != MQTT_PUB_LOST;" not in lst_queued:
+    errors.append("publish_sched_list ne dit pas que la liste s'est perdue (envoi)")
 
 # Les textes des horaires s'ecrivent au fil de l'eau : plus d'arbre cJSON (14 Ko pour la liste de 16 programmes).
 for src, sig, writer, what in ((task_src, "char *sched_status_json(void)", "sched_status_write(&s, js, len + 1)", "la liste (sched/list, GET /api/sched)"),
@@ -234,8 +237,8 @@ for src, sig, writer, what in ((task_src, "char *sched_status_json(void)", "sche
     if writer not in b or "cJSON_" in b:
         errors.append(f"{what} n'est pas ecrit par son redacteur au fil de l'eau, ou repasse par un arbre cJSON")
 lst_body = body(shutters, "static bool publish_sched_list(bool cloud_only)")
-if not (0 <= lst_body.find("free(list);") < lst_body.find("pub_flush()")):
-    errors.append("publish_sched_list garde sa copie de la liste pendant l'envoi (une copie de plus par connexion)")
+if "pub_defer(" in lst_body or "strdup(" in lst_body:
+    errors.append("publish_sched_list recopie la liste (file differee, file d'envoi) au lieu de la publier depuis son texte")
 
 # Generation de la liste (SCHED_JSON_GENERATION, sched.h) : l'etat publie celle de la copie qu'il decrit, la meme
 # que la liste publiee juste apres ; sched_set_json la compare sous le verrou des ecrivains (banc sched-list, T9).
@@ -249,9 +252,9 @@ if not (0 <= take < cmp_at < com):
 # Annonces HA des horaires une a une : chacune attend que la precedente soit partie et accusee (mesure du 2026-12-03 :
 # lancees d'un coup, elles vidaient le tas). Le debut attend aussi les annonces des appareils, a la connexion.
 loop_at = pub.find("for (int i = 0; announced && i < upto; i++)")
-if loop_at < 0 or "mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);" not in pub[loop_at:]:
+if loop_at < 0 or "mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);" not in pub[loop_at:]:
     errors.append("les annonces HA des horaires partent en rafale, sans attendre que la precedente soit partie")
-if "if (discovery) mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);" not in pub:
+if "if (discovery) mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);" not in pub:
     errors.append("publish_sched commence sans attendre que les annonces d'avant soient parties")
 
 for e in errors:

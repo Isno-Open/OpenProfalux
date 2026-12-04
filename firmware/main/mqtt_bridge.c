@@ -1,5 +1,6 @@
 #include "mqtt_bridge.h"
 #include "mqtt_rx.h"
+#include "mqtt_subs.h"   /* abonnements regroupes en quelques paquets */
 #include "sched_text.h"
 #include "sched.h"          /* SCHED_STATUS_JSON_MAX : le plus grand message recu (MQTT_RX_MAX) */
 #include "hardware_config.h"
@@ -196,22 +197,24 @@ uint32_t mqtt_outbox_stack_free(void) {
     return m;
 }
 
-#define DRAIN_POLL_MS 20   /* attente de mqtt_local_wait_drained entre deux regards */
-bool mqtt_local_wait_drained(uint32_t timeout_ms) {
-    outbox_t *o = &s_out_local;
+#define DRAIN_POLL_MS 20   /* attente de mqtt_wait_drained entre deux regards */
+/* Vrai si la connexion n'a plus rien en route : sa file vide, aucune publication en cours, et rien dans la file
+ * d'esp-mqtt (QoS 1 en attente d'accuse). Une connexion absente n'a rien en route. */
+static bool outbox_drained(outbox_t *o) {
+    if (!o->lock || !o->use) return true;
+    xSemaphoreTake(o->use, portMAX_DELAY);   /* aucune publication en cours pendant le regard */
+    xSemaphoreTake(o->lock, portMAX_DELAY);
+    bool idle = o->count == 0;
+    xSemaphoreGive(o->lock);
+    esp_mqtt_client_handle_t c = *o->client;
+    if (idle && c && *o->connected) idle = esp_mqtt_client_get_outbox_size(c) == 0;
+    xSemaphoreGive(o->use);
+    return idle;
+}
+bool mqtt_wait_drained(uint32_t timeout_ms) {
     TickType_t until = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
     for (;;) {
-        bool idle = true;
-        if (o->lock && o->use) {
-            xSemaphoreTake(o->use, portMAX_DELAY);   /* aucune publication en cours pendant le regard */
-            xSemaphoreTake(o->lock, portMAX_DELAY);
-            idle = o->count == 0;
-            xSemaphoreGive(o->lock);
-            esp_mqtt_client_handle_t c = *o->client;
-            if (idle && c && *o->connected) idle = esp_mqtt_client_get_outbox_size(c) == 0;
-            xSemaphoreGive(o->use);
-        }
-        if (idle) return true;
+        if (outbox_drained(&s_out_local) && outbox_drained(&s_out_cloud)) return true;
         if ((int32_t)(until - xTaskGetTickCount()) <= 0) return false;
         vTaskDelay(pdMS_TO_TICKS(DRAIN_POLL_MS));
     }
@@ -364,47 +367,85 @@ void mqtt_pub_presence(void) {
     outbox_send(&s_out_cloud, s_cloud_avail, PRESENCE_ONLINE, 1, 1);
 }
 
+/* ── Abonnements, declares une fois : les commandes communes aux deux connexions, puis celles d'une seule. Le
+ * sujet complet = prefixe de la connexion (TOPIC_BASE "/" en local, "openprofalux/{device_id}/" sur le cloud) +
+ * ces suffixes. Envoyes regroupes, en deux ou trois paquets SUBSCRIBE (mqtt_subs.h). ── */
+static const char *const SUBS_COMMON[] = {
+    "cover/+/set", "cover/+/set_position",
+    "cover/+/config",                                   /* reglages (etalonnage, portail) */
+    "listen/#",                                         /* ecoute permanente : commande et restauration au boot */
+    "ota/pull", "update/install",                       /* entite update HA, portail */
+    "ota/rollback",                                     /* retour a la version precedente */
+    "remote/+/set", "remote/+/config",                  /* telecommandes : supprimer, ignorer, renommer */
+    "ignored/+/set",                                    /* telecommandes ignorees : reaccepter */
+    SCHED_TOPIC_SET,                                    /* horaires : la liste entiere */
+    SCHED_TOPIC_PRESENCE_SET,                           /* horaires : simulation de presence */
+    SCHED_TOPIC_PROGRAM "+" SCHED_PROGRAM_SET_SUFFIX,   /* horaires : un programme */
+};
+/* Synchro entre cartes, par le broker local seul. PAS d'abonnement a frames/log/# : le ring est deja persiste en
+ * SPIFFS (load_ring au boot). S'y abonner = l'ESP s'auto-inonde de ses propres trames retenues (jeu qui grossit
+ * sans fin) au boot -> la tache MQTT traite ce flot en prenant le LOCK pendant que la discovery publie sous le
+ * LOCK -> DEADLOCK au demarrage. */
+static const char *const SUBS_LOCAL_ONLY[] = { "counter/#", "busy/#" };
+#define SUBS_LOCAL_ONLY_N ((int)(sizeof(SUBS_LOCAL_ONLY) / sizeof(SUBS_LOCAL_ONLY[0])))
+/* Portail seul : sauvegarde, retrait du compte, nom du boitier. */
+static const char *const SUBS_CLOUD_ONLY[] = { "backup/get", "cloud/forget", "cloud/name" };
+#define SUBS_CLOUD_ONLY_N ((int)(sizeof(SUBS_CLOUD_ONLY) / sizeof(SUBS_CLOUD_ONLY[0])))
+#define SUBS_COMMON_N ((int)(sizeof(SUBS_COMMON) / sizeof(SUBS_COMMON[0])))
+#define SUBS_ONLY_MAX (SUBS_LOCAL_ONLY_N > SUBS_CLOUD_ONLY_N ? SUBS_LOCAL_ONLY_N : SUBS_CLOUD_ONLY_N)
+#define SUBS_MAX (1 + SUBS_COMMON_N + SUBS_ONLY_MAX)   /* presence + communs + ceux d'une connexion */
+
+/* Abonne le client a sa presence (own, relatif au prefixe), aux commandes communes et aux siennes, par paquets
+ * regroupes. Appele depuis la tache du client (evenement CONNECTED) : le paquet se compose sur sa pile. */
+static void subscribe_all(esp_mqtt_client_handle_t c, const char *prefix, const char *own,
+                          const char *const *only, int only_n) {
+    const char *all[SUBS_MAX];
+    int n = 0;
+    all[n++] = own;
+    for (int i = 0; i < SUBS_COMMON_N; i++) all[n++] = SUBS_COMMON[i];
+    for (int i = 0; i < only_n && n < SUBS_MAX; i++) all[n++] = only[i];
+    char buf[MQTT_SUB_PACKET_MAX];
+    const char *names[MQTT_SUB_BATCH_MAX];
+    esp_mqtt_topic_t list[MQTT_SUB_BATCH_MAX];
+    for (int i = 0; i < n;) {
+        int k = 0, next = mqtt_sub_pack(prefix, all, n, i, buf, sizeof(buf), names, MQTT_SUB_BATCH_MAX, &k);
+        if (next < 0) { ESP_LOGE(TAG, "abonnement %s%s trop long : ignore", prefix, all[i]); i++; continue; }
+        for (int j = 0; j < k; j++) list[j] = (esp_mqtt_topic_t){ .filter = names[j], .qos = 1 };
+        if (esp_mqtt_client_subscribe_multiple(c, list, k) < 0)
+            ESP_LOGE(TAG, "abonnements %s... (%d) non envoyes", names[0], k);
+        i = next;
+    }
+}
+
 static void mqtt_event_cb(void *arg, esp_event_base_t base, int32_t id, void *event_data) {
     (void)arg; (void)base;
     esp_mqtt_event_handle_t evt = event_data;
     if (mqtt_event_proves_network(evt->event_id)) wifi_bridge_note_traffic();
     switch (evt->event_id) {
         case MQTT_EVENT_BEFORE_CONNECT:
+            memstage("L-avant-connexion");
             memprobe("local-avant-connexion");
             if (s_local_tls) turn_take(&s_turn_local);
             break;
         case MQTT_EVENT_CONNECTED:
             turn_give(&s_turn_local);
+            memstage("L-connecte");
             memprobe("local-connecte");
             ESP_LOGI(TAG, "Connected to broker");
             s_connected = true;
             s_retry_ms = MQTT_RETRY_MIN_MS;
             esp_mqtt_client_publish(s_mqtt, s_avail_topic, PRESENCE_ONLINE, 0, 1, 1);   /* disponibilite HA */
-            esp_mqtt_client_subscribe(s_mqtt, s_avail_topic, 1);   /* testament d'une ancienne session : voir Presence */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/listen/#", 1);
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/cover/+/set", 1);
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/cover/+/set_position", 1);
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/cover/+/config", 1);   /* reglages (etalonnage) */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/counter/#", 1);   /* synchro compteur inter-cartes */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/busy/#", 1);      /* verrou d'emission inter-cartes */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/ota/pull", 1);
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/update/install", 1);   /* entite update HA */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/ota/rollback", 1);     /* retour a la version precedente */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/remote/+/set", 1);     /* telecommandes : supprimer, ignorer */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/remote/+/config", 1);  /* telecommandes : renommer */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/ignored/+/set", 1);    /* telecommandes ignorees : reaccepter */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/" SCHED_TOPIC_SET, 1);           /* horaires : la liste entiere */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/" SCHED_TOPIC_PRESENCE_SET, 1);  /* horaires : simulation de presence */
-            esp_mqtt_client_subscribe(s_mqtt, TOPIC_BASE "/" SCHED_TOPIC_PROGRAM "+" SCHED_PROGRAM_SET_SUFFIX, 1);   /* un programme */
-            /* PAS d'abonnement a frames/log/# : le ring est deja persiste en SPIFFS (load_ring au boot).
-             * S'y abonner = l'ESP s'auto-inonde de ses propres trames retained (jeu qui grossit sans fin)
-             * au boot -> la tache MQTT traite ce flot en prenant le LOCK pendant que la discovery publie
-             * sous le LOCK -> DEADLOCK au demarrage. Le repeuplement MQTT etait redondant avec SPIFFS. */
+            /* abonnements regroupes (mqtt_subs.h) : sa propre presence (testament d'une ancienne session, voir
+             * Presence), puis les commandes communes au cloud, puis la synchro entre cartes */
+            subscribe_all(s_mqtt, TOPIC_BASE "/", s_avail_topic + strlen(TOPIC_BASE "/"), SUBS_LOCAL_ONLY, SUBS_LOCAL_ONLY_N);
+            memstage("L-abonnements");
             mqtt_pub_system_status();
             publish_log("info", "MQTT connected");
             if (s_hdl.on_connected) s_hdl.on_connected();   /* -> publie la decouverte HA (vraie connexion) */
+            memstage("L-fin-rappel");
             break;
         case MQTT_EVENT_DISCONNECTED:
+            memstage("L-deconnecte");
             turn_give(&s_turn_local);
             s_connected = false;
             mqtt_rx_release(&s_rx_local);   /* un message coupe par la deconnexion ne s'achevera pas : rend sa memoire */
@@ -563,7 +604,40 @@ static int cloud_pub(const char *local_topic, const char *payload, int qos, int 
     return outbox_send(&s_out_cloud, ct, payload, qos, retain);
 }
 
+#if CONFIG_HEAP_TRACING_STANDALONE
+#include <esp_heap_caps.h>
+#include "shutters.h"
+/* Build de diagnostic : compteurs releves au plus bas de chaque etape (memstage), lus sans verrou : files d'envoi
+ * (octets, messages) locale puis cloud, file differee des volets (octets), reserve TLS libre, plus grand bloc. */
+static void diag_ctx(uint32_t c[MEMPROBE_CTX_N]) {
+    tls_pool_stats_t tp; tls_pool_stats(&tp);
+    c[0] = (uint32_t)s_out_local.bytes; c[1] = (uint32_t)s_out_local.count;
+    c[2] = (uint32_t)s_out_cloud.bytes; c[3] = (uint32_t)s_out_cloud.count;
+    c[4] = shutters_pub_bytes(); c[5] = tp.free_now;
+    c[6] = (uint32_t)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+}
+/* Taille de la file d'esp-mqtt d'une connexion, -1 si absente : le client ne peut pas etre detruit pendant la
+ * lecture (o->use, comme outbox_drained), l'arret du cloud pouvant courir en meme temps (tache mqtt_cloud_ctl). */
+static int diag_client_outbox(outbox_t *o) {
+    if (!o->use) return -1;
+    xSemaphoreTake(o->use, portMAX_DELAY);
+    esp_mqtt_client_handle_t c = *o->client;
+    int n = c ? esp_mqtt_client_get_outbox_size(c) : -1;
+    xSemaphoreGive(o->use);
+    return n;
+}
+void mqtt_diag_outbox_log(void) {
+    ESP_LOGW(TAG, "MEMOUTBOX esp-mqtt local=%d cloud=%d file local=%u cloud=%u",
+             diag_client_outbox(&s_out_local), diag_client_outbox(&s_out_cloud),
+             (unsigned)s_out_local.bytes, (unsigned)s_out_cloud.bytes);
+}
+#else
+void mqtt_diag_outbox_log(void) {}
+#endif
 int mqtt_bridge_start(const char *broker_uri, const char *client_id, const char *user, const char *pass) {
+#if CONFIG_HEAP_TRACING_STANDALONE
+    memprobe_set_ctx(diag_ctx);
+#endif
     strncpy(s_client_id, client_id, sizeof(s_client_id) - 1);
     snprintf(s_avail_topic, sizeof(s_avail_topic), TOPIC_BASE "/%s/status", client_id);
     /* Le client MQTT exige une URI avec schema (mqtt://host[:port]). Si l'utilisateur a saisi
@@ -649,6 +723,29 @@ int mqtt_pub_state(const char *device, const char *json) {
 
 int mqtt_pub_cloud(const char *topic, const char *payload, int qos, int retain) {
     return cloud_pub(topic, payload, qos, retain);
+}
+
+/* Publie sur une connexion, DIRECTEMENT (hors file), en QoS 0 : esp-mqtt envoie la charge par morceaux de son
+ * tampon depuis le texte, sans copie. Le client ne peut pas etre detruit pendant ce temps (o->use), et la file de
+ * la connexion n'est pas touchee. A n'appeler que depuis une tache qui ne tient le verrou d'aucun client. */
+static int direct_pub(outbox_t *o, const char *topic, const char *payload) {
+    if (!o->use) return MQTT_PUB_OFFLINE;
+    xSemaphoreTake(o->use, portMAX_DELAY);
+    esp_mqtt_client_handle_t c = *o->client;
+    int rc = MQTT_PUB_OFFLINE;
+    if (c && *o->connected) rc = esp_mqtt_client_publish(c, topic, payload, 0, 0, 1) < 0 ? MQTT_PUB_LOST : MQTT_PUB_QUEUED;
+    xSemaphoreGive(o->use);
+    if (rc == MQTT_PUB_LOST) ESP_LOGW(TAG, "%s : message direct perdu (%s)", o->task_name, topic);
+    return rc;
+}
+
+int mqtt_pub_retained_direct(const char *topic, const char *payload, bool cloud_only) {
+    int cloud = MQTT_PUB_OFFLINE;
+    char ct[MQTT_TOPIC_MAX];
+    if (s_mqtt_cloud && cloud_topic_from_local(topic, s_cloud_id, s_cloud_base, ct, sizeof(ct)))
+        cloud = direct_pub(&s_out_cloud, ct, payload);
+    int local = cloud_only ? MQTT_PUB_OFFLINE : direct_pub(&s_out_local, topic, payload);
+    return cloud == MQTT_PUB_LOST || local == MQTT_PUB_LOST ? MQTT_PUB_LOST : local == MQTT_PUB_QUEUED ? local : cloud;
 }
 
 static int64_t s_cloud_connected_at_us = 0;
@@ -758,41 +855,33 @@ static void mqtt_cloud_event_cb(void *arg, esp_event_base_t base, int32_t id, vo
     if (mqtt_event_proves_network(evt->event_id)) wifi_bridge_note_traffic();
     switch (evt->event_id) {
         case MQTT_EVENT_BEFORE_CONNECT:
+            memstage("C-avant-connexion");
             memprobe("cloud-avant-connexion");
             turn_take(&s_turn_cloud);
             break;
         case MQTT_EVENT_CONNECTED: {
             turn_give(&s_turn_cloud);
+            memstage("C-connecte");
             memprobe("cloud-connecte");
             s_cloud_connected_at_us = esp_timer_get_time();   /* la verification GitHub laisse passer la pointe */
             s_cloud_connected = true;
             esp_mqtt_client_publish(s_mqtt_cloud, s_cloud_avail, PRESENCE_ONLINE, 0, 1, 1);
-            esp_mqtt_client_subscribe(s_mqtt_cloud, s_cloud_avail, 1);   /* testament d'une ancienne session */
             /* La version part aussi a la connexion du cloud : sinon elle ne partait qu'a celle du
              * broker local, et un cloud connecte apres lui ne la recevait jamais (vu dans QEMU). */
             { char st[256]; system_status_json(st, sizeof(st)); cloud_pub(TOPIC_BASE "/system/status", st, 0, 1); }
-            char sub[96];
-            snprintf(sub, sizeof(sub), "%s/cover/+/set", s_cloud_base);          esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/cover/+/set_position", s_cloud_base); esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/cover/+/config", s_cloud_base);       esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* reglages du portail */
-            snprintf(sub, sizeof(sub), "%s/listen/#", s_cloud_base);             esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/ota/pull", s_cloud_base);             esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/update/install", s_cloud_base);       esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/ota/rollback", s_cloud_base);         esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* portail */
-            snprintf(sub, sizeof(sub), "%s/remote/+/set", s_cloud_base);         esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* telecommandes */
-            snprintf(sub, sizeof(sub), "%s/remote/+/config", s_cloud_base);      esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/ignored/+/set", s_cloud_base);        esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/" SCHED_TOPIC_SET, s_cloud_base);          esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* horaires (portail) */
-            snprintf(sub, sizeof(sub), "%s/" SCHED_TOPIC_PRESENCE_SET, s_cloud_base); esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/" SCHED_TOPIC_PROGRAM "+" SCHED_PROGRAM_SET_SUFFIX, s_cloud_base); esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);
-            snprintf(sub, sizeof(sub), "%s/backup/get", s_cloud_base);           esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* sauvegarde (portail) */
-            snprintf(sub, sizeof(sub), "%s/cloud/forget", s_cloud_base);         esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* retire du compte (portail) */
-            snprintf(sub, sizeof(sub), "%s/cloud/name", s_cloud_base);           esp_mqtt_client_subscribe(s_mqtt_cloud, sub, 1);   /* nom sur le portail */
+            /* abonnements regroupes (mqtt_subs.h) : presence (testament d'une ancienne session), commandes communes au
+             * local, puis celles du portail seul. Le prefixe = le device_id (segment d'isolation de l'ACL). */
+            {
+                char pre[sizeof(s_cloud_base) + 1];
+                snprintf(pre, sizeof(pre), "%s/", s_cloud_base);
+                subscribe_all(s_mqtt_cloud, pre, "status", SUBS_CLOUD_ONLY, SUBS_CLOUD_ONLY_N);
+            }
             ESP_LOGI(TAG, "cloud connecté, base=%s", s_cloud_base);
             if (s_hdl.on_cloud_connected) s_hdl.on_cloud_connected();   /* -> republie description + etat */
             break;
         }
         case MQTT_EVENT_DISCONNECTED:
+            memstage("C-deconnecte");
             turn_give(&s_turn_cloud);
             if (s_cloud_connected) s_cloud_drops++;
             s_cloud_connected = false;

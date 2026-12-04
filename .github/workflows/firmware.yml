@@ -485,9 +485,54 @@ jobs:
           if python3 check_wiring.py "$mut8"; then echo "le controle n'a pas vu l'etat sans la generation de sa copie"; exit 1; fi
           # Annonces HA des horaires une a une : retirer l'APPEL qui attend la precedente doit faire echouer le controle
           mut9=$(mktemp -d); cp -r ../../main/. "$mut9"
-          sed -i 's/^            mqtt_local_wait_drained(SCHED_DRAIN_WAIT_MS);.*$/            (void)0;/' "$mut9/shutters.c"
+          sed -i 's/^            mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);.*$/            (void)0;/' "$mut9/shutters.c"
           if cmp -s ../../main/shutters.c "$mut9/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut9"; then echo "le controle n'a pas vu les annonces en rafale"; exit 1; fi
+
+  # La reconnexion MQTT sans creux de memoire (mesure du 2026-12-03 sur l'ATOM) : abonnements regroupes en quelques
+  # paquets (mqtt_subs.c, pur, gcc suffit), annonces et republications un lot a la fois, liste des horaires publiee
+  # sans copie. Le banc prouve le regroupement, le controle de cablage prouve qu'il est APPELE. Voir
+  # firmware/test/mqtt-subs.
+  banc-mqtt-subs:
+    name: Banc de la reconnexion MQTT (abonnements, rafales)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: mqtt_subs (gcc + AddressSanitizer + UndefinedBehaviorSanitizer), et son temoin de mutation
+        working-directory: firmware/test/mqtt-subs
+        run: |
+          build() { cc -std=gnu11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+                       -I "$1" main/test_main.c "$1/mqtt_subs.c" -o "$2"; }
+          build ../../main mqtt_subs_host_test
+          ./mqtt_subs_host_test
+          # La borne du paquet retiree : le banc doit le voir (sinon il ne prouve rien)
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/ \&\& wire + MQTT_SUB_WIRE(len) <= MQTT_SUB_PACKET_MAX;/;/' "$mut/mqtt_subs.c"
+          if cmp -s ../../main/mqtt_subs.c "$mut/mqtt_subs.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          build "$mut" mqtt_subs_mut
+          if ./mqtt_subs_mut; then echo "le banc n'a pas vu la borne du paquet retiree"; exit 1; fi
+
+      - name: cablage de la reconnexion MQTT, et ses temoins de mutation
+        working-directory: firmware/test/mqtt-subs
+        run: |
+          python3 check_wiring.py
+          # Chaque mutation retire un APPEL ; le controle doit echouer a chaque fois.
+          mutate() {   # mutate <fichier> <expression sed> <ce que le controle aurait du voir>
+            m=$(mktemp -d); cp -r ../../main/. "$m"
+            sed -i "$2" "$m/$1"
+            if cmp -s "../../main/$1" "$m/$1"; then echo "mutation non appliquee ($3) : motif a mettre a jour"; exit 1; fi
+            if python3 check_wiring.py "$m"; then echo "le controle n'a pas vu : $3"; exit 1; fi
+          }
+          mutate mqtt_bridge.c 's/^            subscribe_all(s_mqtt, TOPIC_BASE.*$/            (void)0;/' "abonnements locaux retires"
+          mutate mqtt_bridge.c 's/^                subscribe_all(s_mqtt_cloud, pre.*$/                (void)pre;/' "abonnements cloud retires"
+          mutate mqtt_bridge.c 's/^        if (esp_mqtt_client_subscribe_multiple(c, list, k) < 0)$/        if (esp_mqtt_client_subscribe(c, list[0].filter, 1) < 0)/' "abonnements envoyes un par un"
+          mutate mqtt_bridge.c 's/outbox_drained(\&s_out_local) \&\& outbox_drained(\&s_out_cloud)/outbox_drained(\&s_out_local)/' "attente sur le seul broker local"
+          mutate shutters.c 's/^        mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   \/\* un lot a la fois.*$/        (void)0;/' "lots de pub_bulk en rafale"
+          mutate shutters.c 's/^    pub_bulk(\&s_extras_n, announce_extra_at, false);.*$/    LOCK(); for (int i = 0; i < s_extras_n; i++) announce_extra_at(i); UNLOCK(); pub_flush();/' "annonces extras en rafale"
+          mutate shutters.c 's/    int rc = mqtt_pub_retained_direct(OPF_ROOT SCHED_TOPIC_LIST, list, cloud_only);/    LOCK(); int rc = pub_defer(OPF_ROOT SCHED_TOPIC_LIST, list, 0, 1) ? MQTT_PUB_QUEUED : MQTT_PUB_LOST; UNLOCK(); pub_flush();/' "liste des horaires recopiee dans les files"
+          mutate shutters.c 's/^    mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   \/\* l.etat est parti.*$/    (void)0;/' "liste publiee sans attendre l'etat"
 
   # La liste des horaires publiee pour le portail (sched/list) : le texte de GET /api/sched, par sched_task.c
   # compile tel quel avec la vraie cJSON. Son pire cas doit tenir sous SCHED_STATUS_JSON_MAX, que shutters.c
