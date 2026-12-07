@@ -17,7 +17,8 @@ Le pilotage à distance par le cloud est **en option** et s'ajoute au local sans
 ([docs/CLOUD.md](docs/CLOUD.md)).
 
 Le projet est né avec Profalux, et c'est là qu'il est le plus éprouvé. Les **portails CAME** se
-pilotent par rejeu. **Somfy RTS** est émis et validé sur un récepteur, à confirmer plus largement.
+pilotent par rejeu. **Somfy RTS** est validé en service chez un utilisateur, sur un brise-soleil
+orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer.
 Un dernier protocole, l'**io-homecontrol** (Velux, Somfy io), est à l'étude. Somfy RTS et io
 restent **expérimentaux** : détails plus bas.
 

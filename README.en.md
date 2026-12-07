@@ -17,8 +17,8 @@ the cloud is **optional** and adds to local control without taking anything away
 ([docs/CLOUD.md](docs/CLOUD.md), in French).
 
 The project started with Profalux, and that is where it is most proven. **CAME gates** are driven
-by replay. **Somfy RTS** is transmitted and validated on one receiver, to be confirmed more
-widely. One more protocol, **io-homecontrol** (Velux, Somfy io), is under study. Somfy RTS and io
+by replay. **Somfy RTS** is validated in service at a user's home, on an external venetian blind
+(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. One more protocol, **io-homecontrol** (Velux, Somfy io), is under study. Somfy RTS and io
 are still **experimental**: details below.
 
 > The documentation in `docs/` is written in French. Questions and issues in English (or German)
