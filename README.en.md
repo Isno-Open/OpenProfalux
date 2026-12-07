@@ -22,7 +22,7 @@ replay) and can transmit **Somfy RTS (433.42 MHz)**, for homes that mix brands. 
 > The documentation in `docs/` is written in French. Questions and issues in English (or German)
 > are welcome.
 
-📖 **Step-by-step build, photos and the full reverse-engineering story** (in French): [www.isno.fr/projets/openprofalux](https://www.isno.fr/projets/openprofalux)
+📖 **Step-by-step build, photos and the full reverse-engineering story**: [www.isno.fr/en/projects/openprofalux](https://www.isno.fr/en/projects/openprofalux)
 
 🔌 **Nothing to wire**: I have a board made that integrates everything out of the box (ESP32-S3, 868 MHz radio, SMA antenna, USB-C, ESD protection) and runs this same firmware. Available for pre-order: [ISNO Super on isno.fr](https://www.isno.fr/boutique/isno-super).
 
