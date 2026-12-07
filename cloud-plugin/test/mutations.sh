@@ -52,5 +52,16 @@ mutate src/schedule-list.ts ",
 mutate src/schedule-list.ts "|| !isGeneration(generation)) return [];" "|| typeof generation !== \"number\") return [];" "le controle de la generation lue (entier positif)"
 mutate src/schedules.ts "  for (let n = 1; n <= SCHED_MAX; n++) facts.push({ fact: FACT.gone, device: programDevice(n) });" "" "le retrait des anciennes cartes de programme"
 mutate scripts/gen-sched.ts "const w = words.get(n), t = texts.get(n);" "const w = words.get(n) ?? camel(n, C_NAME.actionPrefix), t = texts.get(n);" "le refus d'un ordre sans mot dans le firmware (mot invente a la place)"
+# Fonctions du firmware et leur version minimale (features.ts) : la liste des horaires est retenue sur un boitier
+# trop ancien, et aucune fonction n'est declaree pour une version que le firmware n'a pas encore
+mutate src/index.ts "firmware: s.fw, features: featuresOf(s.fw)," "firmware: s.fw," "les fonctions du boitier lues de sa version"
+mutate src/features.ts "v !== null && since !== null && versionAtLeast(v, since)" "v !== null" "la version minimale d'une fonction"
+mutate src/schedule-list.ts "  requires: FEATURE.schedules," "" "la liste des horaires qui exige sa fonction"
+mutate src/index.ts "  features: FEATURES," "" "les fonctions declarees au portail"
+mutate src/index.ts "en: \"Install the latest version\" }, update: true," "en: \"Install the latest version\" }," "l'action de mise a jour proposee a cote d'une fonction absente"
+mutate ../firmware/CMakeLists.txt "(app descriptor).
+set(PROJECT_VER \"" "(app descriptor).
+set(PROJECT_VER \"0.0.1\")
+set(UNUSED_VER \"" "la garde : une fonction declaree pour une version posterieure au firmware"
 
 exit $failed
