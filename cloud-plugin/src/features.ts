@@ -7,6 +7,7 @@
 // saurait peut-etre pas lire. Le portail le dit alors (« demande le firmware 0.2.21 ou plus recent »).
 import type { FeatureDecl } from "../opencloudapp/server/src/family-contract.js";
 
+/** Texte affiche : en francais, y compris dans le champ `en` que le contrat exige (comme schedule-list.ts). */
 const fr = (text: string): { fr: string; en: string } => ({ fr: text, en: text });
 
 /** Identifiants des fonctions, tels que le portail les connait (features, requires). */
@@ -17,7 +18,7 @@ export type FeatureId = (typeof FEATURE)[keyof typeof FEATURE];
  *  verifie que sa version n'est pas posterieure a celle du firmware (firmware/CMakeLists.txt, PROJECT_VER). */
 export const FEATURES = [
   // programmes horaires dans le boitier, composes depuis le portail (sched/list, sched/set)
-  { id: FEATURE.schedules, label: { fr: "Programmes horaires", en: "Schedules" }, since: "0.2.21" },
+  { id: FEATURE.schedules, label: fr("Programmes horaires"), since: "0.2.21" },
 ] as const satisfies readonly (FeatureDecl & { id: FeatureId })[];
 
 /** Une version du firmware : MAJEUR.MINEUR.CORRECTIF, numeriques. Le suffixe d'une build de test
