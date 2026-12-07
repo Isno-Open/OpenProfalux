@@ -5,6 +5,8 @@
   </picture>
 </p>
 
+<p align="center"><b>Français</b> · <a href="README.en.md">English</a></p>
+
 **Piloter ses volets roulants Profalux depuis Home Assistant avec un ESP32 à ~15 €, sans la clé constructeur.**
 
 Firmware ESP32 + CC1101 open-source pour les volets **Profalux 868 MHz** (moteurs MAI-EMPX /
