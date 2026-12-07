@@ -1,26 +1,29 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/banniere-sombre.webp">
-    <img src="docs/images/logo/banniere-clair.webp" alt="OpenProfalux : module Wi-Fi DIY pour volets roulants Profalux" width="600">
+    <img src="docs/images/logo/banniere-clair.webp" alt="OpenProfalux : firmware ouvert pour piloter volets et portails radio depuis Home Assistant" width="600">
   </picture>
 </p>
 
 <p align="center"><b>Français</b> · <a href="README.en.md">English</a></p>
 
-**Piloter ses volets roulants Profalux depuis Home Assistant avec un ESP32 à ~15 €, sans la clé constructeur.**
+**Piloter ses volets roulants et son portail depuis Home Assistant avec un ESP32 à ~15 €, en local, sans la box du fabricant.**
 
-Firmware ESP32 + CC1101 open-source pour les volets **Profalux 868 MHz** (moteurs MAI-EMPX /
-MAI-EMNOE). Tout marche en local : pas de passerelle propriétaire, aucun fil à tirer. Le pilotage à
-distance par le cloud est **en option** et s'ajoute au local sans rien lui retirer ([docs/CLOUD.md](docs/CLOUD.md)).
+Firmware ESP32 + CC1101 open-source pour les volets et portails radio : **Profalux 868 MHz**
+(moteurs MAI-EMPX / MAI-EMNOE) et les marques du même protocole (Eveno, FranciaFlex), les
+**portails CAME** (433,92 MHz) et **Somfy RTS** (433,42 MHz). Tout marche en local : pas de
+passerelle propriétaire, aucun fil à tirer, et pour Profalux aucune clé constructeur à connaître.
+Le pilotage à distance par le cloud est **en option** et s'ajoute au local sans rien lui retirer
+([docs/CLOUD.md](docs/CLOUD.md)).
 
-Le cœur, c'est Profalux (volets roulants). Le même boîtier pilote aussi des **portails CAME**
-(433,92 MHz, par rejeu) et sait émettre en **Somfy RTS (433,42 MHz)**, pour un foyer qui mélange
-les marques. Un dernier protocole, l'**io-homecontrol** (Velux, Somfy io), est à l'étude. Somfy RTS
-et io restent **expérimentaux** : détails plus bas.
+Le projet est né avec Profalux, et c'est là qu'il est le plus éprouvé. Les **portails CAME** se
+pilotent par rejeu. **Somfy RTS** est émis et validé sur un récepteur, à confirmer plus largement.
+Un dernier protocole, l'**io-homecontrol** (Velux, Somfy io), est à l'étude. Somfy RTS et io
+restent **expérimentaux** : détails plus bas.
 
 📖 **Montage pas à pas, photos et l'histoire complète du reverse** : [www.isno.fr/projets/openprofalux](https://www.isno.fr/projets/openprofalux)
 
-🔌 **Sans rien câbler** : je fais fabriquer une carte qui intègre tout d'origine (ESP32-S3, radio 868 MHz, antenne SMA, USB-C, protections ESD) et qui tourne avec ce même firmware. En précommande : [ISNO Super sur isno.fr](https://www.isno.fr/boutique/isno-super).
+🔌 **Sans rien câbler** : je fais fabriquer une carte qui intègre tout d'origine (ESP32-S3, radios 433 et 868 MHz chacune sur son connecteur SMA, USB-C, protections ESD) et qui tourne avec ce même firmware : [ISNO Super sur isno.fr](https://www.isno.fr/boutique/isno-super).
 
 ## Le principe : cloner une télécommande, pas casser la crypto
 

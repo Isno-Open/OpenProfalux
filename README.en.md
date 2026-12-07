@@ -1,30 +1,32 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/banniere-sombre.webp">
-    <img src="docs/images/logo/banniere-clair.webp" alt="OpenProfalux: DIY Wi-Fi module for Profalux roller shutters" width="600">
+    <img src="docs/images/logo/banniere-clair.webp" alt="OpenProfalux: open firmware to control radio roller shutters and gates from Home Assistant" width="600">
   </picture>
 </p>
 
 <p align="center"><a href="README.md">Français</a> · <b>English</b></p>
 
-**Control your Profalux roller shutters from Home Assistant with a ~€15 ESP32, without the manufacturer's key.**
+**Control your roller shutters and your gate from Home Assistant with a ~€15 ESP32, locally, without the manufacturer's gateway.**
 
-Open-source ESP32 + CC1101 firmware for **Profalux 868 MHz** shutters (MAI-EMPX / MAI-EMNOE
-motors). Everything runs locally: no proprietary gateway, no wire to pull. Remote control through
+Open-source ESP32 + CC1101 firmware for radio roller shutters and gates: **Profalux 868 MHz**
+(MAI-EMPX / MAI-EMNOE motors) and the brands sharing its protocol (Eveno, FranciaFlex), **CAME
+gates** (433.92 MHz) and **Somfy RTS** (433.42 MHz). Everything runs locally: no proprietary
+gateway, no wire to pull, and for Profalux no manufacturer key to know. Remote control through
 the cloud is **optional** and adds to local control without taking anything away from it
 ([docs/CLOUD.md](docs/CLOUD.md), in French).
 
-The core is Profalux (roller shutters). The same box also drives **CAME gates** (433.92 MHz, by
-replay) and can transmit **Somfy RTS (433.42 MHz)**, for homes that mix brands. One more protocol,
-**io-homecontrol** (Velux, Somfy io), is under study. Somfy RTS and io are still
-**experimental**: details below.
+The project started with Profalux, and that is where it is most proven. **CAME gates** are driven
+by replay. **Somfy RTS** is transmitted and validated on one receiver, to be confirmed more
+widely. One more protocol, **io-homecontrol** (Velux, Somfy io), is under study. Somfy RTS and io
+are still **experimental**: details below.
 
 > The documentation in `docs/` is written in French. Questions and issues in English (or German)
 > are welcome.
 
 📖 **Step-by-step build, photos and the full reverse-engineering story**: [www.isno.fr/en/projects/openprofalux](https://www.isno.fr/en/projects/openprofalux)
 
-🔌 **Nothing to wire**: I have a board made that integrates everything out of the box (ESP32-S3, 868 MHz radio, SMA antenna, USB-C, ESD protection) and runs this same firmware. Available for pre-order: [ISNO Super on isno.fr](https://www.isno.fr/boutique/isno-super).
+🔌 **Nothing to wire**: I have a board made that integrates everything out of the box (ESP32-S3, 433 and 868 MHz radios each on its own SMA connector, USB-C, ESD protection) and runs this same firmware: [ISNO Super on isno.fr](https://www.isno.fr/boutique/isno-super).
 
 ## The idea: clone a remote, don't break the crypto
 
