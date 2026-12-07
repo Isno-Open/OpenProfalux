@@ -193,7 +193,7 @@ an unavoidable copy is checked, it is not maintained by hand.
 - ✅ **Replay validated on the bench** (the motor follows a replayed frame, even after the real remote).
 - ✅ **Enrollment confirmed by users** (NeoSol S300, MOT-PX3R10 solar motor, FranciaFlex M4G).
 - ✅ **CAME gates (433 MHz)** by replay: validated on a real gate (report from Pascal/lecanard38, [#102](https://github.com/Isno-Open/OpenProfalux/issues/102)).
-- 🧪 **Somfy RTS (433 MHz)** transmitted: PROG pairing, control, short burst (full travel). Validated on a venetian blind receiver, to be confirmed more widely ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
+- 🧪 **Somfy RTS (433 MHz)** transmitted: PROG pairing, control, short burst (full travel). Validated in service at a user's home, on an external venetian blind (J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
 - 🔬 **io-homecontrol** (Velux, Somfy io) under study, not working yet ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
 - ⏳ To be validated on real installations: travel-time calibration, antenna range, multiple shutters.
 
