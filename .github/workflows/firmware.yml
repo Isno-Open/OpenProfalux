@@ -71,6 +71,9 @@ jobs:
       # les anciens chemins.
       - name: Aucun ancien chemin vers les composants communs
         run: python3 tools/isno_ui_paths.py --check
+      # Un boitier publie derriere un reverse-proxy sortait dans un moteur de recherche (2026-12-09).
+      - name: Interface hors des moteurs de recherche (web_ui.c)
+        run: python3 tools/check_noindex.py
 
   # L'interface web (ui/, Vue 3, TypeScript et Vite) : types verifies, construite une fois, puis embarquee par
   # chaque carte. Node fige (meme version que l'image de tools/build_ui.sh), paquets figes par
