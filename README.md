@@ -28,12 +28,10 @@ restent **expérimentaux** : détails plus bas.
 
 ## Installer sans rien compiler
 
-1. Télécharger le fichier `openprofalux-<carte>-full.bin` de sa carte dans la
-   [dernière version publiée](https://github.com/Isno-Open/OpenProfalux/releases/latest)
-   (la liste des cartes est dans [`firmware/README.md`](firmware/README.md#flash)).
-2. Brancher la carte en USB, ouvrir **[web.esphome.io](https://web.esphome.io/)** avec Chrome ou
-   Edge, puis « Connect » et « Install » : choisir le fichier téléchargé. Rien à installer sur
-   l'ordinateur.
+1. Ouvrir **[www.isno.fr/installer](https://www.isno.fr/installer)** avec Chrome ou Edge, sur un
+   ordinateur, et y choisir sa carte.
+2. Brancher la carte en USB et cliquer sur « Installer » : la page écrit la dernière version
+   publiée. Rien à télécharger ni à installer sur l'ordinateur.
 3. Le boîtier ouvre un Wi-Fi `OpenProfalux_XXXX` : s'y connecter et lui donner le Wi-Fi de la
    maison. La page affiche alors l'adresse où le retrouver, du type
    `http://openprofalux-xxxx.local` : la noter, c'est elle qui sert ensuite.

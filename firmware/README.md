@@ -38,9 +38,10 @@ idf.py -B build-isno-super set-target esp32s3 && idf.py -B build-isno-super -DBO
 ## Flash
 
 ### Option A : release pré-compilée (le plus simple, pas d'ESP-IDF)
-**Depuis le navigateur, sans rien installer** : ouvrir [web.esphome.io](https://web.esphome.io/) avec
-Chrome ou Edge, brancher la carte en USB, « Connect » puis « Install », et choisir le `-full.bin` de
-sa carte (tableau ci-dessous). Port absent : maintenir le bouton BOOT en branchant l'USB.
+**Depuis le navigateur, sans rien installer** : ouvrir [www.isno.fr/installer](https://www.isno.fr/installer)
+avec Chrome ou Edge, choisir sa carte, la brancher en USB et cliquer sur « Installer ». La page écrit
+le `-full.bin` de la dernière version. Port absent : maintenir le bouton BOOT en branchant l'USB.
+La carte ISNO Super ne passe pas par là : son launcher installe le firmware.
 
 **En ligne de commande** :
 Télécharger les binaires de la [dernière release](https://github.com/Isno-Open/OpenProfalux/releases)

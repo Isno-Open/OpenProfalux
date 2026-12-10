@@ -30,11 +30,10 @@ are still **experimental**: details below.
 
 ## Install without compiling anything
 
-1. Download the `openprofalux-<board>-full.bin` file for your board from the
-   [latest release](https://github.com/Isno-Open/OpenProfalux/releases/latest)
-   (the list of boards is in [`firmware/README.md`](firmware/README.md#flash), in French).
-2. Plug the board in over USB, open **[web.esphome.io](https://web.esphome.io/)** in Chrome or
-   Edge, then "Connect" and "Install": pick the downloaded file. Nothing to install on the computer.
+1. Open **[www.isno.fr/en/install](https://www.isno.fr/en/install)** in Chrome or Edge, on a
+   computer, and pick your board there.
+2. Plug the board in over USB and click "Install": the page writes the latest release. Nothing to
+   download or install on the computer.
 3. The box opens a Wi-Fi network named `OpenProfalux_XXXX`: join it and give it your home Wi-Fi.
    The page then shows the address where to find it, such as `http://openprofalux-xxxx.local`:
    write it down, it is the one you will use from then on.
