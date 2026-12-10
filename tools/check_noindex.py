@@ -2,10 +2,11 @@
 """Verifie que l'interface du boitier refuse les moteurs de recherche (firmware/main/web_ui.c).
 
 Pourquoi : le 2026-12-09, un boitier publie derriere un reverse-proxy sortait dans les resultats
-d'un moteur de recherche. Deux barrieres doivent tenir, et chacune peut disparaitre sans qu'aucune
+d'un moteur de recherche. Deux regles doivent tenir, et chacune peut casser sans qu'aucune
 compilation ne le dise :
   - send_asset (tous les fichiers de l'interface) pose l'en-tete NOINDEX_HEADER ;
-  - /robots.txt est enregistre en route OUVERTE (un robot n'a pas de session) et interdit tout.
+  - aucun robots.txt n'interdit l'exploration : un robot qui ne lit plus la page ne voit plus
+    l'en-tete, et une adresse deja indexee reste dans les resultats (revue Codex de la PR #179).
 
     python3 tools/check_noindex.py [chemin/vers/web_ui.c]
 """
@@ -42,15 +43,11 @@ if "noindex" not in (define("NOINDEX_VALUE") or ""):
     errors.append("NOINDEX_VALUE doit contenir noindex")
 if "NOINDEX_HEADER" not in body("send_asset"):
     errors.append("send_asset ne pose plus l'en-tete NOINDEX_HEADER")
-if "Disallow: /\\n" not in (define("ROBOTS_TXT") or ""):
-    errors.append("ROBOTS_TXT doit interdire tout le site (Disallow: /)")
-if "ROBOTS_TXT" not in body("h_robots"):
-    errors.append("h_robots n'envoie pas ROBOTS_TXT")
-if not re.search(r'^\s+reg_open\(s, "/robots\.txt",\s*HTTP_GET, h_robots\)', src, re.M):
-    errors.append('/robots.txt n\'est pas enregistre par reg_open (route ouverte)')
+if re.search(r"Disallow:\s*/", src):
+    errors.append("web_ui.c contient un Disallow : le robot ne lirait plus l'en-tete noindex")
 
 for e in errors:
     print("::error::" + e)
 if errors:
     sys.exit(1)
-print("interface hors des moteurs de recherche : en-tete X-Robots-Tag et robots.txt en place")
+print("interface hors des moteurs de recherche : en-tete X-Robots-Tag en place, exploration permise")
