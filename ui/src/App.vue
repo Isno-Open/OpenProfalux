@@ -3,11 +3,12 @@ import { computed, ref, onMounted, watch } from 'vue';
 import { state, start, refresh } from './store';
 import { route, navigate } from './router';
 import { TABS, type Tab } from './nav';
-import { TAB, THEME, THEME_STORAGE_KEY, type SectionId, type Theme } from './domain';
+import { SECTION, TAB, THEME, THEME_STORAGE_KEY, type SectionId, type Theme } from './domain';
 import IconSprite from './components/base/IconSprite.vue';
 import OpTabs from './components/base/OpTabs.vue';
 import OpSubtabs from './components/base/OpSubtabs.vue';
 import OpToast from './components/base/OpToast.vue';
+import OpNotice from './components/base/OpNotice.vue';
 import AppHeader from './components/domain/AppHeader.vue';
 import LoginScreen from './components/domain/LoginScreen.vue';
 import ShuttersView from './views/ShuttersView.vue';
@@ -40,6 +41,9 @@ const tabs = computed<Tab[]>(() => TABS.map(t => (t.id === TAB.ota && state.upda
 watch(() => `${route.tab}/${route.section}`, () => refresh());
 const lastOkTime = computed(() => (state.statusOkAt ? new Date(state.statusOkAt).toLocaleTimeString('fr-FR') : ''));
 
+/* Ou se lit le detail d'une radio absente (PARTNUM, VERSION, test d'emission). */
+const RADIO_PATH = `${TAB.system}/${SECTION.radio}`;
+
 onMounted(start);
 </script>
 
@@ -49,7 +53,11 @@ onMounted(start);
   <LoginScreen v-if="state.isProtected && !state.loggedIn" />
   <div v-else class="page">
     <AppHeader :theme="theme" @toggle-theme="chooseTheme(theme === THEME.dark ? THEME.light : THEME.dark)" />
-    <div v-if="state.offline" class="offline" role="status">Boîtier injoignable : nouvelle tentative toutes les 3 s.<template v-if="lastOkTime"> Affiché : l'état de {{ lastOkTime }}.</template></div>
+    <OpNotice v-if="state.offline">Boîtier injoignable : nouvelle tentative toutes les 3 s.<template v-if="lastOkTime"> Affiché : l'état de {{ lastOkTime }}.</template></OpNotice>
+    <OpNotice v-for="r in state.missingRadios" :key="r.idx">
+      Radio {{ r.band }} MHz non détectée : le module ne répond pas, vérifie son câblage. Rien ne peut être capté ni émis sur cette bande.
+      <a :href="`#${RADIO_PATH}`" @click.prevent="navigate(RADIO_PATH)">Voir le diagnostic</a>
+    </OpNotice>
     <OpTabs :tabs="tabs" :active="route.tab" @choose="id => navigate(id)" />
     <main class="content">
       <OpSubtabs v-if="visibleSections.length" :items="visibleSections" :active="activeSection" @choose="id => navigate(`${route.tab}/${id}`)" />
@@ -67,6 +75,3 @@ onMounted(start);
   <OpToast />
 </template>
 
-<style scoped>
-.offline{margin-top:10px;padding:9px 12px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--danger) 14%,var(--surface));border:1px solid color-mix(in srgb,var(--danger) 40%,var(--border));color:var(--text);font-size:.86rem}
-</style>

@@ -26,6 +26,22 @@ restent **expérimentaux** : détails plus bas.
 
 🔌 **Sans rien câbler** : je fais fabriquer une carte qui intègre tout d'origine (ESP32-S3, radios 433 et 868 MHz chacune sur son connecteur SMA, USB-C, protections ESD) et qui tourne avec ce même firmware : [ISNO Super sur isno.fr](https://www.isno.fr/boutique/isno-super).
 
+## Installer sans rien compiler
+
+1. Télécharger le fichier `openprofalux-<carte>-full.bin` de sa carte dans la
+   [dernière version publiée](https://github.com/Isno-Open/OpenProfalux/releases/latest)
+   (la liste des cartes est dans [`firmware/README.md`](firmware/README.md#flash)).
+2. Brancher la carte en USB, ouvrir **[web.esphome.io](https://web.esphome.io/)** avec Chrome ou
+   Edge, puis « Connect » et « Install » : choisir le fichier téléchargé. Rien à installer sur
+   l'ordinateur.
+3. Le boîtier ouvre un Wi-Fi `OpenProfalux_XXXX` : s'y connecter et lui donner le Wi-Fi de la
+   maison. La page affiche alors l'adresse où le retrouver, du type
+   `http://openprofalux-xxxx.local` : la noter, c'est elle qui sert ensuite.
+4. À cette adresse, onglet **Appareils** pour ajouter un volet. Si le module radio est mal câblé,
+   un bandeau rouge le signale en haut de chaque page.
+
+Le détail de chaque étape : [premier démarrage](firmware/README.md#premier-démarrage).
+
 ## Le principe : cloner une télécommande, pas casser la crypto
 
 Les télécommandes Profalux sont en KeeLoq (rolling code), donc une trame est a priori

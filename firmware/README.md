@@ -38,6 +38,11 @@ idf.py -B build-isno-super set-target esp32s3 && idf.py -B build-isno-super -DBO
 ## Flash
 
 ### Option A : release pré-compilée (le plus simple, pas d'ESP-IDF)
+**Depuis le navigateur, sans rien installer** : ouvrir [web.esphome.io](https://web.esphome.io/) avec
+Chrome ou Edge, brancher la carte en USB, « Connect » puis « Install », et choisir le `-full.bin` de
+sa carte (tableau ci-dessous). Port absent : maintenir le bouton BOOT en branchant l'USB.
+
+**En ligne de commande** :
 Télécharger les binaires de la [dernière release](https://github.com/Isno-Open/OpenProfalux/releases)
 puis, avec juste `esptool` (`pip install esptool`). **Choisir le binaire selon la carte** : les
 broches SPI diffèrent, un binaire d'une carte ne marchera pas sur l'autre :
@@ -146,6 +151,8 @@ Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assi
    ouvrir http://192.168.4.1. Onglet **Réseau › Wi-Fi** : réseau, mot de passe, nom du boîtier (facultatif).
 3. Redémarrage → le boîtier rejoint le réseau, à l'adresse affichée par la page
    (`http://openprofalux-xxxx.local`, ou `http://<nom>.local`).
+   Si la radio ne répond pas (module absent ou mal câblé), un bandeau rouge le dit en haut de chaque
+   page, avec un lien vers le diagnostic (**Système › Radio**).
 4. Onglet **Réseau › MQTT** : adresse du broker → les covers apparaissent dans Home Assistant.
 5. Onglet **Appareils** : « Ajouter un appareil » (type, marque, puis méthode : cloner sa télécommande
    en capturant ▲/▼/■, ou créer une télécommande virtuelle), puis « Calibration » (chronométrer une
