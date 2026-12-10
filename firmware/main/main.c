@@ -21,6 +21,7 @@
 #include "radio.h"
 #include "radio_profile.h"
 #include "wifi_bridge.h"
+#include "launcher_wifi.h"
 #include "mqtt_bridge.h"
 #include "mqtt_tls_policy.h"   /* mqtt_uri_is_tls */
 #include "tls_pool.h"
@@ -73,8 +74,10 @@ static uint32_t s_freq_custom = 0;                      /* kHz, profil custom se
 
 /* Device name / config from NVS */
 static char s_device_name[32] = "volet_test";
-static char s_wifi_ssid[32]   = "";
-static char s_wifi_pass[64]   = "";
+/* 33 et 65 octets : un SSID de 32 caracteres ou une clef de 64 doivent tenir avec leur zero
+ * final, sinon nvs_get_str echoue et le boitier se croit sans reseau. */
+static char s_wifi_ssid[WIFI_SSID_BUF] = "";
+static char s_wifi_pass[WIFI_PASS_BUF] = "";
 static char s_mqtt_uri[160]   = "mqtt://ha.local:1883";
 static char s_mqtt_user[128]  = "";   /* certains brokers utilisent des tokens JWT longs */
 static char s_mqtt_pass[256]  = "";   /* HA peut generer des mdp broker >64 : marge (nvs_get_str echoue si buffer trop court -> champ vide -> 'not authorized'). Aligne sur OpenXtraflame. */
@@ -85,11 +88,11 @@ static uint8_t s_cloud_on         = 1;    /* interrupteur cloud (toggle UI) ; de
 /* Load user config from NVS "cfg" namespace */
 static void load_config(void) {
     nvs_handle_t h;
-    if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_open(CFG_NS, NVS_READONLY, &h) != ESP_OK) return;
     size_t sz;
     sz = sizeof(s_device_name); nvs_get_str(h, "device", s_device_name, &sz);
-    sz = sizeof(s_wifi_ssid);   nvs_get_str(h, "wifi_ssid", s_wifi_ssid, &sz);
-    sz = sizeof(s_wifi_pass);   nvs_get_str(h, "wifi_pass", s_wifi_pass, &sz);
+    sz = sizeof(s_wifi_ssid);   nvs_get_str(h, CFG_KEY_WIFI_SSID, s_wifi_ssid, &sz);
+    sz = sizeof(s_wifi_pass);   nvs_get_str(h, CFG_KEY_WIFI_PASS, s_wifi_pass, &sz);
     sz = sizeof(s_mqtt_uri);    nvs_get_str(h, "mqtt_uri", s_mqtt_uri, &sz);
     sz = sizeof(s_mqtt_user);   nvs_get_str(h, "mqtt_user", s_mqtt_user, &sz);
     sz = sizeof(s_mqtt_pass);   nvs_get_str(h, "mqtt_pass", s_mqtt_pass, &sz);
@@ -290,6 +293,15 @@ void app_main(void) {
             }
         }
         wifi_bridge_set_hostname(host);   /* vide : garde openprofalux */
+    }
+    /* Carte ISNO : le launcher a pu deposer le WiFi du client. Repris seulement si le boitier
+     * n'a aucun reseau a lui (launcher_wifi.h).
+     * APRES le nom mDNS, et c'est voulu : ce nom se decide sur « le boitier avait-il deja un
+     * reseau ? ». Repris avant, le reseau du launcher ferait passer un boitier neuf pour un
+     * boitier deja installe, et tous prendraient le meme nom `openprofalux` sur le reseau. Le
+     * nom etant fige en NVS d'abord, un redemarrage entre les deux ecritures ne change rien. */
+    if (launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)) {
+        ESP_LOGI(TAG, "reseau repris du launcher ISNO");
     }
     ESP_LOGI(TAG, "device=%s wifi_ssid=%s mqtt=%s",
              s_device_name, s_wifi_ssid, s_mqtt_uri);

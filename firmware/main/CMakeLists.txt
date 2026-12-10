@@ -75,6 +75,7 @@ idf_component_register(
         "shutters.c"
         "remote_battery.c"
         "cfg_store.c"
+        "launcher_wifi.c"
         "cfg_model.c"
         "keeloq.c"
         "keeloq_decode.c"

@@ -193,6 +193,28 @@ jobs:
               ./build/cfg_store_host_test.elf
             "
 
+  # La reprise du WiFi depose par le launcher ISNO (launcher_wifi.c) sur la vraie
+  # bibliotheque NVS : repris seulement si le boitier n'a aucun reseau, jamais
+  # tronque, jamais ecrase. Voir firmware/test/launcher-wifi/README.md.
+  launcher-wifi-test:
+    name: Banc de test de la reprise du WiFi du launcher
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: launcher_wifi sur une NVS emulee (cible linux)
+        run: |
+          docker run --rm --name "opf-banc-lw-$GITHUB_RUN_ID" \
+            -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD":/project -w /project/firmware/test/launcher-wifi \
+            "$IDF_IMAGE" bash -c "
+              set -e
+              idf.py --preview set-target linux
+              idf.py build
+              ./build/launcher_wifi_host_test.elf
+            "
+
   # L'alerte pile des telecommandes (remote_battery.c) : decision a partir du bit VLOW.
   # Pure, un simple gcc suffit.
   banc-remote-battery:
