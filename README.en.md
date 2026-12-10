@@ -28,6 +28,19 @@ are still **experimental**: details below.
 
 🔌 **Nothing to wire**: I have a board made that integrates everything out of the box (ESP32-S3, 433 and 868 MHz radios each on its own SMA connector, USB-C, ESD protection) and runs this same firmware: [ISNO Super on isno.fr](https://www.isno.fr/boutique/isno-super).
 
+## Install without compiling anything
+
+1. Download the `openprofalux-<board>-full.bin` file for your board from the
+   [latest release](https://github.com/Isno-Open/OpenProfalux/releases/latest)
+   (the list of boards is in [`firmware/README.md`](firmware/README.md#flash), in French).
+2. Plug the board in over USB, open **[web.esphome.io](https://web.esphome.io/)** in Chrome or
+   Edge, then "Connect" and "Install": pick the downloaded file. Nothing to install on the computer.
+3. The box opens a Wi-Fi network named `OpenProfalux_XXXX`: join it and give it your home Wi-Fi.
+   The page then shows the address where to find it, such as `http://openprofalux-xxxx.local`:
+   write it down, it is the one you will use from then on.
+4. At that address, open the **Appareils** (devices) tab to add a shutter. If the radio module is
+   wired wrongly, a red banner says so at the top of every page.
+
 ## The idea: clone a remote, don't break the crypto
 
 Profalux remotes use KeeLoq (rolling code), so a frame should in principle be impossible to

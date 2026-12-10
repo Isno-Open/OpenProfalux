@@ -3,7 +3,7 @@
 import { reactive } from 'vue';
 import api from './api/index';
 import { whenUnauthorized } from './api/http';
-import type { Device, OtaStatus, Profiles, RadioSummary, ShutterOrder, Status, TypeEntry } from './api/types';
+import type { Device, OtaStatus, Profiles, RadioDetail, RadioSummary, ShutterOrder, Status, TypeEntry } from './api/types';
 import { COMMAND, DEVICE_TYPE, FAILURE, HTTP_UNAUTHORIZED, type Command } from './domain';
 import { updateAvailable } from './versions';
 
@@ -22,6 +22,7 @@ interface AppState {
   isProtected: boolean;                 // /api/session : interface protegee par mot de passe
   loggedIn: boolean;
   offline: boolean;                     // le boitier ne repond plus
+  missingRadios: RadioDetail[];         // radios declarees par la carte qui ne repondent pas (module absent ou mal cable)
   radioBusy: boolean;                   // une emission ou une capture est en cours : la radio est une ressource unique
   sending: { id: string; cmd: Command } | null;   // commande en cours, pour l'animer
   updateAvailable: boolean;             // une version plus recente attend sur GitHub : pastille sur l'onglet OTA
@@ -30,6 +31,7 @@ interface AppState {
 
 export const state = reactive<AppState>({
   ready: false, status: null, statusOkAt: null, profiles: null, isProtected: false, loggedIn: false, offline: false,
+  missingRadios: [],
   radioBusy: false, sending: null, updateAvailable: false, toast: null,
 });
 
@@ -78,12 +80,28 @@ export async function refresh(): Promise<void> {
     failures = 0;
     state.offline = false;
     if (!state.profiles) loadProfiles();
+    checkRadios();
   } catch (e) {
     if (e !== HTTP_UNAUTHORIZED && ++failures >= OFFLINE_AFTER_FAILURES) state.offline = true;
   } finally {
     clearTimeout(timer);
     refreshing = false;
   }
+}
+
+/* Les radios que la carte declare et qui ne repondent pas : un module mal cable ne se voyait que dans
+   Systeme > Radio, et l'on cherchait la panne du cote de la telecommande. Le cablage ne change pas en marche :
+   lu au lancement, puis relu tant que la lecture echoue (meme rattrapage que profiles.json). */
+let radiosChecked = false, checkingRadios = false;
+async function checkRadios(): Promise<void> {
+  if (radiosChecked || checkingRadios) return;
+  checkingRadios = true;
+  try {
+    const reply = await api.radioDetails();
+    state.missingRadios = (reply.radios ?? []).filter(r => !r.present);
+    radiosChecked = true;
+  } catch { /* relu a la prochaine relecture du statut */ }
+  finally { checkingRadios = false; }
 }
 
 export async function checkUpdate(): Promise<OtaStatus | null> {

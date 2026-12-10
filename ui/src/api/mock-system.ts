@@ -104,7 +104,11 @@ export default {
     return ok();
   },
   async discoverMqtt() { await wait(1800); return { uri: 'mqtt://192.168.1.10:1883' }; },
-  async radioDetails() { return { active: 0, radios: copy(radios) }; },
+  /* Avec ?radio-absente dans l'adresse, la radio primaire ne repond pas (essai du bandeau). */
+  async radioDetails() {
+    const missing = new URLSearchParams(location.search).has('radio-absente');
+    return { active: 0, radios: copy(radios).map(r => (missing && r.primary ? { ...r, present: false, version: 0 } : r)) };
+  },
   async calibrateGain(radio: number, onGain: (gain: number | undefined) => void) {
     for (const g of [7, 39, 47]) { onGain(g); await wait(1200); }
     const r = radios[radio];
