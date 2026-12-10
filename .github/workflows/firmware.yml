@@ -193,6 +193,23 @@ jobs:
               ./build/cfg_store_host_test.elf
             "
 
+  # Le protocole Improv serie (improv_codec.c) : le Wi-Fi donne a la carte par son cable USB,
+  # depuis la page d'installation. Voir firmware/test/improv.
+  improv-codec-test:
+    name: Banc de test du protocole Improv serie
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: improv_codec (gcc + AddressSanitizer)
+        working-directory: firmware/test/improv
+        run: |
+          cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
+             -I main -I ../../main main/test_main.c ../../main/improv_codec.c \
+             -o improv_host_test
+          ./improv_host_test
+
   # La reprise du WiFi depose par le launcher ISNO (launcher_wifi.c) sur la vraie
   # bibliotheque NVS : repris seulement si le boitier n'a aucun reseau, jamais
   # tronque, jamais ecrase. Voir firmware/test/launcher-wifi/README.md.

@@ -76,6 +76,8 @@ idf_component_register(
         "remote_battery.c"
         "cfg_store.c"
         "launcher_wifi.c"
+        "improv_codec.c"
+        "improv_serial.c"
         "cfg_model.c"
         "keeloq.c"
         "keeloq_decode.c"

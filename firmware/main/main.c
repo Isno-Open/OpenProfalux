@@ -22,6 +22,7 @@
 #include "radio_profile.h"
 #include "wifi_bridge.h"
 #include "launcher_wifi.h"
+#include "improv_serial.h"
 #include "mqtt_bridge.h"
 #include "mqtt_tls_policy.h"   /* mqtt_uri_is_tls */
 #include "tls_pool.h"
@@ -388,6 +389,8 @@ void app_main(void) {
     /* 5. Reseau : Ethernet filaire d'abord (si la carte en declare), sinon Wi-Fi. */
     memprobe("boot-avant-wifi");
     wifi_bridge_init();
+    /* Le Wi-Fi peut etre donne par le cable USB, depuis la page d'installation (improv_serial.h). */
+    improv_serial_start();
 #if BOARD_HAS_ETHERNET
     wifi_bridge_start_eth();
     /* Laisse le lien physique monter et le DHCP repondre (jusqu'a ~15 s). */
@@ -413,6 +416,10 @@ void app_main(void) {
             wifi_bridge_start_softap(ap_ssid, "");   /* mdp vide => WIFI_AUTH_OPEN (comme OpenXtraflamme) */
         }
     }
+
+    /* La tentative reseau du demarrage est terminee : si un Wi-Fi venait d'arriver par le cable,
+     * la page d'installation attend de savoir s'il a marche. */
+    improv_serial_boot_done(wifi_bridge_is_connected());
 
     /* 5b. mDNS (pour l'auto-decouverte du broker MQTT depuis l'UI) */
     memprobe("boot-wifi");
