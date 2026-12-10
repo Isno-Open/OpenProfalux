@@ -63,6 +63,9 @@ jobs:
       # Pas de alert/confirm/prompt : bloques en silence par certains navigateurs integres (2026-11-16).
       - name: Aucune boite du navigateur dans l'interface
         run: python3 tools/check_web_dialogs.py
+      # Un boitier publie derriere un reverse-proxy sortait dans un moteur de recherche (2026-12-09).
+      - name: Interface hors des moteurs de recherche (web_ui.c)
+        run: python3 tools/check_noindex.py
 
   # L'interface web (ui/, Vue 3, TypeScript et Vite) : types verifies, construite une fois, puis embarquee par
   # chaque carte. Node fige (meme version que l'image de tools/build_ui.sh), paquets figes par

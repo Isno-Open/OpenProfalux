@@ -260,6 +260,13 @@ static void learn_task(void *arg) {
 }
 
 /* ── Helpers HTTP ── */
+/* Le boitier n'a rien a faire dans un moteur de recherche. Publie derriere un reverse-proxy, son
+ * interface se fait indexer comme n'importe quel site (constate le 2026-12-09). L'en-tete est pose
+ * sur chaque fichier de l'interface. Surtout PAS de robots.txt qui interdit l'exploration : un robot
+ * qui ne lit plus la page ne voit plus cet en-tete, et une adresse deja indexee resterait dans les
+ * resultats (documentation Google, « Block Search indexing with noindex »). */
+#define NOINDEX_HEADER "X-Robots-Tag"
+#define NOINDEX_VALUE  "noindex, nofollow"
 /* Interface embarquee en gzip, envoyee telle quelle : le navigateur decompresse. ETag =
  * empreinte du firmware (app_elf_sha256) : tant qu'il ne change pas, la revalidation
  * (no-cache) recoit un 304 sans corps au lieu de toute l'interface ; apres une OTA,
@@ -271,6 +278,7 @@ static esp_err_t send_asset(httpd_req_t *r, const char *type, const uint8_t *s, 
     for (int i = 0; i < 8; i++) snprintf(etag + 1 + 2 * i, 3, "%02x", h[i]);
     etag[17] = '"'; etag[18] = 0;
     httpd_resp_set_hdr(r, "Cache-Control", "no-cache");   /* toujours revalider : pas d'UI perimee apres MAJ */
+    httpd_resp_set_hdr(r, NOINDEX_HEADER, NOINDEX_VALUE);
     httpd_resp_set_hdr(r, "ETag", etag);
     if (httpd_req_get_hdr_value_str(r, "If-None-Match", inm, sizeof(inm)) == ESP_OK && !strcmp(inm, etag)) {
         httpd_resp_set_status(r, "304 Not Modified");
