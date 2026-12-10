@@ -261,12 +261,12 @@ static void learn_task(void *arg) {
 
 /* ── Helpers HTTP ── */
 /* Le boitier n'a rien a faire dans un moteur de recherche. Publie derriere un reverse-proxy, son
- * interface se fait indexer comme n'importe quel site (constate le 2026-12-09). Deux barrieres, car
- * les robots n'honorent pas tous la meme : l'en-tete sur chaque fichier de l'interface, et un
- * robots.txt qui interdit tout. */
+ * interface se fait indexer comme n'importe quel site (constate le 2026-12-09). L'en-tete est pose
+ * sur chaque fichier de l'interface. Surtout PAS de robots.txt qui interdit l'exploration : un robot
+ * qui ne lit plus la page ne voit plus cet en-tete, et une adresse deja indexee resterait dans les
+ * resultats (documentation Google, « Block Search indexing with noindex »). */
 #define NOINDEX_HEADER "X-Robots-Tag"
 #define NOINDEX_VALUE  "noindex, nofollow"
-#define ROBOTS_TXT     "User-agent: *\nDisallow: /\n"
 /* Interface embarquee en gzip, envoyee telle quelle : le navigateur decompresse. ETag =
  * empreinte du firmware (app_elf_sha256) : tant qu'il ne change pas, la revalidation
  * (no-cache) recoit un 304 sans corps au lieu de toute l'interface ; apres une OTA,
@@ -325,11 +325,6 @@ static esp_err_t h_js   (httpd_req_t *r) { return send_asset(r, "application/jav
 static esp_err_t h_manifest(httpd_req_t *r) { return send_asset(r, "application/manifest+json", manifest_start, manifest_end, true); }
 static esp_err_t h_profiles(httpd_req_t *r) { return send_asset(r, "application/json", profiles_json_start, profiles_json_end, true); }
 static esp_err_t h_icon (httpd_req_t *r) { return send_asset(r, "image/png",       icon_png_start,   icon_png_end,   false); }
-static esp_err_t h_robots(httpd_req_t *r) {
-    httpd_resp_set_type(r, "text/plain");
-    httpd_resp_set_hdr(r, NOINDEX_HEADER, NOINDEX_VALUE);
-    return httpd_resp_sendstr(r, ROBOTS_TXT);
-}
 
 /* Une reponse construite d'un bloc (cJSON) peut tomber pendant un pic de memoire passager :
  * on reessaie (SH_BUILD_RETRIES, shutters.h). */
@@ -2154,7 +2149,6 @@ void web_ui_start(void) {
     /* Ouverts comme l'interface : le navigateur les demande sans cookie de session. */
     reg_open(s, "/manifest.webmanifest", HTTP_GET, h_manifest);
     reg_open(s, "/icon-192.png",         HTTP_GET, h_icon);
-    reg_open(s, "/robots.txt",           HTTP_GET, h_robots);   /* ouvert : un robot n'a pas de session */
     /* Routes de session : libres par necessite (voir commentaire plus haut). */
     reg_open(s, "/api/login",   HTTP_POST, h_login);
     reg_open(s, "/api/logout",  HTTP_POST, h_logout);
