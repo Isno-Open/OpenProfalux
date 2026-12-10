@@ -196,7 +196,7 @@ jobs:
   # La reprise du WiFi depose par le launcher ISNO (launcher_wifi.c) sur la vraie
   # bibliotheque NVS : repris seulement si le boitier n'a aucun reseau, jamais
   # tronque, jamais ecrase. Voir firmware/test/launcher-wifi/README.md.
-  banc-launcher-wifi:
+  launcher-wifi-test:
     name: Banc de test de la reprise du WiFi du launcher
     runs-on: ubuntu-latest
     timeout-minutes: 15

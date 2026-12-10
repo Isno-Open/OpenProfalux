@@ -54,6 +54,13 @@ if not re.search(r"if \(!s_cloud_cert \|\| !s_cloud_key\)\s*\{[^}]*return -2;", 
 boot = (main / "main.c").read_text(encoding="utf-8")
 if not re.search(r"load_config\(\);\s*mqtt_local_certs_drop_if_unused\(s_mqtt_uri\);", boot):
     errors.append("le demarrage ne libere pas les certificats d'un MQTT local sans TLS")
+# Le WiFi depose par le launcher ISNO se reprend APRES le choix du nom mDNS : repris avant, il
+# ferait passer un boitier neuf pour un boitier deja installe, et tous prendraient le meme nom.
+adopt = boot.find("launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)")
+if adopt < 0:
+    errors.append("le demarrage ne reprend plus le WiFi depose par le launcher ISNO")
+elif adopt < boot.find("mdns_name_first_boot("):
+    errors.append("le WiFi du launcher est repris AVANT le choix du nom mDNS : un boitier neuf prendrait le nom d'un boitier installe")
 web = (main / "web_ui.c").read_text(encoding="utf-8")
 if not re.search(r"certs = certs_replace\(nvs_cert_store\(\), slots, pems, n\)", web):
     errors.append("les certificats du MQTT local ne passent pas par certs_replace (tout ou rien)")

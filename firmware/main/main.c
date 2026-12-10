@@ -263,11 +263,6 @@ void app_main(void) {
     /* 2. Config */
     load_config();
     mqtt_local_certs_drop_if_unused(s_mqtt_uri);   /* boitiers deja en service : la place revient */
-    /* Carte ISNO : le launcher a pu deposer le WiFi du client. Repris seulement si le boitier
-     * n'a aucun reseau a lui (launcher_wifi.h). */
-    if (launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)) {
-        ESP_LOGI(TAG, "reseau repris du launcher ISNO");
-    }
     /* Reserve TLS prise d'un bloc des la configuration connue, avant que le reste du demarrage
      * ne morcelle la memoire, et a la taille de CE boitier (tls_pool_need). Un cloud appaire ou
      * un mqtts choisi en cours de route deborde sur le tas jusqu'au redemarrage, et se compte. */
@@ -298,6 +293,15 @@ void app_main(void) {
             }
         }
         wifi_bridge_set_hostname(host);   /* vide : garde openprofalux */
+    }
+    /* Carte ISNO : le launcher a pu deposer le WiFi du client. Repris seulement si le boitier
+     * n'a aucun reseau a lui (launcher_wifi.h).
+     * APRES le nom mDNS, et c'est voulu : ce nom se decide sur « le boitier avait-il deja un
+     * reseau ? ». Repris avant, le reseau du launcher ferait passer un boitier neuf pour un
+     * boitier deja installe, et tous prendraient le meme nom `openprofalux` sur le reseau. Le
+     * nom etant fige en NVS d'abord, un redemarrage entre les deux ecritures ne change rien. */
+    if (launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)) {
+        ESP_LOGI(TAG, "reseau repris du launcher ISNO");
     }
     ESP_LOGI(TAG, "device=%s wifi_ssid=%s mqtt=%s",
              s_device_name, s_wifi_ssid, s_mqtt_uri);
