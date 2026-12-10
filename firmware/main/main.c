@@ -262,12 +262,12 @@ void app_main(void) {
 
     /* 2. Config */
     load_config();
+    mqtt_local_certs_drop_if_unused(s_mqtt_uri);   /* boitiers deja en service : la place revient */
     /* Carte ISNO : le launcher a pu deposer le WiFi du client. Repris seulement si le boitier
      * n'a aucun reseau a lui (launcher_wifi.h). */
     if (launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)) {
         ESP_LOGI(TAG, "reseau repris du launcher ISNO");
     }
-    mqtt_local_certs_drop_if_unused(s_mqtt_uri);   /* boitiers deja en service : la place revient */
     /* Reserve TLS prise d'un bloc des la configuration connue, avant que le reste du demarrage
      * ne morcelle la memoire, et a la taille de CE boitier (tls_pool_need). Un cloud appaire ou
      * un mqtts choisi en cours de route deborde sur le tas jusqu'au redemarrage, et se compte. */
