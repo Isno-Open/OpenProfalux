@@ -34,8 +34,13 @@ bool launcher_wifi_adopt(char *ssid, char *pass)
     if (nvs_open(CFG_NS, NVS_READWRITE, &dst) != ESP_OK) {
         return false;
     }
-    esp_err_t err = nvs_set_str(dst, CFG_KEY_WIFI_SSID, s);
-    if (err == ESP_OK) err = nvs_set_str(dst, CFG_KEY_WIFI_PASS, p);
+    /* La clef AVANT le nom : le nom sert de marqueur « le boitier a son reseau ». Deux ecritures
+     * NVS ne sont pas atomiques entre elles ; si la seconde echoue ou si le courant tombe entre
+     * les deux, il ne reste qu'une clef sans nom, donc un boitier toujours sans reseau, qui
+     * reprendra le depot au demarrage suivant. Dans l'autre ordre il resterait un nom sans sa
+     * clef, et la reprise serait refusee pour toujours. */
+    esp_err_t err = nvs_set_str(dst, CFG_KEY_WIFI_PASS, p);
+    if (err == ESP_OK) err = nvs_set_str(dst, CFG_KEY_WIFI_SSID, s);
     if (err == ESP_OK) err = nvs_commit(dst);
     nvs_close(dst);
     if (err != ESP_OK) {

@@ -27,3 +27,4 @@ docker run --rm -v "$PWD/firmware:/project/firmware" \
 | T5 | réseau ouvert (clé vide) : repris |
 | T6 | 32 et 64 caractères : repris entiers, jamais tronqués |
 | T7 | hors bornes ou incomplet : refusé en entier, rien n'est écrit |
+| T8 | reprise interrompue après la première écriture : il ne reste que la clé, le boîtier reprend le dépôt au démarrage suivant |

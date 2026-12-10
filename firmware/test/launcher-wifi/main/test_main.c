@@ -108,6 +108,15 @@ int main(void)
     stored(s2, p2);
     CHECK(ssid[0] == '\0' && s2[0] == '\0', "T7 rien n'est ecrit apres un refus");
 
+    /* T8 : reprise interrompue apres la premiere ecriture (courant coupe, NVS pleine). Il ne
+     * reste que la clef, sans nom : le boitier est toujours sans reseau, et reprend le depot au
+     * demarrage suivant. Un nom reste seul bloquerait la reprise pour toujours. */
+    fresh(); deposit("Maison", "motdepasse"); put(CFG_NS, CFG_KEY_WIFI_PASS, "motdepasse");
+    stored(s2, p2);
+    CHECK(s2[0] == '\0', "T8 etat interrompu : pas de nom, le boitier se sait sans reseau");
+    ssid[0] = pass[0] = '\0';
+    CHECK(launcher_wifi_adopt(ssid, pass) && strcmp(ssid, "Maison") == 0, "T8 la reprise interrompue se refait");
+
     printf("%d controle(s), %d echec(s)\n", s_count, s_fail);
     return s_fail == 0 ? 0 : 1;
 }
