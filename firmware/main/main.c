@@ -257,6 +257,12 @@ void app_main(void) {
         nvs_flash_erase(); nvs_flash_init();
     }
 
+    /* 1a. Le Wi-Fi peut etre donne par le cable USB, depuis la page d'installation (improv_serial.h).
+     * L'ecoute commence ICI, des que les reglages sont lisibles : la page n'attend la reponse de la
+     * carte que quelques secondes, et un premier demarrage en passe une vingtaine a formater sa
+     * memoire de fichiers avant d'arriver au reseau. */
+    improv_serial_start();
+
     /* 1b. OTA (retour automatique : l'image en essai est validee plus bas apres ~60 s) */
     ota_init();
     memprobe("boot-nvs-ota");
@@ -389,8 +395,8 @@ void app_main(void) {
     /* 5. Reseau : Ethernet filaire d'abord (si la carte en declare), sinon Wi-Fi. */
     memprobe("boot-avant-wifi");
     wifi_bridge_init();
-    /* Le Wi-Fi peut etre donne par le cable USB, depuis la page d'installation (improv_serial.h). */
-    improv_serial_start();
+    /* Le reseau est initialise : le cable peut desormais lister les reseaux et dire l'adresse. */
+    improv_serial_network_ready();
 #if BOARD_HAS_ETHERNET
     wifi_bridge_start_eth();
     /* Laisse le lien physique monter et le DHCP repondre (jusqu'a ~15 s). */

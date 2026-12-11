@@ -34,6 +34,9 @@ static const char *TAG = "improv";
 static RTC_NOINIT_ATTR uint32_t s_pending;
 
 static bool s_started;
+/* Vrai une fois le reseau initialise (improv_serial_network_ready). L'ecoute du cable commence bien
+ * avant : d'ici la, la carte se dit sans reseau et ne liste aucun reseau, sans toucher au pilote. */
+static volatile bool s_net_ready;
 
 /* Ecrit un paquet d'un seul tenant. Le verrou de stdout ecarte le journal le temps de l'envoi :
  * une ligne de journal au milieu d'un paquet le rendrait illisible pour la page. */
@@ -77,7 +80,7 @@ static void device_url(char *out, size_t cap)
  * demande : une carte provisionnee rend la meme reponse qu'apres un envoi reussi). */
 static void reply_state(uint8_t cmd)
 {
-    if (wifi_bridge_is_connected()) {
+    if (s_net_ready && wifi_bridge_is_connected()) {
         char url[40];
         device_url(url, sizeof url);
         const char *list[] = { url };
@@ -92,7 +95,7 @@ static void reply_info(void)
 {
     char chip[48];
     snprintf(chip, sizeof chip, "%s/%s", TARGET_NAME, CONFIG_IDF_TARGET);
-    const char *host = wifi_bridge_hostname();
+    const char *host = s_net_ready ? wifi_bridge_hostname() : NULL;
     const char *list[] = {
         DEVICE_LABEL_DEFAULT,                     /* nom du firmware */
         esp_app_get_description()->version,       /* sa version */
@@ -106,6 +109,12 @@ static void reply_info(void)
  * En point d'acces seul la puce ne balaie pas : on lui ajoute la station, qui reste inactive. */
 static void reply_scan(void)
 {
+    /* Reseau pas encore initialise (premier demarrage : la carte formate sa memoire) : liste vide.
+     * La page redemande toutes les quelques secondes, la liste se remplit des que la radio est la. */
+    if (!s_net_ready) {
+        send_result(IMPROV_CMD_SCAN, NULL, 0);
+        return;
+    }
     wifi_mode_t mode = WIFI_MODE_NULL;
     if (esp_wifi_get_mode(&mode) == ESP_OK && mode == WIFI_MODE_AP) {
         esp_wifi_set_mode(WIFI_MODE_APSTA);
@@ -208,6 +217,11 @@ void improv_serial_start(void)
         return;
     }
     s_started = true;
+}
+
+void improv_serial_network_ready(void)
+{
+    s_net_ready = true;
 }
 
 void improv_serial_boot_done(bool connected)
