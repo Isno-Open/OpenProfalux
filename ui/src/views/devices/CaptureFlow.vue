@@ -14,10 +14,10 @@ import type { Profile } from '../../api/types';
 import {
   BUTTON, COMMAND, DEVICE_TYPE, FAILURE, FLOW, NEW_DEVICE, SECTION, TAB, TONE, isCommand, type Command, type Tone,
 } from '../../domain';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 import ChipPicker from '../../components/domain/ChipPicker.vue';
 import CaptureSlots, { type CaptureAction } from '../../components/domain/CaptureSlots.vue';
 import TxParamsPanel from '../../components/domain/TxParamsPanel.vue';

@@ -4,7 +4,7 @@
 import { METHOD_SENTENCE, bandLabel } from '../../profiles';
 import type { Profile } from '../../api/types';
 import { TONE } from '../../domain';
-import OpBadge from '../base/OpBadge.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
 defineProps<{ profile: Profile; proposed?: boolean }>();
 defineEmits<{ choose: [profile: Profile] }>();
 </script>

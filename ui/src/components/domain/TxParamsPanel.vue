@@ -10,13 +10,13 @@ import api from '../../api/index';
 import type { Profile } from '../../api/types';
 import { BUTTON, FAILURE, FIELD_KIND, SWEEP_STATUS, TONE, TRISTATE, TX_FIELD, type Tone, type TxFieldName } from '../../domain';
 import { ICON } from '../../icons';
-import OpDetails from '../base/OpDetails.vue';
-import OpField from '../base/OpField.vue';
-import OpSwitch from '../base/OpSwitch.vue';
-import OpSelect from '../base/OpSelect.vue';
-import OpButton from '../base/OpButton.vue';
-import OpStatline from '../base/OpStatline.vue';
-import OpProgress from '../base/OpProgress.vue';
+import OpDetails from '#isno-ui/components/OpDetails.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 
 export type TxValues = Partial<Record<TxFieldName, number>>;
 const props = withDefaults(defineProps<{
@@ -99,7 +99,7 @@ const canTune = computed(() => props.tune && fields.value.some(f => f.name === T
           <p v-if="f.fixed" class="fixed"><b>{{ defaultSummary(f) }}</b> · fixe pour cette marque</p>
           <input v-else-if="f.kind === FIELD_KIND.number" :id="`${uid}-${f.name}`" v-model.number="numbers[f.name]" class="op-input mono" type="number" step="1">
           <OpSwitch v-else-if="f.kind === FIELD_KIND.toggle" v-model="toggles[f.name]">{{ toggles[f.name] ? 'Activé' : 'Désactivé' }}</OpSwitch>
-          <OpSelect v-else-if="f.kind === FIELD_KIND.choice" :id="`${uid}-${f.name}`" v-model="numbers[f.name]" :options="f.options ?? []" />
+          <OpSelect v-else-if="f.kind === FIELD_KIND.choice" :id="`${uid}-${f.name}`" :model-value="numbers[f.name]" :options="f.options ?? []" @update:model-value="(v) => (numbers[f.name] = Number(v))" />
         </OpField>
       </div>
       <div class="row">

@@ -2,9 +2,9 @@
 // Les commandes a capturer d'un appareil, une ligne chacune : etat, bouton Capturer / Recapturer, et pour un
 // clone, « deplacer » une trame rangee sur la mauvaise commande. Les commandes viennent du type (profiles.json
 // types[].capture) : trois pour un volet, une pour un portail.
-import OpButton from '../base/OpButton.vue';
-import OpSelect, { type SelectOption } from '../base/OpSelect.vue';
-import OpProgress from '../base/OpProgress.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpSelect, { type SelectOption } from '#isno-ui/components/OpSelect.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 import { BUTTON, COMMAND, isCommand, type Command } from '../../domain';
 
 export interface CaptureAction { cmd: Command; label: string }

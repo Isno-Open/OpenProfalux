@@ -7,13 +7,13 @@ import { state, sendCommand, typeOf, remoteName } from '../../store';
 import type { Device } from '../../api/types';
 import { COMMAND, DEVICE_TYPE, TONE, type Command } from '../../domain';
 import { ICON, type IconName } from '../../icons';
-import OpIcon from '../base/OpIcon.vue';
-import OpBadge from '../base/OpBadge.vue';
+import OpIcon from '#isno-ui/components/OpIcon.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
 import ShutterControl from './ShutterControl.vue';
 import GateControl from './GateControl.vue';
 import PositionBar from './PositionBar.vue';
 import BatteryBadge from './BatteryBadge.vue';
-import SignalBars from './SignalBars.vue';
+import SignalBars from '#isno-ui/components/SignalBars.vue';
 
 const props = defineProps<{
   device: Device;

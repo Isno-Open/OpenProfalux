@@ -9,12 +9,12 @@ import { navigate } from '../../router';
 import type { ConfigUpdate } from '../../api/types';
 import { BUTTON, CERT_ERROR, SECTION, TAB, TONE } from '../../domain';
 import { ICON } from '../../icons';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpSwitch from '../../components/base/OpSwitch.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import OpDetails from '../../components/base/OpDetails.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpDetails from '#isno-ui/components/OpDetails.vue';
 
 const HTTP_BAD_REQUEST = 400;
 const RELOAD_AFTER_REBOOT_MS = 8000;

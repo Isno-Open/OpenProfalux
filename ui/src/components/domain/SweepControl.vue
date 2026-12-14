@@ -7,9 +7,9 @@ import { mhz } from '../../profiles';
 import api from '../../api/index';
 import { BUTTON, FAILURE, SWEEP_STATUS, TONE, type Tone } from '../../domain';
 import { ICON } from '../../icons';
-import OpButton from '../base/OpButton.vue';
-import OpStatline from '../base/OpStatline.vue';
-import OpProgress from '../base/OpProgress.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 const props = defineProps<{ radio: number }>();
 const emit = defineEmits<{ apply: [khz: number] }>();
 interface SweepMessage { tone: Tone; text: string; running?: boolean; khz?: number }

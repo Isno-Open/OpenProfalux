@@ -40,7 +40,10 @@ jobs:
     outputs:
       matrice: ${{ steps.lire.outputs.matrice }}
     steps:
+      # Avec ui/shared (isno-ui) : check_web_dialogs.py le lit aussi, et refuse un dossier absent.
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - id: lire
         name: Lire les cartes declarees dans boards/
         run: |
@@ -63,6 +66,11 @@ jobs:
       # Pas de alert/confirm/prompt : bloques en silence par certains navigateurs integres (2026-11-16).
       - name: Aucune boite du navigateur dans l'interface
         run: python3 tools/check_web_dialogs.py
+      # Les composants communs vivent dans isno-ui (ui/shared) : une copie gardee dans ui/src (conflit resolu en la
+      # gardant) compilerait sans erreur, avec deux definitions du meme composant. Aucun import ne doit viser
+      # les anciens chemins.
+      - name: Aucun ancien chemin vers les composants communs
+        run: python3 tools/isno_ui_paths.py --check
 
   # L'interface web (ui/, Vue 3, TypeScript et Vite) : types verifies, construite une fois, puis embarquee par
   # chaque carte. Node fige (meme version que l'image de tools/build_ui.sh), paquets figes par
@@ -72,7 +80,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # ui/shared : isno-ui, les composants communs aux interfaces ISNO (sous-module git).
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 22.23.3
@@ -88,6 +99,15 @@ jobs:
           name: interface-web
           path: ui/dist
           retention-days: 14
+      # Temoin du controle de build_ui.sh, place apres l'envoi de ui/dist : un ui/shared decale d'un commit doit
+      # etre refuse. Si l'appel du controle disparait, build_ui.sh reconstruit sans rien dire et l'etape echoue.
+      - name: Temoin, un ui/shared qui n'est pas au commit epingle est refuse
+        run: |
+          git -C ui/shared -c user.name=temoin -c user.email=temoin@invalid commit -q --allow-empty -m temoin
+          if tools/build_ui.sh; then
+            echo "::error::build_ui.sh accepte un ui/shared qui n'est pas au commit epingle"
+            exit 1
+          fi
 
   build:
     needs: [cartes, interface]

@@ -9,10 +9,10 @@ import api from '../../api/index';
 import type { Device } from '../../api/types';
 import { BUTTON, EXISTING_DEVICE, SECTION, TAB, TONE } from '../../domain';
 import { ICON } from '../../icons';
-import OpField from '../base/OpField.vue';
-import OpSelect from '../base/OpSelect.vue';
-import OpButton from '../base/OpButton.vue';
-import OpStatline from '../base/OpStatline.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 import ChipPicker from './ChipPicker.vue';
 import TxParamsPanel, { type TxValues } from './TxParamsPanel.vue';
 

@@ -6,8 +6,8 @@ import { toast } from '../../store';
 import api from '../../api/index';
 import { download } from '../../downloads';
 import { BUTTON, DOWNLOAD } from '../../domain';
-import OpSwitch from '../base/OpSwitch.vue';
-import OpButton from '../base/OpButton.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
 
 const REFRESH_MS = 2000;
 const text = ref('');

@@ -3,7 +3,7 @@
 import { onMounted, onUnmounted, ref } from 'vue';
 import api from '../../api/index';
 import type { Health } from '../../api/types';
-import OpCard from '../../components/base/OpCard.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
 import HealthPanel from '../../components/domain/HealthPanel.vue';
 const REFRESH_MS = 5000;
 const health = ref<Health | null>(null);

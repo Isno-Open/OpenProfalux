@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Choisir un ou plusieurs elements parmi des puces (un volet, les membres d'une centrale, un filtre).
 // multiple : le modele est une liste ; sinon une valeur. add : une puce « + ... » en pointilles (NEW_DEVICE).
-import OpChip from '../base/OpChip.vue';
+import OpChip from '#isno-ui/components/OpChip.vue';
 import { NEW_DEVICE } from '../../domain';
 import type { IconName } from '../../icons';
 
