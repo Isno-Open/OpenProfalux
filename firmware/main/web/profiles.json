@@ -1,6 +1,6 @@
 {
   "_contract": "Catalogue d'OpenProfalux, modele de docs/PROFILES.md (issue #134) : encodeur (du code), puis protocole, type, profil et appareil (des donnees). Valide par profiles.schema.json et par ui/scripts/gen-catalog.ts, qui engendre aussi les types TypeScript. Fichier public, servi sur /profiles.json : jamais de cle ni d'identite. 'description', 'text' et 'label' sont montres a l'utilisateur ; 'note' est une note de developpeur, jamais montree.",
-  "_legacy": "Mode legacy : les fiches ecrites jusqu'a la v0.2.16 designent leur type par un numero et n'ont pas de profil. 'legacy' sur un type donne ce numero ; il ne sert qu'a lire ces fiches et a les migrer, jamais a en ecrire.",
+  "_legacy": "Mode legacy : les fiches ecrites jusqu'a la v0.2.16 designent leur type par un numero et n'ont pas de profil. 'legacy' sur un type donne ce numero ; il sert a lire ces fiches et a les migrer, et il est ecrit dans la fiche a cote du profil : une version publiee relue apres un retour (OTA, repli, sauvegarde) ne lit que lui, et sans lui un portail y redevenait un volet. Un type sans numero ecrit sa cle sous type_key.",
   "_buttons": "Les boutons sont portes par le type, et seulement par lui. Un appareil qui a besoin d'une autre disposition prend un autre type. 'commands' : ce que le type expose a Home Assistant et au cloud ; 'buttons' : le pave de l'interface. Le protocole dit seulement comment emettre : 'fixed', chaque commande a son code ; 'free', chaque bouton emet la trame capturee pour lui.",
   "devices_max": 24,
   "name_max": 23,

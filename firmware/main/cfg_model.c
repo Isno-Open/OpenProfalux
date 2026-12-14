@@ -24,6 +24,10 @@ static const char *TAG = "cfg_model";
 #define DOC_KEY_STEP "step"
 /* Cle du tableau des appareils dans l'export (sauvegarde) : donnee du format. */
 #define DOC_KEY_DEVICES "volets"
+/* Le type d'un appareil, sous deux cles (donnees du format, volet_to_json) : "type", le NUMERO que lisent les versions
+ * publiees (v0.2.21 et avant), et "type_key", la cle d'un type qui n'a pas de numero. */
+#define DOC_KEY_TYPE     "type"
+#define DOC_KEY_TYPE_KEY "type_key"
 #define REPLAY_FILE_PREFIX "rj"
 #define REPLAY_FILE_EXT    ".json"
 #define REPLAY_FILE_TMP    ".tmp"              /* suffixe du temporaire de cfg_write_file */
@@ -203,7 +207,7 @@ int cfg_model_ensure_uids(const cfg_model_t *m) {
  * les types par cle (mode legacy, numero 0). NULL si le catalogue ne dit rien. */
 static const char *default_type(const volet_t *v) {
     const catalog_profile_t *p = catalog_profile(v->profile);
-    return p ? p->type : catalog_type_of_legacy(0);
+    return p ? p->type : catalog_type_of_legacy(CATALOG_LEGACY_SHUTTER);
 }
 
 /* replay_file : la capture est dans ce fichier, le document ne porte que son nom (NVS) ; NULL : en clair. */
@@ -239,12 +243,21 @@ static cJSON *volet_to_json(const volet_t *v, const char *replay_file) {
         if (v->proto != VOLET_PROTO_PROFALUX)
             cJSON_AddNumberToObject(o, "proto", v->proto);
     }
-    /* Le profil, quand on le connait. Le type : la cle du catalogue, jamais son numero (mode legacy :
-     * lu, jamais ecrit), et seulement s'il differe du type par defaut (default_type) : la NVS d'une
-     * carte n'a que 16 Ko, et une fiche ordinaire n'a pas a grossir pour redire son profil. */
+    /* Le profil, quand on le connait. */
     if (v->profile[0]) cJSON_AddStringToObject(o, "profile", v->profile);
+    /* Le type. Une version publiee (v0.2.21 et avant : retour OTA, partition de repli, sauvegarde restauree) relit
+     * cette fiche, et elle ne lit "type" que comme un NOMBRE, absent = volet : une cle en texte y devenait NAN puis 0,
+     * et un portail devenait un volet. Un type qui a un numero (mode legacy) l'ecrit donc en NOMBRE, toujours s'il
+     * n'est pas celui du volet (meme quand son profil le dit deja, l'ancienne version ne lit pas le profil) ; celui du
+     * volet seulement si le type par defaut est autre. Un type sans numero (ajoute depuis, ou inconnu de ce catalogue) ecrit sa cle sous
+     * "type_key", que l'ancienne version ignore (volet, faute de mieux : elle ne connait pas ce type), et seulement
+     * s'il differe du type par defaut : la NVS d'une carte n'a que 16 Ko. */
     const char *def = default_type(v);
-    if (!def || strcmp(v->type, def)) cJSON_AddStringToObject(o, "type", v->type);
+    const bool is_default = def && !strcmp(v->type, def);
+    const catalog_type_t *ct = catalog_type(v->type);
+    const int legacy = ct ? ct->legacy : CATALOG_NO_LEGACY;
+    if (legacy != CATALOG_NO_LEGACY) { if (legacy != CATALOG_LEGACY_SHUTTER || !is_default) cJSON_AddNumberToObject(o, DOC_KEY_TYPE, legacy); }
+    else if (!is_default) cJSON_AddStringToObject(o, DOC_KEY_TYPE_KEY, v->type);
     if (v->central) cJSON_AddBoolToObject(o, "central", true);
     /* Centrale : volets membres. Zone : volets suiveurs. Toujours ecrit pour une
      * centrale (meme vide, comme avant) ; pour un volet, seulement s'il en a. */
@@ -455,12 +468,16 @@ static void parse_volet_json(const cfg_model_t *m, cJSON *o) {
         cJSON *pr       = cJSON_GetObjectItem(o, "proto");   /* absent -> Profalux (0) */
         v->proto        = pr ? (uint8_t)cJSON_GetNumberValue(pr) : (uint8_t)VOLET_PROTO_PROFALUX;
     }
-    /* Type d'appareil : une cle du catalogue. Une fiche v0.2.16 porte un numero, ou rien pour un volet
-     * (mode legacy, traduit par le catalogue). Une cle inconnue est gardee telle quelle : elle vient
-     * peut-etre d'une version plus recente, et l'effacer perdrait l'information. */
+    /* Type d'appareil : une cle du catalogue. Ecrite sous "type_key" pour un type sans numero ; sinon "type" porte
+     * le numero (mode legacy, traduit par le catalogue : fiches v0.2.16 a v0.2.21, et celles de ce firmware, voir
+     * volet_to_json), ou la cle en texte (versions de developpement de #134), ou rien (le type par defaut). Une cle
+     * inconnue est gardee telle quelle : elle vient peut-etre d'une version plus recente, et l'effacer perdrait
+     * l'information. */
     strlcpy(v->profile, cJSON_GetStringValue(cJSON_GetObjectItem(o, "profile")) ?: "", sizeof v->profile);
-    cJSON *ty = cJSON_GetObjectItem(o, "type");
-    const char *key = cJSON_IsString(ty) ? cJSON_GetStringValue(ty)
+    cJSON *tk = cJSON_GetObjectItem(o, DOC_KEY_TYPE_KEY);
+    cJSON *ty = cJSON_GetObjectItem(o, DOC_KEY_TYPE);
+    const char *key = cJSON_IsString(tk) ? cJSON_GetStringValue(tk)
+                    : cJSON_IsString(ty) ? cJSON_GetStringValue(ty)
                     : cJSON_IsNumber(ty) ? catalog_type_of_legacy((int)cJSON_GetNumberValue(ty))
                     : default_type(v);   /* absent : le type par defaut (celui du profil, sinon du numero 0) */
     strlcpy(v->type, key ? key : "", sizeof v->type);

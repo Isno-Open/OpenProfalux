@@ -487,11 +487,13 @@ int main(void) {
         char *js = cfg_model_export(&g_tmp.m);
         cJSON *out = cJSON_Parse(js);
         const cJSON *va = cJSON_GetArrayItem(cJSON_GetObjectItem(out, "volets"), 0);
-        CHECK(cJSON_IsString(cJSON_GetObjectItem(va, "type")) && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(va, "type")), gate),
-              "ecriture : la cle, jamais le numero (mode legacy : lu, jamais ecrit)");
+        CHECK(cJSON_IsNumber(cJSON_GetObjectItem(va, "type")) && cJSON_GetObjectItem(va, "type")->valueint == 1,
+              "ecriture : un type qui a un numero l'ecrit en nombre (les versions publiees ne lisent que lui, T0q)");
         const cJSON *vb = cJSON_GetArrayItem(cJSON_GetObjectItem(out, "volets"), 1);
-        CHECK(!cJSON_GetObjectItem(vb, "type"), "type par defaut : pas ecrit (la NVS n'a que 16 Ko)");
-        CHECK(js && !strstr(js, "\"type\":1") && !strstr(js, "\"type\":0"), "aucun numero de type dans l'export");
+        CHECK(!cJSON_GetObjectItem(vb, "type") && !cJSON_GetObjectItem(vb, "type_key"), "type par defaut d'un volet : pas ecrit (la NVS n'a que 16 Ko)");
+        const cJSON *vd = cJSON_GetArrayItem(cJSON_GetObjectItem(out, "volets"), 3);
+        CHECK(!cJSON_GetObjectItem(vd, "type") && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(vd, "type_key")) ?: "", UNKNOWN_KEY),
+              "type sans numero : sa cle sous type_key, jamais un texte sous type");
         const cJSON *vc = cJSON_GetArrayItem(cJSON_GetObjectItem(out, "volets"), 2);
         CHECK(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(vc, "profile")) ?: "", CAME_REPLAY), "le profil est ecrit");
         cJSON_Delete(out); free(js);
@@ -647,6 +649,60 @@ int main(void) {
                   "apprentissage : la fiche recoit son profil des qu'elle a une trame (%s)", blank->profile);
             cfg_volet_release(fresh);
         }
+    }
+
+    /* ── T0q. Une fiche de ce firmware relue par une version publiee (retour OTA, repli, sauvegarde) ── */
+    printf("\n[T0q] Fiche relue par une version publiee : un portail ne retombe jamais en volet\n");
+    {
+        /* Le lecteur des versions publiees (v0.2.21, cfg_model.c, parse_volet_json), recopie : "type" absent = volet,
+         * sinon (uint8_t)cJSON_GetNumberValue. Sur une cle en texte, cJSON rend NAN, que la conversion fait 0 sur
+         * l'ESP32 (et que ce banc fait 0, sans comportement indefini) : un volet. */
+        #define PUBLISHED_VOLET   0
+        #define PUBLISHED_PORTAIL 1
+        const char *shutter = catalog_type_of_legacy(PUBLISHED_VOLET), *gate = catalog_type_of_legacy(PUBLISHED_PORTAIL);
+        struct { const char *id, *profile, *type; int published; } cases[] = {
+            { "Portail CAME",       CAME_REPLAY,   gate,    PUBLISHED_PORTAIL },   /* type = celui du profil */
+            { "Portail TOP-432",    CAME_FIXED,    gate,    PUBLISHED_PORTAIL },
+            { "Portail profil vol", PROFALUX_COPY, gate,    PUBLISHED_PORTAIL },   /* type autre que celui du profil */
+            { "Portail sans prof",  "",            gate,    PUBLISHED_PORTAIL },   /* fiche migree sans profil */
+            { "Volet profil port",  CAME_REPLAY,   shutter, PUBLISHED_VOLET },
+            { "Volet Profalux",     PROFALUX_COPY, shutter, PUBLISHED_VOLET },
+            { "Volet sans profil",  "",            shutter, PUBLISHED_VOLET },
+        };
+        const int n = (int)(sizeof cases / sizeof cases[0]);
+        store_reset(&g_tmp);
+        for (int i = 0; i < n; i++) {
+            volet_t *v = &g_tmp.volets[g_tmp.nvolets++];
+            strlcpy(v->id, cases[i].id, SH_ID_LEN);
+            strlcpy(v->profile, cases[i].profile, sizeof v->profile);
+            strlcpy(v->type, cases[i].type ? cases[i].type : "", sizeof v->type);
+        }
+        /* L'export et les documents NVS sortent du meme volet_to_json : le type y est ecrit de la meme facon. */
+        char *js = cfg_model_export(&g_tmp.m);
+        cJSON *out = js ? cJSON_Parse(js) : NULL;
+        const cJSON *vols = cJSON_GetObjectItem(out, "volets");
+        CHECK(cJSON_GetArraySize(vols) == n, "export : %d fiches", n);
+        int good = 0;
+        for (int i = 0; i < n; i++) {
+            const cJSON *ty = cJSON_GetObjectItem(cJSON_GetArrayItem(vols, i), "type");
+            const double d = ty ? cJSON_GetNumberValue(ty) : PUBLISHED_VOLET;
+            const int published = d != d ? PUBLISHED_VOLET : (uint8_t)d;   /* d != d : NAN, une cle en texte */
+            if (published == cases[i].published) good++;
+            else printf("  ECHEC : '%s' (%s) relu par une version publiee comme le type %d, attendu %d\n",
+                        cases[i].id, cases[i].type, published, cases[i].published);
+        }
+        CHECK(good == n, "version publiee : %d fiches sur %d relues avec leur type", good, n);
+        /* Et ce firmware relit ce qu'il a ecrit : meme type, meme profil. */
+        store_reset(&g_tmp);
+        if (out) cfg_model_import(&g_tmp.m, out);
+        int same = 0;
+        for (int i = 0; i < n && i < g_tmp.nvolets; i++)
+            same += !strcmp(g_tmp.volets[i].type, cases[i].type) && !strcmp(g_tmp.volets[i].profile, cases[i].profile);
+        CHECK(same == n, "ce firmware : %d fiches sur %d relues avec leur type et leur profil", same, n);
+        printf("  version publiee : %d/%d types justes ; relecture par ce firmware : %d/%d\n", good, n, same, n);
+        cJSON_Delete(out); free(js);
+        #undef PUBLISHED_VOLET
+        #undef PUBLISHED_PORTAIL
     }
 
     /* ── T0. Serialisation JSON, sans NVS ── */

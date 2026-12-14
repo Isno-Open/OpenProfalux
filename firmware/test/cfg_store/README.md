@@ -27,6 +27,7 @@ les tailles voisines de celles mesurées.
 
 | Test | Scénario | Attendu |
 |---|---|---|
+| T0q | Fiches de ce firmware (portails et volets, avec ou sans profil, type égal ou non à celui du profil) relues par le lecteur des versions publiées (v0.2.21), recopié | Chaque portail relu en portail (`type` en nombre, jamais une clé en texte qui y devient NAN puis 0, donc volet) ; ce firmware relit le même type et le même profil |
 | T0 | Export → import → export ; ancien export sans rang d'affichage ; volet en double ; zone et ses suiveurs | Config identique champ par champ ; `order` absent → -1 ; doublon ignoré ; suiveurs relus, `members` absent des volets qui n'en ont pas |
 | T1 | Ancien format (une chaîne unique), dataset qui grossit | Le bug d'origine est reproduit : les sauvegardes échouent |
 | T2 | Premier démarrage du nouveau firmware sur cette NVS | Migration réussie, chaque champ identique, anciennes clés effacées |
@@ -78,6 +79,7 @@ détectées :
 | Dataset effacé après la migration au lieu d'avant | T2 |
 | Clés par volet toujours prioritaires sur l'ancienne clé | T9 |
 | Ancienne clé toujours prioritaire | T10 |
+| Type écrit en texte, ou omis pour un portail : volet après un retour OTA (vérifié le 2026-12-14 : 4 portails sur 4 relus en volet) | T0p, T0q |
 | Sérialisation : un champ n'est plus écrit | T0, T4, T8 |
 | Lecture : un champ lu au mauvais endroit | T0, T4, T8, T9 |
 | Dataset déclaré rangé alors que le fichier n'a pas pu être écrit | T11 |

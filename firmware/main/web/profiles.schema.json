@@ -589,7 +589,7 @@
           }
         },
         "legacy": {
-          "description": "Mode legacy : le numero de ce type dans les fiches d'avant les profils (v0.2.16 et avant). Lu pour les migrer, jamais ecrit.",
+          "description": "Mode legacy : le numero de ce type dans les fiches des versions publiees (v0.2.21 et avant). Lu pour les migrer, et ecrit dans chaque fiche de ce type : une version publiee relue apres un retour (OTA, repli, sauvegarde) ne lit que lui, et sans lui un portail y redevient un volet. Un type sans numero ecrit sa cle sous type_key.",
           "type": "object",
           "additionalProperties": false,
           "required": [
