@@ -2,6 +2,8 @@
 #define WIFI_BRIDGE_H
 #include <stdbool.h>
 int  wifi_bridge_init(void);
+/* Fuseau horaire local (Europe/Paris), a poser au demarrage, avant tout ce qui lit l'heure locale. */
+void wifi_bridge_set_local_time_zone(void);
 int  wifi_bridge_start_sta(const char *ssid, const char *pass);
 int  wifi_bridge_start_softap(const char *ssid, const char *pass);
 /* Mode secours : point d'acces de configuration ouvert ET client qui continue de chercher le

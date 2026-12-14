@@ -17,6 +17,7 @@ const RESTORE_ERRORS: Record<string, string> = {
   format: 'Ce fichier n\'est pas une sauvegarde de config (l\'export des trames ?). Rien n\'a été modifié.',
   copie: 'Copie de la config actuelle impossible : restauration annulée, rien n\'a été modifié.',
   nvs: 'Config restaurée mais pas enregistrée (mémoire pleine) : elle sera perdue au redémarrage.',
+  horaires: 'Les horaires de cette sauvegarde sont illisibles : restauration annulée, rien n\'a été modifié.',
   absente: 'Aucune config d\'avant à restaurer.',
 };
 const CONFIRM = { none: '', restore: 'restore', undo: 'undo' } as const;

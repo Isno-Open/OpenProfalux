@@ -29,7 +29,7 @@ import OpButton from '../../../components/base/OpButton.vue';
 import OpStatline from '../../../components/base/OpStatline.vue';
 import OpProgress from '../../../components/base/OpProgress.vue';
 import TxParamsPanel from '../../../components/domain/TxParamsPanel.vue';
-import { active, draft, dropDraft, model, panel, pfx, profile as sessionProfile, read, txBody } from './pfx-session';
+import { active, captureStarted, draft, dropDraft, model, panel, pfx, profile as sessionProfile, read, txBody } from './pfx-session';
 
 const props = defineProps<{ profile: ProfileView; step: ProcedureStep }>();
 const emit = defineEmits<{ started: []; done: []; resumed: [] }>();
@@ -70,10 +70,15 @@ onBeforeUnmount(() => {
   const brand = props.profile.brand;
   draft.value = panel.value ? { brand, values: panel.value.read() } : null;
 });
+/* L'etat garde a l'ouverture peut etre perime (une capture lancee entre-temps a deselectionne l'identite) : il
+   s'affiche, mais seul un etat relu depuis l'ouverture decide du modele (#145 : une recapture NeoSol ratee
+   repartait en R6). */
+const fresh = ref(false);
+watch(pfx, () => { fresh.value = true; }, { flush: 'sync' });
 /* Modele du moteur : celui de l'identite active, sinon celui du profil choisi. Pose une fois : ensuite, c'est le
    choix de l'utilisateur. */
 watch([pfx, () => props.profile], () => {
-  if (modelSet.value || !pfx.value) return;
+  if (modelSet.value || !pfx.value || !fresh.value) return;
   if (pfx.value.active) { modelSet.value = true; return; }
   const i = models.value.findIndex(m => props.profile.models.includes(m.name));
   if (i >= 0) model.value = i;
@@ -101,6 +106,7 @@ async function capture(): Promise<void> {
   if (state.radioBusy) { toast('Radio occupée, réessaie dans un instant'); return; }
   state.radioBusy = true;
   renewable.value = false;
+  captureStarted();
   emit('started');
   let n = CAPTURE_WINDOW_S;
   const text = (): string => `Appuie MAINTENANT sur ta télécommande d'origine… ${n} s`;

@@ -10,6 +10,8 @@ import plugin, { family, read, command, configure, ACTION_PAYLOAD } from "../src
 import { kindsOf as kindsFrom, iconOf } from "../scripts/gen-kinds.js";
 import { asIcon } from "@isno-open/plugin-host";
 import { REMOTE_KIND } from "../src/remotes.js";
+import { SCHED_KIND, SCHED_DEVICE, SCHED_PATH } from "../src/schedules.js";
+import { SCHED_MAX } from "../src/sched.generated.js";
 import { FACT, DEVICE_SETTING } from "../opencloudapp/server/src/family-contract.js";
 import { registerDeviceFamily, clearDeviceFamilies, applyMessage, boxState, buildCommand, buildConfigure, familyById, buildFileRequest, awaitBoxFile } from "../opencloudapp/server/src/device-families.js";
 
@@ -138,7 +140,7 @@ test("types engendres depuis profiles.json : volet positionnel, portail sans pos
     assert.ok(drawing(kind(id)).includes(symbol(name)), `${id} porte le dessin « ${name} » de la planche`);
   for (const k of family.kinds) assert.ok(asIcon(k.icon), `${k.id} : icone acceptee par le portail`);
   assert.ok(drawing(family.kinds.find((k) => k.id === REMOTE_KIND.known) as never).includes(symbol("remote")), "une telecommande porte le dessin de la planche");
-  assert.deepEqual(family.kinds.map((k) => k.id), [...kinds.map((k) => k.id), "remote", "remote-ignored"], "le plugin porte les types du firmware, puis ses telecommandes");
+  assert.deepEqual(family.kinds.map((k) => k.id), [...kinds.map((k) => k.id), "remote", "remote-ignored", SCHED_KIND.presence], "le plugin porte les types du firmware, puis ses telecommandes et ses horaires");
 });
 
 test("libelles des commandes : ceux que profiles.json declare (types[].commands), en francais et en anglais", () => {
@@ -248,6 +250,28 @@ test("mises a jour : installer seulement vers plus recent ; retour arriere quand
   applyMessage(`${ROOT}/${BOX}/system/ota`, '{"trial":true,"previous":"","rollback":false}', true, 1);
   assert.ok("error" in buildCommand(f, { box: BOX }, "rollback", null), "pas de version precedente valide : refuse");
   assert.equal(boxState("openprofalux", BOX)!.previous, null);
+});
+
+test("installation en cours (0.2.20) : progression suivie, plus d'action Installer pendant ce temps", () => {
+  clearDeviceFamilies();
+  registerDeviceFamily(family);
+  const f = familyById("openprofalux")!;
+  const state = (busy: string, pct: string): string =>
+    `{"installed_version":"0.2.19","latest_version":"0.2.20","title":"OpenProfalux","release_url":"https://github.com/Isno-Open/OpenProfalux/releases","in_progress":${busy},"update_percentage":${pct}}`;
+  // charge reelle de ha_update_state_json, au repos : rien en cours, l'installation est proposee
+  assert.deepEqual(applyMessage(`${ROOT}/${BOX}/update/state`, state("false", "null"), true, 1)!.refused, []);
+  assert.equal(boxState("openprofalux", BOX)!.update, null);
+  assert.deepEqual(buildCommand(f, { box: BOX }, "update", null), { topic: `${ROOT}/${BOX}/update/install`, payload: "INSTALL", retain: false });
+  // pendant le telechargement
+  assert.deepEqual(applyMessage(`${ROOT}/${BOX}/update/state`, state("true", "45"), true, 1)!.refused, []);
+  assert.deepEqual(boxState("openprofalux", BOX)!.update, { inProgress: true, percent: 45 });
+  assert.ok("error" in buildCommand(f, { box: BOX }, "update", null), "deja en cours : pas une seconde installation");
+  // fin annoncee avant le redemarrage
+  applyMessage(`${ROOT}/${BOX}/update/state`, state("false", "null"), true, 1);
+  assert.equal(boxState("openprofalux", BOX)!.update, null);
+  // un firmware d'avant 0.2.20 : aucun fait d'installation
+  assert.ok(read({ box: BOX, path: "update/state", payload: '{"installed_version":"0.2.19","latest_version":"0.2.20"}', retained: true })
+    .every((x) => x.fact !== FACT.box || !("update" in x)));
 });
 
 test("ecoute permanente : etat reel lu sur listen/state, seule l'action qui le change est possible", () => {
@@ -399,4 +423,38 @@ test("boitier retire du compte : ordre d'oubli sous cloud/forget, que le firmwar
 
 test("nom du boitier : transmis sous cloud/name, que le firmware affiche", () => {
   assert.deepEqual(family.boxName?.({ box: BOX }, "Maison"), { path: "cloud/name", payload: "Maison" });
+});
+
+// Horaires (#167) : l'etat publie par le firmware (shutters.c publish_sched), tel quel. Les programmes se lisent et se
+// composent dans l'editeur de listes (schedule-list.test.ts) : ici, seule la simulation de presence a sa carte.
+const SCHED_STATE = '{"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Chambre Parents"},{"index":2,"actif":false,"libelle":"tous les jours 21:00 position 30 % Salon"}]}';
+
+test("horaires : une carte pour la presence, et les cartes de programme d'avant retirees", () => {
+  const f = read({ box: BOX, path: SCHED_PATH.state, payload: SCHED_STATE, retained: true });
+  const devices = f.filter((x) => x.fact === FACT.device);
+  assert.deepEqual(devices.map((d) => d.fact === FACT.device && [d.device, d.kind]), [[SCHED_DEVICE.presence, SCHED_KIND.presence]]);
+  assert.deepEqual(f.filter((x) => x.fact === FACT.state).map((x) => x.fact === FACT.state && [x.device, x.value]), [[SCHED_DEVICE.presence, true]]);
+  const gone = f.filter((x) => x.fact === FACT.gone).map((x) => x.fact === FACT.gone && x.device);
+  assert.equal(gone.length, SCHED_MAX);
+  assert.ok(gone.includes("sched.1") && gone.includes(`sched.${SCHED_MAX}`));
+  // illisible : rien d'invente, et pas lu comme un battement
+  for (const bad of ["", "{}", '{"presence":1,"max":16,"programmes":[]}'])
+    assert.deepEqual(read({ box: BOX, path: SCHED_PATH.state, payload: bad, retained: true }), [], bad);
+});
+
+test("horaires : l'interrupteur de la presence commande le boitier ; plus de commande par programme", () => {
+  assert.deepEqual(command({ box: BOX, device: SCHED_DEVICE.presence }, "on", false), { path: "sched/presence/set", payload: "OFF" });
+  assert.deepEqual(command({ box: BOX, device: SCHED_DEVICE.presence }, "on", true), { path: "sched/presence/set", payload: "ON" });
+  assert.equal(command({ box: BOX, device: SCHED_DEVICE.presence }, "on", 1), null);
+  assert.equal(command({ box: BOX, device: "sched.2" }, "on", true), null);
+});
+
+test("horaires : le vrai registre accepte la carte de la presence, et la commande passe par lui", () => {
+  clearDeviceFamilies();
+  registerDeviceFamily(family);
+  const r = applyMessage(`${ROOT}/${BOX}/${SCHED_PATH.state}`, SCHED_STATE, true, 1);
+  assert.deepEqual(r!.refused, []);
+  const st = boxState(family.id, BOX)!;
+  assert.equal(st.devices.get(SCHED_DEVICE.presence)?.values.get("on"), true);
+  assert.deepEqual(buildCommand(family, { box: BOX, device: SCHED_DEVICE.presence }, "on", false), { topic: `${ROOT}/${BOX}/sched/presence/set`, payload: "OFF", retain: false });
 });

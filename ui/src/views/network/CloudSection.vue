@@ -7,7 +7,7 @@ import qrcode from 'qrcode-generator';
 import { toast } from '../../store';
 import api from '../../api/index';
 import type { CloudStatus } from '../../api/types';
-import { BUTTON, CLOUD_ALREADY_PAIRED, GRANT_STATE, TONE, type Tone } from '../../domain';
+import { BUTTON, CLOUD_ALREADY_PAIRED, GRANT_STATE, PAIR_ERROR, TONE, type Tone } from '../../domain';
 import { ICON } from '../../icons';
 import OpCard from '../../components/base/OpCard.vue';
 import OpField from '../../components/base/OpField.vue';
@@ -18,10 +18,20 @@ import OpIcon from '../../components/base/OpIcon.vue';
 
 const RELOAD_MS = 4000;     // appaire mais pas encore connecte : on relit l'etat tant que l'ecran est ouvert
 const POLL_MS = 3000;       // suivi de la confirmation sur le telephone
+const NO_ROOM = 'Mémoire de réglages pleine : les certificats du cloud n\'ont pas pu être enregistrés, rien n\'a changé. Supprimez un appareil inutile, puis recommencez.';
 const QR_STATES: Record<string, string> = {
   [GRANT_STATE.expired]: 'Code expiré : relancez l\'appairage.',
   [GRANT_STATE.denied]: 'Refusé : ce boîtier appartient déjà à un autre compte.',
   [GRANT_STATE.error]: 'Échec de l\'appairage.',
+  [GRANT_STATE.noRoom]: NO_ROOM,
+};
+/* Ce que veut dire un refus du boitier, dit a l'utilisateur. */
+const PAIR_ERRORS: Record<string, string> = {
+  [PAIR_ERROR.noRoom]: NO_ROOM,
+  [PAIR_ERROR.lost]: 'Mémoire de réglages pleine : l\'ancien appairage est perdu. Libérez de la place, puis appairez de nouveau.',
+  [PAIR_ERROR.noMemory]: 'Le boîtier manque de mémoire en ce moment : rien n\'a changé. Réessayez dans un instant.',
+  [PAIR_ERROR.bundle]: 'Réponse du portail incomplète.',
+  [PAIR_ERROR.enroll]: 'Code refusé ou portail injoignable.',
 };
 /* L'operation en cours, qui grise les boutons. */
 const BUSY = { none: '', qr: 'qr', code: 'code', toggle: 'toggle' } as const;
@@ -101,7 +111,7 @@ async function pairByCode(): Promise<void> {
   try {
     const r = await api.cloudPair(code.value.trim(), server.value.trim());
     if (r?.ok) { toast(`Appairé : ${r.device_id || ''}`); code.value = ''; }
-    else toast(`Échec appairage (${r?.err || '?'})`);
+    else toast((r?.err && PAIR_ERRORS[r.err]) || `Échec appairage (${r?.err || '?'})`);
   } catch { toast('Échec appairage'); }
   finally { busy.value = BUSY.none; load(); }
 }

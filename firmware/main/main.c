@@ -21,7 +21,9 @@
 #include "radio.h"
 #include "radio_profile.h"
 #include "wifi_bridge.h"
+#include "launcher_wifi.h"
 #include "mqtt_bridge.h"
+#include "mqtt_tls_policy.h"   /* mqtt_uri_is_tls */
 #include "tls_pool.h"
 #include "cloud_enroll.h"   /* cloud_want : gate d'activation du cloud (testée) */
 #include "shutters.h"
@@ -33,6 +35,7 @@
 extern const char profiles_json_txt[] asm("_binary_profiles_json_start");
 #include "web_ui.h"
 #include "ota.h"
+#include "sched_task.h"
 #include <esp_timer.h>
 #include <esp_mac.h>
 #include "mdns.h"
@@ -76,8 +79,10 @@ static uint32_t s_freq_custom = 0;                      /* kHz, profil custom se
 
 /* Device name / config from NVS */
 static char s_device_name[32] = "volet_test";
-static char s_wifi_ssid[32]   = "";
-static char s_wifi_pass[64]   = "";
+/* 33 et 65 octets : un SSID de 32 caracteres ou une clef de 64 doivent tenir avec leur zero
+ * final, sinon nvs_get_str echoue et le boitier se croit sans reseau. */
+static char s_wifi_ssid[WIFI_SSID_BUF] = "";
+static char s_wifi_pass[WIFI_PASS_BUF] = "";
 static char s_mqtt_uri[160]   = "mqtt://ha.local:1883";
 static char s_mqtt_user[128]  = "";   /* certains brokers utilisent des tokens JWT longs */
 static char s_mqtt_pass[256]  = "";   /* HA peut generer des mdp broker >64 : marge (nvs_get_str echoue si buffer trop court -> champ vide -> 'not authorized'). Aligne sur OpenXtraflame. */
@@ -88,11 +93,11 @@ static uint8_t s_cloud_on         = 1;    /* interrupteur cloud (toggle UI) ; de
 /* Load user config from NVS "cfg" namespace */
 static void load_config(void) {
     nvs_handle_t h;
-    if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_open(CFG_NS, NVS_READONLY, &h) != ESP_OK) return;
     size_t sz;
     sz = sizeof(s_device_name); nvs_get_str(h, "device", s_device_name, &sz);
-    sz = sizeof(s_wifi_ssid);   nvs_get_str(h, "wifi_ssid", s_wifi_ssid, &sz);
-    sz = sizeof(s_wifi_pass);   nvs_get_str(h, "wifi_pass", s_wifi_pass, &sz);
+    sz = sizeof(s_wifi_ssid);   nvs_get_str(h, CFG_KEY_WIFI_SSID, s_wifi_ssid, &sz);
+    sz = sizeof(s_wifi_pass);   nvs_get_str(h, CFG_KEY_WIFI_PASS, s_wifi_pass, &sz);
     sz = sizeof(s_mqtt_uri);    nvs_get_str(h, "mqtt_uri", s_mqtt_uri, &sz);
     sz = sizeof(s_mqtt_user);   nvs_get_str(h, "mqtt_user", s_mqtt_user, &sz);
     sz = sizeof(s_mqtt_pass);   nvs_get_str(h, "mqtt_pass", s_mqtt_pass, &sz);
@@ -119,7 +124,7 @@ static void load_config(void) {
     }
     /* Nom d'appareil vide -> defaut : sinon client_id MQTT vide + topic de disponibilite
      * qui ne coincide pas avec la decouverte HA. */
-    if (!s_device_name[0]) strlcpy(s_device_name, "openprofalux", sizeof(s_device_name));
+    if (!s_device_name[0]) strlcpy(s_device_name, DEVICE_NAME_DEFAULT, sizeof(s_device_name));
 }
 
 /* Publish state JSON (heartbeat : etat liaison + heap libre) */
@@ -247,6 +252,9 @@ void app_main(void) {
     if (wifi_bridge_net_reboots() && esp_reset_reason() == ESP_RST_SW)
         ESP_LOGW(TAG, "redemarre par le garde-fou reseau (passerelle muette) : %u fois depuis la mise sous tension", wifi_bridge_net_reboots());
 
+    /* 0. Heure locale : avant les horaires, qui la lisent des le demarrage (sans attendre le reseau). */
+    wifi_bridge_set_local_time_zone();
+
     /* 1. NVS */
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -259,11 +267,12 @@ void app_main(void) {
 
     /* 2. Config */
     load_config();
+    mqtt_local_certs_drop_if_unused(s_mqtt_uri);   /* boitiers deja en service : la place revient */
     /* Reserve TLS prise d'un bloc des la configuration connue, avant que le reste du demarrage
      * ne morcelle la memoire, et a la taille de CE boitier (tls_pool_need). Un cloud appaire ou
      * un mqtts choisi en cours de route deborde sur le tas jusqu'au redemarrage, et se compte. */
     {
-        bool local_tls  = strncmp(s_mqtt_uri, "mqtts://", 8) == 0;
+        bool local_tls  = mqtt_uri_is_tls(s_mqtt_uri);
         bool local_mtls = local_tls && mqtt_cert_len("cert") && mqtt_cert_len("key");
         bool cloud      = s_mqtt_cloud_uri[0] && s_cloud_on;
         tls_pool_init(tls_pool_need(local_tls, local_mtls, cloud, s_upd_auto));
@@ -289,6 +298,15 @@ void app_main(void) {
             }
         }
         wifi_bridge_set_hostname(host);   /* vide : garde openprofalux */
+    }
+    /* Carte ISNO : le launcher a pu deposer le WiFi du client. Repris seulement si le boitier
+     * n'a aucun reseau a lui (launcher_wifi.h).
+     * APRES le nom mDNS, et c'est voulu : ce nom se decide sur « le boitier avait-il deja un
+     * reseau ? ». Repris avant, le reseau du launcher ferait passer un boitier neuf pour un
+     * boitier deja installe, et tous prendraient le meme nom `openprofalux` sur le reseau. Le
+     * nom etant fige en NVS d'abord, un redemarrage entre les deux ecritures ne change rien. */
+    if (launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)) {
+        ESP_LOGI(TAG, "reseau repris du launcher ISNO");
     }
     ESP_LOGI(TAG, "device=%s wifi_ssid=%s mqtt=%s",
              s_device_name, s_wifi_ssid, s_mqtt_uri);
@@ -366,6 +384,12 @@ void app_main(void) {
         }
         if (rok) nvs_close(rh);
     }
+    /* Programmation horaire : apres les volets (ses cibles), l'identite des volets enroles et TOUS les reglages
+     * radio (TE, options, radios secondaires). Un programme rattrape juste apres un redemarrage peut emettre des
+     * le lancement : avant ces reglages, il partirait avec le TE par defaut, le moteur ne le comprendrait pas, et
+     * il serait pourtant note fait pour la journee. Avant le serveur web : /api/sched et la sauvegarde prennent
+     * le verrou des horaires, cree ici. */
+    sched_start();
     /* Resume des radios au boot (issue #95) : visible dans la console serie du testeur, pour
      * confirmer que CHAQUE puce declaree repond, sur quelle bande et quelle porteuse. */
     ESP_LOGW(TAG, "radios declarees par la carte : %d", cc1101_radio_count());
@@ -481,6 +505,8 @@ void app_main(void) {
         if (++hb >= 1200) { hb = 0;
             /* Premier battement (~60 s) : tout tourne, la RAM libre est representative. Le ring RF
              * et les sets de hops prennent leur taille d'apres elle (shutters_size_from_ram). */
+            memstage("battement");
+            mqtt_diag_outbox_log();
             memprobe("battement-avant");
             shutters_size_from_ram();
             memprobe("battement-anneau");

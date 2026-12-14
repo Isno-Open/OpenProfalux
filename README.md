@@ -1,24 +1,44 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/banniere-sombre.webp">
-    <img src="docs/images/logo/banniere-clair.webp" alt="OpenProfalux : module Wi-Fi DIY pour volets roulants Profalux" width="600">
+    <img src="docs/images/logo/banniere-clair.webp" alt="OpenProfalux : firmware ouvert pour piloter volets et portails radio depuis Home Assistant" width="600">
   </picture>
 </p>
 
-**Piloter ses volets roulants Profalux depuis Home Assistant avec un ESP32 à ~15 €, sans la clé constructeur.**
+<p align="center"><b>Français</b> · <a href="README.en.md">English</a></p>
 
-Firmware ESP32 + CC1101 open-source pour les volets **Profalux 868 MHz** (moteurs MAI-EMPX /
-MAI-EMNOE). Tout marche en local : pas de passerelle propriétaire, aucun fil à tirer. Le pilotage à
-distance par le cloud est **en option** et s'ajoute au local sans rien lui retirer ([docs/CLOUD.md](docs/CLOUD.md)).
+**Piloter ses volets roulants et son portail depuis Home Assistant avec un ESP32 à ~15 €, en local, sans la box du fabricant.**
 
-Le cœur, c'est Profalux (volets roulants). Le même boîtier pilote aussi des **portails CAME**
-(433,92 MHz, par rejeu) et sait émettre en **Somfy RTS (433,42 MHz)**, pour un foyer qui mélange
-les marques. Un dernier protocole, l'**io-homecontrol** (Velux, Somfy io), est à l'étude. Somfy RTS
-et io restent **expérimentaux** : détails plus bas.
+Firmware ESP32 + CC1101 open-source pour les volets et portails radio : **Profalux 868 MHz**
+(moteurs MAI-EMPX / MAI-EMNOE) et les marques du même protocole (Eveno, FranciaFlex), les
+**portails CAME** (433,92 MHz) et **Somfy RTS** (433,42 MHz). Tout marche en local : pas de
+passerelle propriétaire, aucun fil à tirer, et pour Profalux aucune clé constructeur à connaître.
+Le pilotage à distance par le cloud est **en option** et s'ajoute au local sans rien lui retirer
+([docs/CLOUD.md](docs/CLOUD.md)).
+
+Le projet est né avec Profalux, et c'est là qu'il est le plus éprouvé. Les **portails CAME** se
+pilotent par rejeu. **Somfy RTS** est validé en service chez un utilisateur, sur un brise-soleil
+orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer.
+Un dernier protocole, l'**io-homecontrol** (Velux, Somfy io), est à l'étude. Somfy RTS et io
+restent **expérimentaux** : détails plus bas.
 
 📖 **Montage pas à pas, photos et l'histoire complète du reverse** : [www.isno.fr/projets/openprofalux](https://www.isno.fr/projets/openprofalux)
 
-🔌 **Sans rien câbler** : je fais fabriquer une carte qui intègre tout d'origine (ESP32-S3, radio 868 MHz, antenne SMA, USB-C, protections ESD) et qui tourne avec ce même firmware. En précommande : [ISNO Super sur isno.fr](https://www.isno.fr/boutique/isno-super).
+🔌 **Sans rien câbler** : je fais fabriquer une carte qui intègre tout d'origine (ESP32-S3, radios 433 et 868 MHz chacune sur son connecteur SMA, USB-C, protections ESD) et qui tourne avec ce même firmware : [ISNO Super sur isno.fr](https://www.isno.fr/boutique/isno-super).
+
+## Installer sans rien compiler
+
+1. Ouvrir **[www.isno.fr/installer](https://www.isno.fr/installer)** avec Chrome ou Edge, sur un
+   ordinateur, et y choisir sa carte.
+2. Brancher la carte en USB et cliquer sur « Installer » : la page écrit la dernière version
+   publiée. Rien à télécharger ni à installer sur l'ordinateur.
+3. Le boîtier ouvre un Wi-Fi `OpenProfalux_XXXX` : s'y connecter et lui donner le Wi-Fi de la
+   maison. La page affiche alors l'adresse où le retrouver, du type
+   `http://openprofalux-xxxx.local` : la noter, c'est elle qui sert ensuite.
+4. À cette adresse, onglet **Appareils** pour ajouter un volet. Si le module radio est mal câblé,
+   un bandeau rouge le signale en haut de chaque page.
+
+Le détail de chaque étape : [premier démarrage](firmware/README.md#premier-démarrage).
 
 ## Le principe : cloner une télécommande, pas casser la crypto
 
@@ -187,7 +207,7 @@ ne se tient pas à la main.
 - ✅ **Rejeu validé au banc** (le moteur suit une trame rejouée, y compris après la vraie télécommande).
 - ✅ **Enrôlement confirmé par des utilisateurs** (NeoSol S300, moteur solaire MOT-PX3R10, FranciaFlex M4G).
 - ✅ **Portails CAME (433 MHz)** par rejeu : validé sur un portail réel (retour Pascal/lecanard38, [#102](https://github.com/Isno-Open/OpenProfalux/issues/102)).
-- 🧪 **Somfy RTS (433 MHz)** émis : appairage PROG, pilotage, rafale courte (course complète). Validé sur un récepteur à lames orientables, à confirmer plus largement ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
+- 🧪 **Somfy RTS (433 MHz)** émis : appairage PROG, pilotage, rafale courte (course complète). Validé en service chez un utilisateur, sur un brise-soleil orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
 - 🔬 **io-homecontrol** (Velux, Somfy io) à l'étude, pas encore fonctionnel ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
 - ⏳ À valider sur l'installation : calibration des temps de course, portée antenne, multi-volets.
 

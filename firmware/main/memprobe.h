@@ -23,3 +23,13 @@ void memprobe_watch(void);
 /* Boucle de fond, build de diagnostic : marge minimale de pile de chaque tache (« PILE nom
  * marge_min=… »), toutes les 2 min. Vide sans CONFIG_FREERTOS_USE_TRACE_FACILITY. */
 void memprobe_stacks(void);
+/* Build de diagnostic : plus bas du tas ENTRE deux etapes. memstage("x") ecrit
+ * « MEMSTAGE <etape precedente> min=… libre=… bloc=… ctx=… » puis repart de zero : le minimum
+ * depuis le demarrage (heap_min) ne dit pas QUELLE etape l'a fait. ctx = les compteurs que
+ * memprobe_set_ctx a branches (files d'envoi, reserve TLS...), releves a l'instant du plus bas
+ * par une tache d'echantillonnage (toutes les 2 ms). Dans cette build, le minimum du tas (heap_min de /api/health,
+ * min_heap du battement) devient celui de l'etape en cours. Vide hors build de diagnostic. */
+#define MEMPROBE_CTX_N 7
+typedef void (*memprobe_ctx_fn)(uint32_t out[MEMPROBE_CTX_N]);
+void memstage(const char *label);
+void memprobe_set_ctx(memprobe_ctx_fn fn);

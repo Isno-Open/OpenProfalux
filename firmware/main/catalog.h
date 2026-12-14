@@ -33,6 +33,9 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_FI
 #define CATALOG_TYPES_MAX    8
 #define CATALOG_PROFILES_MAX 24
 #define CATALOG_NO_LEGACY    (-1)
+/* Le numero legacy du volet (TYPE_VOLET des versions publiees) : le type d'une fiche qui n'en dit rien, et le seul
+ * qu'une horaire vise (shutters_target_kind ; le plugin cloud le relit, cloud-plugin/scripts/gen-sched.ts). */
+#define CATALOG_LEGACY_SHUTTER 0
 #define CATALOG_NO_SLOT      (-1)
 #define CATALOG_CYCLE_MAX    4      /* plus long cycle pas a pas declarable (ouvre, stop, ferme, stop) */
 #define CATALOG_PRESS_GAP_MAX_MS 60000   /* plus long delai entre deux appuis d'un bouton pas a pas */

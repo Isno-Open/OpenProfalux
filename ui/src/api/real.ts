@@ -1,12 +1,16 @@
 // Les routes du firmware (web_ui.c) pour la session, le pilotage et les appareils. Memes appels et memes
 // corps que l'interface d'avant (app.js) : le firmware n'a rien a changer.
 import { FAILURE, HTTP_UNAUTHORIZED, OUT_OF_BAND, SCAN_STATE, type Command } from '../domain';
-import { json, post, requireOk, poll } from './http';
+import { json, post, postWithReason, requireOk, poll } from './http';
 import type { Catalog, Profile } from './catalog.generated';
 import type {
   CaptureLast, DeviceFromRemoteReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxState, RadioSummary,
-  ReplayCaptureReply, Session, ShutterOrder, ShutterReply, Status, Sweep,
+  ReplayCaptureReply, SchedStatus, SchedUpdate, Session, ShutterOrder, ShutterReply, Status, Sweep,
 } from './types';
+
+const isSchedStatus = (d: unknown): d is SchedStatus =>
+  typeof d === 'object' && d !== null && 'programmes' in d && Array.isArray(d.programmes)
+  && 'generation' in d && typeof d.generation === 'number';
 
 /* Rejet d'une capture : une autre telecommande que celle de l'appareil a ete entendue. */
 export interface OtherRemote { otherRemote: string }
@@ -54,6 +58,12 @@ export default {
   deleteUserProfile: (id: string) => post<OkReply>('/api/profiles/user/delete', { id }),
   sendShutter: (order: ShutterOrder) => post<ShutterReply>('/api/shutter', order),
   saveDisplayOrder: (ids: string[]) => requireOk(post('/api/volet/order', { ids })),
+
+  /* ── Programmations (sched_task.c) : la liste part en entier, le boitier la controle et dit pourquoi il refuse ── */
+  /* Une reponse sans sa liste de programmes compte comme une lecture ratee : l'ecran resterait sinon enregistrable
+     sur une liste vide, et l'enregistrer effacerait les programmes du boitier. */
+  schedules: () => json<unknown>('/api/sched').then(d => (isSchedStatus(d) ? d : Promise.reject(FAILURE.format))),
+  saveSchedules: (body: SchedUpdate) => postWithReason('/api/sched', body),
 
   /* ── Appareils ── */
   radios: () => json<{ radios?: RadioSummary[] }>('/api/radios').then(d => d.radios || []),

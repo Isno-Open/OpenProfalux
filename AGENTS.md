@@ -35,6 +35,10 @@ commentaires et la documentation sont en français, et le texte affiché à l'ut
 Exception : les valeurs qui partent sur le fil (noms de champs JSON échangés avec le firmware, ancres
 d'URL, valeurs d'une énumération lue par un autre programme) sont des données, pas des identifiants.
 
+Autre exception : une traduction s'écrit dans sa langue. `README.en.md` est la version anglaise du
+README et se rédige en anglais ; un passage qu'on y ajoute ou qu'on y modifie aussi. La règle du
+français vise la documentation d'origine, pas ses traductions.
+
 ### L'interface web est en TypeScript
 
 Tout le front (`ui/`) est en TypeScript : `<script setup lang="ts">` dans les composants, `.ts` pour

@@ -4,7 +4,7 @@
 import { computed, ref, shallowRef } from 'vue';
 import api from '../../../api/index';
 import type { PfxState } from '../../../api/types';
-import { TRISTATE, type TxFieldName } from '../../../domain';
+import { FLAG, TRISTATE, type TxFieldName } from '../../../domain';
 import type { ProfileView } from '../../../profiles';
 import type TxParamsPanel from '../../../components/domain/TxParamsPanel.vue';
 
@@ -19,11 +19,23 @@ export const draft = ref<{ brand: string; values: Partial<Record<TxFieldName, nu
 
 export const active = computed(() => !!pfx.value?.active);
 
+/* Ordre des lectures de /api/pfx : une reponse partie avant un etat deja applique (une lecture plus recente, ou le
+   debut d'une capture) arrive trop tard et ne doit pas republier l'ancien etat (#145). */
+let requested = 0;
+let applied = 0;
 export async function read(): Promise<void> {
+  const ticket = ++requested;
   const d = await api.pfxState().catch(() => null);
-  if (!d) return;
+  if (!d || ticket < applied) return;
+  applied = ticket;
   pfx.value = d;
   if (d.active) model.value = d.model ?? 0;
+}
+/* Le boitier deselectionne l'identite au debut d'une capture : l'etat garde ici aussi, pour qu'un ecran rouvert
+   pendant l'attente ne la croie pas encore active ; les lectures parties avant arrivent trop tard. */
+export function captureStarted(): void {
+  applied = ++requested;
+  if (pfx.value?.active) pfx.value = { ...pfx.value, active: FLAG.off };
 }
 
 /* Reglages du panneau -> corps de /api/pfx/capture et de /api/pfx/learn : le firmware lit des booleens, une option

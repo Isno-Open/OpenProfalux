@@ -28,6 +28,7 @@ static const char *TAG = "cloud_grant";
 static const char *const STATE_WORD[] = {
     [GRANT_IDLE] = "idle", [GRANT_PENDING] = "pending", [GRANT_READY] = "ready",
     [GRANT_EXPIRED] = "expired", [GRANT_DENIED] = "denied", [GRANT_ERROR] = "error",
+    [GRANT_NO_ROOM] = "no_room",
 };
 
 static struct {
@@ -87,13 +88,36 @@ static int http_post(const char *url, const char *payload, char **resp) {
     return status;
 }
 
-bool cloud_apply_bundle(cJSON *b, char *dev, size_t dev_len) {
+static const char *const APPLY_WORD[] = {
+    [CLOUD_APPLY_OK] = "ok", [CLOUD_APPLY_INCOMPLETE] = "bundle",
+    [CLOUD_APPLY_NO_ROOM] = CLOUD_WORD_NO_ROOM, [CLOUD_APPLY_LOST] = CLOUD_WORD_LOST,
+    [CLOUD_APPLY_NO_MEMORY] = CLOUD_WORD_UNREAD,
+};
+const char *cloud_apply_word(cloud_apply_t r) { return APPLY_WORD[r]; }
+
+static cert_read_t nvs_cert_read(void *ctx, const char *slot, char **pem) {
+    (void)ctx;
+    int r = mqtt_cert_load(slot, pem);
+    return r == 0 ? CERT_READ_OK : r > 0 ? CERT_READ_ABSENT : CERT_READ_FAILED;
+}
+static int nvs_cert_write(void *ctx, const char *slot, const char *pem) { (void)ctx; return mqtt_cert_write(slot, pem); }
+
+static const cloud_cert_store_t NVS_STORE = { .ctx = NULL, .read = nvs_cert_read, .write = nvs_cert_write };
+const cloud_cert_store_t *nvs_cert_store(void) { return &NVS_STORE; }
+
+cloud_apply_t cloud_apply_bundle(cJSON *b, char *dev, size_t dev_len) {
     const char *d = jstr(b, "device_id"), *broker = jstr(b, "broker_url");
     const char *ca = jstr(b, "ca"), *cert = jstr(b, "cert"), *key = jstr(b, "key");
-    if (!cloud_bundle_ok(d, broker, ca, cert, key)) return false;
-    mqtt_cert_write("cloud_ca", ca);
-    mqtt_cert_write("cloud_cert", cert);
-    mqtt_cert_write("cloud_key", key);
+    if (!cloud_bundle_ok(d, broker, ca, cert, key)) return CLOUD_APPLY_INCOMPLETE;
+    cloud_certs_result_t saved = cloud_store_certs(nvs_cert_store(), ca, cert, key);
+    if (saved != CLOUD_CERTS_SAVED) {
+        /* ⚠️ Ni identifiant ni adresse ne changent : avant le 2026-12-01, le boitier prenait le
+         * nouvel identifiant avec l'ancien certificat, ou sans certificat du tout. */
+        ESP_LOGE(TAG, "appairage refuse : certificats non ecrits (%s)", cloud_certs_word(saved));
+        if (saved == CLOUD_CERTS_LOST) { mqtt_cloud_forget_all(); return CLOUD_APPLY_LOST; }
+        if (saved == CLOUD_CERTS_UNREAD) return CLOUD_APPLY_NO_MEMORY;
+        return CLOUD_APPLY_NO_ROOM;
+    }
     char brob[160];
     snprintf(dev, dev_len, "%s", d);
     snprintf(brob, sizeof brob, "%s", broker);
@@ -106,7 +130,7 @@ bool cloud_apply_bundle(cJSON *b, char *dev, size_t dev_len) {
         nvs_commit(h); nvs_close(h);
     }
     mqtt_cloud_request_start(brob, dev);   /* hors du serveur web (voir mqtt_bridge.c) */
-    return true;
+    return CLOUD_APPLY_OK;
 }
 
 /* Fin d'appairage (sous verrou) : seulement si c'est encore le meme. */
@@ -152,11 +176,13 @@ static void poll_task(void *arg) {
         if (status == 409) { finish(gen, GRANT_DENIED); cJSON_Delete(j); break; }
         if (status == 200 && st && !strcmp(st, "ready")) {
             char dev[40];
-            bool ok = cloud_apply_bundle(j, dev, sizeof dev);
+            cloud_apply_t applied = cloud_apply_bundle(j, dev, sizeof dev);
+            bool ok = applied == CLOUD_APPLY_OK;
+            grant_state_t end = ok ? GRANT_READY : applied == CLOUD_APPLY_NO_ROOM ? GRANT_NO_ROOM : GRANT_ERROR;
             lock();
-            if (s_g.gen == gen) { s_g.state = ok ? GRANT_READY : GRANT_ERROR; s_g.device_code[0] = 0; if (ok) snprintf(s_g.device_id, sizeof s_g.device_id, "%s", dev); }
+            if (s_g.gen == gen) { s_g.state = end; s_g.device_code[0] = 0; if (ok) snprintf(s_g.device_id, sizeof s_g.device_id, "%s", dev); }
             unlock();
-            ESP_LOGI(TAG, "appairage confirme sur le portail : %s", ok ? dev : "paquet incomplet");
+            ESP_LOGI(TAG, "appairage confirme sur le portail : %s", ok ? dev : cloud_apply_word(applied));
             cJSON_Delete(j);
             break;
         }

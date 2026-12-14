@@ -5,7 +5,7 @@
   "description": "Plugin de la famille OpenProfalux pour OpenCloudApp (docs/FAMILLES.md d'OpenCloudApp).",
   "license": "GPL-3.0-only",
   "scripts": {
-    "gen": "node scripts/gen-kinds.ts",
+    "gen": "node scripts/gen-kinds.ts && node scripts/gen-sched.ts",
     "build": "npm run gen && tsc -p tsconfig.json",
     "test": "npm run build && node --test \"dist/test/**/*.test.js\""
   },

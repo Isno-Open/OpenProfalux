@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "cloud_topic.h"
+#include "sched_text.h"   /* SCHED_TOPIC_* : les topics des horaires, declares une fois */
 
 static int g_fail = 0;
 static void check(bool ok, const char *name) {
@@ -46,6 +47,14 @@ int main(void) {
     check(cloud_topic_from_local("openprofalux/remote/1067/battery", id, base, out, sizeof out)
           && eq(out, "openprofalux/opf-a1b2c3d4e5/remote/1067/battery"),
           "T2g pile d'une telecommande : part au cloud");
+    /* Horaires : l'etat (HA, portail) et la liste complete (portail, pour modifier) partent au cloud par le meme
+     * relais, prefixes par le device_id. */
+    check(cloud_topic_from_local(OPF_ROOT SCHED_TOPIC_STATE, id, base, out, sizeof out)
+          && eq(out, "openprofalux/opf-a1b2c3d4e5/" SCHED_TOPIC_STATE),
+          "T2h etat des horaires (sched/state) : part au cloud");
+    check(cloud_topic_from_local(OPF_ROOT SCHED_TOPIC_LIST, id, base, out, sizeof out)
+          && eq(out, "openprofalux/opf-a1b2c3d4e5/" SCHED_TOPIC_LIST),
+          "T2i liste complete des horaires (sched/list) : part au cloud");
 
     /* Deja prefixe par NOTRE device_id : laisse tel quel (pas de double prefixe). */
     check(cloud_topic_from_local("openprofalux/opf-a1b2c3d4e5/cover/salon/state", id, base, out, sizeof out)

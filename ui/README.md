@@ -35,7 +35,8 @@ npm run typecheck
 ```
 
 Puis ouvrir l'adresse que donne Vite (http://localhost:5173). Avec les fausses données, `?connexion` dans
-l'adresse montre l'écran de connexion (n'importe quel mot de passe sauf « faux »). `npm run build:mock`
+l'adresse montre l'écran de connexion (n'importe quel mot de passe sauf « faux »), et `?radio-absente` le
+bandeau d'une radio qui ne répond pas. `npm run build:mock`
 construit cette version dans `ui/dist-mock`, servable par n'importe quel serveur statique. Le choix entre
 fausses données et vraies routes est fixé à la construction (`__MOCK_DATA__`, voir `vite.config.ts`) : les
 fausses données ne sont jamais dans la vraie interface.

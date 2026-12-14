@@ -12,21 +12,27 @@
 //                              "mqtt":"hote:1883","reset":"software",...}      -> version, carte declaree, reseau, redemarrage
 //   system/ota                {"trial":false,"previous":"0.2.16","rollback":true} (retenu) -> essai, retour arriere
 //   <nom>/state               battement ~60 s {"rssi":-67,"free_heap":...,"min_heap":...,"up_s":...} -> sante
-//   update/state              {"installed_version","latest_version",...}       -> mise a jour
+//   update/state              {"installed_version","latest_version",           -> mise a jour, installation en cours
+//                              "in_progress":bool,"update_percentage":N|null} (retenu, depuis 0.2.20)
 //   listen/state              ON|OFF, ecoute radio permanente (retenu)          -> action possible (couper ou activer)
+//   sched/state               {"presence","max","programmes":[{"index","actif","libelle"}],"generation"} (retenu) -> carte de la presence (schedules.ts), generation (schedule-list.ts)
+//   sched/list                le JSON de GET /api/sched (retenu)            -> liste Horaires, composee sur le portail (schedule-list.ts)
+//   sched/refused             raison d'un refus de sched/set (NON retenu)   -> refus de la liste envoyee
 //   backup/data               sauvegarde (JSON de /api/backup, NON retenue), en reponse a backup/get -> fichier
 // Le reste (etat texte, trames) n'a pas de fait correspondant : ignore.
 // Commandes, sous le meme prefixe : cover/<id>/set (OPEN|STOP|CLOSE), cover/<id>/set_position (0..100, % d'ouverture),
-// update/install (INSTALL), ota/rollback (ROLLBACK) et listen/set (ON|OFF) pour le boitier entier. Reglages : cover/<id>/config {"travel_up_ms":N,
+// update/install (INSTALL), ota/rollback (ROLLBACK) et listen/set (ON|OFF) pour le boitier entier ; sched/set (liste entiere des horaires). Reglages : cover/<id>/config {"travel_up_ms":N,
 // "travel_down_ms":N,"rank":N,"orientation":N,"members":["slug",...]}, valides par le firmware contre les
 // memes bornes (profiles.json). Une centrale ou une zone publie aussi "role" et "members" dans attrs.
 import type { Plugin } from "../opencloudapp/server/src/plugin-types.js";
 import { PLUGIN_CATEGORY } from "../opencloudapp/server/src/plugin-contract.js";
-import { FACT, EVENT_LEVEL, FAMILY_CONTRACT, BOX_FILE_TYPE, type Fact, type FamilyDecl, type FamilyMessage } from "../opencloudapp/server/src/family-contract.js";
+import { FACT, EVENT_LEVEL, FAMILY_CONTRACT, BOX_FILE_TYPE, UPDATE_PERCENT_MAX, type Fact, type FamilyDecl, type FamilyMessage } from "../opencloudapp/server/src/family-contract.js";
 import { isNewerVersion } from "../opencloudapp/server/src/version.js";
 import { KINDS } from "./kinds.generated.js";
 import { CONTROL_ID, SETTING_ID, roleKindId } from "./ids.js";
 import { REMOTE_KINDS, REMOTE_NAME, readRemote, remoteCommand, remoteConfigure } from "./remotes.js";
+import { SCHED_KINDS, readSchedule, scheduleCommand } from "./schedules.js";
+import { SCHED_LIST, noteScheduleDevice, noteScheduleState, readScheduleList, readScheduleRefusal, writeScheduleList } from "./schedule-list.js";
 
 /** Actions de la carte -> charge que le firmware attend sur cover/<id>/set. */
 export const ACTION_PAYLOAD: Readonly<Record<string, string>> = { [CONTROL_ID.up]: "OPEN", [CONTROL_ID.stop]: "STOP", [CONTROL_ID.down]: "CLOSE" };
@@ -35,6 +41,9 @@ export const ACTION_PAYLOAD: Readonly<Record<string, string>> = { [CONTROL_ID.up
 export const PRESENCE = { online: "online", offline: "offline", disabled: "disabled", forgotten: "forgotten" } as const;
 /** Actions sur le boitier entier : installer la derniere version (entite update de HA, payload_install),
  *  revenir a la version precedente (firmware, ota/rollback). */
+/** Champs de update/state qui suivent une installation (ha_update.c du firmware, ceux de l'entite
+ *  update de HA) : en cours ou non, et avancement en %, null hors installation. */
+export const UPDATE_FIELD = { inProgress: "in_progress", percent: "update_percentage" } as const;
 export const UPDATE_INSTALL = { control: "update", path: "update/install", payload: "INSTALL" } as const;
 export const ROLLBACK = { control: "rollback", path: "ota/rollback", payload: "ROLLBACK" } as const;
 /** Ecoute radio permanente (interrupteur « Ecoute RF permanente » du firmware, shutters.c) : le boitier
@@ -85,7 +94,7 @@ const PERCENT_FULL = 100;
 export const closureFromOpening = (pct: number): number => PERCENT_FULL - pct;
 export const openingFromClosure = closureFromOpening;
 
-export function read({ path, payload, retained }: FamilyMessage): Fact[] {
+export function read({ box, path, payload, retained }: FamilyMessage): Fact[] {
   if (path === BACKUP.dataPath) return [{ fact: FACT.file, file: BACKUP.file, content: payload }];
   if (path === "status") {
     const p = payload.trim();
@@ -95,6 +104,14 @@ export function read({ path, payload, retained }: FamilyMessage): Fact[] {
   }
   const remote = readRemote(path, payload);
   if (remote) return remote;
+  // avant le battement : « sched/state » a la forme « <x>/state » qu'il lit plus bas
+  noteScheduleState(box, path, payload);   // sa generation : la liste perimee ne s'ecrit pas (schedule-list.ts)
+  const schedule = readSchedule(path, payload);
+  if (schedule) return schedule;
+  const list = readScheduleList(box, path, payload);
+  if (list) return list;
+  const refusal = readScheduleRefusal(path, payload);
+  if (refusal) return refusal;
   let m = /^cover\/([^/]+)\/(attrs|position)$/.exec(path);
   if (m) {
     const device = m[1]!;
@@ -102,8 +119,8 @@ export function read({ path, payload, retained }: FamilyMessage): Fact[] {
       const n = Number(payload);
       return payload.trim() !== "" && Number.isFinite(n) ? [{ fact: FACT.state, device, control: CONTROL_ID.position, value: closureFromOpening(n) }] : [];
     }
-    // description retiree (volet supprime sur le boitier) : sa carte s'en va
-    if (payload.trim() === "") return [{ fact: FACT.gone, device }];
+    // description retiree (volet supprime sur le boitier) : sa carte s'en va, et il n'est plus une cible d'horaire
+    if (payload.trim() === "") return [{ fact: FACT.gone, device }, noteScheduleDevice(box, device, null)];
     const a = json(payload);
     if (!a) return [];
     const up = a[SETTING_ID.travelUp], down = a[SETTING_ID.travelDown], rank = a[SETTING_ID.rank], ori = a[SETTING_ID.orientation];
@@ -119,8 +136,11 @@ export function read({ path, payload, retained }: FamilyMessage): Fact[] {
     const type = typeof a.type === "string" ? a.type : "";
     // uid : l'identifiant que le boitier garde quand il renomme l'appareil (cover_attrs.c) ; le portail
     // le verifie, et s'en sert pour reconnaitre l'appareil apres un renommage. Absent : firmware d'avant.
-    return [{ fact: FACT.device, device, kind: role ? roleKindId(type, role) : type, ...(str(a.uid) ? { uid: a.uid } : {}), name: nameOf(a.name, device),
-      hidden: a.positional === true ? [] : [CONTROL_ID.position], settings, ...(num(rank) ? { rank } : {}) }];
+    const name = nameOf(a.name, device);
+    return [{ fact: FACT.device, device, kind: role ? roleKindId(type, role) : type, ...(str(a.uid) ? { uid: a.uid } : {}), name,
+      hidden: a.positional === true ? [] : [CONTROL_ID.position], settings, ...(num(rank) ? { rank } : {}) },
+      // les appareils du boitier sont les cibles possibles d'un programme horaire
+      noteScheduleDevice(box, device, { name, type, role })];
   }
   m = /^remote\/([^/]+)\/battery$/.exec(path);
   // une alerte par passage a « pile faible » vu en direct ; le retenu resservi au branchement n'en est pas un
@@ -156,11 +176,16 @@ export function read({ path, payload, retained }: FamilyMessage): Fact[] {
     const u = json(payload);
     if (!u) return [];
     const inst = u.installed_version, latest = u.latest_version;
+    // un firmware d'avant 0.2.20 ne publie pas in_progress : rien n'est dit de l'installation
+    const busy = u[UPDATE_FIELD.inProgress], pct = u[UPDATE_FIELD.percent];
+    const installing = busy === true;
     return [{ fact: FACT.box,
       ...(typeof inst === "string" ? { firmware: inst } : {}),
       ...(typeof latest === "string" ? { latest } : {}),
-      // la meme regle que le portail : seulement vers plus recent
-      actions: { [UPDATE_INSTALL.control]: typeof inst === "string" && typeof latest === "string" && isNewerVersion(latest, inst) } }];
+      ...(typeof busy === "boolean" ? { update: { inProgress: busy,
+        ...(installing && num(pct) && pct >= 0 && pct <= UPDATE_PERCENT_MAX ? { percent: pct } : {}) } } : {}),
+      // la meme regle que le portail : seulement vers plus recent, et pas pendant une installation
+      actions: { [UPDATE_INSTALL.control]: !installing && typeof inst === "string" && typeof latest === "string" && isNewerVersion(latest, inst) } }];
   }
   if (path === "system/ota") {
     const o = json(payload);
@@ -180,6 +205,8 @@ export const command: FamilyDecl["command"] = ({ device }, control, value) => {
   }
   const r = remoteCommand(device, control);
   if (r) return r;
+  const sc = scheduleCommand(device, control, value);
+  if (sc) return sc;
   if (control === CONTROL_ID.position) return typeof value === "number" ? { path: `cover/${device}/set_position`, payload: String(Math.round(openingFromClosure(value))) } : null;
   const p = ACTION_PAYLOAD[control];
   return p ? { path: `cover/${device}/set`, payload: p } : null;
@@ -214,7 +241,7 @@ export const family: FamilyDecl = {
   icon: { path: "M4 4h16v16H4zM4 8h16M4 12h16M4 16h16" },
   contract: FAMILY_CONTRACT,
   topicRoot: "openprofalux",
-  kinds: [...KINDS, ...REMOTE_KINDS],
+  kinds: [...KINDS, ...REMOTE_KINDS, ...SCHED_KINDS],
   boxControls: [
     { id: UPDATE_INSTALL.control, label: { fr: "Installer la dernière version", en: "Install the latest version" },
       confirm: { fr: "Le boîtier va télécharger la nouvelle version et redémarrer (environ une minute). En cas de problème, il revient seul à la version actuelle.",
@@ -226,6 +253,8 @@ export const family: FamilyDecl = {
       confirm: { fr: "Sans écoute, le boîtier ne suit plus les volets commandés par leur télécommande : leur position affichée peut devenir fausse.",
         en: "Without listening, the box no longer follows shutters driven by their remote: their displayed position may become wrong." } },
   ],
+  boxLists: [SCHED_LIST],
+  writeList: writeScheduleList,
   boxFiles: [{ id: BACKUP.file, label: { fr: "Télécharger la sauvegarde", en: "Download the backup" }, type: BOX_FILE_TYPE.json }],
   requestFile: (_target, file) => (file === BACKUP.file ? { path: BACKUP.requestPath, payload: BACKUP.requestPayload } : null),
   unpair: () => ({ path: UNPAIR.path, payload: UNPAIR.payload }),

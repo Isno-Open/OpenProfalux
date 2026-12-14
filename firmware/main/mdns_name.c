@@ -22,7 +22,7 @@ void mdns_name_default(const uint8_t mac[6], char *out, size_t cap) {
 
 bool mdns_name_is_default_device(const char *device) {
     /* sans tenir compte des majuscules : « OpenProfalux » est le nom du produit, pas un choix */
-    return !device || !*device || !strcasecmp(device, "openprofalux") || !strcasecmp(device, "volet_test");
+    return !device || !*device || !strcasecmp(device, DEVICE_NAME_DEFAULT) || !strcasecmp(device, "volet_test");
 }
 
 void mdns_name_id(const uint8_t mac[6], char *out, size_t cap) {
@@ -30,6 +30,6 @@ void mdns_name_id(const uint8_t mac[6], char *out, size_t cap) {
 }
 
 void mdns_name_first_boot(bool already_installed, const uint8_t mac[6], char *out, size_t cap) {
-    if (already_installed) snprintf(out, cap, "openprofalux");
+    if (already_installed) snprintf(out, cap, "%s", DEVICE_NAME_DEFAULT);
     else mdns_name_default(mac, out, cap);
 }
