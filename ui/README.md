@@ -9,6 +9,7 @@ La construction donne trois fichiers aux noms fixes, `index.html`, `app.js` et `
 Depuis la racine du dépôt :
 
 ```bash
+git submodule update --init ui/shared   # une fois : les composants communs (isno-ui)
 tools/build_ui.sh
 ```
 
@@ -43,16 +44,21 @@ fausses données ne sont jamais dans la vraie interface.
 
 ## Organisation
 
-- `src/styles/tokens.css` : la charte. Couleurs, rayons et espacements, en sombre et en clair. Les composants
-  ne lisent que ces variables.
-- `src/components/base/` : les composants génériques (`OpButton`, `OpCard`, `OpField`, `OpSelect`, `OpSwitch`,
-  `OpTabs`, `OpSubtabs`, `OpSteps`, `OpDetails`, `OpChip`, `OpTagBox`, `OpTable`, `OpFileInput`, `OpBadge`,
-  `OpStatline`, `OpProgress`, `OpToast`, `OpIcon`).
+- `shared/` : [isno-ui](https://github.com/Isno-Open/isno-ui), sous-module git, propriétaire des composants
+  communs à toutes les interfaces ISNO : la charte (`shared/src/styles/tokens.css`, couleurs, rayons et
+  espacements, en sombre et en clair ; les composants ne lisent que ces variables), le cadre (`OpHeader`,
+  `OpPill`, `OpTabs`, `OpSubtabs`, `OpNotice`, `OpToast`, `OpLogin`), les génériques (`OpButton`, `OpCard`,
+  `OpField`, `OpSelect`, `OpSwitch`, `OpSteps`, `OpDetails`, `OpChip`, `OpTagBox`, `OpTable`, `OpFileInput`,
+  `OpBadge`, `OpStatline`, `OpProgress`, `OpIcon`, `SignalBars`), la couche HTTP (`shared/src/lib/http.ts`) et
+  les icônes communes. Importés par `#isno-ui/...` (champ `imports` de `package.json`) : on ne les recopie
+  pas ici, une correction se fait dans isno-ui puis le pointeur du sous-module avance (`git -C ui/shared pull`,
+  puis commit).
+- `src/styles/bands.css` : ce qui s'ajoute à la charte commune pour OpenProfalux (couleur de chaque bande radio).
 - `src/components/domain/` : les composants d'OpenProfalux, bâtis avec les génériques. Volets : `ShutterTile`,
   `ShutterControl`, `GateControl`, `PositionBar`. Appareils : `AddDevice`, `DetectProposal`, `ProfileChoice`,
   `CaptureSlots`, `TxParamsPanel`, `ChipPicker`, `DeviceRow`, `DeviceEdit`. Système : `RadioList`, `RadioCard`,
   `FreqProfile`, `SweepControl`, `RxGain`, `HealthPanel`, `LiveFramesTable`, `LogView`, `CapturePanel`. Communs :
-  `AppHeader`, `AppLogo`, `LoginScreen`, `BatteryBadge`, `SignalBars`.
+  `AppHeader` (le cadre `OpHeader` avec le logo et les indicateurs du boîtier), `AppLogo`, `BatteryBadge`.
 - `src/views/` : les écrans, qui assemblent ces composants (`devices/`, `network/`, `system/` pour les sections).
 - `src/store.ts` : la session, le statut (relu toutes les 3 s), la radio occupée, les messages.
 - `src/api/` : la seule porte vers le boîtier. `real.ts` et `real-system.ts` appellent les routes de `web_ui.c`,
@@ -68,7 +74,8 @@ fausses données ne sont jamais dans la vraie interface.
   à côté de son banc node ; `src/lib/pyramid-detect.d.ts` en déclare les types.
 - `src/router.ts` : les adresses d'avant restent valides (`#control`, `#remotes/add`, `#sys/log`...). Wi-Fi, MQTT
   et Cloud sont les sections de Réseau ; `#wifi`, `#mqtt` et `#cloud` y mènent (portail captif : `/#wifi`).
-- `src/assets/` et `src/icons.ts` : les icônes, dessinées pour le projet, et leurs noms.
+- `src/assets/` et `src/icons.ts` : les icônes propres au projet (volet, télécommande, centrale...), dessinées
+  pour lui, et leurs noms, ajoutés au registre d'isno-ui : un nom d'icône dessiné nulle part ne compile pas.
 
 ## Règles
 

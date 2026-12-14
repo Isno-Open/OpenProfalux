@@ -10,6 +10,11 @@
 set -e
 NODE_IMAGE=node:22.23.3-alpine
 cd "$(dirname "$0")/.."
+# Les composants communs (isno-ui) sont un sous-module git : un clone sans --recurse-submodules ne les a pas.
+if [ ! -f ui/shared/src/kinds.ts ]; then
+  echo "build_ui.sh : ui/shared (isno-ui) est vide. Recuperer le sous-module : git submodule update --init ui/shared" >&2
+  exit 1
+fi
 if command -v npm >/dev/null 2>&1; then
   (cd ui && npm ci --no-audit --no-fund && npm run build)
 elif command -v docker >/dev/null 2>&1; then

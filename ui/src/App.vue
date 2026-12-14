@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, watch } from 'vue';
-import { state, start, refresh } from './store';
+import { state, start, refresh, login } from './store';
+import { usesMockData } from './api/index';
+import { APP_ICON_SYMBOLS } from './icons';
 import { route, navigate } from './router';
 import { TABS, type Tab } from './nav';
 import { SECTION, TAB, THEME, THEME_STORAGE_KEY, type SectionId, type Theme } from './domain';
@@ -9,8 +11,9 @@ import OpTabs from '#isno-ui/components/OpTabs.vue';
 import OpSubtabs from '#isno-ui/components/OpSubtabs.vue';
 import OpToast from '#isno-ui/components/OpToast.vue';
 import OpNotice from '#isno-ui/components/OpNotice.vue';
+import OpLogin from '#isno-ui/components/OpLogin.vue';
 import AppHeader from './components/domain/AppHeader.vue';
-import LoginScreen from './components/domain/LoginScreen.vue';
+import AppLogo from './components/domain/AppLogo.vue';
 import ShuttersView from './views/ShuttersView.vue';
 import SchedulesView from './views/SchedulesView.vue';
 import DevicesView from './views/DevicesView.vue';
@@ -44,13 +47,19 @@ const lastOkTime = computed(() => (state.statusOkAt ? new Date(state.statusOkAt)
 /* Ou se lit le detail d'une radio absente (PARTNUM, VERSION, test d'emission). */
 const RADIO_PATH = `${TAB.system}/${SECTION.radio}`;
 
+/* Sur les fausses donnees, l'ecran de connexion dit quoi taper. */
+const MOCK_LOGIN_NOTE = 'Fausses données : n\'importe quel mot de passe, sauf « faux ».';
+
 onMounted(start);
 </script>
 
 <template>
-  <IconSprite />
+  <IconSprite :symbols="APP_ICON_SYMBOLS" />
   <template v-if="state.ready">
-  <LoginScreen v-if="state.isProtected && !state.loggedIn" />
+  <OpLogin v-if="state.isProtected && !state.loggedIn" title="OpenProfalux" :login="login"
+           :note="usesMockData ? MOCK_LOGIN_NOTE : ''">
+    <template #logo><AppLogo /></template>
+  </OpLogin>
   <div v-else class="page">
     <AppHeader :theme="theme" @toggle-theme="chooseTheme(theme === THEME.dark ? THEME.light : THEME.dark)" />
     <OpNotice v-if="state.offline">Boîtier injoignable : nouvelle tentative toutes les 3 s.<template v-if="lastOkTime"> Affiché : l'état de {{ lastOkTime }}.</template></OpNotice>

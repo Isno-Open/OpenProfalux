@@ -2,7 +2,8 @@
 // #remotes/add, #sys/log...) : favoris, liens de la documentation et portail captif restent valides.
 // Wi-Fi, MQTT et Cloud deviennent les sections de Reseau.
 import { SECTION, TAB, type SectionId, type TabId } from './domain';
-import { ICON, type IconName } from './icons';
+import { ICON } from './icons';
+import type { TabItem } from '#isno-ui/nav';
 
 export interface Section {
   id: SectionId;
@@ -10,13 +11,9 @@ export interface Section {
   hidden?: boolean;          // un parcours d'ajout : pas de sous-onglet a lui
   parent?: SectionId;        // le sous-onglet qu'il allume
 }
-export interface Tab {
-  id: TabId;
-  label: string;
-  short?: string;            // libelle de la barre du bas, sur telephone, si le libelle entier n'y tient pas
-  icon: IconName;
+/* Un onglet de la barre (OpTabs, isno-ui : libelle, libelle court, icone, pastille), et ses sections. */
+export interface Tab extends TabItem<TabId> {
   sections?: Section[];
-  badge?: string;
 }
 
 export const TABS: Tab[] = [

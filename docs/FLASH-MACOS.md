@@ -61,11 +61,12 @@ Le M5 ATOM Lite est un ESP32 classique. `-DBOARD` donne le brochage de la carte,
 build dédié. La compilation est longue et se termine sur `Project build complete`.
 
 D'abord l'interface web (`ui/`, Vue), que le firmware embarque : `tools/build_ui.sh` la construit dans
-`ui/dist` avec `npm`. À refaire après chaque modification de `ui/`.
+`ui/dist` avec `npm`. À refaire après chaque modification de `ui/`. Les composants communs de l'interface
+(isno-ui) sont un sous-module git, d'où `--recurse-submodules`.
 
 ```bash
 cd ~/esp
-git clone https://github.com/Isno-Open/OpenProfalux.git
+git clone --recurse-submodules https://github.com/Isno-Open/OpenProfalux.git
 cd OpenProfalux
 tools/build_ui.sh
 cd firmware
