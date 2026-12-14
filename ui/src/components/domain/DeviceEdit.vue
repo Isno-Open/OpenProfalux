@@ -4,7 +4,7 @@
 import { computed, ref, watch } from 'vue';
 import { state, refresh, toast } from '../../store';
 import { navigate } from '../../router';
-import { profiles, types, typeKey, kindOf, profileOf, brandOf, mechanism, isSomfy, hasComma, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
+import { profiles, types, typeKey, kindOf, profileOf, brandOf, isIo, isSomfy, hasComma, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
 import api from '../../api/index';
 import type { Device } from '../../api/types';
 import { BUTTON, EXISTING_DEVICE, SECTION, TAB, TONE } from '../../domain';
@@ -15,6 +15,7 @@ import OpButton from '../base/OpButton.vue';
 import OpStatline from '../base/OpStatline.vue';
 import ChipPicker from './ChipPicker.vue';
 import TxParamsPanel, { type TxValues } from './TxParamsPanel.vue';
+import IoReadingsPanel from './IoReadingsPanel.vue';
 
 const props = defineProps<{ device: Device }>();
 const emit = defineEmits<{ renamed: [name: string]; deleted: [] }>();
@@ -31,13 +32,14 @@ const typeOptions = computed(() => Object.entries(types()).map(([key, t]) => ({ 
 const isPositional = (d: Device): boolean => !d.central && !d.zone && !!types()[typeKey(d)]?.positional;
 const positional = computed(() => isPositional(props.device));
 
-/* Profils interchangeables : meme mecanisme et meme bande (un enrole Profalux 868 peut devenir Eveno ou NeoSol ;
-   l'identite et le compteur restent). */
+/* Profils interchangeables : meme parcours d'ajout (donc meme protocole) et meme bande. Un enrole Profalux 868 peut
+   devenir Eveno ou NeoSol, un volet Somfy io un Velux io ; l'identite et le compteur restent. Le mecanisme ne suffit
+   pas : un volet io et un Profalux enrole sont tous deux des enrolements a 868. */
 const savedProfile = computed(() => profileOf(props.device));
 /* La marque de la fiche, lue sans attendre profiles.json : un brouillon vide l'effacerait a l'enregistrement des reglages
    d'emission (le firmware recopie la marque recue). */
 const brand = ref<string | number>(brandOf(props.device));
-const compatible = computed(() => profiles().filter(p => savedProfile.value && p.mecanisme === mechanism(props.device) && p.band === savedProfile.value.band));
+const compatible = computed(() => profiles().filter(p => savedProfile.value && p.flow === savedProfile.value.flow && p.band === savedProfile.value.band));
 const profile = computed(() => compatible.value.find(p => p.marque === brand.value) ?? savedProfile.value);
 const values = computed<TxValues>(() => (profile.value && savedProfile.value && profile.value.marque !== savedProfile.value.marque ? {}
   : { freq_khz: props.device.freq_khz || 0, te_us: props.device.te_us || 0, tx_rpt: props.device.tx_rpt || 0, tx_rmt: props.device.tx_rmt || 0, frame_bits: props.device.frame_bits || 0 }));
@@ -88,11 +90,13 @@ const follows = computed(() => props.device.follows ?? []);
    volet virtuel (suivi de position). Rien pour une centrale ni un volet Somfy. */
 const captureLabel = computed(() => {
   const d = props.device;
-  if (d.central || (d.virt && isSomfy(d))) return null;
+  if (d.central || (d.virt && (isSomfy(d) || isIo(d)))) return null;
   return d.virt ? 'Apprendre sa télécommande d\'origine (suivi de position)' : 'Capturer ou recapturer ses commandes';
 });
 const openCapture = (): void => navigate(`${TAB.remotes}/${SECTION.learn}/${EXISTING_DEVICE}/${encodeURIComponent(props.device.id)}`);
 const saveTx = (txValues: TxValues): Promise<void> => api.saveTxParams({ id: props.device.id, marque: brand.value, ...txValues }).then(refresh);
+/* Releves io : meme route que les reglages d'emission, avec les huit champs io (et la porteuse de la fiche). */
+const saveIo = (readings: Record<string, string | number>): Promise<void> => api.saveTxParams({ id: props.device.id, marque: brand.value, ...readings }).then(refresh);
 async function remove(): Promise<void> {
   try { await api.deleteDevice(props.device.id); }
   catch { toast('Refusé : appareil non supprimé'); confirming.value = false; return; }
@@ -143,6 +147,7 @@ async function remove(): Promise<void> {
     <div v-if="captureLabel" class="row"><OpButton small :icon="ICON.remote" @click="openCapture">{{ captureLabel }}</OpButton></div>
 
     <TxParamsPanel v-if="kind.hasTx" :profile="profile" :values="values" open :on-save="saveTx" />
+    <IoReadingsPanel v-if="isIo(device)" :device="device" :on-save="saveIo" />
     <p v-else-if="device.central" class="hint">Pas de réglages d'émission pour une centrale : elle émet avec ceux de ses volets.</p>
 
     <div class="row end">

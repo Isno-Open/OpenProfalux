@@ -1,7 +1,7 @@
 // Les contrats echanges avec le firmware (web_ui.c, shutters.c, ota.c...) : un type par reponse ou par corps
 // envoye. Les noms de champs sont ceux du JSON du firmware (des donnees, pas des identifiants : ils restent tels
 // quels). Les fausses donnees (mock*.ts) sont verifiees contre ces memes types.
-import type { Command, Flag, SchedAction, TargetKind, TxFieldName } from '../domain';
+import type { Command, Flag, IoFieldName, MoveCommand, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
 export interface OkReply { ok?: number; err?: string }
@@ -11,8 +11,10 @@ export interface Session { protected: boolean; authed: boolean }
 /* Une commande apprise : bouton et serial de la telecommande. */
 export interface LearnedCommand { b: number; s: string }
 
+/* Releves io d'un volet io (hexadecimal), absents pour les autres. */
+export type IoReadings = Partial<Record<IoFieldName, string>>;
 /* Un appareil de /api/status (champ volets) : volet, portail, centrale ou zone. */
-export interface Device {
+export interface Device extends IoReadings {
   id: string;
   type?: number;
   marque?: string;
@@ -98,6 +100,16 @@ export interface TypeEntry {
   capture?: { cmd: string; label: string }[];
 }
 export interface ProfileTx { te_us?: number; repeat_bit?: boolean; rmt?: boolean; frame_bits?: number }
+/* Octets d'action poses sur la commande captee, par commande : des paires [decalage, "0xHH"]. Typees comme le JSON
+   les donne (un tableau de JSON n'est pas un tuple pour TypeScript) ; le firmware verifie chaque paire et refuse
+   l'appairage si l'une est mal formee (io_pair_1w_run). */
+export type IoOverlay = Record<MoveCommand, (number | string)[][]>;
+/* Bloc io d'un profil io : textes d'aide de l'appairage, et octets d'action declares par marque. */
+export interface ProfileIo {
+  learn?: string;
+  appaire_note?: string;
+  cmd?: IoOverlay;
+}
 export interface Profile {
   nom: string;
   marque: string;
@@ -109,6 +121,7 @@ export interface Profile {
   description?: string;
   rx?: { datarate_baud?: number; bandwidth_khz?: number };
   tx?: ProfileTx;
+  io?: ProfileIo;
 }
 export interface RoleEntry { label?: string; icon?: string; members_label?: string; members?: string[]; positional_only?: boolean; list_first?: boolean }
 export interface Profiles {
@@ -189,6 +202,7 @@ export interface Config {
   radio_profile?: string;
   freq_khz?: number;
   rx_gain?: number;
+  io_freq_offset_khz?: number;   // absent sur un firmware sans io
 }
 /* /api/config (ecriture) : seuls les champs envoyes changent ; radio: N pour une radio secondaire. Les drapeaux
    s'ecrivent en booleen ; ui_auth ne s'ecrit pas (ui_pass). */
@@ -275,3 +289,18 @@ export interface UndoInfo { available: boolean; t?: number }
 /* Support. */
 export interface ReportBody { email: string; brand: string; model: string; purpose: string; note: string }
 export interface ReportReply extends OkReply { status?: number }   // status : reponse du relais
+
+/* io-homecontrol : /api/io/sniff (une trame captee, et la porteuse mesuree), /api/io/pair/1w (le volet cree),
+   /api/io/listen, /api/io/erase. */
+export interface IoSniffReply extends OkReply { len?: number; frame?: string; freq_khz?: number }
+export interface IoPairRequest {
+  cmd: string;
+  enroll: string;
+  overlay: IoOverlay;
+  freq_khz: number;
+  index: number;
+  tx: number;
+}
+export interface IoPairReply extends OkReply { id: string; tx?: number; mode?: string }
+export interface IoListenReply extends OkReply { on?: number }
+export interface IoEraseReply extends OkReply { erased?: number }

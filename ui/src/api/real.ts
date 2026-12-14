@@ -1,9 +1,9 @@
 // Les routes du firmware (web_ui.c) pour la session, le pilotage et les appareils. Memes appels et memes
 // corps que l'interface d'avant (app.js) : le firmware n'a rien a changer.
-import { FAILURE, HTTP_UNAUTHORIZED, SCAN_STATE, type Command } from '../domain';
+import { FAILURE, HTTP_UNAUTHORIZED, SCAN_STATE, type Command, type IoSniffKind } from '../domain';
 import { json, post, postWithReason, requireOk, poll } from './http';
 import type {
-  CaptureLast, DeviceFromRemoteReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxState, Profiles, RadioSummary,
+  CaptureLast, DeviceFromRemoteReply, IoEraseReply, IoListenReply, IoPairReply, IoPairRequest, IoSniffReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxState, Profiles, RadioSummary,
   ReplayCaptureReply, SchedStatus, SchedUpdate, Session, ShutterOrder, ShutterReply, Status, Sweep,
 } from './types';
 
@@ -117,6 +117,16 @@ export default {
   pfxCommand: (cmd: Command) => requireOk(post('/api/pfx/cmd', { cmd })),
   pfxSave: (id: string) => requireOk(post('/api/pfx/save_volet', { id })),
   pfxForget: () => post('/api/pfx/forget'),
+
+  /* io-homecontrol (1W) : capture d'une trame (rejet FAILURE.nothing si rien n'est capte), appairage (rejet : le
+     texte du refus du firmware), trace persistante des gestes, et outils d'ecoute. */
+  ioSniff: (kind: IoSniffKind, freq_khz: number) => post<IoSniffReply>('/api/io/sniff', { kind, freq_khz })
+    .then(d => (d.ok && d.frame ? d : Promise.reject(FAILURE.nothing))),
+  ioPair: (body: IoPairRequest) => postWithText<IoPairReply>('/api/io/pair/1w', body),
+  ioTrace: () => fetch('/api/io/trace', { credentials: 'same-origin' }).then(r => (r.ok ? r.text() : Promise.reject(r.status))),
+  ioListen: (on: boolean) => requireOk(post<IoListenReply>('/api/io/listen', { on })),
+  ioErase: () => requireOk(post<IoEraseReply>('/api/io/erase')),
+  ioBanner: (label: string) => requireOk(post(`/api/io/banner?label=${encodeURIComponent(label)}`)),
 
   somfyCreate: (body: { id: string; address: string; [key: string]: unknown }) => requireOk(post('/api/somfy/create', body)),
   saveCentral: ({ id, members }: { id: string; members: string[] }) => requireOk(post('/api/central', { id, members })),

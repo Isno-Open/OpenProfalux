@@ -1,0 +1,187 @@
+<script setup lang="ts">
+// Ajouter un volet io-homecontrol (enrolement 1W) : c'est la telecommande d'origine qui autorise, le boitier
+// s'ajoute comme une telecommande de plus. Trois gestes separes, comme l'ecran de l'interface d'avant :
+// 1. capter UNE commande de la telecommande (destination, gabarit, basse conso, porteuse mesuree) ;
+// 2. ecouter le PROG de la telecommande et garder son 0x30 (fabricant, statut), sans rien emettre ;
+// 3. au clic Appairer, emettre NOTRE 0x30 vers la destination captee.
+// Les codes montee / stop / descente viennent du profil de la marque (profiles.json, bloc io.cmd), jamais du code.
+// Le profil choisi dans la pyramide est dans l'adresse (#remotes/io/<index>) : il survit a un rechargement.
+import { computed, ref } from 'vue';
+import { route, navigate } from '../../router';
+import { state, refresh, sendCommand, toast, typeOf, withRadio } from '../../store';
+import { profiles, hasComma, mhz, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
+import api from '../../api/index';
+import type { Profile } from '../../api/types';
+import { BUTTON, DEVICE_TYPE, DEVICE_TYPE_CODE, FAILURE, FLOW, IO_SNIFF, SECTION, TAB, TONE, type Command, type Tone } from '../../domain';
+import { ICON } from '../../icons';
+import OpCard from '../../components/base/OpCard.vue';
+import OpField from '../../components/base/OpField.vue';
+import OpButton from '../../components/base/OpButton.vue';
+import OpStatline from '../../components/base/OpStatline.vue';
+import OpSteps from '../../components/base/OpSteps.vue';
+import OpProgress from '../../components/base/OpProgress.vue';
+import ShutterControl from '../../components/domain/ShutterControl.vue';
+
+interface Message { tone: Tone; text: string; running?: boolean }
+/* Fin de la trace io persistante montree apres chaque essai : le testeur voit ce qui a ete emis, et pourquoi un
+   essai echoue, sans attendre qu'on relise son boitier. */
+const TRACE_TAIL_LINES = 40;
+const NAME_EXISTS = 'exists';
+
+/* L'adresse est lue une fois : l'ecran est reconstruit a chaque adresse (DevicesView). */
+const profileIndex = parseInt(route.rest[0] ?? '', 10);
+const profile = computed<Profile | null>(() => {
+  const p = profiles()[profileIndex];
+  return p && p.flow === FLOW.pairIo ? p : null;
+});
+
+const commandFrame = ref('');     // trame 0x00 d'UNE commande, captee au geste 1
+const enrolFrame = ref('');       // trame 0x30 captee pendant le PROG, gardee jusqu'au clic Appairer
+const carrierKhz = ref(0);        // porteuse mesuree au geste 1, reprise a l'appairage et par les commandes
+const pairedId = ref('');         // volet io cree par l'appairage
+const name = ref('');
+const captureMsg = ref<Message | null>(null);
+const pairMsg = ref<Message | null>(null);
+const renameMsg = ref<Message | null>(null);
+const traceTail = ref('');
+
+const step = computed(() => (!commandFrame.value ? 0 : !enrolFrame.value ? 1 : !pairedId.value ? 2 : 3));
+const dpad = computed(() => typeOf({ type: DEVICE_TYPE_CODE.shutter }).dpad ?? {});
+const sending = computed<Command | ''>(() => (state.sending && state.sending.id === pairedId.value ? state.sending.cmd : ''));
+
+async function showTraceTail(): Promise<void> {
+  const text = await api.ioTrace().catch(() => '');
+  if (text) traceTail.value = text.trimEnd().split('\n').slice(-TRACE_TAIL_LINES).join('\n');
+}
+
+/* Geste 1 : on ecoute a la frequence du profil, le firmware mesure la porteuse reelle de la telecommande. */
+async function captureCommand(): Promise<void> {
+  const p = profile.value;
+  if (!p) return;
+  captureMsg.value = { tone: TONE.neutral, text: 'Écoute 8 s… appuie une fois sur un bouton (montée, stop ou descente) de ta télécommande d\'origine.', running: true };
+  try {
+    const d = await withRadio(() => api.ioSniff(IO_SNIFF.command, p.freq_khz ?? 0));
+    commandFrame.value = d.frame ?? '';
+    enrolFrame.value = '';
+    /* L'appairage et les commandes partent a la porteuse MESUREE, qui absorbe le decalage du quartz du boitier
+       (mesure du 2026-11-29 : un boitier 72 kHz trop bas emettait hors de portee a la frequence du profil). */
+    carrierKhz.value = d.freq_khz || p.freq_khz || 0;
+    captureMsg.value = { tone: TONE.ok, text: `Commande captée. Télécommande mesurée à ${mhz(carrierKhz.value)} : l'appairage partira à cette fréquence.` };
+  } catch (e) {
+    commandFrame.value = '';
+    captureMsg.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: 'Rien capté. Appuie bien sur un bouton pendant l\'écoute et réessaie.' };
+  }
+}
+
+/* Geste 2 : capture seule du 0x30 de la telecommande pendant son PROG. Aucune identite n'est emise. */
+async function captureProg(): Promise<void> {
+  enrolFrame.value = '';
+  pairMsg.value = { tone: TONE.neutral, text: 'Écoute en cours. Mets MAINTENANT la télécommande d\'origine en PROG. Rien n\'est émis à cette étape.', running: true };
+  try {
+    const d = await withRadio(() => api.ioSniff(IO_SNIFF.enrolment, carrierKhz.value));
+    enrolFrame.value = d.frame ?? '';
+    pairMsg.value = { tone: TONE.ok, text: 'PROG capturé. Clique maintenant sur Appairer pour présenter la nouvelle identité.' };
+  } catch (e) {
+    pairMsg.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: 'Aucun 0x30 capturé. Relance l\'écoute puis refais le PROG.' };
+  }
+}
+
+/* Geste 3 : clic distinct ; le 0x30 deja capture sert, notre identite part tout de suite. */
+async function pair(): Promise<void> {
+  const overlay = profile.value?.io?.cmd;
+  if (!overlay) { toast('Profil sans codes de commande (io.cmd) : impossible de générer les ordres'); return; }
+  pairMsg.value = { tone: TONE.neutral, text: 'Émission de la nouvelle identité…', running: true };
+  try {
+    const d = await withRadio(() => api.ioPair({ cmd: commandFrame.value, enroll: enrolFrame.value, overlay, freq_khz: carrierKhz.value, index: 0, tx: 1 }));
+    pairedId.value = d.id;
+    name.value = d.id;
+    pairMsg.value = { tone: TONE.ok, text: `Trame d'appairage envoyée (${d.id}). L'io ne renvoie pas d'accusé : regarde si le volet fait un petit va-et-vient, puis teste les flèches ci-dessous.` };
+    refresh();
+  } catch (e) {
+    if (e !== FAILURE.busy) pairMsg.value = { tone: TONE.danger, text: `Échec${typeof e === 'string' && e ? ` (${e})` : ''}. Recapture le PROG avant un nouvel essai.` };
+    enrolFrame.value = '';
+  } finally {
+    showTraceTail();
+  }
+}
+
+async function rename(): Promise<void> {
+  const next = name.value.trim();
+  renameMsg.value = null;
+  if (!pairedId.value || !next || next === pairedId.value) return;
+  if (hasComma(next)) { renameMsg.value = { tone: TONE.danger, text: 'Pas de virgule dans le nom.' }; return; }
+  if (nameTooLong(next)) { renameMsg.value = { tone: TONE.danger, text: nameTooLongText() }; return; }
+  try {
+    await api.rename(pairedId.value, next);
+    pairedId.value = next;   // l'id a change : le test continue de viser le bon volet
+    renameMsg.value = { tone: TONE.ok, text: `Renommé « ${next} ». Retrouve-le dans l'onglet Volets.` };
+    refresh();
+  } catch (e) {
+    renameMsg.value = { tone: TONE.danger, text: e === NAME_EXISTS ? 'Ce nom existe déjà.' : 'Renommage impossible.' };
+  }
+}
+</script>
+
+<template>
+  <OpCard :title="profile ? `Ajouter : ${profile.nom}` : 'Ajouter un volet io'"
+          sub="Enrôlement io 1W : c'est ta télécommande d'origine qui autorise, le boîtier s'ajoute. Ta télécommande continue de fonctionner après.">
+    <template #before><button type="button" class="back-link" @click="navigate(`${TAB.remotes}/${SECTION.add}/${DEVICE_TYPE.shutter}`)">‹ Ajouter un appareil</button></template>
+    <OpStatline v-if="!profile" :tone="TONE.warning">Choisis d'abord le volet io à ajouter dans <b>Ajouter un appareil</b>.</OpStatline>
+    <div v-else class="flow">
+      <OpSteps :steps="['Capter', 'PROG', 'Appairer', 'Tester']" :current="step" />
+
+      <section class="step">
+        <h3 class="section-title">1. Capter la télécommande</h3>
+        <p class="hint">Clique, puis appuie <b>une fois</b> sur un bouton (montée, stop ou descente) de <b>ta télécommande d'origine</b>.
+          Le boîtier lit la vraie commande de ton volet : sa destination et son contenu. Les codes montée, stop et descente viennent
+          du profil de la marque.</p>
+        <div class="row"><OpButton :icon="ICON.remote" :disabled="state.radioBusy" @click="captureCommand">Capter la télécommande</OpButton></div>
+        <OpProgress v-if="captureMsg?.running" label="Écoute de la télécommande" />
+        <OpStatline v-if="captureMsg" :tone="captureMsg.tone">{{ captureMsg.text }}</OpStatline>
+      </section>
+
+      <section class="step">
+        <h3 class="section-title">2. Mettre la télécommande en PROG</h3>
+        <p class="hint">Clique « Écouter le PROG », puis mets la télécommande d'origine en apprentissage.
+          {{ profile.io?.learn || 'Mets ta télécommande d\'origine en apprentissage.' }}
+          Le boîtier lit le 0x30 de la télécommande (fabricant, statut) et attend la fin de sa cérémonie. Il n'émet rien à cette étape.
+          {{ profile.io?.appaire_note || '' }}</p>
+        <div class="row"><OpButton :disabled="!commandFrame || state.radioBusy" @click="captureProg">Écouter le PROG</OpButton></div>
+      </section>
+
+      <section class="step">
+        <h3 class="section-title">3. Appairer la nouvelle identité</h3>
+        <p class="hint">Quand la capture du PROG est terminée, clique sur Appairer : l'émission part à ce clic. Le boîtier tire une identité
+          libre et calcule une clé fraîche ; une identité enregistrée n'est jamais réutilisée.</p>
+        <div class="row"><OpButton :variant="BUTTON.primary" :disabled="!commandFrame || !enrolFrame || state.radioBusy" @click="pair">Appairer</OpButton></div>
+        <OpProgress v-if="pairMsg?.running" label="Radio io" />
+        <OpStatline v-if="pairMsg" :tone="pairMsg.tone">{{ pairMsg.text }}</OpStatline>
+        <p class="hint">Chaque geste (capture, émission, échec) est enregistré dans une trace conservée sur le boîtier, même après un
+          redémarrage : <a href="/api/io/trace" target="_blank" rel="noopener">ouvrir la trace io</a>.</p>
+        <pre v-if="traceTail" class="trace">{{ traceTail }}</pre>
+      </section>
+
+      <section v-if="pairedId" class="step">
+        <h3 class="section-title">4. Tester, puis nommer</h3>
+        <p class="hint">Le moteur peut mettre un instant à répondre. Ces boutons pilotent le volet que tu viens d'appairer.</p>
+        <ShutterControl class="test-pad" :labels="dpad" :sending="sending" :disabled="state.radioBusy" @command="cmd => sendCommand({ id: pairedId, cmd })" />
+        <OpField label="Nom du volet" control="io-name" hint="Il est déjà dans l'onglet Volets. Donne-lui un nom pour le retrouver, Home Assistant compris.">
+          <div class="row line">
+            <input id="io-name" v-model="name" class="op-input" placeholder="ex : Chambre" :maxlength="nameMax()">
+            <OpButton :disabled="name.trim() === pairedId" @click="rename">Renommer</OpButton>
+          </div>
+        </OpField>
+        <OpStatline v-if="renameMsg" :tone="renameMsg.tone">{{ renameMsg.text }}</OpStatline>
+      </section>
+    </div>
+  </OpCard>
+</template>
+
+<style scoped>
+.flow{display:grid;gap:14px}
+.step{display:grid;gap:12px;padding-left:14px;border-left:2px solid var(--accent-line)}
+.line{flex-wrap:nowrap}
+.line .op-input{flex:1;min-width:0}
+.test-pad{max-width:360px}
+.trace{margin:0;max-height:16em;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:.75rem;color:var(--muted)}
+</style>
