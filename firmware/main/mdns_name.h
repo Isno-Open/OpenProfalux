@@ -13,6 +13,11 @@
 #include <stdint.h>
 
 #define MDNS_NAME_MAX 32   /* longueur max du nom, sans le NUL */
+/* Nom d'appareil par defaut (prefixe des topics HA, identite de l'appareil HA, nom mDNS d'un boitier deja
+ * installe) et nom affiche a sa place dans Home Assistant. Declares une fois : main.c, shutters.c et
+ * mdns_name.c s'y referent au lieu de comparer a une chaine ecrite a la main. */
+#define DEVICE_NAME_DEFAULT  "openprofalux"
+#define DEVICE_LABEL_DEFAULT "OpenProfalux"
 
 /* Nettoie un nom en nom d'hote : minuscules, a-z et 0-9 gardes, tout autre caractere devient un
  * tiret, pas de tiret en tete, en queue ni double, tronque a MDNS_NAME_MAX. cap >= 2.

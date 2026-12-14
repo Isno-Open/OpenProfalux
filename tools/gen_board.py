@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Engendre board_pins.h depuis une declaration de carte.
+"""Engendre board_pins.h depuis une declaration de carte, et son fragment sdkconfig.
 
     python3 tools/gen_board.py boards/isno-super.json build/board/board_pins.h
+    python3 tools/gen_board.py --sdkconfig boards/isno-super.json build/board.sdkconfig
+
+Le fragment porte ce que la memoire de la carte decide (budgets reseau, voir
+NET_BUDGET_INTERNAL_RAM) ; CMakeLists.txt l'ajoute a sdkconfig.defaults avant project().
 
 Meme format de declaration que isno-launcher et OpenRFTest : les broches, les
 radios et, par radio, la plage autorisee. Le firmware LIT ces valeurs, il n'en
@@ -36,6 +40,10 @@ def pick_radio(d):
 # genere l'horloge 50 MHz et la sort (cartes Olimex POE). "ext_in" : horloge
 # fournie par un oscillateur externe (ESP32-GATEWAY/EVB).
 _ETH_CLK_MODE = {"out": "EMAC_CLK_OUT", "ext_in": "EMAC_CLK_EXT_IN"}
+# PHY reconnus. "openeth" : le MAC OpenCores que QEMU emule, pour la carte de simulation
+# (firmware/test/qemu), jamais une carte reelle.
+ETH_PHY_OPENETH = "openeth"
+_ETH_PHYS = ("LAN8720", ETH_PHY_OPENETH)
 
 
 def ethernet_lines(d):
@@ -44,6 +52,18 @@ def ethernet_lines(d):
     eth = d.get("ethernet")
     if not eth:
         return ["", "#define BOARD_HAS_ETHERNET   0"]
+    phy = str(eth.get("phy", "LAN8720"))
+    if phy not in _ETH_PHYS:
+        raise SystemExit("ethernet.phy %r inconnu dans %s (attendu %s)" % (phy, d["id"], "|".join(_ETH_PHYS)))
+    if phy == ETH_PHY_OPENETH:
+        # MAC emule par QEMU : ni broches, ni horloge, ni alimentation de PHY
+        return [
+            "",
+            "/* Ethernet EMULE par QEMU (carte de simulation %s), pas de broche. */" % d["id"],
+            "#define BOARD_HAS_ETHERNET   1",
+            "#define ETH_IS_OPENETH       1",
+            '#define ETH_PHY_MODEL        "%s"' % phy,
+        ]
     mode = str(eth.get("clk_mode", "out"))
     if mode not in _ETH_CLK_MODE:
         raise SystemExit("ethernet.clk_mode %r inconnu dans %s (attendu out|ext_in)" % (mode, d["id"]))
@@ -51,7 +71,8 @@ def ethernet_lines(d):
         "",
         "/* Ethernet filaire (voir boards/%s.json). BOARD_HAS_ETHERNET garde le code reseau. */" % d["id"],
         "#define BOARD_HAS_ETHERNET   1",
-        '#define ETH_PHY_MODEL        "%s"' % eth.get("phy", "LAN8720"),
+        "#define ETH_IS_OPENETH       0",
+        '#define ETH_PHY_MODEL        "%s"' % phy,
         "#define ETH_MDC_GPIO         %d" % int(eth.get("mdc", 23)),
         "#define ETH_MDIO_GPIO        %d" % int(eth.get("mdio", 18)),
         "#define ETH_PHY_POWER_GPIO   %d" % int(eth.get("phy_power", -1)),
@@ -116,6 +137,15 @@ def radio_table_lines(d, primary, bands):
     return L
 
 
+# Frequence du bus SPI du CC1101. Mesure du 2026-11-29 (docs/MESURES-RF.md) : a 6 MHz demandes
+# (5,71 MHz reels sur l'ESP32), une ecriture EN RAFALE (file d'emission, PATABLE) sort avec environ
+# deux octets sur trois decales d'un bit, sur un montage a fils comme sur le circuit de la Super ;
+# juste de 1 a 5 MHz. Les registres, relus apres ecriture, ne le montrent pas, et la file ne se
+# relit pas : rien ne signale le defaut. Le bus ne transporte que des reglages et de courtes
+# trames, la vitesse n'apporte rien : 1 MHz quand la carte ne declare rien. Une carte qui declare
+# plus (spi_freq_hz dans son fichier) le fait sur sa propre mesure, a noter dans son _comment.
+SPI_FREQ_DEFAULT_HZ = 1_000_000
+
 def header(d):
     ui = d.get("ui", {})
     radio = pick_radio(d)
@@ -127,7 +157,7 @@ def header(d):
     b = bands[band]
     # SPI2_HOST existe sur l'ESP32 comme sur l'ESP32-S3 ; VSPI/HSPI_HOST ont
     # disparu sur le S3. Un seul hote, valable partout, evite le #if par puce.
-    freq = int(d.get("spi_freq_hz", 6_000_000))
+    freq = int(d.get("spi_freq_hz", SPI_FREQ_DEFAULT_HZ))
     ws2812 = 1 if ui.get("led_ws2812", False) else 0
     L = [
         "/* ENGENDRE par tools/gen_board.py depuis boards/%s.json. Ne pas modifier. */" % d["id"],
@@ -170,7 +200,72 @@ def header(d):
     return "\n".join(L) + "\n"
 
 
+# ── Budgets memoire, deduits de la RAM que la carte declare ──
+# Le firmware n'active pas la PSRAM : toute la memoire utilisable est la RAM INTERNE de la
+# puce. Au demarrage, il en reste 186 Ko sur ESP32, 150 Ko sur ESP32-S3 et 130 Ko sur ESP32-C3
+# (idf.py size et sonde au demarrage, 2026-11-14). Les valeurs par defaut d'ESP-IDF laissent au
+# pire 32 tampons Wi-Fi de reception (~54 Ko), 32 d'emission (~51 Ko) et 5 760 o d'envoi plus
+# 5 760 o de fenetre par socket TCP : plus que tout le tas libre une fois le Wi-Fi, le web, le
+# TLS et la radio en route. Mesure du 2026-11-13 sur l'ATOM (HA en mqtts, cloud, ecoute RF
+# permanente, journal web suivi toutes les 2 s) : defaut = 1 937 refus de tampons Wi-Fi, web
+# sourd 8 min ; borne = 0 refus, 28 a 40 Ko libres. Les enregistrements TLS sortants sont
+# ramenes a 2 Ko pour tenir dans le tampon d'envoi TCP borne (sinon l'ecriture restait bloquee
+# 10 s et la connexion se refaisait en boucle).
+# Emission ramenee de 16 a 8 tampons, sans agregation (AMPDU) : mesure du 2026-11-15 sur l'ATOM
+# (deux volets, cloud, points 6 et 7 du portail), un STOP faisait tomber le libre de 27 a 11 Ko,
+# et des commandes enchainees jusqu'a 152 o : les deux liaisons MQTT tombaient. La trace des
+# allocations du creux montre 13 tampons Wi-Fi d'emission de 1 696 o tenus en meme temps
+# (esf_buf_alloc_dynamic), soit 22 Ko. Un tampon refuse n'est pas une perte : TCP reemet.
+# Reception ramenee de 16 a 8 tampons pour la meme raison : la trace en montrait jusqu'a 17
+# tenus en tout, emission et reception comptees ensemble.
+# TCP rendu a 4 segments (envoi et fenetre, la valeur d'ESP-IDF) : avec 2, moins de 4 segments
+# sont en vol, donc jamais 3 accuses en double, donc pas de retransmission rapide. Chaque paquet
+# perdu attend l'expiration (1 s et plus, doublee a chaque perte). Sur le Wi-Fi du VLAN 20 (10 a
+# 20 % de pertes au ping chez les voisins aussi), mesure du 2026-11-15 sur l'ATOM : avec 2
+# segments, chaque abonnement bloquait 10 s, les deux liaisons tombaient pendant 5 tours de
+# commandes simultanees sur 3 volets, et le web ne repondait plus a 2 tours sur 5. Avec 4 : deux
+# passages de 5 tours, aucune coupure, web toujours present, libre au plus bas 10 Ko.
+NET_BUDGET_INTERNAL_RAM = {
+    "CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM": 8,
+    "CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM": 8,
+    "CONFIG_ESP_WIFI_AMPDU_TX_ENABLED": 0,
+    "CONFIG_LWIP_TCP_SND_BUF_DEFAULT": 5760,   # 4 segments de 1 440 o
+    "CONFIG_LWIP_TCP_WND_DEFAULT": 5760,
+    "CONFIG_MBEDTLS_SSL_OUT_CONTENT_LEN": 2048,
+}
+
+
+def sdkconfig_lines(d, src):
+    """Fragment sdkconfig de la carte, ajoute a sdkconfig.defaults par CMakeLists.txt."""
+    if not isinstance(d.get("psram"), bool):
+        raise SystemExit("psram (true ou false) non declare dans %s : la memoire de la carte "
+                         "decide de ses budgets reseau" % d["id"])
+    L = ["# Engendre par tools/gen_board.py depuis %s : ne pas editer." % src,
+         "# Budgets reseau bornes a la RAM interne (voir NET_BUDGET_INTERNAL_RAM)."]
+    if d["psram"]:
+        L.append("# PSRAM presente sur la carte mais pas activee par le firmware : la RAM "
+                 "interne seule compte. L'activer (mode quad ou octal du module) est a valider "
+                 "sur la carte avant d'elargir ces budgets.")
+    # 0 = option desactivee : Kconfig l'ecrit « is not set », pas « =0 »
+    L += ["# %s is not set" % k if v == 0 else "%s=%d" % (k, v) for k, v in NET_BUDGET_INTERNAL_RAM.items()]
+    return "\n".join(L) + "\n"
+
+
+def write_if_changed(path, text):
+    try:
+        if open(path, encoding="utf-8").read() == text:
+            return  # inchange : ne pas toucher au fichier, sinon tout recompile
+    except FileNotFoundError:
+        pass
+    open(path, "w", encoding="utf-8").write(text)
+
+
 if __name__ == "__main__":
+    # gen_board.py <carte.json> <board_pins.h>           (composant main, a la configuration)
+    # gen_board.py --sdkconfig <carte.json> <fragment>   (CMakeLists.txt racine, avant project())
+    if len(sys.argv) == 4 and sys.argv[1] == "--sdkconfig":
+        write_if_changed(sys.argv[3], sdkconfig_lines(json.load(open(sys.argv[2], encoding="utf-8")), sys.argv[2]))
+        sys.exit(0)
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
     d = json.load(open(sys.argv[1], encoding="utf-8"))

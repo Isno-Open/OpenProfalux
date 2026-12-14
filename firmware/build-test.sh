@@ -7,7 +7,8 @@
 # devient "<prochaine release>-<label>", ex. 0.2.12-test9, affichee au boot et dans l'UI.
 #
 # Usage :
-#   ./build-test.sh <label>        # le label doit contenir "test", ex. test9
+#   ./build-test.sh <label>                # toutes les cartes ; le label doit contenir "test", ex. test9
+#   ./build-test.sh <label> <carte>...     # seulement ces cartes (noms de boards/), ex. m5-atom-lite
 #
 # Produit dans ./release-test/ :
 #   openprofalux-<carte>-<label>.bin        app seule, pour l'onglet OTA du boitier / HA
@@ -30,6 +31,15 @@ BASE="$(grep -oE '"[0-9]+\.[0-9]+\.[0-9]+"' CMakeLists.txt | head -1 | tr -d '"'
 NEXT="$(python3 -c "v='$BASE'.split('.'); v[-1]=str(int(v[-1])+1); print('.'.join(v))")"
 FULL="${NEXT}-${LABEL}"
 export OPF_VERSION="$FULL"
+# Commit construit, lu ICI (hors conteneur) : la pre-release doit pointer sur lui. Sans --target,
+# gh cree le tag sur la branche par defaut, et le tag ne designait pas la source des binaires
+# construits depuis une branche de test (revue de la PR #70). Vide hors depot git.
+OPF_COMMIT="${OPF_COMMIT:-$(git rev-parse HEAD 2>/dev/null || true)}"
+export OPF_COMMIT
+
+# L'interface web (ui/, Vue) se construit ICI, hors du conteneur ESP-IDF qui n'a pas Node :
+# tools/build_ui.sh (npm, sinon Docker). Le conteneur la trouve ensuite dans ui/dist.
+if [ "${OPF_UI_BUILT:-0}" != "1" ]; then ../tools/build_ui.sh; export OPF_UI_BUILT=1; fi
 
 # Deux facons d'executer, pour la meme sortie : un environnement ESP-IDF v6.1 actif, ou a
 # defaut le conteneur officiel (meme version que la CI). OPF_VERSION est passe au conteneur.
@@ -37,28 +47,53 @@ if ! command -v idf.py >/dev/null; then
   [ "${ISNO_NO_DOCKER:-0}" = "1" ] && { echo "idf.py absent et docker interdit"; exit 1; }
   command -v docker >/dev/null || { echo "ni idf.py ni docker : active l'environnement ESP-IDF v6.1"; exit 1; }
   echo ">> idf.py absent, on passe par ${IDF_IMAGE:-espressif/idf:v6.1}"
-  exec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e OPF_VERSION="$FULL" \
+  exec docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e OPF_UI_BUILT=1 -e OPF_VERSION="$FULL" -e OPF_COMMIT="$OPF_COMMIT" \
+    -e OPF_SDKCONFIG_EXTRA="${OPF_SDKCONFIG_EXTRA:-}" \
     -v "$(cd .. && pwd)":/project -w /project/firmware \
     "${IDF_IMAGE:-espressif/idf:v6.1}" bash build-test.sh "$@"
 fi
 
 REL="$(pwd)/release-test"; mkdir -p "$REL"
 echo ">> version embarquee : $FULL"
-for f in ../boards/*.json; do
+# Cartes demandees apres le label, sinon toutes : un essai sur UN boitier ne construit que lui.
+shift
+if [ "$#" -gt 0 ]; then
+  BOARDS=()
+  for b in "$@"; do
+    [ -f "../boards/$b.json" ] || { echo "carte inconnue : $b (voir ../boards/)"; exit 1; }
+    BOARDS+=("../boards/$b.json")
+  done
+else
+  BOARDS=(../boards/*.json)
+fi
+# Fragment de configuration en plus de sdkconfig.defaults, pour une build de diagnostic
+# (ex. OPF_SDKCONFIG_EXTRA=test/heapdiag/sdkconfig.heapdiag, ou plusieurs : a;b). Vide = build normale.
+DEFAULTS_ARG=""
+if [ -n "${OPF_SDKCONFIG_EXTRA:-}" ]; then
+  IFS=';' read -ra FRAGS <<< "$OPF_SDKCONFIG_EXTRA"   # plusieurs fragments : a;b
+  for frag in "${FRAGS[@]}"; do [ -f "$frag" ] || { echo "fragment introuvable : $frag"; exit 1; }; done
+  DEFAULTS_ARG="-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;$OPF_SDKCONFIG_EXTRA"
+  echo ">> configuration en plus : $OPF_SDKCONFIG_EXTRA"
+fi
+for f in "${BOARDS[@]}"; do
   board="$(basename "$f" .json)"
   target="$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['mcu'])" "$f")"
   bdir="build-test-$board"
   echo ">> build $board ($target)"
   rm -rf "$bdir"
-  idf.py -B "$bdir" set-target "$target" >/dev/null
+  # -DBOARD des set-target : le sdkconfig nait avec le fragment de CETTE carte (gen_board.py --sdkconfig).
+  idf.py -B "$bdir" -DBOARD="$board" ${DEFAULTS_ARG:+"$DEFAULTS_ARG"} set-target "$target" >/dev/null
   idf.py -B "$bdir" -DBOARD="$board" build >/dev/null
   cp "$bdir/openprofalux.bin" "$REL/openprofalux-$board-$LABEL.bin"
   idf.py -B "$bdir" merge-bin -o "$REL/openprofalux-$board-$LABEL-full.bin" >/dev/null
   echo "   app=$(stat -c%s "$REL/openprofalux-$board-$LABEL.bin") o  full=$(stat -c%s "$REL/openprofalux-$board-$LABEL-full.bin") o"
 done
 
-echo "== binaires de test produits (version $FULL) =="; ls -la "$REL"/*.bin | awk '{print $5, $NF}'
+# Seulement les binaires de CE label : release-test garde ceux des labels precedents, et un joker
+# large les publiait tous dans la nouvelle pre-release (revue de la PR #70).
+MINE="$REL/openprofalux-*-$LABEL.bin $REL/openprofalux-*-$LABEL-full.bin"
+echo "== binaires de test produits (version $FULL) =="; ls -la $MINE | awk '{print $5, $NF}'
 echo "Publier en pre-release (exclue de /releases/latest, donc pas d'OTA auto) :"
 echo "  gh auth switch --user Shad107"
-echo "  gh release create v$FULL --prerelease --title v$FULL --notes 'build de test' $REL/openprofalux-*.bin"
-echo "  # ou, si la pre-release existe deja : gh release upload v$FULL $REL/openprofalux-*.bin --clobber"
+echo "  gh release create v$FULL --prerelease --title v$FULL --notes 'build de test' ${OPF_COMMIT:+--target $OPF_COMMIT} $MINE"
+echo "  # ou, si la pre-release existe deja : gh release upload v$FULL $MINE --clobber"

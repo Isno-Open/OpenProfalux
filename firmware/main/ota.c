@@ -9,14 +9,20 @@
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
 #include "esp_https_ota.h"
+#include "tls_pool.h"
+#include <esp_heap_caps.h>
+#include "memprobe.h"
+#include "mqtt_bridge.h"   /* pause du cloud pendant la mise a jour (memoire) */
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
 #include "esp_system.h"
 #include "nvs.h"
 #include "ota_rollback.h"
+#include "github_tag.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "github_tag.h"
 
 _Static_assert(ORB_NEW == ESP_OTA_IMG_NEW && ORB_PENDING_VERIFY == ESP_OTA_IMG_PENDING_VERIFY &&
                ORB_VALID == ESP_OTA_IMG_VALID && ORB_INVALID == ESP_OTA_IMG_INVALID &&
@@ -144,11 +150,12 @@ esp_err_t ota_upload_begin(size_t total_bytes)
     /* En essai, esp_ota_begin refuse toute ecriture (ESP_ERR_OTA_ROLLBACK_INVALID_STATE) :
      * qui envoie une mise a jour a montre que la version actuelle tourne, on la valide. */
     validate_if_on_trial("nouvelle mise a jour");
+    mqtt_cloud_pause();   /* ~25 Ko rendus : sinon l'envoi s'interrompait (voir mqtt_bridge.c) */
     previous_erased();   /* esp_ota_begin efface l'autre partition */
     update_partition = esp_ota_get_next_update_partition(NULL);
-    if (!update_partition) return ESP_FAIL;
+    if (!update_partition) { mqtt_cloud_resume(); return ESP_FAIL; }
     esp_err_t err = esp_ota_begin(update_partition, total_bytes, &update_handle);
-    if (err != ESP_OK) { ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); return err; }
+    if (err != ESP_OK) { ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); mqtt_cloud_resume(); return err; }
     xSemaphoreTake(ota_mutex, portMAX_DELAY);
     status.state = OTA_STATE_RECEIVING; status.total_bytes = total_bytes; status.written_bytes = 0;
     strncpy(status.message, "receiving", sizeof(status.message) - 1);
@@ -191,18 +198,57 @@ fail:
     status.state = OTA_STATE_FAILED;
     strncpy(status.message, esp_err_to_name(err), sizeof(status.message) - 1);
     xSemaphoreGive(ota_mutex);
+    mqtt_cloud_resume();
     return err;
 }
 
 esp_err_t ota_upload_abort(void)
 {
     esp_ota_abort(update_handle);
+    mqtt_cloud_resume();
     xSemaphoreTake(ota_mutex, portMAX_DELAY);
     status.state = OTA_STATE_IDLE;
     strncpy(status.message, "aborted", sizeof(status.message) - 1);
     xSemaphoreGive(ota_mutex);
     return ESP_OK;
 }
+
+/* Suivi du telechargement depuis une URL (bouton de HA, « Installer depuis GitHub ») : appele a
+ * chaque morceau, au debut et a l'echec. Le suiveur decide seul de ce qu'il publie. */
+static ota_progress_cb_t s_progress_cb = NULL;
+void ota_set_progress_cb(ota_progress_cb_t cb) { s_progress_cb = cb; }
+static void progress(void) {
+    if (s_progress_cb) s_progress_cb(status.state, status.written_bytes, status.total_bytes);
+}
+bool ota_busy(void) {
+    ota_status_t st = {0}; ota_get_status(&st);
+    return st.state == OTA_STATE_RECEIVING || st.state == OTA_STATE_VERIFYING
+        || st.state == OTA_STATE_APPLYING || st.state == OTA_STATE_REBOOTING;
+}
+
+/* Telechargement dans sa PROPRE tache : appele depuis un message MQTT, il tournait dans la tache du
+ * client ; mettre le cloud en pause (mqtt_cloud_pause) depuis la tache meme du client cloud l'aurait
+ * bloque (l'arret attend la fin de cette tache). */
+#define OTA_PULL_STACK 8192
+#define OTA_PULL_PRIO  5
+static void ota_pull_task(void *arg) {
+    char *url = (char *)arg;
+    esp_err_t err = ota_pull_from_url(url);
+    if (err != ESP_OK) ESP_LOGE(TAG, "ota_pull_from_url(%s) KO: %s", url, esp_err_to_name(err));
+    free(url);
+    vTaskDelete(NULL);
+}
+bool ota_pull_async(const char *url) {
+    char *dup = url ? strdup(url) : NULL;
+    if (dup && xTaskCreate(ota_pull_task, "ota_pull", OTA_PULL_STACK, dup, OTA_PULL_PRIO, NULL) == pdPASS) return true;
+    free(dup);
+    return false;
+}
+
+/* Taille d'un morceau du telechargement (requete Range). Assez petit pour que le serveur ne
+ * puisse pas l'envoyer en un enregistrement TLS de 16 Ko ; assez grand pour que les ~320
+ * requetes d'une image de 1,3 Mo restent rapides sur une connexion gardee ouverte. */
+#define OTA_RANGE_BYTES 4096
 
 esp_err_t ota_pull_from_url(const char *url)
 {
@@ -211,20 +257,43 @@ esp_err_t ota_pull_from_url(const char *url)
     esp_http_client_config_t http_cfg = { .url = url, .crt_bundle_attach = esp_crt_bundle_attach,
                                           .timeout_ms = 15000, .keep_alive_enable = true,
                                           .buffer_size = 4096, .buffer_size_tx = 1024 };
-    esp_https_ota_config_t ota_cfg = { .http_config = &http_cfg };
+    /* Telechargement PAR MORCEAUX (issue #163). Le serveur de fichiers de GitHub envoie des
+     * enregistrements TLS de 16 400 octets et ignore l'extension max_fragment_length : avec les
+     * tampons dynamiques de mbedTLS, chacun demande ~16,7 Ko d'un seul tenant, que l'ESP32 de
+     * l'ATOM Lite ne trouve plus au bout de quelques enregistrements (mesure du 2026-12-01 :
+     * calloc de 16 749 o refuse, la mise a jour s'arretait a 62 980 o, sans message). Une requete
+     * Range de OTA_RANGE_BYTES arrive en enregistrements de 1 395 o au plus (trace du meme jour). */
+    esp_https_ota_config_t ota_cfg = { .http_config = &http_cfg,
+                                       .partial_http_download = true, .max_http_request_size = OTA_RANGE_BYTES };
     esp_https_ota_handle_t handle = NULL;
     validate_if_on_trial("nouvelle mise a jour");   /* comme ota_upload_begin */
+    mqtt_cloud_pause();   /* comme ota_upload_begin : la memoire du telechargement TLS */
     previous_erased();
+    /* Tour de poignee de main (tls_pool.h), tenu tout le telechargement : en cas de succes, le
+     * boitier redemarre ; chaque sortie en echec le rend. */
+    bool turn = tls_turn_take(TLS_TURN_WAIT_MS);
     esp_err_t err = esp_https_ota_begin(&ota_cfg, &handle);
-    if (err != ESP_OK) { status.state = OTA_STATE_FAILED; return err; }
+    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
     status.state = OTA_STATE_RECEIVING;
     status.total_bytes = esp_https_ota_get_image_size(handle);
-    while ((err = esp_https_ota_perform(handle)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS)
+    status.written_bytes = 0;
+    progress();
+    while ((err = esp_https_ota_perform(handle)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
         status.written_bytes = esp_https_ota_get_image_len_read(handle);
-    if (!esp_https_ota_is_complete_data_received(handle)) { esp_https_ota_abort(handle); status.state = OTA_STATE_FAILED; return err; }
+        progress();   /* le suiveur ne publie qu'a chaque pas (ha_update.h) */
+    }
+    if (!esp_https_ota_is_complete_data_received(handle)) {
+        /* La memoire au moment de l'arret : c'est elle qui a donne la cause de l'issue #163. */
+        tls_pool_stats_t ps; tls_pool_stats(&ps);
+        ESP_LOGE(TAG, "telechargement interrompu a %d o : err %s, libre interne %u, plus grand bloc %u, reserve %u/%u (min %u), debordements %u",
+                 esp_https_ota_get_image_len_read(handle), esp_err_to_name(err),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 (unsigned)ps.free_now, (unsigned)ps.size, (unsigned)ps.free_min, (unsigned)ps.spills);
+        esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
     err = esp_https_ota_finish(handle);
-    if (err != ESP_OK) { status.state = OTA_STATE_FAILED; return err; }
+    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
     status.state = OTA_STATE_REBOOTING;
+    progress();   /* fin de l'installation, publiee AVANT le redemarrage (voir on_ota_progress) */
     vTaskDelay(pdMS_TO_TICKS(3000));
     esp_restart();
     return ESP_OK;
@@ -238,6 +307,10 @@ const char *ota_latest_url(void)     { return s_latest_url; }
 static volatile uint32_t s_check_n = 0;   /* l'UI y voit la fin d'une verification demandee */
 uint32_t ota_check_count(void)       { return s_check_n; }
 
+/* Au-dela, "tag_name" n'est plus attendu : la reponse est jugee mauvaise. Il arrive dans les
+ * premiers centaines d'octets de la reponse de l'API. */
+#define GITHUB_READ_MAX 8192
+
 esp_err_t ota_check_github(void)
 {
     /* ⚠️ L'adresse doit être la définitive : cette fonction lit la réponse avec
@@ -247,31 +320,38 @@ esp_err_t ota_check_github(void)
      * vérification échouait en silence et l'entité de mise à jour côté HA ne voyait plus
      * jamais de nouvelle version. Le téléchargement lui-même (esp_https_ota) suit les
      * redirections, y compris celle de GitHub vers objects.githubusercontent.com. */
+    /* Lecture par petits morceaux : on ne cherche que "tag_name", qui arrive tot dans le JSON.
+     * Avant, 4 Ko de tampon de reception + 6 Ko pour la reponse, pris d'un coup 30 s apres le
+     * demarrage : sur l'ATOM, ces ~11 Ko manquaient au reste (mesure le 2026-11-13). */
     esp_http_client_config_t cfg = {
         .url = "https://api.github.com/repos/Isno-Open/OpenProfalux/releases/latest",
         .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms = 10000, .buffer_size = 4096, .buffer_size_tx = 1024,
+        .timeout_ms = 10000, .buffer_size = 1024, .buffer_size_tx = 512,
         .user_agent = "OpenProfalux-OTA",   /* l'API GitHub exige un User-Agent */
     };
+    memtrace_window("github", 6000, false);   /* build de diagnostic seulement (memprobe.h) */
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return ESP_FAIL;
+    /* Tour de poignee de main (tls_pool.h), tenu toute la verification (quelques secondes). */
+    bool turn = tls_turn_take(TLS_TURN_WAIT_MS);
     esp_err_t err = esp_http_client_open(c, 0);
-    if (err != ESP_OK) { esp_http_client_cleanup(c); s_check_n++; return err; }
+    if (err != ESP_OK) { esp_http_client_cleanup(c); if (turn) tls_turn_give(); s_check_n++; return err; }
     esp_http_client_fetch_headers(c);
-    char *buf = malloc(6144);
-    if (!buf) { esp_http_client_close(c); esp_http_client_cleanup(c); s_check_n++; return ESP_ERR_NO_MEM; }
-    int total = 0, r;
-    while (total < 6143 && (r = esp_http_client_read(c, buf + total, 6143 - total)) > 0) total += r;
-    buf[total > 0 ? total : 0] = 0;
+    github_tag_t st; github_tag_init(&st);
+    char chunk[256];
+    size_t total = 0;
+    while (total < GITHUB_READ_MAX) {
+        int r = esp_http_client_read(c, chunk, sizeof(chunk));
+        if (r <= 0) break;
+        total += (size_t)r;
+        if (github_tag_feed(&st, chunk, (size_t)r)) break;
+    }
+    const char *tag = st.tag;
     esp_http_client_close(c); esp_http_client_cleanup(c);
-    /* tag_name arrive tot dans le JSON -> recherche legere (pas de gros parse). URL par convention. */
+    if (turn) tls_turn_give();
     esp_err_t rc = ESP_FAIL;
-    char *t = strstr(buf, "\"tag_name\":\"");
-    if (t) {
-        t += strlen("\"tag_name\":\"");
-        char *e = strchr(t, '"');
-        if (e && (e - t) < 20) {
-            char tag[24]; size_t nn = (size_t)(e - t); memcpy(tag, t, nn); tag[nn] = 0;
+    if (tag[0]) {
+        {   /* bloc garde tel quel : meme construction de l'adresse qu'avant */
             strlcpy(s_latest_ver, tag[0] == 'v' ? tag + 1 : tag, sizeof(s_latest_ver));
             /* Asset de CETTE carte : scripts/release.sh nomme chaque binaire
              * openprofalux-<carte>-ota.bin, <carte> etant l'id de boards/<carte>.json,
@@ -283,7 +363,6 @@ esp_err_t ota_check_github(void)
             rc = ESP_OK;
         }
     }
-    free(buf);
     ESP_LOGI(TAG, "GitHub latest=%s url=%s", s_latest_ver, s_latest_url[0] ? s_latest_url : "(?)");
     s_check_n++;
     return rc;

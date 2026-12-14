@@ -123,6 +123,39 @@ Contraintes de bus relevees sur ce cablage Dupont :
 - Le filtre anti-glitch RMT de l'ESP32 plafonne a **3187 ns** (8 bits d'horloge
   APB). Au-dela, `rmt_receive()` echoue avec `ESP_ERR_INVALID_ARG`.
 
+## Bus SPI : 1 MHz, mesure du 2026-11-29
+
+Mesure faite a l'antenne, avec une cle RTL-SDR et `rtl_433` comme recepteur independant, sur deux
+boitiers d'un testeur : un ESP32 DevKit relie par fils a un module CC1101 (`external`) et une
+carte Super (circuit imprime, ESP32-S3). Le firmware emettait des trames io-homecontrol, qui
+passent par la file d'emission du CC1101 (ecriture SPI en rafale), et des trames Profalux, qui
+sortent par la broche GDO0.
+
+| Bus demande | Trames io decodees | Octets de la file intacts | Trame Profalux |
+|---|---|---|---|
+| 1 MHz | 16 sur 16 | 560 sur 560 | juste |
+| 2 MHz | 16 sur 16 | 560 sur 560 | juste |
+| 3 MHz (2,96 reels) | 16 sur 16 | 560 sur 560 | juste |
+| 4 MHz | 16 sur 16 | 560 sur 560 | juste |
+| 5 MHz | 15 sur 16 | 560 sur 560 | juste |
+| 6 MHz (5,71 reels) | 0 sur 16 | 193 sur 560 | juste |
+
+Sur la carte Super : 0 trame sur 12 a 6 MHz, 11 sur 11 captees a 1 MHz.
+
+- A 6 MHz, environ deux octets sur trois sortent decales d'un bit (`(octet << 1) | bit de poids
+  fort du suivant`), et pas les memes d'une repetition a l'autre. La synchro, qui vient des
+  registres, reste juste.
+- Le defaut n'est pas propre au cablage a fils : la carte Super l'a aussi.
+- Rien ne le signale cote boitier : `spi_retries` et `spi_fails` restent a 0, la puce passe en
+  emission puis revient au repos. La file d'emission ne se relit pas.
+- Les trames OOK emises par GDO0 ne sont pas touchees, quelle que soit la vitesse.
+- La carte `d1-mini` avait deja releve ce symptome le 2026-10-10 (voir son fichier de carte).
+
+Consequence : toutes les cartes de `boards/` sont a 1 MHz, et `tools/gen_board.py` prend 1 MHz
+quand une carte ne declare rien. Une carte qui veut plus le declare dans son fichier, sur sa mesure.
+Une emission par la file du CC1101 ne se valide qu'avec un recepteur independant, pas avec la
+trace du boitier.
+
 ## Etat
 
 | Point | Statut |

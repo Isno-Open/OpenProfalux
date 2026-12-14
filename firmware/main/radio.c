@@ -222,7 +222,12 @@ int radio_tx_ook_pulses(uint32_t freq_khz, const uint8_t *levels, const uint32_t
     char detail[64];
     snprintf(detail, sizeof(detail), "%d impulsions, porteuse demandee %u kHz", n, (unsigned)freq_khz);
     trace_ook_tx("OOK (impulsions)", r, detail);
-    cc1101_set_freq_khz(back);   /* retablit la porteuse de cette radio, quoi qu'il arrive */
+    /* retablit la porteuse de cette radio, quoi qu'il arrive. Un echec n'est plus avale : la radio
+     * resterait a freq_khz alors que l'emission se disait reussie (revue de la PR #86). */
+    if (cc1101_set_freq_khz(back) != 0) {
+        ESP_LOGE(TAG, "radio %d : porteuse %u kHz non retablie apres l'emission OOK", idx, (unsigned)back);
+        r = -1;
+    }
     cc1101_select(prev);         /* rend la main a la radio primaire (868) */
     xSemaphoreGive(s_mtx);
     s_paused = was;
@@ -720,6 +725,9 @@ void radio_start(radio_frame_cb_t cb) {
     io_trace_start_autoflush();   /* les emissions OOK tracent sans ecrire en fichier elles-memes */
     if (!s_mtx) radio_init();
     s_cb = cb; s_run = true;
+    /* 4096 et non 3072 : la reduction de main (marge minimale mesuree 3072 o sur 4096, ATOM Lite,
+     * 2026-11-14) a ete mesuree SANS la fenetre d'ecoute io, qui ajoute dans cette tache une trame,
+     * son hexadecimal et des journaux a nombreux arguments. A remesurer avant de redescendre. */
     xTaskCreate(rx_task, "radio_rx", 4096, NULL, 5, NULL);
     ESP_LOGI(TAG, "RX permanent demarre (arbitrage RX/TX par mutex, fenetre %d ms)", RX_WINDOW_MS);
 }

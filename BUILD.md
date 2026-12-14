@@ -15,13 +15,33 @@ inconnue fait échouer la configuration, elle ne compile pas avec de mauvaises b
 | `arduino-nano-esp32` | Arduino Nano ESP32 + CC1101 externe (SPI sur D10-D13, GDO0 sur D2) | `esp32s3` |
 | `xiao-esp32c3` | Seeed XIAO ESP32C3 + CC1101 868 externe (module M115 soudé) | `esp32c3` |
 
+La mémoire de la carte décide aussi de ses budgets réseau (tampons Wi-Fi, tampons TCP,
+taille des enregistrements TLS) : chaque carte déclare `psram`, et `tools/gen_board.py
+--sdkconfig` en engendre un fragment ajouté à `sdkconfig.defaults` avant la configuration.
+Le firmware n'active pas la PSRAM : toutes les cartes ont aujourd'hui les budgets de la RAM
+interne, mesurés sur l'ATOM. Passer `-DBOARD` **dès le `set-target`** : c'est là que le
+`sdkconfig` naît, et un build ultérieur ne réécrit pas ces valeurs. La CI vérifie que le
+fragment de chaque carte se retrouve dans son `sdkconfig`.
+
 ## Compiler
 
 ESP-IDF **v6.1** : depuis la migration du 2026-09-27, le dépôt ne compile plus en v5.
 
+**D'abord l'interface web.** Elle vit dans `ui/` (Vue 3, TypeScript et Vite) et se construit dans `ui/dist`,
+que le firmware compresse et embarque, après vérification des types. Depuis la racine du dépôt :
+
+```bash
+tools/build_ui.sh
+```
+
+Le script prend `npm` s'il est installé (Node 22.12 ou plus récent), sinon Docker (`node:22.23.3-alpine`) :
+rien à installer de plus. À refaire après chaque modification de `ui/` ou de `firmware/main/web/`
+(`profiles.json`). Sans elle, la configuration CMake s'arrête et rappelle la commande. Sous Windows sans
+Docker : `cd ui`, `npm ci`, `npm run build`. Pour travailler sur l'interface, voir `ui/README.md`.
+
 ```bash
 docker run --rm -v "$PWD":/project -w /project/firmware espressif/idf:v6.1 bash -c "
-    idf.py -B build-isno-super set-target esp32s3
+    idf.py -B build-isno-super -DBOARD=isno-super set-target esp32s3
     idf.py -B build-isno-super -DBOARD=isno-super build
 "
 ```
@@ -33,7 +53,7 @@ Ou via docker compose, qui construit l'image depuis `Dockerfile.esp-idf` :
 
 ```bash
 docker compose run --rm esp-idf bash -c "
-    idf.py -B build-isno-super set-target esp32s3
+    idf.py -B build-isno-super -DBOARD=isno-super set-target esp32s3
     idf.py -B build-isno-super -DBOARD=isno-super build
 "
 ```
@@ -43,6 +63,8 @@ de `boards/` : voir `.github/workflows/firmware.yml`.
 
 ## Builds de test (version identifiable)
 
+`build-test.sh` et `build-release.sh` construisent l'interface eux-mêmes (`tools/build_ui.sh`) avant le firmware.
+
 Une build de test doit s'annoncer avec une version **distincte de la release**, sinon le
 testeur voit le même `0.2.11` que l'ancienne version et ne peut pas vérifier son flash.
 
@@ -51,7 +73,7 @@ version `<prochaine release>-<label>` (ex. `0.2.12-test9`), affichée au boot et
 l'en-tête de l'UI.
 
 ```bash
-./build-test.sh test9
+./firmware/build-test.sh test9
 ```
 
 Produit dans `firmware/release-test/` : `openprofalux-<carte>-test9.bin` (app seule, pour
@@ -76,15 +98,40 @@ ne convient pas, il ne connaît que le nom par défaut `dependencies.lock`. La C
 un build a dû créer ou recalculer l'un de ces fichiers (manifeste `idf_component.yml`
 modifié, nouvelle puce) : commettre celui qu'elle affiche.
 
-## Flasher + console série
+## Flasher
 
-Décommenter la section `devices:` de `docker-compose.yml` et ajuster le port.
+Docker, ci-dessus, sert à **compiler**. Pour **flasher**, il faut un outil sur la machine
+reliée à l'ESP32 en USB : `idf.py`/`esptool` vivent dans le conteneur, pas sur l'hôte.
+
+Le plus simple, **sans rien compiler** : prendre le binaire prêt à l'emploi de la
+[dernière release](https://github.com/Isno-Open/OpenProfalux/releases)
+(`openprofalux-<carte>-<version>-full.bin`, image complète à flasher à 0x0) et le poser
+avec esptool :
+
+```bash
+pip install esptool
+esptool --port /dev/ttyUSB0 write-flash 0x0 openprofalux-<carte>-full.bin
+# Windows : --port COM3 ; macOS : --port /dev/cu.usbserial-XXXX
+```
+
+Si on a compilé soi-même **avec un ESP-IDF installé en local** (hors Docker) :
+
+```bash
+idf.py -B build-<carte> -p /dev/ttyUSB0 flash monitor
+```
+
+Flasher **à travers** le conteneur est possible mais fragile (il faut passer l'USB :
+décommenter la section `devices:` de `docker-compose.yml`, et ça ne fonctionne quasiment
+pas hors Linux, Docker Desktop ne relayant pas l'USB) :
 
 ```bash
 docker compose run --rm esp-idf bash -c "
     idf.py -B build-isno-super -p /dev/ttyUSB0 flash monitor
 "
 ```
+
+**Mises à jour ensuite** : par **OTA** depuis l'interface web (onglet OTA), sans câble ni
+Docker.
 
 ## Setup MQTT côté HA (pré-requis)
 
@@ -102,9 +149,9 @@ mqtt:
 2. Aucun WiFi configuré → point d'accès **ouvert** `OpenProfalux_XXXX` (fin de la MAC)
 3. Se connecter : le portail captif ouvre la page de configuration (sinon http://192.168.4.1)
 4. Configurer :
-   - onglet **Wi-Fi** : SSID + password, nom du boîtier (=ex `volet_chambre_invitee`, facultatif)
+   - onglet **Réseau › Wi-Fi** : SSID + password, nom du boîtier (=ex `volet_chambre_invitee`, facultatif)
    - ESP32 reboot → connect WiFi, à l'adresse affichée (`http://<nom>.local`)
-   - onglet **MQTT** : broker URI (=`mqtt://192.168.1.x:1883`)
+   - onglet **Réseau › MQTT** : broker URI (=`mqtt://192.168.1.x:1883`)
 5. ESP32 reboot → connect MQTT → HA discovery auto
 
 ## Debug depuis mon côté (=via MQTT)

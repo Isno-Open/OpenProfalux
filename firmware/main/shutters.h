@@ -7,9 +7,12 @@
 #define SHUTTERS_H
 
 #include <stdbool.h>
+#include <stddef.h>
+#include "esp_err.h"
 #include <stdint.h>
 #include <time.h>
 #include "io/io_store.h"   /* io_profile_t : edition PAR APPAREIL du profil io capte (panneau avance) */
+#include "sched.h"   /* sched_target_kind_t (shutters_target_kind) */
 
 #define SH_MAX_VOLETS   24
 /* Longueur maximale (NUL compris) de la liste des membres d'une centrale, CSV
@@ -24,6 +27,12 @@
 
 /* Charge la config NVS + demarre la tache de suivi position. */
 void shutters_init(void);
+/* Tailles du ring RF et des sets de hops, DEDUITES de la RAM libre quand tout tourne (reseau,
+ * MQTT, serveur web) : a appeler une fois, au premier battement. Recharge alors le ring de la
+ * flash a sa taille. Avant cet appel, un petit ring garde les trames du demarrage. */
+void shutters_size_from_ram(void);
+/* Tailles retenues (publiees avec le battement). */
+void shutters_mem_sizes(int *ring, int *hops_cap);
 
 /* Commande : cmd = "up" | "down" | "stop" | "pos" (value = 0..100). Rejoue la trame + suit la position. */
 int  shutters_cmd(const char *id, const char *cmd, int value);
@@ -42,7 +51,17 @@ int  shutters_learn_assign(const char *id, const char *action, const char *bits)
 /* Cree un volet "virtuel PFX" a partir d'une identite 0x067 enrolee (pilote par generation,
  * pas rejeu) : apparait dans l'onglet Volets + cover HA. Retourne 0 si OK. */
 int  shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter);
-int  shutters_create_virtual_somfy(const char *id, uint32_t address);   /* volet Somfy RTS (adresse 24 bits, pas de capture) */
+/* Volet Somfy RTS (adresse 24 bits, pas de capture). Un nom deja pris est refuse : le reprendre
+ * remettait le code roulant a 1 (le moteur appaire ignorait alors toutes les commandes) ou
+ * convertissait un volet Profalux en Somfy. Seule exception, le meme volet Somfy a la meme adresse
+ * (formulaire renvoye) : accepte tel quel, code roulant garde. */
+typedef enum {
+    SH_SOMFY_CREATED = 0,
+    SH_SOMFY_INVALID,          /* nom vide, adresse nulle ou hors 24 bits, adresse reservee, plus de place */
+    SH_SOMFY_NAME_TOO_LONG,    /* ne tiendrait pas dans SH_ID_LEN : il serait tronque */
+    SH_SOMFY_NAME_TAKEN,       /* un autre appareil porte deja ce nom */
+} sh_somfy_create_t;
+sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address);
 int  shutters_create_io_volet(const char *id, uint32_t src);
 int  shutters_create_rejeu(const char *id, uint8_t type);                /* appareil a rejeu brut OOK (code fixe) */
 int  shutters_set_type(const char *id, uint8_t type);                    /* corrige le dev_type d'un appareil existant */
@@ -56,6 +75,8 @@ int  shutters_create_central(const char *id, const char *members_csv);
  * Suiveurs : volets simples seulement (ni zone, ni centrale) ; une zone ne suit rien.
  * Refuse (-1) sinon, *why (peut etre NULL) recevant la raison. */
 int  shutters_set_followers(const char *id, const char *members_csv, const char **why);
+/* Change les membres d'une centrale existante (pas de centrale membre, ni elle-meme). */
+int  shutters_set_central_members(const char *id, const char *members_csv, const char **why);
 int  shutters_reassign(const char *id, const char *from, const char *to);
 
 /* Calibration : temps de course. */
@@ -74,6 +95,8 @@ int  shutters_rename_volet(const char *old_id, const char *new_id);
 /* Ordre d'affichage dans l'UI : CSV d'ids dans l'ordre voulu. N'affecte QUE
  * l'affichage web (ni radio, ni pilotage, ni decouverte HA). */
 int  shutters_set_order(const char *ids_csv);
+/* Place un volet au rang `rank` (1..N) de l'ordre d'affichage, les autres renumerotes (portail). */
+int  shutters_set_rank(const char *id, int rank);
 
 /* Nommage d'une telecommande (serial -> nom). */
 int  shutters_remote_name(const char *serial, const char *name);
@@ -84,6 +107,7 @@ void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rs
 int  shutters_adopt(const char *id, const char *action, const char *serial, uint32_t hop);
 /* Volet cree depuis une telecommande du journal RF (derniere trame ▲ ■ ▼) ; learned = "up,stop,down". */
 int  shutters_create_volet_from_remote(const char *id, const char *serial, char *learned, size_t cap, const char **why);
+int  shutters_attach_remote(const char *id, const char *serial, char *learned, size_t cap, const char **why);
 /* Rejoue telle quelle une trame captee (serial+hop) depuis le journal RF (bouton "rejouer" du debug). */
 int  shutters_replay_frame(const char *serial, uint32_t hop);
 /* Journal RF pour /api/rf : la page [offset, offset + limit) des trames triees par date
@@ -92,15 +116,25 @@ int  shutters_replay_frame(const char *serial, uint32_t hop);
 typedef struct { char serial[SH_SERIAL_LEN]; uint32_t hop, t; uint8_t button; int8_t rssi; } shutters_rf_item_t;
 int  shutters_rf_page(int offset, int limit, shutters_rf_item_t *out, int *nout);
 
-/* JSON /api/status, alloue a sa taille : a liberer par l'appelant (NULL si plus de
- * memoire). Plus de tampon fixe : celui de 4 Ko tronquait l'etat au-dela de ~9 volets,
- * et l'UI recevait un JSON invalide. */
-char *shutters_status_json(void);
+/* Une construction JSON peut tomber pendant un pic de memoire passager : la verification GitHub
+ * (connexion TLS de plus) prend ~15 Ko pendant 2 a 3 s. Mesure sur l'ATOM Lite le 2026-11-14 :
+ * un 500 "mem" sur /api/status par verification. On reessaie donc le temps que le pic passe, en
+ * restant sous les 4 s apres lesquelles l'UI abandonne et compte le boitier comme injoignable. */
+#define SH_BUILD_RETRIES   10    /* 10 x 250 ms = 2,5 s au plus */
+#define SH_BUILD_RETRY_MS  250
+
+/* Recoit un morceau de reponse ; ESP_OK pour continuer. */
+typedef esp_err_t (*shutters_emit_t)(const char *buf, size_t len, void *ctx);
+/* JSON /api/status, envoye morceau par morceau a emit (un appareil a la fois) : le pic de memoire
+ * ne depend plus du nombre d'appareils (issue #137). ESP_ERR_NO_MEM si un morceau n'a pas pu etre
+ * construit malgre les reessais : la reponse est alors tronquee, a l'appelant d'abandonner. */
+esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx);
 
 /* ── Integration Home Assistant (MQTT) ── */
 /* Publie la discovery HA (1 cover par volet) + l'etat courant. A appeler apres connexion MQTT. */
 void shutters_mqtt_announce(const char *device);
 void shutters_mqtt_lost(void);   /* broker perdu -> statut hors ligne */
+void shutters_cloud_resync(void);   /* cloud (re)connecte : republie description + etat de chaque appareil */
 /* Export dataset slide : par telecommande, ses trames distinctes {hop, bouton, t} (tout brut). */
 typedef struct { uint32_t hop; uint32_t t; uint8_t button; } dframe_t;
 int  shutters_remote_count(void);
@@ -126,6 +160,12 @@ bool shutters_get_update_auto(void);
 /* Demande une verification tout de suite, en tache de fond (ne bloque pas l'appelant).
  * Fin observable par ota_check_count(). */
 void shutters_update_check_now(void);
+/* Une verification tourne (attente comprise). Une demande peut attendre jusqu'a quelques minutes
+ * qu'une connexion du cloud retombe (memoire) : l'interface suit ces deux etats au lieu de
+ * conclure a une panne d'Internet au bout d'un delai fixe. */
+bool shutters_update_checking(void);
+/* La verification attend la fin de la pointe de connexion du cloud, GitHub pas encore interroge. */
+bool shutters_update_waiting(void);
 
 /* ── Sauvegarde / restauration ── */
 /* Exporte toute la config (telecommandes + noms + trames de reference + calibration) en
@@ -146,5 +186,11 @@ bool     shutters_virt_serial_used(uint32_t serial);        /* serial 0x067 déj
 bool     shutters_heard_serial_used(uint32_t serial);       /* serial déjà entendu sur l'air (télécommande tierce) ? */
 bool     shutters_virt_name_for_serial(uint32_t serial, char *out, size_t cap); /* volet virtuel de ce serial */
 uint16_t shutters_virt_counter_for_serial(uint32_t serial); /* compteur du volet de ce serial (0 si aucun) */
+/* Nature d'une cible de la programmation horaire (voir sched_target_kind_t).
+ * Prend le verrou des volets : ne pas appeler depuis le code qui le tient deja. */
+sched_target_kind_t shutters_target_kind(const char *id);
 
 #endif
+/* Publications perdues faute de place dans la file differee (voir PUB_DEFER_BUDGET). */
+uint32_t shutters_pub_dropped(void);
+uint32_t shutters_pub_bytes(void);   /* octets en attente dans la file differee (diagnostic) */

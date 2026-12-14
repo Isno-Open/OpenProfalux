@@ -21,19 +21,44 @@
 #include "radio.h"
 #include "radio_profile.h"
 #include "wifi_bridge.h"
+#include "launcher_wifi.h"
 #include "mqtt_bridge.h"
+#include "mqtt_tls_policy.h"   /* mqtt_uri_is_tls */
+#include "tls_pool.h"
+#include "cloud_enroll.h"   /* cloud_want : gate d'activation du cloud (testée) */
 #include "shutters.h"
 #include "pfx_enrol.h"
 #include "web_ui.h"
 #include "ota.h"
+#include "sched_task.h"
 #include <esp_timer.h>
 #include <esp_mac.h>
 #include "mdns.h"
 #include "mdns_name.h"
 #include "esp_app_desc.h"   /* esp_app_get_description()->version = PROJECT_VER */
 #include "log_ring.h"
+#include "crash_trace.h"
+#include "memprobe.h"
 #include <esp_attr.h>     /* RTC_NOINIT_ATTR */
 #include <esp_system.h>   /* esp_reset_reason */
+#if CONFIG_HEAP_TASK_TRACKING
+#include <esp_heap_task_info.h>   /* build de diagnostic : test/heapdiag/sdkconfig.heapdiag */
+#include <esp_rom_sys.h>
+/* Chaque allocation refusee : taille, fonction et tache, notees ici (contexte de l'allocateur,
+ * donc rien qui alloue), puis le bilan par tache est ecrit par la boucle de fond. Un releve
+ * toutes les 20 s rate les creux de quelques secondes ; celui-ci tombe sur l'instant meme. */
+static volatile uint32_t s_fail_n, s_fail_size;
+static const char *volatile s_fail_fn;
+static char s_fail_task[16];
+static void on_alloc_failed(size_t size, uint32_t caps, const char *fn) {
+    s_fail_n++; s_fail_size = size; s_fail_fn = fn;
+    const char *t = pcTaskGetName(NULL);
+    strlcpy(s_fail_task, t ? t : "?", sizeof(s_fail_task));
+    esp_rom_printf("ALLOCFAIL n=%u size=%u caps=0x%x fn=%s task=%s libre=%u bloc=%u\n", (unsigned)s_fail_n,
+                   (unsigned)size, (unsigned)caps, fn ? fn : "?", s_fail_task,
+                   (unsigned)esp_get_free_heap_size(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+}
+#endif
 
 static const char *TAG = "main";
 static bool s_log_frames = false;   /* option UI "capture toutes les trames" (namespace cfg) */
@@ -49,23 +74,31 @@ static uint32_t s_freq_custom = 0;                      /* kHz, profil custom se
 
 /* Device name / config from NVS */
 static char s_device_name[32] = "volet_test";
-static char s_wifi_ssid[32]   = "";
-static char s_wifi_pass[64]   = "";
+/* 33 et 65 octets : un SSID de 32 caracteres ou une clef de 64 doivent tenir avec leur zero
+ * final, sinon nvs_get_str echoue et le boitier se croit sans reseau. */
+static char s_wifi_ssid[WIFI_SSID_BUF] = "";
+static char s_wifi_pass[WIFI_PASS_BUF] = "";
 static char s_mqtt_uri[160]   = "mqtt://ha.local:1883";
 static char s_mqtt_user[128]  = "";   /* certains brokers utilisent des tokens JWT longs */
 static char s_mqtt_pass[256]  = "";   /* HA peut generer des mdp broker >64 : marge (nvs_get_str echoue si buffer trop court -> champ vide -> 'not authorized'). Aligne sur OpenXtraflame. */
+static char s_mqtt_cloud_uri[160] = "";   /* broker cloud (mqtts://hote:8883) ; vide = cloud desactive (local seul) */
+static char s_cloud_dev_id[40]    = "";   /* device_id cloud = CN du certificat client (isolation ACL) ; vide = reprend le nom d'appareil */
+static uint8_t s_cloud_on         = 1;    /* interrupteur cloud (toggle UI) ; defaut 1 = actif si cloud_uri present */
 
 /* Load user config from NVS "cfg" namespace */
 static void load_config(void) {
     nvs_handle_t h;
-    if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_open(CFG_NS, NVS_READONLY, &h) != ESP_OK) return;
     size_t sz;
     sz = sizeof(s_device_name); nvs_get_str(h, "device", s_device_name, &sz);
-    sz = sizeof(s_wifi_ssid);   nvs_get_str(h, "wifi_ssid", s_wifi_ssid, &sz);
-    sz = sizeof(s_wifi_pass);   nvs_get_str(h, "wifi_pass", s_wifi_pass, &sz);
+    sz = sizeof(s_wifi_ssid);   nvs_get_str(h, CFG_KEY_WIFI_SSID, s_wifi_ssid, &sz);
+    sz = sizeof(s_wifi_pass);   nvs_get_str(h, CFG_KEY_WIFI_PASS, s_wifi_pass, &sz);
     sz = sizeof(s_mqtt_uri);    nvs_get_str(h, "mqtt_uri", s_mqtt_uri, &sz);
     sz = sizeof(s_mqtt_user);   nvs_get_str(h, "mqtt_user", s_mqtt_user, &sz);
     sz = sizeof(s_mqtt_pass);   nvs_get_str(h, "mqtt_pass", s_mqtt_pass, &sz);
+    sz = sizeof(s_mqtt_cloud_uri); nvs_get_str(h, "cloud_uri", s_mqtt_cloud_uri, &sz);
+    sz = sizeof(s_cloud_dev_id);   nvs_get_str(h, "cloud_dev", s_cloud_dev_id, &sz);
+    nvs_get_u8(h, "cloud_on", &s_cloud_on);
     uint8_t lf = 0; nvs_get_u8(h, "log_frames", &lf); s_log_frames = lf;
     uint8_t mo = 1; nvs_get_u8(h, "mqtt_obey", &mo); s_mqtt_obey = mo;   /* absent = oui */
     uint8_t db = 0; nvs_get_u8(h, "debug", &db); s_debug = db;
@@ -86,15 +119,25 @@ static void load_config(void) {
     }
     /* Nom d'appareil vide -> defaut : sinon client_id MQTT vide + topic de disponibilite
      * qui ne coincide pas avec la decouverte HA. */
-    if (!s_device_name[0]) strlcpy(s_device_name, "openprofalux", sizeof(s_device_name));
+    if (!s_device_name[0]) strlcpy(s_device_name, DEVICE_NAME_DEFAULT, sizeof(s_device_name));
 }
 
 /* Publish state JSON (heartbeat : etat liaison + heap libre) */
 static void publish_state(const char *last_cmd) {
-    char json[192];
+    char json[384];
+    /* reserve TLS : libre, plus bas atteint, debordements (voir tls_pool.h) ; sert a la dimensionner */
+    tls_pool_stats_t tp; tls_pool_stats(&tp);
+    int ring = 0, hops = 0; shutters_mem_sizes(&ring, &hops);   /* tailles deduites de la RAM */
     snprintf(json, sizeof(json),
-        "{\"last_cmd\":\"%s\",\"rssi\":%d,\"free_heap\":%u}",
-        last_cmd, wifi_bridge_rssi(), (unsigned)esp_get_free_heap_size());
+        "{\"last_cmd\":\"%s\",\"rssi\":%d,\"free_heap\":%u,\"min_heap\":%u,"
+        "\"tls_pool\":%u,\"tls_free\":%u,\"tls_min\":%u,\"tls_spills\":%u,\"tls_offturn\":%u,"
+        "\"ring\":%d,\"hops_cap\":%d,\"out_stack\":%u,\"cloud_drops\":%u,\"cloud_errors\":%u,\"pub_drops\":%u,\"up_s\":%u}",
+        last_cmd, wifi_bridge_rssi(), (unsigned)esp_get_free_heap_size(),
+        (unsigned)esp_get_minimum_free_heap_size(),
+        (unsigned)tp.size, (unsigned)tp.free_now, (unsigned)tp.free_min, (unsigned)tp.spills, (unsigned)tls_turn_misses(),
+        ring, hops, (unsigned)mqtt_outbox_stack_free(),
+        (unsigned)mqtt_cloud_drops(), (unsigned)mqtt_cloud_errors(), (unsigned)shutters_pub_dropped(),
+        (unsigned)(esp_timer_get_time() / 1000000));
     mqtt_pub_state(s_device_name, json);
 }
 
@@ -102,10 +145,41 @@ static void publish_state(const char *last_cmd) {
 
 static void on_ota_pull(const char *url) {
     ESP_LOGI(TAG, "▶ OTA pull depuis %s", url);
-    ota_pull_from_url(url);
+    ota_pull_async(url);   /* hors de la tache du client MQTT (voir ota.c) */
 }
+/* ── Le cloud demarre APRES le MQTT local ──
+ * Capture serie du 2026-11-16 sur l'ATOM : les deux clients partaient ensemble au demarrage. Pendant
+ * que le cloud ouvrait sa liaison TLS, le MQTT LOCAL (TCP simple) restait bloque en ecriture 10 s et
+ * tombait, a la meme milliseconde que l'abandon du cloud : rien ne sortait plus du boitier. Le cloud
+ * attend donc que le local soit connecte et ait publie sa decouverte HA ; sans broker local joignable,
+ * il part quand meme au bout de CLOUD_DEFER_MAX_MS. */
+#define CLOUD_AFTER_LOCAL_MS 5000
+#define CLOUD_DEFER_MAX_MS   30000
+static bool s_cloud_deferred = false;   /* cloud voulu, pas encore lance */
+static esp_timer_handle_t s_cloud_defer_timer = NULL;
+static void cloud_defer_cb(void *arg) {
+    (void)arg;
+    if (!__atomic_exchange_n(&s_cloud_deferred, false, __ATOMIC_SEQ_CST)) return;   /* deja lance */
+    /* coupe ou oublie depuis l'interface pendant l'attente : la configuration enregistree fait foi */
+    uint8_t on = 0; char uri[sizeof(s_mqtt_cloud_uri)] = "", dev[sizeof(s_cloud_dev_id)] = ""; size_t ul = sizeof(uri), dl = sizeof(dev);
+    nvs_handle_t h;
+    if (nvs_open("cfg", NVS_READONLY, &h) == ESP_OK) {
+        if (nvs_get_u8(h, "cloud_on", &on) != ESP_OK) on = 1;   /* absent = actif (comme au demarrage) */
+        if (nvs_get_str(h, "cloud_uri", uri, &ul) != ESP_OK) uri[0] = 0;
+        if (nvs_get_str(h, "cloud_dev", dev, &dl) != ESP_OK) dev[0] = 0;
+        nvs_close(h);
+    }
+    /* reappaire pendant l'attente (autre identite) : l'appairage a deja lance le cloud */
+    if (!on || strcmp(uri, s_mqtt_cloud_uri) || (dev[0] && strcmp(dev, s_cloud_dev_id))) { ESP_LOGI(TAG, "cloud : change pendant l'attente, demarrage annule"); return; }
+    mqtt_cloud_request_start(s_mqtt_cloud_uri, s_cloud_dev_id);   /* hors de la tache du timer (file dediee) */
+}
+
 static void on_mqtt_connected(void) {
     shutters_mqtt_announce(s_device_name);   /* publie la decouverte HA a la VRAIE connexion broker */
+    if (s_cloud_defer_timer && __atomic_load_n(&s_cloud_deferred, __ATOMIC_SEQ_CST)) {
+        esp_timer_stop(s_cloud_defer_timer);
+        esp_timer_start_once(s_cloud_defer_timer, (uint64_t)CLOUD_AFTER_LOCAL_MS * 1000);
+    }
 }
 
 /* ── Retour du Wi-Fi en mode secours (wifi_bridge_start_fallback) ──
@@ -155,12 +229,26 @@ static void on_wifi_back(void) {   /* appele depuis la tache d'evenements : on n
 
 void app_main(void) {
     log_ring_init();   /* journal de l'interface web : avant le premier message */
+    memprobe("boot-debut");
+#if CONFIG_HEAP_TASK_TRACKING
+    heap_caps_register_failed_alloc_callback(on_alloc_failed);
+#endif
     ESP_LOGI(TAG, "╔══════════════════════════════════════════╗");
     ESP_LOGI(TAG, "║ OpenProfalux v%s : target=" TARGET_NAME, esp_app_get_description()->version);
     ESP_LOGI(TAG, "╚══════════════════════════════════════════╝");
     if (s_fb_magic == FALLBACK_MAGIC && esp_reset_reason() == ESP_RST_SW)
         ESP_LOGW(TAG, "redemarre apres le retour du Wi-Fi (%u s en mode secours)", (unsigned)s_fb_secs);
     s_fb_magic = 0;
+    /* dernier plantage garde en memoire RTC : dans le journal, pour qu'un boitier sans liaison serie
+     * dise ou il a plante (crash_trace.h) */
+    { char ct[CRASH_JSON_MAX]; crash_trace_json(ct, sizeof(ct));
+      if (esp_reset_reason() == ESP_RST_PANIC) ESP_LOGE(TAG, "redemarre apres un plantage : %s", ct);
+      else if (strcmp(ct, "null")) ESP_LOGW(TAG, "dernier plantage garde : %s", ct); }
+    if (wifi_bridge_net_reboots() && esp_reset_reason() == ESP_RST_SW)
+        ESP_LOGW(TAG, "redemarre par le garde-fou reseau (passerelle muette) : %u fois depuis la mise sous tension", wifi_bridge_net_reboots());
+
+    /* 0. Heure locale : avant les horaires, qui la lisent des le demarrage (sans attendre le reseau). */
+    wifi_bridge_set_local_time_zone();
 
     /* 1. NVS */
     esp_err_t err = nvs_flash_init();
@@ -170,9 +258,21 @@ void app_main(void) {
 
     /* 1b. OTA (retour automatique : l'image en essai est validee plus bas apres ~60 s) */
     ota_init();
+    memprobe("boot-nvs-ota");
 
     /* 2. Config */
     load_config();
+    mqtt_local_certs_drop_if_unused(s_mqtt_uri);   /* boitiers deja en service : la place revient */
+    /* Reserve TLS prise d'un bloc des la configuration connue, avant que le reste du demarrage
+     * ne morcelle la memoire, et a la taille de CE boitier (tls_pool_need). Un cloud appaire ou
+     * un mqtts choisi en cours de route deborde sur le tas jusqu'au redemarrage, et se compte. */
+    {
+        bool local_tls  = mqtt_uri_is_tls(s_mqtt_uri);
+        bool local_mtls = local_tls && mqtt_cert_len("cert") && mqtt_cert_len("key");
+        bool cloud      = s_mqtt_cloud_uri[0] && s_cloud_on;
+        tls_pool_init(tls_pool_need(local_tls, local_mtls, cloud, s_upd_auto));
+    }
+    memprobe("boot-reserve-tls");
     /* Nom mDNS (mdns_name.h), decide AVANT le Wi-Fi : un boitier neuf demarre sans Wi-Fi (point
      * d'acces), et c'est a ce premier demarrage que son nom a suffixe doit etre fige. Nom choisi
      * par l'utilisateur, sinon le nom fige (cfg/mdns_host) : openprofalux pour un boitier deja
@@ -193,6 +293,15 @@ void app_main(void) {
             }
         }
         wifi_bridge_set_hostname(host);   /* vide : garde openprofalux */
+    }
+    /* Carte ISNO : le launcher a pu deposer le WiFi du client. Repris seulement si le boitier
+     * n'a aucun reseau a lui (launcher_wifi.h).
+     * APRES le nom mDNS, et c'est voulu : ce nom se decide sur « le boitier avait-il deja un
+     * reseau ? ». Repris avant, le reseau du launcher ferait passer un boitier neuf pour un
+     * boitier deja installe, et tous prendraient le meme nom `openprofalux` sur le reseau. Le
+     * nom etant fige en NVS d'abord, un redemarrage entre les deux ecritures ne change rien. */
+    if (launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)) {
+        ESP_LOGI(TAG, "reseau repris du launcher ISNO");
     }
     ESP_LOGI(TAG, "device=%s wifi_ssid=%s mqtt=%s",
              s_device_name, s_wifi_ssid, s_mqtt_uri);
@@ -220,8 +329,10 @@ void app_main(void) {
     cc1101_rx_probe();   /* sonde de bruit RX au boot (comparaison module/antenne) */
 
     /* 4c. Modele cover + arbitre radio (RX permanent gere en interne) */
+    memprobe("boot-radio");
     shutters_set_update_auto(s_upd_auto);   /* avant shutters_init : la 1re verification en tient compte */
     shutters_init();
+    memprobe("boot-volets");
     pfx_enrol_init();   /* identite virtuelle 0x067 (apprentissage sans telecommande, experimental) */
     if (s_log_frames) shutters_set_log_frames(true);
     shutters_set_mqtt_obey(s_mqtt_obey);   /* obeir aux ordres MQTT (defaut oui ; coupe = carte secondaire) */
@@ -257,6 +368,12 @@ void app_main(void) {
         }
         if (rok) nvs_close(rh);
     }
+    /* Programmation horaire : apres les volets (ses cibles), l'identite des volets enroles et TOUS les reglages
+     * radio (TE, options, radios secondaires). Un programme rattrape juste apres un redemarrage peut emettre des
+     * le lancement : avant ces reglages, il partirait avec le TE par defaut, le moteur ne le comprendrait pas, et
+     * il serait pourtant note fait pour la journee. Avant le serveur web : /api/sched et la sauvegarde prennent
+     * le verrou des horaires, cree ici. */
+    sched_start();
     /* Resume des radios au boot (issue #95) : visible dans la console serie du testeur, pour
      * confirmer que CHAQUE puce declaree repond, sur quelle bande et quelle porteuse. */
     ESP_LOGW(TAG, "radios declarees par la carte : %d", cc1101_radio_count());
@@ -269,6 +386,7 @@ void app_main(void) {
     }
 
     /* 5. Reseau : Ethernet filaire d'abord (si la carte en declare), sinon Wi-Fi. */
+    memprobe("boot-avant-wifi");
     wifi_bridge_init();
 #if BOARD_HAS_ETHERNET
     wifi_bridge_start_eth();
@@ -297,6 +415,7 @@ void app_main(void) {
     }
 
     /* 5b. mDNS (pour l'auto-decouverte du broker MQTT depuis l'UI) */
+    memprobe("boot-wifi");
     if (wifi_bridge_is_connected()) {
         if (mdns_init() == ESP_OK) {
             mdns_hostname_set(wifi_bridge_hostname());
@@ -319,10 +438,16 @@ void app_main(void) {
     }
 
     /* 5c. UI web embarquee (config Wi-Fi/MQTT, apprentissage, OTA...) */
+    memprobe("boot-mdns");
     web_ui_start();
+    memprobe("boot-web");
 
     /* 6. MQTT */
-    if (wifi_bridge_is_connected() && strlen(s_mqtt_uri) > 0) {
+    /* Local (HA) et/ou cloud (broker ISNO), ADDITIF : le cloud ne remplace rien, il s'ajoute.
+     * Un boitier sans HA peut n'avoir que le cloud. Handlers communs aux deux connexions. */
+    bool want_local = wifi_bridge_is_connected() && strlen(s_mqtt_uri) > 0;
+    bool want_cloud = cloud_want(wifi_bridge_is_connected(), s_mqtt_cloud_uri, s_cloud_on);
+    if (want_local || want_cloud) {
         /* Handlers AVANT le start : la decouverte HA est publiee sur l'evenement CONNECTED
          * (vraie connexion), plus au boot a l'aveugle. Le statut UI suit CONNECTED/DISCONNECTED. */
         mqtt_handlers_t h = {
@@ -330,12 +455,28 @@ void app_main(void) {
             .on_ota_pull = on_ota_pull,               /* OTA pull */
             .on_connected = on_mqtt_connected,        /* -> publie la decouverte HA */
             .on_disconnected = shutters_mqtt_lost,    /* -> statut hors ligne */
+            .on_cloud_connected = shutters_cloud_resync,   /* -> le portail voit les appareils des la connexion */
+            .export_backup = shutters_export_json,         /* -> sauvegarde telechargee depuis le portail */
         };
         mqtt_bridge_set_handlers(&h);
+    }
+    if (want_local) {
         mqtt_bridge_start(s_mqtt_uri, s_device_name,
                           strlen(s_mqtt_user) ? s_mqtt_user : NULL,
                           strlen(s_mqtt_pass) ? s_mqtt_pass : NULL);
     }
+    if (want_cloud) {   /* 2e connexion mTLS vers le broker ISNO, topics prefixes par le device_id */
+        if (!s_cloud_dev_id[0]) strlcpy(s_cloud_dev_id, s_device_name, sizeof(s_cloud_dev_id));
+        const esp_timer_create_args_t ta = { .callback = cloud_defer_cb, .name = "cloud_defer" };
+        if (want_local && esp_timer_create(&ta, &s_cloud_defer_timer) == ESP_OK) {
+            s_cloud_deferred = true;   /* AVANT le premier CONNECTED possible du local */
+            esp_timer_start_once(s_cloud_defer_timer, (uint64_t)CLOUD_DEFER_MAX_MS * 1000);
+            ESP_LOGI(TAG, "cloud : demarrage apres le MQTT local (au plus %d s)", CLOUD_DEFER_MAX_MS / 1000);
+        } else {
+            mqtt_cloud_start(s_mqtt_cloud_uri, s_cloud_dev_id);
+        }
+    }
+    memprobe("boot-mqtt");
 
     ESP_LOGI(TAG, "PRET (%s). Pilotage via HA/MQTT + UI web. Capture/replay actif.", TARGET_NAME);
 
@@ -345,9 +486,38 @@ void app_main(void) {
      * module radio et la tache shutters. */
     uint32_t hb = 0; bool ota_marked = false;
     while (1) {
-        if (++hb >= 1200) { hb = 0; publish_state("HEARTBEAT");
-            if (!ota_marked) { ota_mark_valid(); ota_marked = true; }
+        if (++hb >= 1200) { hb = 0;
+            /* Premier battement (~60 s) : tout tourne, la RAM libre est representative. Le ring RF
+             * et les sets de hops prennent leur taille d'apres elle (shutters_size_from_ram). */
+            memstage("battement");
+            mqtt_diag_outbox_log();
+            memprobe("battement-avant");
+            shutters_size_from_ram();
+            memprobe("battement-anneau");
+            publish_state("HEARTBEAT");
+            mqtt_pub_presence();   /* filet contre le testament d'une ancienne session (voir mqtt_bridge.c) */
+            if (!ota_marked) { ota_mark_valid(); ota_marked = true; mqtt_pub_system_status(); }   /* fin de l'essai : le portail le voit */
         }
+#if CONFIG_HEAP_TASK_TRACKING
+        /* Build de diagnostic : ce que chaque tache tient sur le tas, toutes les 20 s, sur la
+         * console (pas sur le reseau, qui est justement ce qui tombe quand la memoire manque). */
+        static uint32_t fail_seen;
+        if (s_fail_n != fail_seen) {   /* un refus depuis le dernier tour : bilan de l'instant */
+            fail_seen = s_fail_n;
+            printf("HEAPDIAG refus n=%u size=%u fn=%s task=%s\n", (unsigned)s_fail_n, (unsigned)s_fail_size,
+                   s_fail_fn ? s_fail_fn : "?", s_fail_task);
+            heap_caps_print_all_task_stat_overview(stdout);
+        }
+        if (hb % 400 == 0) {
+            printf("HEAPDIAG t=%u libre=%u min=%u bloc=%u\n", (unsigned)(esp_timer_get_time() / 1000000),
+                   (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
+                   (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+            heap_caps_print_all_task_stat_overview(stdout);
+        }
+#endif
+        memprobe_watch();
+        memtrace_poll();
+        memprobe_stacks();
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 }

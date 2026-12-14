@@ -7,12 +7,15 @@
     "rafale (FIFO, PATABLE) arrivent decales d'un bit (260 trames de test sur 300 au",
     "contenu faux, CRC juste), aucune a 1 MHz. La datasheet borne le burst sans pause a",
     "6,5 MHz : trop peu de marge avec des fils. Les acces a un registre passaient.",
+    "Confirme le 2026-11-29 sur deux autres cartes, dont une a circuit imprime : 1 MHz est devenu",
+    "la valeur de toutes les cartes (tools/gen_board.py, docs/MESURES-RF.md).",
     "Une carte nommee, pas lue : aucun strap d'identification."
   ],
   "id": "d1-mini",
   "name": "D1 mini ESP32 + CC1101 externe",
   "ap_slug": "OpenProfalux",
   "mcu": "esp32",
+  "psram": false,
   "spi_freq_hz": 1000000,
   "radios": [
     { "chip": "CC1101", "band": "868", "module": "breakout CC1101 868",

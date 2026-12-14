@@ -8,6 +8,7 @@
 #include "cc1101.h"
 #include "cc1101_regs.h"
 #include "radio_profile.h"
+#include "tx_te.h"
 #include "hardware_config.h"
 #include <string.h>
 #include <esp_log.h>
@@ -24,7 +25,8 @@
 #include <driver/rmt_encoder.h>
 #include <esp_rom_gpio.h>      /* rendre GDO0 au GPIO apres une emission RMT */
 #include "soc/gpio_sig_map.h"  /* SIG_GPIO_OUT_IDX */
-#include <esp_heap_caps.h>   /* heap_caps_aligned_alloc : buffer RX DMA-capable aligne (S3) */
+#include <esp_heap_caps.h>
+#include "memprobe.h"   /* heap_caps_aligned_alloc : buffer RX DMA-capable aligne (S3) */
 #include "keeloq_decode.h"   /* decodeur OOK HCS/KeeLoq, unite pure testable sur hote */
 #include <math.h>            /* fabs/lround : mapping debit/bande passante -> registres */
 
@@ -124,7 +126,7 @@ bool cc1101_get_tx_repeat_bit(void)    { return s_tx_rpt[s_active]; }
 static volatile bool s_tx_rmt[CC1101_COUNT];
 void cc1101_set_tx_rmt(bool on) { s_tx_rmt[s_active] = on; ESP_LOGW(TAG, "radio %d : TX par RMT %s", s_active, on ? "ON" : "OFF"); }
 bool cc1101_get_tx_rmt(void)    { return s_tx_rmt[s_active]; }
-void cc1101_set_tx_te(uint32_t te) { if (te >= 200 && te <= 900) { s_tx_te[s_active] = te; ESP_LOGW(TAG, "radio %d : TX TE=%u us", s_active, (unsigned)te); } }
+void cc1101_set_tx_te(uint32_t te) { if (tx_te_accepted(te)) { s_tx_te[s_active] = te; ESP_LOGW(TAG, "radio %d : TX TE=%u us", s_active, (unsigned)te); } }
 uint32_t cc1101_get_tx_te(void)    { return s_tx_te[s_active]; }
 /* TE (us) mesure sur la DERNIERE trame decodee (periode de bit / 3). Diagnostic seulement
  * (te= sur la ligne RX) : il ne regle plus l'emission. */
@@ -183,12 +185,18 @@ static void spi_xfer(uint8_t *tx, uint8_t *rx, size_t n) {
 /* Ecritures VERIFIEES. Mesure 2026-10-09 (D1 mini ESP32 + module CC1101) : apres une rafale
  * de ~5-10 acces SPI (lectures comprises), le CC1101 ignorait les ecritures pendant moins
  * d'1 ms. Il repondait bien en mode ecriture (octet d'etat 0x0F) mais ne gardait pas la
- * valeur ; lectures et strobes passaient. Independant de la frequence SPI et du DMA. Sans
+ * valeur ; lectures et strobes passaient. Ce defaut-la ne dependait ni de la frequence SPI ni
+ * du DMA. Sans
  * verification, l'init perdait au hasard MCSM1/MCSM0/FREND0/TEST* et le PATABLE : puissance
  * d'emission et modulation fausses, sans aucun message. Le defaut a disparu apres une
  * coupure d'alimentation (puce en surconsommation, elle chauffait) : la verification sert a
  * le rendre VISIBLE (spi_retries/spi_fails dans /api/diag) et a s'en remettre.
- * On relit donc chaque registre de config et on reessaie apres 1 ms. */
+ * On relit donc chaque registre de config et on reessaie apres 1 ms.
+ *
+ * LIMITE de cette verification, mesuree le 2026-11-29 (docs/MESURES-RF.md) : elle ne couvre que les
+ * registres. Une ecriture EN RAFALE (file d'emission) ne se relit pas, et a 6 MHz elle sortait a
+ * l'antenne avec des octets decales d'un bit, spi_retries et spi_fails restant a 0. D'ou le bus a
+ * 1 MHz (tools/gen_board.py). Une emission par la file ne se valide qu'avec un recepteur independant. */
 static uint32_t s_spi_retries, s_spi_fails;
 void cc1101_spi_stats(uint32_t *retries, uint32_t *fails) {
     if (retries) *retries = s_spi_retries;
@@ -609,12 +617,14 @@ out:
     esp_rom_gpio_connect_out_signal(CC1101_PIN_GDO0, SIG_GPIO_OUT_IDX, false, false);
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);
     if (cc1101_capture_init() != 0) ESP_LOGE(TAG, "TX RMT : reception non recreee");
+    memprobe("tx-rmt-fin");
     return rc == -2 ? 0 : rc;
 }
 
 /* Rejoue une trame brute (chaine de bits '0'/'1' en ordre du fil) en OOK :
  * preambule + entete + symboles HCS30x. Sert au replay d'une trame captee. */
 int cc1101_tx_raw_bits(const char *bits, int n, int repeats) {
+    memprobe("tx-debut");
     /* UNE seule session TX (un STX, FS_AUTOCAL calibre le PLL), puis `repeats` trames dos-a-dos
      * = une vraie rafale de telecommande. Evite un STX/calibration par trame et rend l'emission
      * plus fiable (le bit-bang reste sensible a la preemption, d'ou plusieurs trames). */

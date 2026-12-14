@@ -6,7 +6,11 @@
 #include "cfg_model.h"   /* tx_override_t (TXOVR_*) : tri-etat des options d'emission par appareil */
 #include "pfx_enrol.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : refuser une adresse Somfy = identite 0x067 */
+#include "somfy_rts.h"  /* SOMFY_RTS_ADDR_MAX */
+#include <ctype.h>
+#include <errno.h>
 #include "enrol_gate.h"
+#include "enrol_tx.h"
 #include "radio.h"
 #include "io/io_pair.h"
 #include "io/io_trace.h"
@@ -15,7 +19,9 @@
 #include <ctype.h>
 #include "rf_capture.h"   /* capture OOK brute + rejeu (issue #95) */
 #include "ota.h"
+#include "sched_task.h"
 #include "mqtt_bridge.h"       /* mqtt_cert_write / mqtt_cert_len (certificats TLS en NVS) */
+#include "cloud_enroll.h"      /* cloud_bundle_ok : validation du bundle d'appairage (testée) */
 #include "wifi_bridge.h"
 #include "hardware_config.h"   /* TARGET_NAME (expose la variante a l'UI OTA) */
 #include <string.h>
@@ -31,6 +37,8 @@
 #include "esp_timer.h"
 #include "cJSON.h"
 #include "log_ring.h"
+#include "crash_trace.h"
+#include "cloud_grant.h"
 #include "cc1101.h"
 #include "radio_profile.h"   /* profil radio (frequence par marque) */
 #include "esp_random.h"
@@ -193,17 +201,15 @@ static bool req_guard_ok(httpd_req_t *r) {
     return false;
 }
 
-/* Fichiers UI embarques COMPRESSES (tools/gzip_web.py, voir EMBED_FILES du CMakeLists). */
+/* Fichiers UI embarques COMPRESSES (tools/gzip_web.py, voir EMBED_FILES du CMakeLists). index.html, app.js et
+ * style.css sont construits depuis ui/ (Vue, tools/build_ui.sh) : un seul fichier JavaScript, qui contient aussi
+ * la detection de profil (pyramid-detect.js) et le QR de l'appairage cloud (qrcode-generator, MIT). */
 extern const uint8_t index_html_start[] asm("_binary_index_html_gz_start");
 extern const uint8_t index_html_end[]   asm("_binary_index_html_gz_end");
 extern const uint8_t style_css_start[]  asm("_binary_style_css_gz_start");
 extern const uint8_t style_css_end[]    asm("_binary_style_css_gz_end");
 extern const uint8_t app_js_start[]     asm("_binary_app_js_gz_start");
 extern const uint8_t app_js_end[]       asm("_binary_app_js_gz_end");
-extern const uint8_t app_capture_js_start[] asm("_binary_app_capture_js_gz_start");   /* UI capture brute (issue #95) */
-extern const uint8_t app_capture_js_end[]   asm("_binary_app_capture_js_gz_end");
-extern const uint8_t pyramid_detect_js_start[] asm("_binary_pyramid_detect_js_gz_start");   /* detection de profil (pyramide, #111) */
-extern const uint8_t pyramid_detect_js_end[]   asm("_binary_pyramid_detect_js_gz_end");
 /* Ecran d'accueil du telephone : manifeste (compresse) et icone (PNG, deja compressee). */
 extern const uint8_t manifest_start[]   asm("_binary_manifest_webmanifest_gz_start");
 extern const uint8_t manifest_end[]     asm("_binary_manifest_webmanifest_gz_end");
@@ -277,7 +283,17 @@ static esp_err_t send_asset(httpd_req_t *r, const char *type, const uint8_t *s, 
     }
     httpd_resp_set_type(r, type);
     if (gz) httpd_resp_set_hdr(r, "Content-Encoding", "gzip");
-    return httpd_resp_send(r, (const char *)s, e - s);
+    /* Un fichier envoye ferme sa connexion, et la fermeture attend que les donnees soient
+     * parties (enable_so_linger, web_ui_start). Sans cela, httpd_resp_send rend la main des que
+     * la reponse est DEPOSEE dans le tampon d'envoi TCP, et le serveur remplit aussitot celui de
+     * la connexion suivante : un navigateur qui charge l'interface en ouvre 6, et plusieurs
+     * tampons pleins (jusqu'a CONFIG_LWIP_TCP_SND_BUF_DEFAULT chacun, plus les tampons Wi-Fi
+     * d'emission) coexistaient. Mesure du 2026-11-17 sur l'ATOM, cloud actif : les memes
+     * fichiers creusaient le libre de 5 Ko demandes un par un, de 10 Ko demandes six a la fois. */
+    httpd_resp_set_hdr(r, "Connection", "close");
+    esp_err_t err = httpd_resp_send(r, (const char *)s, e - s);
+    httpd_sess_trigger_close(r->handle, httpd_req_to_sockfd(r));
+    return err;
 }
 static char *read_body_max(httpd_req_t *r, int max) {
     int len = r->content_len;
@@ -323,20 +339,32 @@ static int hex_bytes(const char *s, uint8_t *out, int max) {
 static esp_err_t h_index(httpd_req_t *r) { return send_asset(r, "text/html",       index_html_start, index_html_end, true); }
 static esp_err_t h_css  (httpd_req_t *r) { return send_asset(r, "text/css",        style_css_start,  style_css_end,  true); }
 static esp_err_t h_js   (httpd_req_t *r) { return send_asset(r, "application/javascript", app_js_start, app_js_end, true); }
-static esp_err_t h_js_capture(httpd_req_t *r) { return send_asset(r, "application/javascript", app_capture_js_start, app_capture_js_end, true); }
-static esp_err_t h_js_detect(httpd_req_t *r) { return send_asset(r, "application/javascript", pyramid_detect_js_start, pyramid_detect_js_end, true); }
 static esp_err_t h_manifest(httpd_req_t *r) { return send_asset(r, "application/manifest+json", manifest_start, manifest_end, true); }
 static esp_err_t h_profiles(httpd_req_t *r) { return send_asset(r, "application/json", profiles_json_start, profiles_json_end, true); }
 static esp_err_t h_icon (httpd_req_t *r) { return send_asset(r, "image/png",       icon_png_start,   icon_png_end,   false); }
 
+/* Une reponse construite d'un bloc (cJSON) peut tomber pendant un pic de memoire passager :
+ * on reessaie (SH_BUILD_RETRIES, shutters.h). */
+static char *build_with_retry(char *(*build)(void)) {
+    char *js = build();
+    for (int t = 0; !js && t < SH_BUILD_RETRIES; t++) {
+        vTaskDelay(pdMS_TO_TICKS(SH_BUILD_RETRY_MS));
+        js = build();
+    }
+    return js;
+}
+
 /* ── /api/status ── */
+static esp_err_t status_emit(const char *buf, size_t len, void *ctx) {
+    return httpd_resp_send_chunk((httpd_req_t *)ctx, buf, (ssize_t)len);
+}
 static esp_err_t h_status(httpd_req_t *r) {
-    char *js = shutters_status_json();
-    if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "mem");
     httpd_resp_set_type(r, "application/json");
-    esp_err_t e = httpd_resp_send(r, js, HTTPD_RESP_USE_STRLEN);
-    free(js);
-    return e;
+    esp_err_t e = shutters_status_stream(status_emit, r);
+    /* En echec, pas de morceau final : la connexion tombe, et l'UI voit une requete en echec,
+     * pas un JSON tronque qui aurait l'air complet. */
+    if (e != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(r, NULL, 0);
 }
 
 /* ── /api/shutter ── */
@@ -592,6 +620,21 @@ static esp_err_t h_remote_create_volet(httpd_req_t *r) {
     httpd_resp_sendstr(r, out);
     return ESP_OK;
 }
+/* ── /api/remote/attach : {"serial":"0x...","id":"..."} -> {"ok":1,"learned":"up,stop,down"} ──
+ * Associe une telecommande captee a un volet enrole EXISTANT, pour suivre sa position (issue #159). */
+static esp_err_t h_remote_attach(httpd_req_t *r) {
+    char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    cJSON *j = cJSON_Parse(body); free(body);
+    if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
+    char learned[24]; const char *why = NULL;
+    int rc = shutters_attach_remote(jstr(j, "id"), jstr(j, "serial"), learned, sizeof(learned), &why);
+    cJSON_Delete(j);
+    if (rc != 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, why ? why : "refus");
+    char out[64]; snprintf(out, sizeof(out), "{\"ok\":1,\"learned\":\"%s\"}", learned);
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_sendstr(r, out);
+    return ESP_OK;
+}
 /* ── /api/remote/delete : {"serial":"0x..."} ; refuse (400 + raison) si un volet s'en sert ── */
 static esp_err_t h_remote_delete(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
@@ -748,6 +791,7 @@ static esp_err_t h_config_post(httpd_req_t *r) {
         }
     }
     int radio_ok = -2;   /* -2 = profil non demande, 0 = applique, -1 = non pris par la radio */
+    cloud_certs_result_t certs = CLOUD_CERTS_SAVED;   /* certificats MQTT locaux : autre chose = pas de redemarrage */
     if (nvs_open("cfg", NVS_READWRITE, &h) == ESP_OK) {
         if (io_offset) {
             esp_err_t e = nvs_set_i32(h, "io_offset", (int32_t)io_offset->valuedouble);
@@ -760,14 +804,25 @@ static esp_err_t h_config_post(httpd_req_t *r) {
         }
         cfg_set_if(h, j, "device", "device");
         cfg_set_if(h, j, "wifi_ssid", "wifi_ssid"); cfg_set_if(h, j, "wifi_pass", "wifi_pass");
-        cfg_set_if(h, j, "mqtt_uri", "mqtt_uri"); cfg_set_if(h, j, "mqtt_user", "mqtt_user");
-        cfg_set_if(h, j, "mqtt_pass", "mqtt_pass");
         /* Certificats TLS mqtts : ecrits en NVS (namespace dedie). Champ absent = inchange,
-         * chaine vide = efface (l'UI n'envoie que ce qui change, comme le mot de passe). */
-        { const char *v;
-          if ((v = jstr(j, "mqtt_ca")))   mqtt_cert_write("ca",   v);
-          if ((v = jstr(j, "mqtt_cert"))) mqtt_cert_write("cert", v);
-          if ((v = jstr(j, "mqtt_key")))  mqtt_cert_write("key",  v); }
+         * chaine vide = efface (l'UI n'envoie que ce qui change, comme le mot de passe).
+         * ⚠️ En tout ou rien (certs_replace) : par-dessus l'ancien, une NVS presque pleine refusait
+         * le nouveau sans bruit et la reponse disait ok (mesure du 2026-12-01 sur l'ATOM). */
+        { static const char *const FIELD[MQTT_LOCAL_CERT_SLOTS] = {
+              [MQTT_LOCAL_CA] = "mqtt_ca", [MQTT_LOCAL_CERT] = "mqtt_cert", [MQTT_LOCAL_KEY] = "mqtt_key" };
+          const char *slots[MQTT_LOCAL_CERT_SLOTS], *pems[MQTT_LOCAL_CERT_SLOTS], *v; int n = 0;
+          for (int i = 0; i < MQTT_LOCAL_CERT_SLOTS; i++)
+              if ((v = jstr(j, FIELD[i]))) { slots[n] = MQTT_LOCAL_CERT_SLOT[i]; pems[n++] = v; }
+          if (n) certs = certs_replace(nvs_cert_store(), slots, pems, n); }
+        /* Le reste du MQTT ne s'enregistre qu'avec ses certificats : un refus laisse la configuration
+         * MQTT d'avant entiere, adresse et certificats compris (revue Codex #165). */
+        if (certs == CLOUD_CERTS_SAVED) {
+            cfg_set_if(h, j, "mqtt_uri", "mqtt_uri"); cfg_set_if(h, j, "mqtt_user", "mqtt_user");
+            cfg_set_if(h, j, "mqtt_pass", "mqtt_pass");
+            { char uri[160] = ""; size_t sz = sizeof uri;   /* l'URI retenue, changee ou non par cette requete */
+              if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
+              mqtt_local_certs_drop_if_unused(uri); }
+        }
         cJSON *lf = cJSON_GetObjectItem(j, "log_frames");
         if (cJSON_IsBool(lf) || cJSON_IsNumber(lf)) {
             uint8_t on = cJSON_IsTrue(lf) || (cJSON_IsNumber(lf) && lf->valuedouble != 0);
@@ -844,6 +899,12 @@ static esp_err_t h_config_post(httpd_req_t *r) {
     }
     bool reboot = cJSON_IsTrue(cJSON_GetObjectItem(j, "reboot"));
     cJSON_Delete(j);
+    /* ⚠️ Refus et perte ne se confondent pas : apres une perte, les anciens certificats ne sont plus
+     * la, l'interface doit le dire pour qu'on les recolle (revue Codex #165). */
+    if (certs != CLOUD_CERTS_SAVED) {
+        char e[64]; snprintf(e, sizeof e, "{\"ok\":0,\"err\":\"%s\"}", cloud_certs_word(certs));
+        return httpd_resp_sendstr(r, e);
+    }
     if (radio_ok == -2) httpd_resp_sendstr(r, "{\"ok\":1}");
     else {
         char resp[64];
@@ -909,6 +970,10 @@ static esp_err_t h_rf(httpd_req_t *req) {
      * seule la page demandee est copiee : shutters_rf_page. Plus de tableau statique de
      * 24 Ko pour les 1000 trames, dont 100 au plus etaient renvoyees. */
     shutters_rf_item_t *items = malloc((size_t)limit * sizeof(*items));
+    for (int t = 0; !items && t < SH_BUILD_RETRIES; t++) {   /* meme pic passager que /api/status */
+        vTaskDelay(pdMS_TO_TICKS(SH_BUILD_RETRY_MS));
+        items = malloc((size_t)limit * sizeof(*items));
+    }
     int c = 0, n = items ? shutters_rf_page(offset, limit, items, &c) : -1;
     if (n < 0) { free(items); return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "mem"); }
     httpd_resp_set_type(req, "application/json");
@@ -929,21 +994,25 @@ static esp_err_t h_rf(httpd_req_t *req) {
 }
 
 /* ── /api/log : journal du firmware (Systeme > Journal), texte brut ──
- * Une copie le temps de la requete : le journal continue de s'ecrire pendant l'envoi. */
+ * Envoye par morceaux depuis l'anneau, avec un tampon sur la pile. Une copie entiere
+ * (LOG_RING_SIZE = 8 Ko d'un bloc) a chaque lecture, soit toutes les 2 s quand la page suit le
+ * journal, morcelait le tas : mesure le 2026-11-13 sur l'ATOM, 135 refus de 8 Ko en 10 min, et
+ * le Wi-Fi ne trouvait plus ses tampons de reception (1 937 refus de 1 696 o), reseau mort. */
+#define LOG_CHUNK 512
 static esp_err_t h_log(httpd_req_t *r) {
-    char *buf = malloc(LOG_RING_SIZE);
-    if (!buf) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "mem");
-    size_t n = log_ring_copy(buf, LOG_RING_SIZE);
     httpd_resp_set_type(r, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-    esp_err_t e = httpd_resp_send(r, buf, (ssize_t)n);
-    free(buf);
-    return e;
+    uint32_t pos, end = log_ring_span(&pos);
+    char chunk[LOG_CHUNK];
+    size_t n;
+    while ((n = log_ring_read(&pos, end, chunk, sizeof(chunk))) > 0)
+        if (httpd_resp_send_chunk(r, chunk, (ssize_t)n) != ESP_OK) return ESP_FAIL;
+    return httpd_resp_send_chunk(r, NULL, 0);
 }
 
 /* ── /api/backup (export) + /api/restore (import) : telecommandes + trames de reference ── */
 static esp_err_t h_backup(httpd_req_t *r) {
-    char *js = shutters_export_json();
+    char *js = build_with_retry(shutters_export_json);
     if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "mem");
     httpd_resp_set_type(r, "application/json");
     httpd_resp_set_hdr(r, "Content-Disposition", "attachment; filename=openprofalux-backup.json");
@@ -1019,16 +1088,18 @@ static esp_err_t h_ota_check(httpd_req_t *r) {
 static esp_err_t h_ota_status(httpd_req_t *r) {
     ota_status_t st; ota_get_status(&st);
     ota_rb_info_t rb; ota_rb_info(&rb);
-    char out[768];   /* message[128] + version[64] + target + derniere version + son URL[192] + version ecartee[32] + JSON */
+    char out[832];   /* message[128] + version[64] + target + derniere version + son URL[192] + versions ecartee et precedente[2x32] + JSON (~250 o de clefs) */
     /* latest / latest_url / checks : resultat de la derniere verification GitHub faite PAR LE
      * BOITIER (automatique ou demandee par /api/ota/check) ; checks avance a chaque fin.
+     * checking / check_waiting : une verification tourne, et attend encore le cloud (shutters.h).
      * img / rb_auto / annulee : retour automatique (ota_rollback.h). */
     snprintf(out, sizeof(out), "{\"state\":%d,\"total\":%u,\"written\":%u,\"msg\":\"%s\",\"version\":\"%s\",\"target\":\"" TARGET_NAME "\","
-             "\"latest\":\"%s\",\"latest_url\":\"%s\",\"checks\":%u,"
+             "\"latest\":\"%s\",\"latest_url\":\"%s\",\"checks\":%u,\"checking\":%d,\"check_waiting\":%d,"
              "\"img\":\"%s\",\"rb_auto\":%d,\"annulee\":\"%s\",\"annulee_auto\":%d,"
              "\"rb_possible\":%d,\"precedente\":\"%s\"}",
              st.state, (unsigned)st.total_bytes, (unsigned)st.written_bytes, st.message, st.active_version,
              ota_latest_version(), ota_latest_url(), (unsigned)ota_check_count(),
+             shutters_update_checking() ? 1 : 0, shutters_update_waiting() ? 1 : 0,
              rb.on_trial ? "essai" : "validee", rb.rb_auto, rb.discarded, rb.discarded_auto ? 1 : 0,
              rb.rb_possible ? 1 : 0, rb.previous);
     httpd_resp_set_type(r, "application/json");
@@ -1068,6 +1139,33 @@ static esp_err_t h_ota_upload(httpd_req_t *r) {
     ota_upload_end();   /* vérifie + reboot */
     return ESP_OK;
 }
+/* ── /api/sched : programmation horaire (sched_task.c) ── */
+static esp_err_t h_sched_get(httpd_req_t *r) {
+    char *js = sched_status_json();
+    /* Sans memoire, une erreur : un {} ferait croire a l'interface qu'il n'y a aucun programme, et
+     * l'enregistrer effacerait les horaires. */
+    if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "memoire");
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = httpd_resp_sendstr(r, js);
+    free(js);
+    return e;
+}
+static esp_err_t h_sched_post(httpd_req_t *r) {
+    char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    char err[128] = "";
+    sched_set_rc_t rc = sched_set_json(body, err, sizeof(err));
+    free(body);
+    httpd_resp_set_type(r, "application/json");
+    if (rc == SCHED_SET_OK) return httpd_resp_sendstr(r, "{\"ok\":1}");
+    httpd_resp_set_status(r, rc == SCHED_SET_REFUSED ? "400 Bad Request" : "500 Internal Server Error");
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "ok", 0);
+    cJSON_AddStringToObject(o, "err", err);
+    char *js = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+    esp_err_t e = httpd_resp_sendstr(r, js ? js : "{\"ok\":0}");
+    free(js);
+    return e;
+}
 /* ── /api/ota/rollback : rebascule sur la partition precedente (comme OpenXtraflame) ── */
 static esp_err_t h_ota_rollback(httpd_req_t *r) {
     /* Sans version valide dans l'autre partition (premiere installation, mise a jour annulee),
@@ -1085,24 +1183,14 @@ static esp_err_t h_ota_rollback(httpd_req_t *r) {
 }
 
 /* ── /api/ota/pull : telecharge + flashe une image depuis une URL HTTPS (release GitHub) ── */
-static void ota_pull_bg_task(void *arg) {
-    char *url = (char *)arg;
-    esp_err_t err = ota_pull_from_url(url);
-    if (err != ESP_OK) ESP_LOGE(TAG, "ota_pull_from_url(%s) KO: %s", url, esp_err_to_name(err));
-    free(url);
-    vTaskDelete(NULL);
-}
 static esp_err_t h_ota_pull(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
     const char *url = j ? cJSON_GetStringValue(cJSON_GetObjectItem(j, "url")) : NULL;
-    char *dup = (url && !strncmp(url, "https://", 8)) ? strdup(url) : NULL;   /* HTTPS uniquement */
+    bool ok = url && !strncmp(url, "https://", 8) && ota_pull_async(url);   /* HTTPS uniquement */
     if (j) cJSON_Delete(j);
     httpd_resp_set_type(r, "application/json");
-    if (dup && xTaskCreate(ota_pull_bg_task, "ota_pull", 8192, dup, 5, NULL) == pdPASS)
-        return httpd_resp_sendstr(r, "{\"ok\":1}");
-    free(dup);
-    return httpd_resp_sendstr(r, "{\"ok\":0}");
+    return httpd_resp_sendstr(r, ok ? "{\"ok\":1}" : "{\"ok\":0}");
 }
 
 /* ── /api/rx/calibrate : auto-calibrage du gain RX ──
@@ -1183,6 +1271,20 @@ static esp_err_t h_capture_start(httpd_req_t *r) {
     int n = rfcap_capture(radio, 15000);   /* bloquant : capture dediee, comme l'enrolement */
     char out[48];
     snprintf(out, sizeof(out), "{\"n\":%d}", n);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, out);
+}
+/* Capture MULTI-trames pour le rapport (POST /api/capture/multi?radio=N) : sur 15 s, collecte CHAQUE
+ * pression distincte (plusieurs hoppings d'un code tournant, une seule trame pour un code fixe repete).
+ * Rend {"nframes":K}. Le lot est garde pour l'envoi du rapport (/api/report via rfcap_frames_json). */
+static esp_err_t h_capture_multi(httpd_req_t *r) {
+    char q[64], v[12];
+    int radio = 0;
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK
+        && httpd_query_key_value(q, "radio", v, sizeof v) == ESP_OK) { int i = atoi(v); if (i > 0) radio = i; }
+    int k = rfcap_capture_multi(radio, 15000);
+    char out[48];
+    snprintf(out, sizeof(out), "{\"nframes\":%d}", k);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, out);
 }
@@ -1336,17 +1438,18 @@ static esp_err_t h_health(httpd_req_t *r) {
     int nvol = 0; size_t vent = cfg_store_volet_entries(&nvol);
     size_t sp_total = 0, sp_used = 0; esp_spiffs_info("storage", &sp_total, &sp_used);
     const esp_partition_t *run = esp_ota_get_running_partition();
-    char out[760];
+    char crash[CRASH_JSON_MAX]; crash_trace_json(crash, sizeof(crash));
+    char out[760 + CRASH_JSON_MAX];
     snprintf(out, sizeof(out),
              "{\"reset\":%d,\"heap\":%u,\"heap_min\":%u,\"heap_blk\":%u,"
              "\"nvs_free\":%u,\"nvs_avail\":%u,\"nvs_total\":%u,\"nvs_used\":%u,\"nvs_ns\":%s,"
              "\"volets\":%d,\"volet_entries\":%u,"
-             "\"spiffs_used\":%u,\"spiffs_total\":%u,\"part\":\"%s\",\"version\":\"%s\"}",
+             "\"spiffs_used\":%u,\"spiffs_total\":%u,\"part\":\"%s\",\"version\":\"%s\",\"crash\":%s,\"net_reboots\":%u}",
              (int)esp_reset_reason(), (unsigned)esp_get_free_heap_size(), (unsigned)esp_get_minimum_free_heap_size(),
              (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_8BIT),
              (unsigned)nv.free_entries, (unsigned)nv.available_entries, (unsigned)nv.total_entries,
              (unsigned)nv.used_entries, ns, nvol, (unsigned)vent,
-             (unsigned)sp_used, (unsigned)sp_total, run ? run->label : "?", esp_app_get_description()->version);
+             (unsigned)sp_used, (unsigned)sp_total, run ? run->label : "?", esp_app_get_description()->version, crash, wifi_bridge_net_reboots());
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, out);
 }
@@ -1392,14 +1495,31 @@ static void pfx_capture_task(void *arg) {
 /* Params d'emission resolus depuis le PROFIL choisi dans la pyramide (porteuse de la marque, TE, bit
  * de repetition, RMT), recus a la capture d'enrolement, poses pour l'emission d'apprentissage, puis
  * graves dans la fiche du volet au save (issue #111). Tri-etat tx_override_t pour rpt/rmt. */
-static uint32_t s_enrol_freq = 0, s_enrol_te = 0;
-static uint8_t  s_enrol_rpt = TXOVR_INHERIT, s_enrol_rmt = TXOVR_INHERIT;
-static char     s_enrol_marque[SH_ID_LEN] = "";
+static enrol_tx_t s_enrol_tx = { 0, 0, TXOVR_INHERIT, TXOVR_INHERIT };   /* regles dans enrol_tx.h (issue #159) */
+static char      s_enrol_marque[SH_ID_LEN] = "";
 /* cJSON bool/number -> tri-etat tx_override_t (absent = heriter). */
 static uint8_t txovr_of(cJSON *j, const char *key) {
     cJSON *x = cJSON_GetObjectItem(j, key);
     if (!cJSON_IsBool(x) && !cJSON_IsNumber(x)) return TXOVR_INHERIT;
     return (cJSON_IsTrue(x) || (cJSON_IsNumber(x) && x->valuedouble != 0)) ? TXOVR_ON : TXOVR_OFF;
+}
+/* Reglages du panneau avance portes par une requete (capture ET apprentissage) : une cle absente vaut
+ * « heriter ». Un seul lecteur, pour que les deux requetes ne divergent pas. */
+static enrol_tx_t enrol_tx_request(cJSON *j) {
+    cJSON *fk = cJSON_GetObjectItem(j, "freq_khz"), *tu = cJSON_GetObjectItem(j, "te_us");
+    return (enrol_tx_t){ .freq_khz = cJSON_IsNumber(fk) ? (uint32_t)fk->valuedouble : 0,
+                         .te_us    = cJSON_IsNumber(tu) ? (uint32_t)tu->valuedouble : 0,
+                         .rpt = txovr_of(j, "tx_repeat_bit"), .rmt = txovr_of(j, "tx_rmt") };
+}
+/* Pose les reglages de la session sur la radio de l'enrolement (pfx_enrol). */
+static void enrol_tx_apply(void) {
+    tx_params_t tp = enrol_tx_params(&s_enrol_tx);
+    pfx_enrol_set_tx_params(&tp);
+}
+/* Fin de session (identite deselectionnee, ou migree dans un volet) : le prochain enrolement repart du profil. */
+static void enrol_tx_end(void) {
+    enrol_tx_clear(&s_enrol_tx); s_enrol_marque[0] = 0;
+    enrol_tx_apply();
 }
 static esp_err_t h_pfx_capture(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
@@ -1407,16 +1527,11 @@ static esp_err_t h_pfx_capture(httpd_req_t *r) {
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
     cJSON *mo = cJSON_GetObjectItem(j, "model");
     s_pcap_model = cJSON_IsNumber(mo) ? (int)mo->valuedouble : -1;
-    /* Params du profil (facultatifs) : memorises pour la fiche, et poses pour l'apprentissage. */
-    cJSON *fk = cJSON_GetObjectItem(j, "freq_khz"); s_enrol_freq = cJSON_IsNumber(fk) ? (uint32_t)fk->valuedouble : 0;
-    cJSON *tu = cJSON_GetObjectItem(j, "te_us");     s_enrol_te   = cJSON_IsNumber(tu) ? (uint32_t)tu->valuedouble : 0;
-    s_enrol_rpt = txovr_of(j, "tx_repeat_bit");
-    s_enrol_rmt = txovr_of(j, "tx_rmt");
+    /* Reglages du profil (facultatifs) : memorises pour la fiche, et poses pour l'apprentissage. */
+    enrol_tx_t request = enrol_tx_request(j);
+    enrol_tx_capture(&s_enrol_tx, &request);
     strlcpy(s_enrol_marque, jstr(j, "marque") ?: "", SH_ID_LEN);
-    tx_params_t tp = { .freq_khz = s_enrol_freq, .te_us = s_enrol_te,
-                       .rpt = s_enrol_rpt == TXOVR_ON ? 1 : s_enrol_rpt == TXOVR_OFF ? 0 : -1,
-                       .rmt = s_enrol_rmt == TXOVR_ON ? 1 : s_enrol_rmt == TXOVR_OFF ? 0 : -1 };
-    pfx_enrol_set_tx_params(&tp);
+    enrol_tx_apply();
     cJSON_Delete(j);
     ESP_LOGW(TAG, "PFX CAPTURE: requete recue (model=%d, active=%d)", s_pcap_model, s_pcap_active);
     if (!s_pcap_active) {
@@ -1467,21 +1582,43 @@ static esp_err_t h_pfx_renew(httpd_req_t *r) {
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, out);
 }
+/* /api/pfx : l'identite en cours, les modeles, et les reglages d'emission de la session (`tx`, memes noms et
+ * memes tri-etats que la fiche d'un volet). L'ecran les affiche tels quels : ce qu'il montre est ce que le
+ * boitier emettra (issue #159). */
 static esp_err_t h_pfx_get(httpd_req_t *r) {
     pfx_ident_t id; bool active = pfx_enrol_get(&id);
-    char out[720]; int p = 0;
-    p += snprintf(out + p, sizeof(out) - p,
-                  "{\"active\":%d,\"learn_ok\":%d,\"model\":%d,\"serial\":\"0x%07X\",\"idx\":%d,\"counter\":%d,\"remote\":\"0x%07X\",\"models\":[",
-                  active ? 1 : 0, eg_learn_allowed(&s_egate) ? 1 : 0, id.model, (unsigned)id.serial, id.idx, id.counter, (unsigned)id.remote);
+    char serial[SH_SERIAL_LEN], remote[SH_SERIAL_LEN];
+    snprintf(serial, sizeof(serial), "0x%07X", (unsigned)id.serial);
+    snprintf(remote, sizeof(remote), "0x%07X", (unsigned)id.remote);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "active", active ? 1 : 0);
+    cJSON_AddNumberToObject(o, "learn_ok", eg_learn_allowed(&s_egate) ? 1 : 0);
+    cJSON_AddNumberToObject(o, "model", id.model);
+    cJSON_AddStringToObject(o, "serial", serial);
+    cJSON_AddNumberToObject(o, "idx", id.idx);
+    cJSON_AddNumberToObject(o, "counter", id.counter);
+    cJSON_AddStringToObject(o, "remote", remote);
+    cJSON_AddStringToObject(o, "marque", s_enrol_marque);
+    cJSON *tx = cJSON_AddObjectToObject(o, "tx");
+    cJSON_AddNumberToObject(tx, "freq_khz", s_enrol_tx.freq_khz);
+    cJSON_AddNumberToObject(tx, "te_us", s_enrol_tx.te_us);
+    cJSON_AddNumberToObject(tx, "tx_rpt", s_enrol_tx.rpt);
+    cJSON_AddNumberToObject(tx, "tx_rmt", s_enrol_tx.rmt);
+    cJSON *models = cJSON_AddArrayToObject(o, "models");
     int nm = pfx_enrol_model_count();
     for (int i = 0; i < nm; i++) {
         const pfx_model_t *m = pfx_enrol_model(i);
-        p += snprintf(out + p, sizeof(out) - p, "%s{\"name\":\"%s\",\"routine\":\"%s\"}",
-                      i ? "," : "", m->name, m->routine);
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "name", m->name);
+        cJSON_AddStringToObject(e, "routine", m->routine);
+        cJSON_AddItemToArray(models, e);
     }
-    snprintf(out + p, sizeof(out) - p, "]}");
+    char *js = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+    if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "memoire");
     httpd_resp_set_type(r, "application/json");
-    return httpd_resp_sendstr(r, out);
+    esp_err_t e = httpd_resp_sendstr(r, js);
+    free(js);
+    return e;
 }
 static esp_err_t h_pfx_learn(httpd_req_t *r) {
     httpd_resp_set_type(r, "application/json");
@@ -1496,6 +1633,16 @@ static esp_err_t h_pfx_learn(httpd_req_t *r) {
         free(js);
         return e;
     }
+    /* Reglages du panneau avance, relus a l'emission (issue #159) : une valeur changee apres la capture
+     * part bien dans la trame d'apprentissage. Sans corps (ancien client), ceux de la capture restent. */
+    char *body = read_body(r);
+    cJSON *j = body ? cJSON_Parse(body) : NULL; free(body);
+    bool given = cJSON_IsObject(j) && j->child;
+    enrol_tx_t request = enrol_tx_request(j);
+    enrol_tx_learn(&s_enrol_tx, &request, given);
+    if (given && jstr(j, "marque")) strlcpy(s_enrol_marque, jstr(j, "marque"), SH_ID_LEN);
+    enrol_tx_apply();
+    cJSON_Delete(j);
     int rc = pfx_enrol_emit_learn();
     return httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
 }
@@ -1511,6 +1658,7 @@ static esp_err_t h_pfx_cmd(httpd_req_t *r) {
 static esp_err_t h_pfx_forget(httpd_req_t *r) {
     pfx_enrol_forget();
     eg_reset(&s_egate);
+    enrol_tx_end();
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, "{\"ok\":1}");
 }
@@ -1579,25 +1727,52 @@ static esp_err_t h_followers(httpd_req_t *r) {
 /* Cree un volet Somfy RTS : {id, address} -> adresse 24 bits (chaine "0x..." / decimale, ou
  * nombre). Pas de capture d'identite (contrairement au Profalux) : on choisit l'adresse, puis
  * on appaire depuis l'UI (commande "prog"). */
+/* Adresse Somfy lue EN ENTIER : une chaine (hexa "0x..." ou decimale) sans reste ni signe, ou un
+ * nombre entier, et dans 1..SOMFY_RTS_ADDR_MAX. Avant, strtoul s'arretait au premier caractere
+ * inattendu ("1junk" -> 1) et le masque 24 bits changeait l'adresse en silence ("0x1234567" ->
+ * 0x234567, "-1" -> 0xFFFFFF) : le volet etait cree sous une autre adresse que celle saisie. */
+static bool somfy_address_parse(const cJSON *a, uint32_t *out) {
+    double v;
+    if (cJSON_IsString(a) && a->valuestring) {
+        const char *s = a->valuestring;
+        if (!isxdigit((unsigned char)s[0])) return false;   /* ni vide, ni signe, ni espace */
+        char *end = NULL;
+        errno = 0;
+        unsigned long u = strtoul(s, &end, 0);
+        if (errno || !end || *end) return false;
+        v = (double)u;
+    } else if (cJSON_IsNumber(a)) {
+        v = a->valuedouble;
+        if (v != (double)(uint32_t)v) return false;   /* negatif, fractionnaire ou trop grand */
+    } else return false;
+    if (v < 1 || v > SOMFY_RTS_ADDR_MAX) return false;
+    *out = (uint32_t)v;
+    return true;
+}
+
 static esp_err_t h_somfy_create(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
     const char *id = jstr(j, "id");
-    cJSON *a = cJSON_GetObjectItem(j, "address");
     uint32_t address = 0;
-    if (cJSON_IsString(a) && a->valuestring) address = (uint32_t)strtoul(a->valuestring, NULL, 0);
-    else if (cJSON_IsNumber(a)) address = (uint32_t)a->valuedouble;
     const char *err = NULL;
     if (!id || !*id) err = "nom manquant";
     else if (strchr(id, ',')) err = "virgule dans le nom";
-    else if ((address & 0xFFFFFF) == 0) err = "adresse manquante ou nulle";
-    else if (pfx_key_for_serial(address & 0xFFFFFF, NULL, NULL))
+    else if (!somfy_address_parse(cJSON_GetObjectItem(j, "address"), &address))
+        err = "adresse invalide : un nombre de 1 a 0xFFFFFF (24 bits)";
+    else if (pfx_key_for_serial(address, NULL, NULL))
         err = "adresse reservee (ressemble a une identite Profalux 0x067), choisis-en une autre";
-    int rc = err ? -1 : shutters_create_virtual_somfy(id, address);
+    sh_somfy_create_t rc = err ? SH_SOMFY_INVALID : shutters_create_virtual_somfy(id, address);
+    if (!err) switch (rc) {
+        case SH_SOMFY_CREATED:       break;
+        case SH_SOMFY_NAME_TOO_LONG: err = "nom trop long (accents comptes double)"; break;
+        case SH_SOMFY_NAME_TAKEN:    err = "un appareil porte deja ce nom"; break;
+        case SH_SOMFY_INVALID:       err = "creation impossible"; break;
+    }
     if (err) ESP_LOGW(TAG, "volet Somfy '%s' refuse : %s", id ? id : "", err);
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddNumberToObject(o, "ok", rc == 0 ? 1 : 0);
+    cJSON_AddNumberToObject(o, "ok", rc == SH_SOMFY_CREATED ? 1 : 0);
     if (err) cJSON_AddStringToObject(o, "err", err);
     char *js = cJSON_PrintUnformatted(o);
     cJSON_Delete(o); cJSON_Delete(j);
@@ -1955,9 +2130,10 @@ static esp_err_t h_pfx_save_volet(httpd_req_t *r) {
          * marque, le TE, le bit de repetition et le RMT. Les commandes ulterieures de CE volet
          * reemettront avec SES valeurs, sans toucher aux autres marques sur la meme radio. L'UI peut
          * aussi surcharger chaque valeur dans le panneau avance ("marque" absente -> inchangee). */
-        shutters_set_tx_params(name, s_enrol_freq, s_enrol_te, s_enrol_rpt, s_enrol_rmt, 0,
+        shutters_set_tx_params(name, s_enrol_tx.freq_khz, s_enrol_tx.te_us, s_enrol_tx.rpt, s_enrol_tx.rmt, 0,
                                s_enrol_marque[0] ? s_enrol_marque : NULL);   /* enrolement KeeLoq : pas de frame_bits */
         pfx_enrol_confirm(); pfx_enrol_forget(); eg_reset(&s_egate);   /* moteur valide ; l'identite vit desormais dans le volet */
+        enrol_tx_end();
     }
     cJSON_Delete(j);
     httpd_resp_set_type(r, "application/json");
@@ -2033,8 +2209,8 @@ static esp_err_t h_session(httpd_req_t *r) {
  * relever par table. Une route de trop n'est PAS enregistree (404) : depuis #42, 49 routes
  * protegees pour 48 places laissaient /api/central dehors. tools/check_routes.py (CI) compte les
  * reg(s, "...") et reg_open(s, "...") de ce fichier et echoue avant que ca se reproduise. */
-#define MAX_ROUTES      72
-#define MAX_OPEN_ROUTES 12
+#define MAX_ROUTES      84
+#define MAX_OPEN_ROUTES 16
 static esp_err_t (*s_route_h[MAX_ROUTES])(httpd_req_t *);
 static int s_nroutes = 0;
 
@@ -2076,9 +2252,10 @@ static esp_err_t h_report(httpd_req_t *r) {
     char chip[13];
     snprintf(chip, sizeof chip, "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-    char *cap = malloc(6144);
+    /* Le lot multi-trames (rfcap_frames_json) peut etre gros ; repli sur la capture simple si aucun lot. */
+    char *cap = malloc(24576);
     if (!cap) { cJSON_Delete(j); return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"mem\"}"); }
-    rfcap_last_json(cap, 6144);
+    rfcap_frames_json(cap, 24576);
 
     cJSON *rep = cJSON_CreateObject();
     cJSON_AddStringToObject(rep, "chip_id", chip);
@@ -2126,6 +2303,139 @@ static esp_err_t h_report(httpd_req_t *r) {
     return httpd_resp_sendstr(r, out);
 }
 
+/* ─── Controle cloud (app.isno.fr) : pairing, statut, toggle, oubli. ────────────────────────────
+ * Le pairing appelle le serveur cloud /api/enroll avec un CODE, recoit le bundle (cert device signe
+ * par la CA du broker), ECRIT les certs cloud (jamais colles a la main), pose cloud_uri/cloud_dev en
+ * NVS et demarre le pont cloud. Le MQTT LOCAL n'est JAMAIS touche (pont additif). Re-pairer apres un
+ * reflash : le cert vit dans le compte, pas dans le boitier. */
+#ifndef CLOUD_DEFAULT_SERVER
+#define CLOUD_DEFAULT_SERVER "https://app.isno.fr"
+#endif
+
+static esp_err_t h_cloud_status(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    char uri[160] = "", dev[40] = "", name[CLOUD_NAME_MAX] = ""; uint8_t on = 1;
+    nvs_handle_t h;
+    if (nvs_open("cfg", NVS_READONLY, &h) == ESP_OK) {
+        size_t sz = sizeof uri; nvs_get_str(h, "cloud_uri", uri, &sz);
+        sz = sizeof dev; nvs_get_str(h, "cloud_dev", dev, &sz);
+        sz = sizeof name; if (nvs_get_str(h, CLOUD_NAME_NVS_KEY, name, &sz) != ESP_OK) name[0] = 0;
+        nvs_get_u8(h, "cloud_on", &on);
+        nvs_close(h);
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", 1);
+    cJSON_AddBoolToObject(o, "paired", uri[0] != 0);
+    cJSON_AddBoolToObject(o, "enabled", on != 0);
+    cJSON_AddBoolToObject(o, "connected", mqtt_cloud_is_connected());
+    cJSON_AddStringToObject(o, "server", uri);
+    cJSON_AddStringToObject(o, "device_id", dev);
+    cJSON_AddStringToObject(o, "name", name);   /* nom sur le portail, vide tant qu'il ne l'a pas transmis */
+    char *s = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+    httpd_resp_sendstr(r, s ? s : "{\"ok\":0}"); free(s);
+    return ESP_OK;
+}
+
+/* POST {code, server?} : echange le code de pairing contre le bundle et provisionne le cloud. */
+/* Adresse du PORTAIL saisie (https://...), sinon celui par defaut. Une adresse d'un autre schema
+ * (l'adresse mqtts:// du broker, longtemps preremplie dans ce champ) est ecartee : le client HTTP
+ * echouait sur « No transport found ». */
+static const char *portal_or_default(const char *s) {
+    return (s && (!strncmp(s, "https://", 8) || !strncmp(s, "http://", 7))) ? s : CLOUD_DEFAULT_SERVER;
+}
+
+static esp_err_t h_cloud_pair(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    char *body = read_body(r);
+    if (!body) return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"body\"}");
+    cJSON *j = cJSON_Parse(body); free(body);
+    if (!j) return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"json\"}");
+    const char *code = jstr(j, "code"), *server = jstr(j, "server");
+    if (!code || !code[0]) { cJSON_Delete(j); return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"code\"}"); }
+    char url[200], payload[80];
+    snprintf(url, sizeof url, "%s/api/enroll", portal_or_default(server));
+    snprintf(payload, sizeof payload, "{\"code\":\"%s\"}", code);
+    cJSON_Delete(j);
+    char *resp = NULL;
+    int status = cloud_http_post(url, payload, &resp);
+    if (status < 200 || status >= 300 || !resp) {
+        free(resp);
+        char o[64]; snprintf(o, sizeof o, "{\"ok\":0,\"status\":%d,\"err\":\"enroll\"}", status);
+        return httpd_resp_sendstr(r, o);
+    }
+    cJSON *b = cJSON_Parse(resp); free(resp);
+    if (!b) return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"resp\"}");
+    char devb[40];
+    cloud_apply_t applied = cloud_apply_bundle(b, devb, sizeof devb);
+    cJSON_Delete(b);
+    if (applied != CLOUD_APPLY_OK) {
+        char e[64]; snprintf(e, sizeof e, "{\"ok\":0,\"err\":\"%s\"}", cloud_apply_word(applied));
+        return httpd_resp_sendstr(r, e);
+    }
+    char o[96]; snprintf(o, sizeof o, "{\"ok\":1,\"device_id\":\"%s\"}", devb);
+    return httpd_resp_sendstr(r, o);
+}
+
+/* Appairage par QR code (« a la Netflix », cloud_grant.h). POST {server} : demande un code au
+ * portail et rend {user_code, uri, expires_in} a afficher ; GET : ou en est-on (l'interface
+ * interroge jusqu'a « ready »). */
+static esp_err_t h_cloud_grant_start(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    char *body = read_body(r);
+    cJSON *j = body ? cJSON_Parse(body) : NULL; free(body);
+    /* deja connecte au cloud : on n'appaire pas par-dessus (une nouvelle identite remplacerait la
+     * premiere, et la liaison TLS en cours plus les interrogations du portail epuisent la memoire,
+     * mesure du 2026-11-15 : 16 o au plus bas). « Oublier » d'abord. */
+    if (mqtt_cloud_is_connected()) { cJSON_Delete(j); return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"paired\"}"); }
+    char server[160]; snprintf(server, sizeof server, "%s", portal_or_default(j ? jstr(j, "server") : NULL));
+    cJSON_Delete(j);
+    size_t n = strlen(server);
+    while (n && server[n - 1] == '/') server[--n] = 0;   /* « https://app.isno.fr/ » comme sans barre */
+    char out[400];
+    int rc = cloud_grant_start(server, out, sizeof out);
+    if (rc != 0) { char o[64]; snprintf(o, sizeof o, "{\"ok\":0,\"status\":%d}", rc); return httpd_resp_sendstr(r, o); }
+    return httpd_resp_sendstr(r, out);
+}
+static esp_err_t h_cloud_grant_status(httpd_req_t *r) {
+    char out[400]; cloud_grant_status(out, sizeof out);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, out);
+}
+
+/* POST {on} : active ou coupe le cloud sans perdre le cert (le pairing reste). */
+static esp_err_t h_cloud_toggle(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    char *body = read_body(r);
+    cJSON *j = body ? cJSON_Parse(body) : NULL; free(body);
+    /* « on » est OBLIGATOIRE et booleen : un corps vide ou sans « on » valait « off » et coupait le
+     * cloud sans le vouloir (constate le 2026-11-13). */
+    cJSON *onj = j ? cJSON_GetObjectItem(j, "on") : NULL;
+    if (!cJSON_IsBool(onj)) {
+        if (j) cJSON_Delete(j);
+        return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "on attendu : true ou false");
+    }
+    int on = cJSON_IsTrue(onj);
+    cJSON_Delete(j);
+    char uri[160] = "", dev[40] = "";
+    nvs_handle_t h;
+    if (nvs_open("cfg", NVS_READWRITE, &h) == ESP_OK) {
+        size_t sz = sizeof uri; nvs_get_str(h, "cloud_uri", uri, &sz);
+        sz = sizeof dev; nvs_get_str(h, "cloud_dev", dev, &sz);
+        nvs_set_u8(h, "cloud_on", on ? 1 : 0); nvs_commit(h); nvs_close(h);
+    }
+    /* demarrage ou arret faits par la tache de commande du cloud, pas ici */
+    bool queued = (on && uri[0] && dev[0]) ? mqtt_cloud_request_start(uri, dev) : mqtt_cloud_request_stop();
+    char o[64]; snprintf(o, sizeof o, "{\"ok\":%d,\"enabled\":%d}", queued ? 1 : 0, on ? 1 : 0);
+    return httpd_resp_sendstr(r, o);
+}
+
+/* POST : oublie le cloud (stoppe, efface certs + cloud_uri/cloud_dev). */
+static esp_err_t h_cloud_forget(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    mqtt_cloud_forget_all();
+    return httpd_resp_sendstr(r, "{\"ok\":1}");
+}
+
 /* Enregistre une route PROTEGEE (toutes les routes sous "/api/"). */
 static void reg(httpd_handle_t s, const char *uri, httpd_method_t m, esp_err_t (*h)(httpd_req_t *)) {
     if (s_nroutes >= MAX_ROUTES) { ESP_LOGE(TAG, "route NON enregistree: %s (table pleine)", uri); return; }
@@ -2161,16 +2471,29 @@ void web_ui_start(void) {
      * connexion au lieu de recycler -> port 80 en connection-refused (MQTT non touche).
      * On recycle la socket la moins recente + un peu plus de sockets. */
     cfg.lru_purge_enable = true;
-    /* Sessions = sockets lwIP - 5 : 3 internes au httpd, 1 pour MQTT (permanent), 1 pour le TLS
-     * de la verification GitHub / l'OTA par URL. Soit 5 avec les 10 sockets par defaut, et pas le
-     * maximum 7 (sockets - 3) : a 7, six sessions navigateur + MQTT epuisaient les 10 sockets,
-     * accept() echouait (errno 23, ENFILE) AVANT la purge LRU, qui n'agit qu'a 7 sessions pleines
-     * -> interface et OTA injoignables tant qu'une page ouverte gardait ses sessions vivantes.
-     * Une carte qui monte CONFIG_LWIP_MAX_SOCKETS gagne des sessions d'elle-meme. */
-#if CONFIG_LWIP_MAX_SOCKETS < 7
-#error "CONFIG_LWIP_MAX_SOCKETS trop bas : il faut au moins 2 sessions web en plus des 5 sockets reserves"
+    /* Sessions = sockets lwIP moins ceux des autres : 3 internes au httpd, 1 par connexion MQTT
+     * (locale et cloud, permanentes), 1 pour le client TLS ponctuel (verification GitHub, OTA par
+     * URL, appairage). Soit 4 avec les 10 sockets par defaut, et pas le maximum 7 (sockets - 3) :
+     * a 7, six sessions navigateur + MQTT epuisaient les 10 sockets, accept() echouait (errno 23,
+     * ENFILE) AVANT la purge LRU, qui n'agit qu'a sessions pleines -> interface et OTA
+     * injoignables tant qu'une page ouverte gardait ses sessions vivantes. La reserve comptait une
+     * seule connexion MQTT : avec le cloud, l'errno 23 est revenu au chevauchement HA + cloud +
+     * GitHub (mesure du 2026-11-14 sur l'ATOM). Une carte qui monte CONFIG_LWIP_MAX_SOCKETS gagne
+     * des sessions d'elle-meme. */
+#define HTTPD_INTERNAL_SOCKETS 3
+#define MQTT_SOCKETS           2   /* broker local + broker cloud */
+#define TLS_CLIENT_SOCKETS     1   /* GitHub, OTA par URL, appairage : un a la fois (tour TLS) */
+#define RESERVED_SOCKETS (HTTPD_INTERNAL_SOCKETS + MQTT_SOCKETS + TLS_CLIENT_SOCKETS)
+#if CONFIG_LWIP_MAX_SOCKETS < RESERVED_SOCKETS + 2
+#error "CONFIG_LWIP_MAX_SOCKETS trop bas : il faut au moins 2 sessions web en plus des sockets reserves"
 #endif
-    cfg.max_open_sockets = CONFIG_LWIP_MAX_SOCKETS - 5;
+    cfg.max_open_sockets = CONFIG_LWIP_MAX_SOCKETS - RESERVED_SOCKETS;
+    /* Fermeture qui attend que les donnees envoyees soient accusees (voir send_asset) : le
+     * serveur ne sert la requete suivante qu'une fois le tampon d'envoi vide. Borne a
+     * WEB_LINGER_S : un client parti ne bloque pas le serveur plus longtemps. */
+#define WEB_LINGER_S 5
+    cfg.enable_so_linger = true;
+    cfg.linger_timeout = WEB_LINGER_S;
     cfg.uri_match_fn = httpd_uri_match_wildcard;
     httpd_handle_t s = NULL;
     if (httpd_start(&s, &cfg) != ESP_OK) { ESP_LOGE(TAG, "httpd start KO"); return; }
@@ -2181,8 +2504,6 @@ void web_ui_start(void) {
     reg_open(s, "/",          HTTP_GET, h_index);
     reg_open(s, "/style.css", HTTP_GET, h_css);
     reg_open(s, "/app.js",    HTTP_GET, h_js);
-    reg_open(s, "/app-capture.js", HTTP_GET, h_js_capture);   /* UI capture brute (issue #95) */
-    reg_open(s, "/pyramid-detect.js", HTTP_GET, h_js_detect);   /* detection de profil (pyramide, #111) */
     reg(s, "/profiles.json", HTTP_GET, h_profiles);   /* table de profils (protegee, soulage la table ouverte ; l'UI la fetch apres login) */
     /* Ouverts comme l'interface : le navigateur les demande sans cookie de session. */
     reg_open(s, "/manifest.webmanifest", HTTP_GET, h_manifest);
@@ -2210,6 +2531,7 @@ void web_ui_start(void) {
     reg(s, "/api/remote",    HTTP_POST, h_remote);
     reg(s, "/api/remote/delete", HTTP_POST, h_remote_delete);
     reg(s, "/api/remote/create_volet", HTTP_POST, h_remote_create_volet);
+    reg(s, "/api/remote/attach", HTTP_POST, h_remote_attach);
     reg(s, "/api/remote/ignore", HTTP_POST, h_remote_ignore);
     reg(s, "/api/remote/unignore", HTTP_POST, h_remote_unignore);
     reg(s, "/api/config",    HTTP_GET,  h_config_get);
@@ -2218,6 +2540,8 @@ void web_ui_start(void) {
     reg(s, "/api/ota/check",    HTTP_POST, h_ota_check);
     reg(s, "/api/ota/upload",   HTTP_POST, h_ota_upload);
     reg(s, "/api/ota/rollback", HTTP_POST, h_ota_rollback);
+    reg(s, "/api/sched",        HTTP_GET,  h_sched_get);
+    reg(s, "/api/sched",        HTTP_POST, h_sched_post);
     reg(s, "/api/ota/pull",     HTTP_POST, h_ota_pull);
     reg(s, "/api/frames",       HTTP_GET,  h_frames);
     reg(s, "/api/rf",           HTTP_GET,  h_rf);
@@ -2226,6 +2550,7 @@ void web_ui_start(void) {
     reg(s, "/api/rx/sweep",     HTTP_POST, h_rx_sweep);
     reg(s, "/api/rx/sweep",     HTTP_GET,  h_rx_sweep_status);
     reg(s, "/api/capture/start",  HTTP_POST, h_capture_start);   /* capture OOK brute (issue #95) */
+    reg(s, "/api/capture/multi",  HTTP_POST, h_capture_multi);   /* capture multi-trames pour le rapport */
     reg(s, "/api/capture/last",   HTTP_GET,  h_capture_last);
     reg(s, "/api/capture/replay", HTTP_POST, h_capture_replay);
     reg(s, "/api/report", HTTP_POST, h_report);   /* rapport de capture radio : POST au relais www.isno.fr -> issue + email */
@@ -2251,6 +2576,12 @@ void web_ui_start(void) {
     reg(s, "/api/somfy/create", HTTP_POST, h_somfy_create);
     reg(s, "/api/rejeu/create", HTTP_POST, h_rejeu_create);
     reg(s, "/api/rejeu/capture", HTTP_POST, h_rejeu_capture);
+    reg(s, "/api/cloud/status", HTTP_GET,  h_cloud_status);   /* controle cloud app.isno.fr */
+    reg(s, "/api/cloud/pair",   HTTP_POST, h_cloud_pair);     /* code de pairing -> bundle + demarrage */
+    reg(s, "/api/cloud/grant",  HTTP_POST, h_cloud_grant_start);    /* appairage par QR code */
+    reg(s, "/api/cloud/grant",  HTTP_GET,  h_cloud_grant_status);
+    reg(s, "/api/cloud/toggle", HTTP_POST, h_cloud_toggle);   /* active/coupe sans perdre le cert */
+    reg(s, "/api/cloud/forget", HTTP_POST, h_cloud_forget);   /* oubli complet */
     reg(s, "/api/io/pair/1w", HTTP_POST, h_io_pair_1w);
     reg(s, "/api/io/sniff",  HTTP_POST, h_io_sniff);   /* io-homecontrol : capture d'une trame (experimental, #87) */
     reg(s, "/api/io/listen", HTTP_POST, h_io_listen);  /* io-homecontrol : ecoute io permanente ON/OFF (#87) */

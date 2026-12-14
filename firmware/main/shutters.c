@@ -4,6 +4,7 @@
  * dataset de trames et le ring RF vivent en SPIFFS (partition "storage").
  */
 #include "shutters.h"
+#include "tx_te.h"
 #include "cfg_store.h"
 #include "cfg_model.h"
 #include "remote_battery.h"
@@ -12,7 +13,14 @@
 #include "virt_counter.h"   /* compteur des telecommandes virtuelles a la restauration */
 #include "io/io_store.h"   /* io_store_get_profile : destination + charge utile captees, pour la fiche d'un appareil io */
 #include "io/io_pair.h"    /* io_man_name : marque (Somfy/Velux) d'un volet io depuis le man_id capte du 0x30 */
+#include "sched_task.h"
+#include "mdns_name.h"       /* DEVICE_NAME_DEFAULT, DEVICE_LABEL_DEFAULT */
+#include "sched_text.h"     /* horaires vers HA et le portail : libelles, topics, commandes */
+#include "json_out.h"       /* JSON_OUT_BAD : textes des horaires ecrits au fil de l'eau */
+#include "cloud_topic.h"    /* OPF_ROOT, la racine des topics du boitier */
+#include "cover_attrs.h"    /* description d'un appareil pour le portail cloud (attrs) */
 #include <string.h>
+#include <ctype.h>
 #include <strings.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -20,6 +28,7 @@
 #include <sys/stat.h>
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "memprobe.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "esp_spiffs.h"
@@ -34,14 +43,19 @@
 #include "hardware_config.h"
 #include "mqtt_bridge.h"
 #include "ota.h"
+#include "ha_update.h"
 #include "esp_app_desc.h"   /* esp_app_get_description()->version = version installee */
 #include "esp_wifi.h"
 #include "wifi_bridge.h"
 #include "esp_netif.h"
 
+#include <esp_heap_caps.h>   /* plus grand bloc libre (shutters_size_from_ram) */
+#include <esp_system.h>      /* esp_get_free_heap_size */
+
 static const char *TAG = "shutters";
 #define TICK_MS 150
-#define SH_MAX_HOPS 1024   /* set de hops distincts memorises par serial (4 Ko/serial max) */
+#define SH_HOPS_MAX 1024   /* plafond du set de hops distincts par serial (12 Ko/serial) */
+#define SH_HOPS_MIN   32   /* plancher : de quoi reconnaitre une telecommande meme a court de RAM */
 
 /* volet_t et remote_t : definis dans cfg_model.h (modele persistant + serialisation). */
 typedef struct { uint32_t t; char serial[SH_SERIAL_LEN]; uint8_t button; uint32_t hop; int8_t rssi; } rfrec_t;
@@ -52,12 +66,37 @@ static volet_t  s_volets[SH_MAX_VOLETS];
 static int      s_nvolets = 0;
 static remote_t s_remotes[SH_MAX_REMOTES];
 static int      s_nremotes = 0;
-#define RF_RING 1000          /* trames a l'affichage (paginees) ; l'export /api/frames = l'ensemble du dataset */
+/* Ring RF et sets de hops : leur taille se DEDUIT de la RAM libre, mesuree quand tout tourne
+ * (shutters_size_from_ram, au premier battement). Avant, ring de 1000 fixe (24 Ko) et sets de
+ * 1024 hops par telecommande : mesure le 2026-11-13, l'ATOM tombait a 16 o libres au plus bas
+ * sous l'usage (cloud + capture permanente), alors qu'une Super a de la marge. */
+#define RF_RING_MAX  1000     /* plafond : trames a l'affichage (paginees) ; l'export /api/frames = l'ensemble du dataset */
+#define RF_RING_BOOT   64     /* avant le calcul : les trames recues au demarrage seulement */
+/* Memoire laissee au reste du firmware quand ring et sets ont pris leur part : pics du serveur web,
+ * rafales MQTT, verification GitHub. A valider avec min_heap, publie avec le battement.
+ * 16 Ko ne suffisaient pas a la verification GitHub (toutes les 6 h, et au demarrage) : trace figee
+ * au creux, 8 demarrages sur 8 le 2026-11-17 sur l'ATOM, cloud actif. Hors reserve TLS, elle tient
+ * ~5 Ko (client HTTP, contexte esp_tls) et les tampons Wi-Fi et TCP de la chaine de certificats de
+ * GitHub (~10 Ko) : le libre tombait de 12 a 17 Ko a 0,9 a 3 Ko. Tant que la verification passait
+ * avant le premier battement (ce calcul), elle trouvait la memoire du ring pas encore prise ; la
+ * verification de 6 h, elle, tombait deja sur le plancher. 24 Ko : le pic de GitHub plus ~8 Ko. */
+#define WORK_FLOOR_BYTES (24 * 1024)
+/* Telecommandes en plus de celles connues au calcul, pour qu'un ajout ait encore sa place. */
+#define HOPS_SPARE_REMOTES 2
 #define STATUS_RF_SHOW 20     /* nb de trames recentes mises dans /api/status (leger, poll 3 s) ; l'onglet RF pagine via /api/rf */
-static rfrec_t  s_rf[RF_RING];
+static rfrec_t *s_rf = NULL;
+static int      s_rf_n = 0;            /* taille du ring : RF_RING_BOOT, puis deduite de la RAM */
+static bool     s_ring_sized = false;  /* taille calculee, ring recharge depuis la flash */
+static uint16_t s_hops_cap = SH_HOPS_MAX;   /* plafond des sets de hops, deduit de la RAM */
 static int      s_rfhead = 0;
 static SemaphoreHandle_t s_lock;
 static char     s_device[32] = "op";   /* nom appareil (prefixe topics HA) */
+/* Identifiant de l'appareil HA qui regroupe toutes les entites du boitier (valeur sur le fil, stable). */
+#define HA_DEVICE_IDENTIFIER DEVICE_NAME_DEFAULT
+/* Nom de l'appareil dans Home Assistant : celui choisi, ou DEVICE_LABEL_DEFAULT pour le nom par defaut. */
+static const char *ha_device_label(void) {
+    return (!s_device[0] || !strcmp(s_device, DEVICE_NAME_DEFAULT)) ? DEVICE_LABEL_DEFAULT : s_device;
+}
 static bool     s_mqtt_ready = false;   /* true apres shutters_mqtt_announce() */
 static bool     s_log_frames = false;   /* publie toutes les trames captees en MQTT */
 static bool     s_mqtt_obey  = true;    /* la carte obeit-elle aux ordres cover MQTT (emission) ? defaut oui */
@@ -170,31 +209,70 @@ static void remote_remove(int i) {
  * mutuelle = deadlock (httpd/tick/commandes tous figes). On EMPILE le message sous
  * LOCK (malloc seulement, jamais bloquant) puis on PUBLIE apres le UNLOCK via
  * pub_flush(). Voir aussi shutters_on_rx (meme principe, deja applique). */
-typedef struct pubmsg { struct pubmsg *next; int qos, retain; char *topic; char *payload; } pubmsg_t;
+typedef struct pubmsg { struct pubmsg *next; int qos, retain; bool cloud_only; char *topic; char *payload; } pubmsg_t;
+/* Republication a la connexion du cloud : vers le cloud SEUL (le broker local a deja tout, retenu),
+ * et espacee. Mesure du 2026-11-16 sur l'ATOM (build memtrace) : tout publie d'un coup vers les deux
+ * brokers, pendant que le cloud deversait ses retenus, la memoire chutait de 14 a 20 Ko en une
+ * seconde (tampons Wi-Fi et dechiffrement TLS). Pose sous LOCK par shutters_cloud_resync. */
+static bool s_pub_cloud_only = false;
+#define CLOUD_RESYNC_GAP_MS 30   /* entre deux messages de la republication : les accuses suivent */
 static pubmsg_t *s_pub_head, *s_pub_tail;   /* file simple, touchee UNIQUEMENT sous LOCK */
+/* File BORNEE, comme celle de mqtt_bridge.c : un message retenu (etat, attributs, annonce) ne
+ * vaut que par sa derniere valeur, il remplace donc celui du meme topic encore en attente ; le
+ * reste s'empile dans la limite de PUB_DEFER_BUDGET octets, puis est compte perdu (publie avec
+ * le battement). Sans borne, un chemin qui empile sans vider (pub_flush) faisait grossir la
+ * liste au rythme du volet ou de l'ecoute RF. */
+#define PUB_DEFER_BUDGET 6144
+static size_t   s_pub_bytes;
+static uint32_t s_pub_dropped;
+uint32_t shutters_pub_dropped(void) { return s_pub_dropped; }
+uint32_t shutters_pub_bytes(void) { return (uint32_t)s_pub_bytes; }
 
-/* Empile une publication. Appele SOUS LOCK. Copie topic+payload sur le tas. */
-static void pub_defer(const char *topic, const char *payload, int qos, int retain) {
+/* Empile une publication. Appele SOUS LOCK. Copie topic+payload sur le tas. Rend faux si le message est perdu
+ * (memoire, budget) : qui doit le voir partir (les horaires) le retente. */
+static bool pub_defer(const char *topic, const char *payload, int qos, int retain) {
+    if (retain) {
+        for (pubmsg_t *e = s_pub_head; e; e = e->next) {
+            if (!e->retain || strcmp(e->topic, topic)) continue;
+            char *p = strdup(payload);
+            if (!p) { s_pub_dropped++; return false; }
+            s_pub_bytes = s_pub_bytes - strlen(e->payload) + strlen(p);
+            free(e->payload); e->payload = p; e->qos = qos;
+            e->cloud_only = e->cloud_only && s_pub_cloud_only;   /* deja voulu en local : reste pour les deux */
+            return true;
+        }
+    }
+    size_t need = strlen(topic) + strlen(payload) + 2 + sizeof(pubmsg_t);
+    if (s_pub_bytes + need > PUB_DEFER_BUDGET) { s_pub_dropped++; return false; }
     pubmsg_t *m = malloc(sizeof(*m));
-    if (!m) return;
-    m->next = NULL; m->qos = qos; m->retain = retain;
+    if (!m) { s_pub_dropped++; return false; }
+    m->next = NULL; m->qos = qos; m->retain = retain; m->cloud_only = s_pub_cloud_only;
     m->topic = strdup(topic); m->payload = strdup(payload);
-    if (!m->topic || !m->payload) { free(m->topic); free(m->payload); free(m); return; }
+    if (!m->topic || !m->payload) { free(m->topic); free(m->payload); free(m); s_pub_dropped++; return false; }
     if (s_pub_tail) s_pub_tail->next = m; else s_pub_head = m;
     s_pub_tail = m;
+    s_pub_bytes += need;
+    return true;
 }
 
 /* Vide la file en publiant HORS LOCK. A appeler APRES chaque UNLOCK qui a empile
- * (jamais en tenant le LOCK : pub_flush reprend le LOCK pour detacher la file). */
-static void pub_flush(void) {
-    if (!s_pub_head) return;                 /* rapide : rien a publier (course benigne) */
-    LOCK(); pubmsg_t *m = s_pub_head; s_pub_head = s_pub_tail = NULL; UNLOCK();
+ * (jamais en tenant le LOCK : pub_flush reprend le LOCK pour detacher la file). Rend faux si un message s'est
+ * perdu en route vers une connexion etablie (MQTT_PUB_LOST : memoire, file pleine) ; une connexion absente n'est
+ * pas une perte, elle republie tout a son retour. */
+static bool pub_flush(void) {
+    if (!s_pub_head) return true;            /* rapide : rien a publier (course benigne) */
+    LOCK(); pubmsg_t *m = s_pub_head; s_pub_head = s_pub_tail = NULL; s_pub_bytes = 0; UNLOCK();
+    bool delivered = true;
     while (m) {
         pubmsg_t *n = m->next;
-        mqtt_pub_raw(m->topic, m->payload, m->qos, m->retain);
+        int rc;
+        if (m->cloud_only) { rc = mqtt_pub_cloud(m->topic, m->payload, m->qos, m->retain); vTaskDelay(pdMS_TO_TICKS(CLOUD_RESYNC_GAP_MS)); }
+        else rc = mqtt_pub_raw(m->topic, m->payload, m->qos, m->retain);
+        if (rc == MQTT_PUB_LOST) delivered = false;
         free(m->topic); free(m->payload); free(m);
         m = n;
     }
+    return delivered;
 }
 
 static void update_listening(void);   /* (defini plus bas) : allume le RX si volet appris OU option capture */
@@ -237,15 +315,7 @@ static volet_t *get_or_create(const char *id) {
 
 /* nom volet -> slug HA-safe ([a-zA-Z0-9_-]) : espaces/accents interdits dans les topics
  * (decouverte HA ET command/state), sinon commandes/decouverte cassees. */
-static void slugify(char *dst, int cap, const char *src) {
-    int p = 0;
-    for (int k = 0; src[k] && p < cap - 1; k++) {
-        char c = src[k];
-        dst[p++] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_') ? c : '_';
-    }
-    dst[p] = 0;
-    if (!p && cap > 6) strlcpy(dst, "volet", cap);
-}
+static void slugify(char *dst, int cap, const char *src) { cover_slug(dst, (size_t)cap, src); }   /* une seule regle : cover_attrs.c */
 static volet_t *find_volet_by_slug(const char *slug) {
     char s[SH_ID_LEN];
     for (int i = 0; i < s_nvolets; i++) { slugify(s, sizeof(s), s_volets[i].id); if (!strcmp(s, slug)) return &s_volets[i]; }
@@ -323,8 +393,8 @@ static bool load_frames(void) {
          * et une telecommande supprimee ne doit pas revenir par son jeu de trames. */
         remote_t *rm = remote_find(shex);
         if (!rm) continue;
-        if (rm->nhops >= rm->caphops && rm->caphops < SH_MAX_HOPS) {
-            uint16_t nc = rm->caphops ? (uint16_t)(rm->caphops * 2) : 32; if (nc > SH_MAX_HOPS) nc = SH_MAX_HOPS;
+        if (rm->nhops >= rm->caphops && rm->caphops < s_hops_cap) {
+            uint16_t nc = rm->caphops ? (uint16_t)(rm->caphops * 2) : 32; if (nc > s_hops_cap) nc = s_hops_cap;
             dframe_t *np = realloc(rm->hops, (size_t)nc * sizeof(dframe_t));
             if (np) { rm->hops = np; rm->caphops = nc; }
         }
@@ -349,7 +419,7 @@ static void build_frame_bits(char *out, uint32_t serial, uint8_t button, uint32_
 typedef struct { uint32_t serial, hop, t; uint8_t button; int8_t rssi; uint16_t _pad; } ringrec_t;
 #define RING_FILE "/spiffs/rfring.bin"
 /* Conversion par blocs de RING_CHUNK, meme format de fichier qu'avant (int head, puis
- * RF_RING enregistrements) : un tampon du ring entier immobilisait 16 Ko de RAM pour
+ * s_rf_n enregistrements) : un tampon du ring entier immobilisait 16 Ko de RAM pour
  * une sauvegarde par minute au plus. Partage sans risque : load_ring tourne au
  * demarrage, avant la tache tick_task, seule a appeler save_ring. */
 #define RING_CHUNK 64
@@ -362,11 +432,14 @@ static void spiffs_mount(void) {   /* la NVS (16 Ko) ne tient pas le ring 300 ->
 /* Le (serial, hop) est-il deja dans le ring ? (dedup : une pression = ~10 repetitions du meme hop).
  * Le hop encode le bouton -> (serial, hop) identique => meme bouton. Caller detient le LOCK (ou boot). */
 static bool ring_contains(const char *shex, uint32_t hop) {
-    for (int k = 0; k < RF_RING; k++)
+    for (int k = 0; k < s_rf_n; k++)
         if (s_rf[k].serial[0] && s_rf[k].hop == hop && !strcmp(s_rf[k].serial, shex)) return true;
     return false;
 }
 static void save_ring(void) {
+    /* Avant le calcul, le ring ne tient que les trames du demarrage : l'ecrire effacerait celles
+     * de la flash, qui n'ont pas encore ete rechargees. */
+    if (!s_ring_sized) return;
     FILE *f = fopen(RING_FILE, "wb");
     if (!f) { ESP_LOGW(TAG, "save_ring: fopen KO"); return; }
     int head;
@@ -376,9 +449,9 @@ static void save_ring(void) {
     UNLOCK();
     fwrite(&head, sizeof(head), 1, f);
     size_t w = 0;
-    for (int i0 = 0; i0 < RF_RING; i0 += RING_CHUNK) {
-        int m = RF_RING - i0 < RING_CHUNK ? RF_RING - i0 : RING_CHUNK;
-        LOCK();   /* par bloc : le LOCK n'est plus tenu sur les RF_RING conversions */
+    for (int i0 = 0; i0 < s_rf_n; i0 += RING_CHUNK) {
+        int m = s_rf_n - i0 < RING_CHUNK ? s_rf_n - i0 : RING_CHUNK;
+        LOCK();   /* par bloc : le LOCK n'est plus tenu sur les s_rf_n conversions */
         for (int j = 0; j < m; j++) {
             rfrec_t *r = &s_rf[i0 + j];
             ringrec_t *o = &s_ringchunk[j];
@@ -399,11 +472,11 @@ static void load_ring(void) {   /* boot : restaure le ring + reconstruit les bit
     (void)head;
     size_t r = 0;
     int loaded = 0;   /* on compacte + on deduplique (nettoie d'eventuels doublons deja en SPIFFS) */
-    for (int i0 = 0; i0 < RF_RING && loaded < RF_RING; i0 += RING_CHUNK) {
-        size_t want = RF_RING - i0 < RING_CHUNK ? (size_t)(RF_RING - i0) : RING_CHUNK;
+    for (int i0 = 0; i0 < s_rf_n && loaded < s_rf_n; i0 += RING_CHUNK) {
+        size_t want = s_rf_n - i0 < RING_CHUNK ? (size_t)(s_rf_n - i0) : RING_CHUNK;
         size_t got = fread(s_ringchunk, sizeof(ringrec_t), want, f);   /* enregistrements entiers */
         r += got * sizeof(ringrec_t);
-        for (size_t j = 0; j < got && loaded < RF_RING; j++) {
+        for (size_t j = 0; j < got && loaded < s_rf_n; j++) {
             ringrec_t *c = &s_ringchunk[j];
             if (!c->serial && !c->hop) continue;
             char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)c->serial);
@@ -416,14 +489,14 @@ static void load_ring(void) {   /* boot : restaure le ring + reconstruit les bit
         if (got < want) break;
     }
     fclose(f);
-    s_rfhead = loaded % RF_RING;   /* prochaine place libre apres compactage */
+    s_rfhead = loaded % s_rf_n;   /* prochaine place libre apres compactage */
     ESP_LOGI(TAG, "load_ring: %d trames rechargees/dedupliquees (%d o)", loaded, (int)r);
 }
 
 /* Repeuplement depuis MQTT (frames/log/<slot>) : remplit le slot UNIQUEMENT s'il est vide (NVS vide)
  * -> restaure affichage RF + rejeu + dataset slide. Ne republie rien. Reconcilie aussi la NVS. */
 static void ring_fill_from_mqtt(int slot, const char *ser, uint8_t button, uint32_t hop, uint32_t t, int8_t rssi) {
-    if (slot < 0 || slot >= RF_RING || !ser || !ser[0]) return;
+    if (slot < 0 || slot >= s_rf_n || !ser || !ser[0]) return;
     LOCK();
     rfrec_t *r = &s_rf[slot];
     if (!r->serial[0] && !ring_contains(ser, hop)) {   /* slot vide ET pas deja present ailleurs (dedup) */
@@ -435,8 +508,8 @@ static void ring_fill_from_mqtt(int slot, const char *ser, uint8_t button, uint3
             bool isnew = true;
             for (int i = 0; i < rm->nhops; i++) if (rm->hops[i].hop == hop) { isnew = false; break; }
             if (isnew) {
-                if (rm->nhops >= rm->caphops && rm->caphops < SH_MAX_HOPS) {
-                    uint16_t nc = rm->caphops ? (uint16_t)(rm->caphops * 2) : 32; if (nc > SH_MAX_HOPS) nc = SH_MAX_HOPS;
+                if (rm->nhops >= rm->caphops && rm->caphops < s_hops_cap) {
+                    uint16_t nc = rm->caphops ? (uint16_t)(rm->caphops * 2) : 32; if (nc > s_hops_cap) nc = s_hops_cap;
                     dframe_t *np = realloc(rm->hops, (size_t)nc * sizeof(dframe_t)); if (np) { rm->hops = np; rm->caphops = nc; }
                 }
                 if (rm->nhops < rm->caphops) { rm->hops[rm->nhops++] = (dframe_t){ .hop = hop, .t = t, .button = button }; s_frames_dirty = true; }
@@ -589,7 +662,7 @@ int shutters_replay_frame(const char *serial, uint32_t hop) {
     if (!serial || !serial[0]) return -1;
     char bits[SH_BITS_LEN] = {0};
     LOCK();
-    for (int k = 0; k < RF_RING; k++) {
+    for (int k = 0; k < s_rf_n; k++) {
         rfrec_t *r = &s_rf[k];
         if (r->serial[0] && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits a la demande */
             build_frame_bits(bits, (uint32_t)strtoul(serial, NULL, 16), r->button, hop); break;
@@ -602,7 +675,7 @@ int shutters_replay_frame(const char *serial, uint32_t hop) {
 }
 /* Page de /api/rf, triee par date (recentes d'abord). Sous UN seul LOCK : on trie les
  * (date, place) des trames presentes (8 o chacune, sur le tas le temps de l'appel) et
- * on ne copie que la page. Avant, l'appelant copiait les RF_RING trames dans un tableau
+ * on ne copie que la page. Avant, l'appelant copiait les s_rf_n trames dans un tableau
  * statique de 24 Ko (un LOCK par trame), le triait, et n'en renvoyait que 100 au plus.
  * Meme ordre qu'avant, egalites comprises : memes trames, dans le meme ordre de depart
  * (k = 0 la plus recente), meme qsort et meme comparaison (la date seule). */
@@ -613,12 +686,23 @@ static int rfkey_cmp(const void *a, const void *b) {   /* t decroissant */
 }
 int shutters_rf_page(int offset, int limit, shutters_rf_item_t *out, int *nout) {
     *nout = 0;
-    rfkey_t *keys = malloc(RF_RING * sizeof(rfkey_t));
-    if (!keys) return -1;
+    /* La capacite se relit SOUS LOCK : au premier battement, shutters_size_from_ram agrandit
+     * l'anneau. Lue avant, elle laissait la boucle ecrire au-dela de keys (revue de la PR #127).
+     * L'anneau ne fait que grandir, une seule fois : au pire un second tour. */
+    rfkey_t *keys = NULL;
+    int cap = 0;
     LOCK();
+    while (cap < s_rf_n) {
+        cap = s_rf_n;
+        UNLOCK();
+        free(keys);
+        keys = malloc((size_t)cap * sizeof(rfkey_t));
+        if (!keys) return -1;
+        LOCK();
+    }
     int n = 0;
-    for (int k = 0; k < RF_RING; k++) {
-        int idx = (s_rfhead - 1 - k + 2 * RF_RING) % RF_RING;
+    for (int k = 0; k < s_rf_n; k++) {
+        int idx = (s_rfhead - 1 - k + 2 * s_rf_n) % s_rf_n;
         if (s_rf[idx].serial[0]) keys[n++] = (rfkey_t){ .t = s_rf[idx].t, .idx = (uint16_t)idx };
     }
     qsort(keys, n, sizeof(rfkey_t), rfkey_cmp);
@@ -673,7 +757,14 @@ static bool emit_virt_profalux(volet_t *v, uint8_t button) {
     /* Réserve-puis-émets : on persiste le PROCHAIN compteur AVANT d'émettre. Un crash entre les
      * deux fait au pire sauter un compteur (toléré par la fenêtre KeeLoq), jamais un rejeu. */
     v->virt_counter = cnt + 1;
-    save_cfg();
+    /* Reservation non ecrite (NVS pleine...) : on n'emet PAS. Emettre quand meme ferait avancer le
+     * moteur sur un compteur que le boitier aura oublie au prochain redemarrage, et il rejouerait
+     * alors des codes deja consommes, que le moteur ignore (revue de la PR #86). */
+    if (save_cfg() != ESP_OK) {
+        v->virt_counter = cnt;
+        ESP_LOGE(TAG, "TX VIRT annule : compteur non enregistre (flash pleine ?)");
+        return false;
+    }
     tx_params_t p = tx_params_of(v);
     radio_tx_device(bits, PRESS_REPEATS, &p);
     ESP_LOGW(TAG, "TX VIRT serial=0x%07X btn=0x%X cnt=%u te=%u",
@@ -686,13 +777,17 @@ static bool emit_virt_profalux(volet_t *v, uint8_t button) {
  * d'adresse (24 bits) et virt_counter de code roulant : memes champs que la telecommande
  * virtuelle Profalux, reinterpretes par protocole. Reserve-puis-emet comme Profalux : on
  * persiste le PROCHAIN code AVANT d'emettre (au pire un code saute, jamais un rejeu). */
-static void somfy_emit_cmd(volet_t *v, somfy_rts_cmd_t cmd) {
+static bool somfy_emit_cmd(volet_t *v, somfy_rts_cmd_t cmd) {
     uint16_t code = v->virt_counter;
-    somfy_rts_remote_t r = { .address = v->virt_serial & 0xFFFFFF, .rolling_code = code };
+    somfy_rts_remote_t r = { .address = v->virt_serial & SOMFY_RTS_ADDR_MAX, .rolling_code = code };
     uint8_t frame[SOMFY_RTS_FRAME_BYTES];
     somfy_rts_remote_next(&r, cmd, frame);   /* trame + incrementation du code roulant */
     v->virt_counter = r.rolling_code;
-    save_cfg();
+    if (save_cfg() != ESP_OK) {   /* meme regle que emit_virt_profalux : pas d'emission sans reservation */
+        v->virt_counter = code;
+        ESP_LOGE(TAG, "TX SOMFY annule : code roulant non enregistre (flash pleine ?)");
+        return false;
+    }
     /* Format de trame PAR VOLET (fiche, issue #73) : 56 bits par defaut (rafale COURTE, comme la vraie
      * telecommande) ; 80 bits = format etendu (somfy_tx_emit80) pour les recepteurs qui l'exigent. Sur un
      * BSO a lames, c'est la DUREE de l'appui qui decide course/orientation, pas le format : la rafale
@@ -700,11 +795,11 @@ static void somfy_emit_cmd(volet_t *v, somfy_rts_cmd_t cmd) {
     if (v->frame_bits == 80) somfy_tx_emit80(frame, cmd, SOMFY_RTS_TX_REPEATS, v->freq_khz);
     else                     somfy_tx_emit(frame, SOMFY_RTS_TX_REPEATS, v->freq_khz);
     ESP_LOGW(TAG, "TX SOMFY addr=0x%06X cmd=0x%X code=%u",
-             (unsigned)(v->virt_serial & 0xFFFFFF), cmd, (unsigned)code);
+             (unsigned)(v->virt_serial & SOMFY_RTS_ADDR_MAX), cmd, (unsigned)code);
+    return true;
 }
 static bool emit_virt_somfy(volet_t *v, uint8_t button) {
-    somfy_emit_cmd(v, somfy_tx_cmd_from_button(button));
-    return true;
+    return somfy_emit_cmd(v, somfy_tx_cmd_from_button(button));
 }
 
 /* Emission d'un volet virtuel, aiguillee par son protocole. Profalux/KeeLoq et Somfy RTS
@@ -734,7 +829,11 @@ static void zone_follow(volet_t *z, int dir);   /* (defini plus bas) : les suive
 
 /* Demarre un mouvement (dir=+1 up / -1 down) : UNE rafale (appui), puis le moteur part seul.
  * On integre juste la position ensuite ; l'arret se fait par do_stop (rafale STOP) au bon moment. */
-static bool start_move(volet_t *v, int dir) {
+/* target : cible du mouvement (% de fermeture, 0 ou 100 pour une pleine course). Elle ne s'ecrit
+ * qu'une fois la rafale partie : ecrite avant, une commande qui echoue (code roulant non enregistre)
+ * changeait la cible d'un mouvement EN COURS, que la boucle de tick croyait alors atteinte, et le
+ * suivi s'arretait pendant que le moteur continuait (revue de la PR #131). */
+static bool start_move(volet_t *v, int dir, int target) {
     radio_pause_rx(true);   /* le temps de nos rafales, l'ecoute permanente ne doit pas bloquer le TX */
     bool sent;
     if (v->virt) sent = emit_virt(v, dir > 0 ? PFX_BTN_UP : PFX_BTN_DOWN);
@@ -746,6 +845,7 @@ static bool start_move(volet_t *v, int dir) {
         radio_pause_rx(false);
         return false;
     }
+    v->target = target;
     v->dir = dir; v->own_move = true;
     v->last_tick_us = esp_timer_get_time();
     zone_follow(v, dir);
@@ -753,12 +853,22 @@ static bool start_move(volet_t *v, int dir) {
     return true;
 }
 static bool do_stop(volet_t *v) {
-    v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true;   /* fin mouvement : suivi telecommande OK + retenir la position */
     bool sent = true;
     if (v->virt) sent = emit_virt(v, PFX_BTN_STOP);
-    else if (v->rejeu) sent = rejeu_emit(v, "stop");   /* rejeu brut par commande */
+    else if (v->rejeu) rejeu_emit(v, "stop");   /* rejeu brut par commande */
     else         emit_press(v, v->stop);    /* rafale STOP = fige le moteur a la position voulue, par appareil */
-    zone_follow(v, 0);
+    if (!sent && v->dir) {
+        /* STOP non emis (code roulant non enregistre, voir emit_virt_profalux) : le moteur continue
+         * jusqu'a sa butee. On l'y suit, comme un mouvement lance par la vraie telecommande, au lieu
+         * de figer une position qu'il a deja depassee (revue de la PR #131). */
+        v->target = v->dir > 0 ? 0 : 100; v->own_move = false;
+        ESP_LOGE(TAG, "volet '%s' : STOP non emis, suivi jusqu'a la butee", v->id);
+        /* Pas de zone_follow : les suiveurs d'une zone obeissent a SA trame, qui n'est pas partie.
+         * Ils continuent donc eux aussi jusqu'a leur butee, et gardent leur suivi en cours. */
+    } else {
+        v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true;   /* fin mouvement : suivi telecommande OK + retenir la position */
+        zone_follow(v, 0);
+    }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
     return sent;
 }
@@ -778,12 +888,59 @@ static void ha_state_str(const volet_t *v, char *out) {
     else if (v->position >= 99)   strcpy(out, "closed");    /* fermeture 100 = ferme (bas) */
     else                          strcpy(out, "stopped");
 }
-/* Publie position + etat du volet (retained). Appele sous LOCK. */
+/* Un volet est POSITIONNEL (position publiee, reglable depuis HA et le portail) si son etat se suit :
+ * ecoute permanente active (sinon un coup de vraie telecommande desynchronise l'estimation), ni
+ * centrale ni zone (leur position ne serait celle d'aucun volet), et ETALONNE (sans temps de course,
+ * le pourcentage serait une supposition ; decide le 2026-11-14). Une seule regle pour la description
+ * cloud, la position publiee et la decouverte HA. */
+_Static_assert(COVER_DEVICES_MAX == SH_MAX_VOLETS, "COVER_DEVICES_MAX (profiles.json devices_max) doit egaler SH_MAX_VOLETS");
+_Static_assert(COVER_NAME_MAX == SH_ID_LEN - 1, "COVER_NAME_MAX (profiles.json name_max) doit egaler SH_ID_LEN - 1");
+
+/* Rang d'affichage (1..N) d'un volet range, 0 sinon : l'ordre stocke est 0-base, -1 = non range. */
+static int volet_rank(const volet_t *v) { return v->order >= 0 ? v->order + 1 : 0; }
+
+static bool volet_positional(const volet_t *v) {
+    /* io : pas d'ecoute PFX, l'estimation vient de nos propres commandes ; l'etalonnage reste
+     * exige comme pour les autres. */
+    return (s_log_frames || v->proto == VOLET_PROTO_IO) && !v->central && !is_zone(v)
+        && cover_travel_ok(v->travel_up_ms) && cover_travel_ok(v->travel_down_ms);
+}
+
+/* Publie description + position + etat du volet (retained). Appele sous LOCK. La description
+ * (attrs : type, positionnel) sert au portail cloud pour choisir la carte ; elle part avec l'etat,
+ * donc a chaque changement et a chaque resynchronisation. Publie des que le MQTT local OU le cloud
+ * est la : un boitier pilote seulement par le cloud doit aussi montrer ses appareils. */
 static void publish_volet_state(volet_t *v) {
-    if (!s_mqtt_ready) return;
+    if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;
+    /* attrs : type, positionnel, reglages (~120 o) + le nom echappe (SH_ID_LEN octets, au pire x6 en
+     * \\u00XX) + pour une centrale ou une zone, ses membres (slugs entre guillemets). STATIQUES : trop gros
+     * pour la pile de la tache appelante, et on est sous LOCK (un seul appelant a la fois). */
+    static char attrs[160 + 7 * SH_ID_LEN + SH_MAX_VOLETS * (SH_ID_LEN + 3)], member_slugs[SH_MEMBERS_LEN];
     char topic[96], pl[16], st[10], slug[SH_ID_LEN];
     slugify(slug, sizeof(slug), v->id);   /* topics slugifies (coherents avec la decouverte) */
-    if (s_log_frames || v->proto == VOLET_PROTO_IO) {   /* io : estimation de nos commandes sans ecoute PFX */
+    /* membres d'une centrale ou d'une zone, en SLUGS : l'identifiant de l'appareil dans le portail */
+    const cover_role_t role = v->central ? COVER_ROLE_CENTRAL : is_zone(v) ? COVER_ROLE_ZONE : COVER_ROLE_SIMPLE;
+    member_slugs[0] = 0;
+    if (role != COVER_ROLE_SIMPLE) {
+        char mid[SH_ID_LEN], ms[SH_ID_LEN]; size_t w = 0;
+        for (const char *p = cfg_members_next(v->members, mid); p; p = cfg_members_next(p, mid)) {
+            slugify(ms, sizeof(ms), mid);
+            int k = snprintf(member_slugs + w, sizeof(member_slugs) - w, "%s%s", w ? "," : "", ms);
+            if (k < 0 || (size_t)k >= sizeof(member_slugs) - w) break;   /* ne peut pas arriver : meme borne que members */
+            w += (size_t)k;
+        }
+    }
+    /* identifiant stable : un volet cree a l'instant, pas encore enregistre, le recoit ici */
+    if (!v->uid[0]) cfg_model_ensure_uids(&s_model);
+    /* positionnel = position publiee (meme regle que ci-dessous et que la decouverte HA) */
+    const cover_attrs_t ca = { .type = v->type, .positional = volet_positional(v), .name = v->id, .up_ms = v->travel_up_ms,
+                               .down_ms = v->travel_down_ms, .rank = volet_rank(v), .orientation = v->orientation,
+                               .role = role, .members = member_slugs, .uid = v->uid };
+    if (cover_attrs_json(&ca, attrs, sizeof(attrs)) > 0) {
+        snprintf(topic, sizeof(topic), "openprofalux/cover/%s/attrs", slug);
+        pub_defer(topic, attrs, 1, 1);
+    }
+    if (volet_positional(v)) {   /* position publiee seulement si elle se suit (meme regle que la decouverte) */
         snprintf(topic, sizeof(topic), "openprofalux/cover/%s/position", slug);
         snprintf(pl, sizeof(pl), "%d", 100 - (int)(v->position + 0.5f));   /* HA = % d'OUVERTURE (100=ouvert) ; interne = fermeture */
         pub_defer(topic, pl, 0, 1);
@@ -819,7 +976,8 @@ static const char *remote_slug(const char *serial) {
     return (serial[0] == '0' && (serial[1] == 'x' || serial[1] == 'X')) ? serial + 2 : serial;
 }
 static void publish_batt_state(remote_t *r) {
-    if (!s_mqtt_ready || !r->name[0] || !r->batt.known) return;
+    /* local OU cloud : un boitier relie au seul cloud publie aussi la pile (cf. publish_volet_state) */
+    if ((!s_mqtt_ready && !mqtt_cloud_is_connected()) || !r->name[0] || !r->batt.known) return;
     char topic[64];
     snprintf(topic, sizeof(topic), "openprofalux/remote/%s/battery", remote_slug(r->serial));
     pub_defer(topic, r->batt.low ? "ON" : "OFF", 0, 1);
@@ -834,7 +992,7 @@ static void announce_batt(remote_t *r) {
     snprintf(st, sizeof(st), "openprofalux/remote/%s/battery", sl);
     char name[SH_ID_LEN + 8]; snprintf(name, sizeof(name), "Pile %s", r->name);
     char avail[64]; snprintf(avail, sizeof(avail), "openprofalux/%s/status", s_device);
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    const char *devname = ha_device_label();
     cJSON *o = cJSON_CreateObject();   /* cJSON : un nom avec guillemets ne casse pas le JSON */
     cJSON_AddStringToObject(o, "name", name);
     cJSON_AddStringToObject(o, "unique_id", uid);
@@ -848,7 +1006,7 @@ static void announce_batt(remote_t *r) {
     cJSON_AddStringToObject(o, "payload_available", "online");
     cJSON_AddStringToObject(o, "payload_not_available", "offline");
     cJSON *dv = cJSON_AddObjectToObject(o, "device");
-    cJSON *ids = cJSON_AddArrayToObject(dv, "identifiers"); cJSON_AddItemToArray(ids, cJSON_CreateString("openprofalux"));
+    cJSON *ids = cJSON_AddArrayToObject(dv, "identifiers"); cJSON_AddItemToArray(ids, cJSON_CreateString(HA_DEVICE_IDENTIFIER));
     cJSON_AddStringToObject(dv, "name", devname);
     cJSON_AddStringToObject(dv, "manufacturer", "isno.fr");
     cJSON_AddStringToObject(dv, "model", "OpenProfalux");
@@ -878,12 +1036,12 @@ static void announce_one(volet_t *v) {
      * INTERDITS dans les topics (decouverte ET command/state). On slugifie PARTOUT et on
      * resout le volet par slug a la reception (find_volet_by_slug). */
     char slug[SH_ID_LEN]; slugify(slug, sizeof(slug), v->id);
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    const char *devname = ha_device_label();
     /* Position seulement si ecoute permanente (sinon % non fiable) */
     char pos[240] = "";
     /* Ni centrale ni zone n'ont de position (juste ouvrir/fermer/stop) : la leur ne
      * serait celle d'aucun volet, et un seul STOP arrete des volets de vitesses differentes. */
-    if ((s_log_frames || v->proto == VOLET_PROTO_IO) && !v->central && !is_zone(v))
+    if (volet_positional(v))
         snprintf(pos, sizeof(pos),
             "\"position_topic\":\"openprofalux/cover/%s/position\","
             "\"set_position_topic\":\"openprofalux/cover/%s/set_position\","
@@ -911,37 +1069,47 @@ static void announce_one(volet_t *v) {
     publish_volet_state(v);
 }
 
-/* Entites HA supplementaires (une seule fois, sous le meme appareil) :
- * - un SWITCH "Ecoute RF permanente" (on/off depuis HA),
- * - un CAPTEUR "Derniere trame RF" (voir les trames passer dans HA). */
-static void announce_extras(void) {
+/* Entites HA supplementaires (une seule fois, sous le meme appareil), une par lot (pub_bulk : chacune attend que
+ * la precedente soit partie et accusee) :
+ * - un SWITCH "Ecoute RF permanente" (on/off depuis HA), et son etat,
+ * - un CAPTEUR "Derniere trame RF" (voir les trames passer dans HA),
+ * - l'entite update (firmware). */
+enum { EXTRA_LISTEN, EXTRA_LAST_FRAME, EXTRA_UPDATE, EXTRA_COUNT };
+static const int s_extras_n = EXTRA_COUNT;
+static void announce_update(void);   /* (defini plus bas) : entite update HA */
+static void announce_extra_at(int i) {
     if (!s_mqtt_ready) return;
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    if (i == EXTRA_UPDATE) { announce_update(); return; }
+    const char *devname = ha_device_label();
     char dev[320];
     snprintf(dev, sizeof(dev),
         "\"availability_topic\":\"openprofalux/%s/status\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\","
         "\"device\":{\"identifiers\":[\"openprofalux\"],\"name\":\"%s\",\"manufacturer\":\"isno.fr\",\"model\":\"OpenProfalux\"}",
         s_device, devname);
     char *pl = malloc(700); if (!pl) return;
-    snprintf(pl, 700,
-        "{\"name\":\"Ecoute RF permanente\",\"unique_id\":\"openprofalux_listen\",\"object_id\":\"openprofalux_listen\","
-        "\"command_topic\":\"openprofalux/listen/set\",\"state_topic\":\"openprofalux/listen/state\","
-        "\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:radio-tower\",%s}", dev);
-    pub_defer("homeassistant/switch/openprofalux_listen/config", pl, 1, 1);
-    snprintf(pl, 700,
-        "{\"name\":\"Derniere trame RF\",\"unique_id\":\"openprofalux_last_frame\",\"object_id\":\"openprofalux_last_frame\","
-        "\"state_topic\":\"openprofalux/frames/last\",\"value_template\":\"{{ value_json.hop }}\","
-        "\"json_attributes_topic\":\"openprofalux/frames/last\",\"icon\":\"mdi:remote\",%s}", dev);
-    pub_defer("homeassistant/sensor/openprofalux_last_frame/config", pl, 1, 1);
+    if (i == EXTRA_LISTEN) {
+        snprintf(pl, 700,
+            "{\"name\":\"Ecoute RF permanente\",\"unique_id\":\"openprofalux_listen\",\"object_id\":\"openprofalux_listen\","
+            "\"command_topic\":\"openprofalux/listen/set\",\"state_topic\":\"openprofalux/listen/state\","
+            "\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"icon\":\"mdi:radio-tower\",%s}", dev);
+        pub_defer("homeassistant/switch/openprofalux_listen/config", pl, 1, 1);
+        pub_defer("openprofalux/listen/state", s_log_frames ? "ON" : "OFF", 0, 1);
+    } else {
+        snprintf(pl, 700,
+            "{\"name\":\"Derniere trame RF\",\"unique_id\":\"openprofalux_last_frame\",\"object_id\":\"openprofalux_last_frame\","
+            "\"state_topic\":\"openprofalux/frames/last\",\"value_template\":\"{{ value_json.hop }}\","
+            "\"json_attributes_topic\":\"openprofalux/frames/last\",\"icon\":\"mdi:remote\",%s}", dev);
+        pub_defer("homeassistant/sensor/openprofalux_last_frame/config", pl, 1, 1);
+    }
     free(pl);
-    pub_defer("openprofalux/listen/state", s_log_frames ? "ON" : "OFF", 0, 1);
 }
 
 /* Efface la decouverte HA d'un cover : payload retenu vide sur le topic de config (HA
- * retire alors l'entite) + ses topics d'etat/position. Sans ca, un volet supprime reste
- * affiche dans Home Assistant (le discovery retenu survit). Appele sous LOCK. */
+ * retire alors l'entite) + ses topics d'etat/position/attrs. Sans ca, un volet supprime reste
+ * affiche dans Home Assistant (le discovery retenu survit) et sur le portail cloud (attrs retenu,
+ * relu a chaque redemarrage du portail). Pas de condition sur la liaison locale : le cloud peut
+ * etre connecte sans elle (pub_flush publie sur chaque liaison connectee). Sous LOCK. */
 static void clear_one(volet_t *v) {
-    if (!s_mqtt_ready) return;
     char topic[96], slug[SH_ID_LEN];
     slugify(slug, sizeof(slug), v->id);
     snprintf(topic, sizeof(topic), "homeassistant/cover/openprofalux_%s/config", slug);
@@ -950,6 +1118,8 @@ static void clear_one(volet_t *v) {
     pub_defer(topic, "", 0, 1);
     snprintf(topic, sizeof(topic), "openprofalux/cover/%s/position", slug);
     pub_defer(topic, "", 0, 1);
+    snprintf(topic, sizeof(topic), "openprofalux/cover/%s/attrs", slug);
+    pub_defer(topic, "", 0, 1);   /* vide = appareil retire pour le portail (fait gone) */
 }
 
 /* ── API commande ── */
@@ -985,8 +1155,8 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         for (const char *p = cfg_members_next(v->members, mid); p; p = cfg_members_next(p, mid)) {
             volet_t *m = find_volet(mid);
             if (!m || m == v || m->central) continue;
-            if      (!strcmp(cmd, "up"))   { m->target = 0;   start_move(m, +1); }
-            else if (!strcmp(cmd, "down")) { m->target = 100; start_move(m, -1); }
+            if      (!strcmp(cmd, "up"))   start_move(m, +1, 0);
+            else if (!strcmp(cmd, "down")) start_move(m, -1, 100);
             else if (!strcmp(cmd, "stop")) { do_stop(m); }
             publish_volet_state(m);
         }
@@ -1002,10 +1172,10 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
             UNLOCK(); return -1;
         }
         radio_pause_rx(true);
-        somfy_emit_cmd(v, SOMFY_RTS_CMD_PROG);
+        bool sent = somfy_emit_cmd(v, SOMFY_RTS_CMD_PROG);
         radio_pause_rx(false);
         UNLOCK();
-        return 0;
+        return sent ? 0 : -1;
     }
     if (!strcmp(cmd, "pos") && is_zone(v)) {   /* zone : pas de position (voir announce_one) */
         ESP_LOGW(TAG, "CMD pos refusee : '%s' est une zone", id);
@@ -1013,16 +1183,15 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
     }
     bool sent = true;
     /* position = % de FERMETURE (0 = ouvert/haut, 100 = ferme/bas). */
-    if (!strcmp(cmd, "up"))        { v->target = 0;   sent = start_move(v, +1); }   /* ouvrir : monter vers 0 */
-    else if (!strcmp(cmd, "down")) { v->target = 100; sent = start_move(v, -1); }   /* fermer : descendre vers 100 */
+    if (!strcmp(cmd, "up"))        sent = start_move(v, +1, 0);     /* ouvrir : monter vers 0 */
+    else if (!strcmp(cmd, "down")) sent = start_move(v, -1, 100);   /* fermer : descendre vers 100 */
     else if (!strcmp(cmd, "stop")) { sent = do_stop(v); }
     else if (!strcmp(cmd, "pos"))  {   /* value = % de fermeture voulu */
         if (value < 0) value = 0;
         if (value > 100) value = 100;
-        v->target = value;
-        if (value > v->position + 1)      sent = start_move(v, -1);   /* plus ferme -> descendre */
-        else if (value < v->position - 1) sent = start_move(v, +1);   /* plus ouvert -> monter */
-        else v->dir = 0;
+        if (value > v->position + 1)      sent = start_move(v, -1, value);   /* plus ferme -> descendre */
+        else if (value < v->position - 1) sent = start_move(v, +1, value);   /* plus ouvert -> monter */
+        else { v->target = value; v->dir = 0; }
     }
     int rc = (v->proto == VOLET_PROTO_IO && !sent) ? -1 : 0;
     publish_volet_state(v);
@@ -1067,6 +1236,7 @@ static int sync_idx_by_serial(uint32_t serial) {
  * verrou (busy=1) AVANT d'emettre, puis publie le compteur et leve le verrou APRES. Refuse
  * (SH_CMD_BUSY) si une emission du meme serial est deja en cours ici ou sur l'autre carte. */
 int shutters_cmd_synced(const char *id, const char *cmd, int value) {
+    memtrace_window("volet", 6000, false);
     uint32_t serial = 0; int idx = -1;
     LOCK();
     volet_t *v = find_volet(id);
@@ -1075,7 +1245,9 @@ int shutters_cmd_synced(const char *id, const char *cmd, int value) {
     if (idx >= 0 && !s_self_emit[idx] && s_busy_until[idx] && sync_now_ms() < s_busy_until[idx])
         return SH_CMD_BUSY;                              /* une emission de ce serial est deja en cours */
     if (idx >= 0) { s_self_emit[idx] = true; s_busy_until[idx] = sync_now_ms() + SYNC_LOCK_MS; sync_pub_busy(serial, true); }
+    memprobe("volet-avant-cmd");
     int rc = shutters_cmd(id, cmd, value);               /* prend le LOCK, emet, avance virt_counter */
+    memprobe("volet-apres-cmd");
     if (idx >= 0) {
         uint16_t cnt = 0;
         LOCK(); if (idx < s_nvolets && s_volets[idx].virt) cnt = s_volets[idx].virt_counter; UNLOCK();
@@ -1083,15 +1255,80 @@ int shutters_cmd_synced(const char *id, const char *cmd, int value) {
         sync_pub_busy(serial, false);
         s_busy_until[idx] = 0; s_self_emit[idx] = false;
     }
+    memprobe("volet-apres-sync");
     return rc;
 }
+
+/* ── Telecommandes connues, pour le portail cloud (docs/CLOUD.md, point 7) ──
+ *   openprofalux/remote/<slug>/info  {"serial":"0x0000813","name":"...","used_by":"Chambre Parents"} (retenu)
+ *   openprofalux/ignored/<slug>      {"serial":"0x0000813"} (retenu)
+ * Message vide retenu = retiree (supprimee, ignoree, reacceptee). Plutot que d'appeler la publication a
+ * chaque endroit qui change la liste ou ses volets (on en oublierait), la tache compare toutes les
+ * REMOTES_SYNC_MS une empreinte de l'ensemble et ne republie que si elle a change. Sous LOCK. */
+#define REMOTES_SYNC_MS 5000
+#define REMOTE_SERIAL_DIGITS 7   /* serial d'une telecommande : 0x + 7 chiffres hexa (0x%07X), son slug = les chiffres */
+static char     s_pub_remotes[SH_MAX_REMOTES][SH_SERIAL_LEN], s_pub_ignored[SH_MAX_IGNORED][SH_SERIAL_LEN];
+static int      s_npub_remotes, s_npub_ignored;
+static uint32_t s_remotes_sig;
+static bool     s_remotes_force = true;
+
+static uint32_t fnv(uint32_t h, const char *p) { for (; p && *p; p++) { h ^= (uint8_t)*p; h *= 16777619u; } return (h ^ 0xff) * 16777619u; }
+
+static void remotes_sync(void) {
+    if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;   /* rien publie : on reessaiera */
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < s_nremotes; i++) { h = fnv(h, s_remotes[i].serial); h = fnv(h, s_remotes[i].name); h = fnv(h, remote_user(s_remotes[i].serial)); }
+    h = fnv(h, "|");
+    for (int i = 0; i < s_nignored; i++) h = fnv(h, s_ignored[i]);
+    if (!s_remotes_force && h == s_remotes_sig) return;
+    s_remotes_force = false; s_remotes_sig = h;
+    char topic[64];
+    for (int i = 0; i < s_npub_remotes; i++) if (!remote_find(s_pub_remotes[i])) {
+        snprintf(topic, sizeof(topic), "openprofalux/remote/%s/info", remote_slug(s_pub_remotes[i]));
+        pub_defer(topic, "", 0, 1);
+    }
+    for (int i = 0; i < s_npub_ignored; i++) if (!ignored(s_pub_ignored[i])) {
+        snprintf(topic, sizeof(topic), "openprofalux/ignored/%s", remote_slug(s_pub_ignored[i]));
+        pub_defer(topic, "", 0, 1);
+    }
+    s_npub_remotes = 0;
+    for (int i = 0; i < s_nremotes; i++) {
+        const remote_t *r = &s_remotes[i];
+        cJSON *o = cJSON_CreateObject();   /* cJSON : un nom avec guillemets ne casse pas le JSON */
+        if (!o) continue;
+        cJSON_AddStringToObject(o, "serial", r->serial);
+        if (r->name[0]) cJSON_AddStringToObject(o, "name", r->name);
+        const char *user = remote_user(r->serial);
+        if (user) cJSON_AddStringToObject(o, "used_by", user);
+        char *js = cJSON_PrintUnformatted(o);
+        cJSON_Delete(o);
+        if (!js) continue;
+        snprintf(topic, sizeof(topic), "openprofalux/remote/%s/info", remote_slug(r->serial));
+        pub_defer(topic, js, 0, 1);
+        free(js);
+        strlcpy(s_pub_remotes[s_npub_remotes++], r->serial, SH_SERIAL_LEN);
+    }
+    s_npub_ignored = 0;
+    for (int i = 0; i < s_nignored; i++) {
+        char pl[48];
+        snprintf(pl, sizeof(pl), "{\"serial\":\"%.*s\"}", SH_SERIAL_LEN - 1, s_ignored[i]);   /* serial normalise 0x%07X : rien a echapper */
+        snprintf(topic, sizeof(topic), "openprofalux/ignored/%s", remote_slug(s_ignored[i]));
+        pub_defer(topic, pl, 0, 1);
+        strlcpy(s_pub_ignored[s_npub_ignored++], s_ignored[i], SH_SERIAL_LEN);
+    }
+}
+
+static void bulk_spawn(void);   /* (defini plus bas) : annonces et republication demandees */
+static void sched_retry_poll(void);   /* (defini plus bas) : nouvel essai des horaires */
 
 /* ── Tache : suivi position + streaming du maintien ── */
 static void tick_task(void *arg) {
     (void)arg;
-    int save_ticks = 0;
+    int save_ticks = 0, remotes_ticks = 0;
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+        bulk_spawn();     /* demande restee en attente faute de memoire : reessai (non bloquant) */
+        sched_retry_poll();   /* publication des horaires perdue : nouvel essai a l'echeance */
         LOCK();
         int64_t now = esp_timer_get_time();
         for (int i = 0; i < s_nvolets; i++) {
@@ -1120,6 +1357,7 @@ static void tick_task(void *arg) {
             if (reached || (int)(v->position + 0.5f) != v->pub_pos || v->dir != v->pub_dir)
                 publish_volet_state(v);
         }
+        if (++remotes_ticks * TICK_MS >= REMOTES_SYNC_MS) { remotes_ticks = 0; remotes_sync(); }   /* telecommandes connues (portail) */
         UNLOCK();
         pub_flush();   /* publie les changements de position/etat HORS LOCK */
         if (s_pos_dirty) { s_pos_dirty = false; LOCK(); save_cfg(); UNLOCK(); }   /* fige la nouvelle position en NVS (retenue au reboot) */
@@ -1187,6 +1425,20 @@ uint16_t shutters_virt_counter_for_serial(uint32_t serial) {
     return 0;
 }
 
+/* Un portail n'a rien a faire dans un horaire (l'ouvrir en ton absence). La regle est dans l'unite pure
+ * (sched_target_kind, testee) : elle suit l'ordre partout ou il va (membres d'une centrale, suiveurs d'une
+ * zone). Ici, on lui donne les volets, sous le verrou : les chaines de la table restent les leurs. */
+sched_target_kind_t shutters_target_kind(const char *id) {
+    sched_device_t devs[SH_MAX_VOLETS];
+    LOCK();
+    int n = s_nvolets;
+    for (int i = 0; i < n; i++)
+        devs[i] = (sched_device_t){ s_volets[i].id, s_volets[i].central, s_volets[i].type == TYPE_VOLET, s_volets[i].members };
+    sched_target_kind_t k = sched_target_kind(devs, n, id);
+    UNLOCK();
+    return k;
+}
+
 /* Cree (ou convertit) un volet VIRTUEL a partir d'une identite 0x067 enrolee : il apparait
  * dans l'onglet Volets + en cover HA, et pilote le moteur par generation (compteur roulant). */
 int shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter) {
@@ -1217,31 +1469,39 @@ int shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter) {
 /* Cree (ou convertit) un volet VIRTUEL Somfy RTS : contrairement au Profalux, pas de capture
  * d'identite, on choisit une adresse 24 bits. Le code roulant part a 1 et se persiste comme
  * le Profalux. L'appairage reel (commande PROG) se declenche ensuite depuis l'UI. */
-int shutters_create_virtual_somfy(const char *id, uint32_t address) {
-    if (!id || !*id) return -1;
+sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address) {
+    if (!id || !*id || !address || address > SOMFY_RTS_ADDR_MAX) return SH_SOMFY_INVALID;
+    if (strlen(id) >= SH_ID_LEN) return SH_SOMFY_NAME_TOO_LONG;
     /* Une adresse Somfy ne doit JAMAIS ressembler a une identite Profalux 0x067 valide. Sinon un
      * ancien firmware (d'avant le champ `proto`) qui restaure ce volet le prendrait pour un volet
      * virtuel Profalux et emettrait une vraie trame 0x067 sur 868, pouvant commander un moteur
      * Profalux du meme foyer mixte. On refuse ces adresses a la source : le cas devient impossible,
      * y compris sur les firmwares deja deployes. */
-    if (pfx_key_for_serial(address & 0xFFFFFF, NULL, NULL)) {
+    if (pfx_key_for_serial(address, NULL, NULL)) {
         ESP_LOGW(TAG, "volet Somfy '%s' refuse : adresse 0x%06X ressemble a une identite Profalux 0x067",
-                 id, (unsigned)(address & 0xFFFFFF));
-        return -1;
+                 id, (unsigned)address);
+        return SH_SOMFY_INVALID;
     }
     LOCK();
-    volet_t *v = get_or_create(id);
-    if (!v) { UNLOCK(); return -1; }
+    volet_t *v = find_volet(id);
+    if (v) {
+        bool same = v->virt && v->proto == VOLET_PROTO_SOMFY_RTS && v->virt_serial == address;
+        UNLOCK();
+        if (!same) ESP_LOGW(TAG, "volet Somfy '%s' refuse : nom deja pris", id);
+        return same ? SH_SOMFY_CREATED : SH_SOMFY_NAME_TAKEN;
+    }
+    v = get_or_create(id);
+    if (!v) { UNLOCK(); return SH_SOMFY_INVALID; }
     v->virt = true;
     v->proto = VOLET_PROTO_SOMFY_RTS;
-    v->virt_serial = address & 0xFFFFFF;
+    v->virt_serial = address;
     v->virt_counter = 1;
     save_cfg();
     announce_one(v);
     UNLOCK();
     pub_flush();
-    ESP_LOGW(TAG, "volet Somfy '%s' cree : adresse 0x%06X", id, (unsigned)(address & 0xFFFFFF));
-    return 0;
+    ESP_LOGW(TAG, "volet Somfy '%s' cree : adresse 0x%06X", id, (unsigned)address);
+    return SH_SOMFY_CREATED;
 }
 
 /* Ne convertit jamais un appareil existant d'un autre protocole. */
@@ -1360,6 +1620,34 @@ int shutters_set_followers(const char *id, const char *members_csv, const char *
     return 0;
 }
 
+/* Change les MEMBRES d'une centrale existante (portail cloud) : chacun existe, n'est ni elle-meme ni une
+ * centrale (une centrale ne diffuse pas a une autre). Rien d'autre ne change (position, nom...). *why
+ * recoit la raison d'un refus. */
+int shutters_set_central_members(const char *id, const char *members_csv, const char **why) {
+    const char *err = NULL;
+    LOCK();
+    volet_t *v = id ? find_volet(id) : NULL;
+    char mid[SH_ID_LEN];
+    if (!v || !v->central) err = "centrale inconnue";
+    else for (const char *p = cfg_members_next(members_csv, mid); p && !err; p = cfg_members_next(p, mid)) {
+        volet_t *m = find_volet(mid);
+        if (!m) err = "membre inconnu";
+        else if (m == v) err = "une centrale ne peut pas se contenir";
+        else if (m->central) err = "une centrale ne peut pas etre membre";
+    }
+    if (!err && cfg_volet_set_members(v, members_csv) != 0) err = "trop de membres";
+    if (err) {
+        UNLOCK();
+        ESP_LOGW(TAG, "centrale '%s' refusee : %s", id ? id : "?", err);
+        if (why) *why = err;
+        return -1;
+    }
+    save_cfg();
+    ESP_LOGW(TAG, "centrale '%s' : membres=[%s]", id, v->members ? v->members : "");
+    UNLOCK();
+    return 0;
+}
+
 /* Cree/convertit une CENTRALE : commande diffusee a un groupe de volets (members_csv = "id1,id2,..."). */
 int shutters_create_central(const char *id, const char *members_csv) {
     if (!id || !*id) return -1;
@@ -1420,7 +1708,7 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
     if (!id || !action || !serial) return -1;
     char bits[SH_BITS_LEN] = {0};
     LOCK();
-    for (int k = 0; k < RF_RING; k++) {
+    for (int k = 0; k < s_rf_n; k++) {
         rfrec_t *r = &s_rf[k];
         if (r->serial[0] && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits */
             build_frame_bits(bits, (uint32_t)strtoul(serial, NULL, 16), r->button, hop); break;
@@ -1431,22 +1719,18 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
     return shutters_learn_assign(id, action, bits);   /* prend son propre LOCK */
 }
 
-/* Cree un volet a partir d'une telecommande deja captee (Telecommandes > Liste) : pour chaque
- * commande, la trame la plus recente de ce serial dans le journal RF (boutons PFX_BTN_*). Les
- * commandes absentes du journal restent a apprendre. *learned recoit "up,stop,down" (celles
- * trouvees). Refuse un nom deja pris : on ne reecrit pas un volet existant. */
-int shutters_create_volet_from_remote(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
-    *why = NULL; if (cap) learned[0] = 0;
-    if (!id || !*id) { *why = "nom manquant"; return -1; }
-    if (!serial || !*serial) { *why = "serial manquant"; return -1; }
+/* Affecte a un volet les commandes d'une telecommande deja captee : pour chaque commande, la trame la plus
+ * recente de ce serial dans le journal RF (boutons PFX_BTN_*). Les commandes absentes du journal restent a
+ * apprendre. *learned recoit "up,stop,down" (celles trouvees). Coeur commun de la creation et de
+ * l'association : une seule lecture du journal. */
+static int assign_from_journal(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
     static const struct { const char *action; uint8_t btn; } CMD[] = {
         { "up", PFX_BTN_UP }, { "stop", PFX_BTN_STOP }, { "down", PFX_BTN_DOWN } };
     char bits[3][SH_BITS_LEN] = {{0}};
     LOCK();
-    if (find_volet(id)) { UNLOCK(); *why = "un volet porte deja ce nom"; return -1; }
     /* du plus recent au plus ancien : s_rfhead est la prochaine place libre de l'anneau */
-    for (int k = 1; k <= RF_RING; k++) {
-        rfrec_t *r = &s_rf[(s_rfhead - k + RF_RING) % RF_RING];
+    for (int k = 1; k <= s_rf_n; k++) {
+        rfrec_t *r = &s_rf[(s_rfhead - k + s_rf_n) % s_rf_n];
         if (!r->serial[0] || strcmp(r->serial, serial)) continue;
         for (int c = 0; c < 3; c++)
             if (!bits[c][0] && r->button == CMD[c].btn)
@@ -1456,14 +1740,47 @@ int shutters_create_volet_from_remote(const char *id, const char *serial, char *
     if (!bits[0][0] && !bits[1][0] && !bits[2][0]) { *why = "aucune trame ▲ ■ ▼ de cette telecommande dans le journal RF"; return -1; }
     for (int c = 0; c < 3; c++) {
         if (!bits[c][0]) continue;
-        if (shutters_learn_assign(id, CMD[c].action, bits[c]) != 0) { *why = "creation du volet impossible"; return -1; }
+        if (shutters_learn_assign(id, CMD[c].action, bits[c]) != 0) { *why = "affectation au volet impossible"; return -1; }
         if (cap) { if (learned[0]) strlcat(learned, ",", cap); strlcat(learned, CMD[c].action, cap); }
     }
+    return 0;
+}
+
+/* Cree un volet a partir d'une telecommande deja captee (Telecommandes > Liste). Refuse un nom deja pris :
+ * on ne reecrit pas un volet existant. */
+int shutters_create_volet_from_remote(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
+    *why = NULL; if (cap) learned[0] = 0;
+    if (!id || !*id) { *why = "nom manquant"; return -1; }
+    if (!serial || !*serial) { *why = "serial manquant"; return -1; }
+    LOCK();
+    bool taken = find_volet(id) != NULL;
+    UNLOCK();
+    if (taken) { *why = "un volet porte deja ce nom"; return -1; }
+    if (assign_from_journal(id, serial, learned, cap, why) != 0) return -1;
     LOCK();
     remote_t *rm = remote_find(serial);
     if (rm && !rm->name[0]) { strlcpy(rm->name, id, SH_ID_LEN); save_cfg(); }   /* nomme la telecommande comme le volet */
     UNLOCK();
     ESP_LOGW(TAG, "volet '%s' cree depuis la telecommande %s (journal RF) : %s", id, serial, learned);
+    return 0;
+}
+
+/* Associe une telecommande deja captee a un volet enrole EXISTANT (telecommande virtuelle Profalux), pour
+ * suivre sa position quand la vraie telecommande le manoeuvre (issue #159). Le volet continue d'emettre
+ * avec son identite virtuelle : les trames rangees ne servent qu'au suivi. Refuse un volet clone ou
+ * rejoue, dont elles remplaceraient les commandes emises. */
+int shutters_attach_remote(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
+    *why = NULL; if (cap) learned[0] = 0;
+    if (!id || !*id) { *why = "volet manquant"; return -1; }
+    if (!serial || !*serial) { *why = "serial manquant"; return -1; }
+    LOCK();
+    volet_t *v = find_volet(id);
+    bool known = v != NULL, enrolled = v && is_pfx_virt(v);
+    UNLOCK();
+    if (!known) { *why = "volet inconnu"; return -1; }
+    if (!enrolled) { *why = "ce volet n'est pas une telecommande virtuelle Profalux"; return -1; }
+    if (assign_from_journal(id, serial, learned, cap, why) != 0) return -1;
+    ESP_LOGW(TAG, "telecommande %s associee au volet '%s' (journal RF) : %s", serial, id, learned);
     return 0;
 }
 
@@ -1496,7 +1813,7 @@ int shutters_set_tx_params(const char *id, uint32_t freq_khz, uint32_t te_us,
     volet_t *v = find_volet(id);
     if (!v) { UNLOCK(); return -1; }
     v->freq_khz = freq_khz;                                  /* 0 = heriter */
-    v->te_us    = (te_us && (te_us < 200 || te_us > 900)) ? v->te_us : te_us;   /* hors plage HCS300 : on garde */
+    v->te_us    = (te_us && !tx_te_accepted(te_us)) ? v->te_us : te_us;   /* hors plage HCS300 : on garde */
     if (rpt >= TXOVR_INHERIT && rpt <= TXOVR_ON) v->tx_rpt = (uint8_t)rpt;
     if (rmt >= TXOVR_INHERIT && rmt <= TXOVR_ON) v->tx_rmt = (uint8_t)rmt;
     if (frame_bits == 56 || frame_bits == 80) v->frame_bits = (uint8_t)frame_bits;   /* Somfy ; autre = inchange */
@@ -1604,6 +1921,39 @@ int shutters_set_order(const char *ids_csv) {
     return 0;
 }
 
+/* Place un volet au rang `rank` (1..N) de l'ordre d'affichage et renumerote les autres, dans l'ordre
+ * qu'ils avaient (les non ranges a la suite, dans leur ordre de creation). Portail : un rang par
+ * appareil, plutot que la liste entiere de l'interface locale. */
+int shutters_set_rank(const char *id, int rank) {
+    if (rank < 1) return -1;
+    LOCK();
+    volet_t *target = find_volet(id);
+    if (!target) { UNLOCK(); return -1; }
+    int idx[SH_MAX_VOLETS], n = 0;
+    for (int i = 0; i < s_nvolets; i++) if (&s_volets[i] != target) idx[n++] = i;
+    /* tri stable par ordre actuel (non ranges en fin) : insertion, n <= SH_MAX_VOLETS */
+    for (int a = 1; a < n; a++) {
+        int k = idx[a], b = a - 1;
+        int ok = s_volets[k].order < 0 ? 1 << 20 : s_volets[k].order;
+        while (b >= 0) {
+            int ob = s_volets[idx[b]].order < 0 ? 1 << 20 : s_volets[idx[b]].order;
+            if (ob <= ok) break;
+            idx[b + 1] = idx[b]; b--;
+        }
+        idx[b + 1] = k;
+    }
+    int pos = rank - 1 > n ? n : rank - 1;
+    int r = 0;
+    for (int i = 0; i <= n; i++) {
+        if (i == pos) target->order = r++;
+        if (i < n) s_volets[idx[i]].order = r++;
+    }
+    save_cfg();
+    UNLOCK();
+    ESP_LOGI(TAG, "'%s' au rang %d", id, pos + 1);
+    return 0;
+}
+
 int shutters_remote_name(const char *serial, const char *name) {
     if (!serial || !*serial) return -1;
     LOCK();
@@ -1706,10 +2056,10 @@ static void dataset_log_frame(const char *shex, uint8_t button, uint32_t hop, in
     else for (int i = 0; i < rm->nhops; i++) if (rm->hops[i].hop == hop) { is_new = false; break; }
     rm->last_hop = hop;
     if (!is_new) return;                                                       /* deja enregistre -> rien */
-    /* ajoute au set (croissance bornee a SH_MAX_HOPS) */
-    if (rm->nhops >= rm->caphops && rm->caphops < SH_MAX_HOPS) {
+    /* ajoute au set (croissance bornee a s_hops_cap) */
+    if (rm->nhops >= rm->caphops && rm->caphops < s_hops_cap) {
         uint16_t nc = rm->caphops ? (uint16_t)(rm->caphops * 2) : 32;
-        if (nc > SH_MAX_HOPS) nc = SH_MAX_HOPS;
+        if (nc > s_hops_cap) nc = s_hops_cap;
         dframe_t *np = realloc(rm->hops, (size_t)nc * sizeof(dframe_t));
         if (np) { rm->hops = np; rm->caphops = nc; }
     }
@@ -1765,7 +2115,7 @@ void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rs
         uint32_t t = (now > 1600000000) ? (uint32_t)now : 0;   /* epoch si SNTP synchro, sinon 0 */
         r->t = t; r->button = button; r->hop = hop; r->rssi = rssi;
         strlcpy(r->serial, shex, SH_SERIAL_LEN);
-        s_rfhead = (s_rfhead + 1) % RF_RING;
+        s_rfhead = (s_rfhead + 1) % s_rf_n;
         s_ring_dirty = true;
         /* auto-enregistre le serial vu (nom vide) */
         if (!ignored(shex)) remote_add(shex);   /* trame confirmee (radio.c) ; liste pleine -> signale a l'UI ; ignoree -> rien */
@@ -1818,8 +2168,15 @@ static void add_cmd_json(cJSON *cmd, const char *key, const char *bits, uint8_t 
 }
 
 /* ── Status JSON ── */
-char *shutters_status_json(void) {
-    LOCK();
+/* /api/status part MORCEAU PAR MORCEAU (issue #137) : un objet pour la tete (telecommandes), un
+ * par appareil, un par trame recente, un pour la queue (Wi-Fi, MQTT). Construit d'un bloc, l'etat
+ * prenait ~33 Ko pour 10 appareils (7 volets + 3 centrales, mesure sur ESP32-C3) : le plancher
+ * WORK_FLOOR_BYTES, fixe, ne suit pas le nombre d'appareils, et la construction tombait en 500
+ * « mem » en continu. Morceau par morceau, le pic ne depend plus du nombre d'appareils : il vaut
+ * celui du plus gros morceau, un appareil. */
+
+/* Tete : telecommandes connues, refusees, ignorees, piles. Sous LOCK. */
+static cJSON *status_head_json(void) {
     cJSON *root = cJSON_CreateObject();
     cJSON *rem = cJSON_AddObjectToObject(root, "remotes");
     for (int i = 0; i < s_nremotes; i++) cJSON_AddStringToObject(rem, s_remotes[i].serial, s_remotes[i].name);
@@ -1834,111 +2191,115 @@ char *shutters_status_json(void) {
         cJSON_AddBoolToObject(b, "low", s_remotes[i].batt.low);
         cJSON_AddNumberToObject(b, "t", s_remotes[i].batt_t);
     }
-    cJSON *vols = cJSON_AddArrayToObject(root, "volets");
-    for (int i = 0; i < s_nvolets; i++) {
-        volet_t *v = &s_volets[i];
-        cJSON *o = cJSON_CreateObject();
-        cJSON_AddStringToObject(o, "id", v->id);
-        cJSON_AddNumberToObject(o, "type", v->type);   /* dev_type_t EXPLICITE (0 = volet, 1 = portail) : l'UI filtre dessus, plus d'hypothese "absent = volet". Codes miroir de profiles.json types[].code. */
-        if (v->virt) {   /* volet a telecommande virtuelle -> pas d'apprentissage */
-            cJSON_AddBoolToObject(o, "virt", true);
-            bool somfy = (volet_proto_t)v->proto == VOLET_PROTO_SOMFY_RTS;
-            cJSON_AddStringToObject(o, "proto", v->proto == VOLET_PROTO_IO ? "io" : somfy ? "somfy" : "profalux");
-            char vhex[SH_SERIAL_LEN];
-            /* Profalux : identite 0x067 sur 7 quartets. Somfy : adresse 24 bits sur 6 quartets. */
-            snprintf(vhex, sizeof(vhex), (somfy || v->proto == VOLET_PROTO_IO) ? "0x%06X" : "0x%07X",
-                     (unsigned)(somfy ? (v->virt_serial & 0xFFFFFF) : v->virt_serial));
-            cJSON_AddStringToObject(o, "virt_serial", vhex);
-            if (v->proto == VOLET_PROTO_IO) {   /* releve de capture, panneau avance : TOUT est capte, rien en dur (lecture seule) */
-                io_profile_t iop;
-                uint8_t src3[3] = { (uint8_t)(v->virt_serial >> 16), (uint8_t)(v->virt_serial >> 8), (uint8_t)v->virt_serial };
-                if (io_store_get_profile(src3, &iop)) {
-                    char th[12];
-                    snprintf(th, sizeof th, "%02X %02X %02X", iop.cmd_target[0], iop.cmd_target[1], iop.cmd_target[2]);
-                    cJSON_AddStringToObject(o, "io_target", th);        /* dest des commandes, captee du 0x00 */
-                    snprintf(th, sizeof th, "%02X %02X %02X", iop.enroll_target[0], iop.enroll_target[1], iop.enroll_target[2]);
-                    cJSON_AddStringToObject(o, "io_enroll", th);        /* dest d'enrolement, captee du 0x30 */
-                    static const char *const act_key[IO_ACTION_COUNT] = { "io_payload_up", "io_payload_stop", "io_payload_down" };
-                    for (int a = 0; a < IO_ACTION_COUNT; a++) {
-                        char ph[3 * IO_PROFILE_PAYLOAD_MAX + 1]; int pp = 0;
-                        for (int b = 0; b < iop.payload_len[a] && pp < (int)sizeof(ph) - 3; b++)
-                            pp += snprintf(ph + pp, sizeof(ph) - pp, "%s%02X", b ? " " : "", iop.payload[a][b]);
-                        cJSON_AddStringToObject(o, act_key[a], ph);     /* charge reelle PAR action, rejouee verbatim */
-                    }
-                    char hx[6];
-                    snprintf(hx, sizeof hx, "0x%02X", iop.low_power);
-                    cJSON_AddStringToObject(o, "io_low_power", hx);     /* basse conso captee (solaire vs secteur) */
-                    snprintf(hx, sizeof hx, "0x%02X", iop.man_id);
-                    cJSON_AddStringToObject(o, "io_man_id", hx);        /* fabricant capte du 0x30 */
-                    snprintf(hx, sizeof hx, "0x%02X", iop.pair_status);
-                    cJSON_AddStringToObject(o, "io_pair_status", hx);   /* statut d'enrolement capte du 0x30 */
-                    /* Marque DEDUITE du man_id capte, seulement si aucune n'est stockee (sinon doublon de cle "marque"). */
-                    const char *mq = !v->marque[0] ? io_man_name(iop.man_id) : NULL;
-                    if (mq) cJSON_AddStringToObject(o, "marque", mq);   /* resout le profil io (Somfy/Velux) a l'edition */
+    return root;
+}
+
+/* Un appareil. Sous LOCK. */
+static cJSON *status_device_json(const volet_t *v) {
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "id", v->id);
+    cJSON_AddNumberToObject(o, "type", v->type);   /* dev_type_t EXPLICITE (0 = volet, 1 = portail) : l'UI filtre dessus, plus d'hypothese "absent = volet". Codes miroir de profiles.json types[].code. */
+    if (v->virt) {   /* volet a telecommande virtuelle -> pas d'apprentissage */
+        cJSON_AddBoolToObject(o, "virt", true);
+        bool somfy = (volet_proto_t)v->proto == VOLET_PROTO_SOMFY_RTS;
+        bool io = (volet_proto_t)v->proto == VOLET_PROTO_IO;
+        cJSON_AddStringToObject(o, "proto", io ? "io" : somfy ? "somfy" : "profalux");
+        char vhex[SH_SERIAL_LEN];
+        /* Profalux : identite 0x067 sur 7 quartets. Somfy et io : adresse 24 bits sur 6 quartets. */
+        snprintf(vhex, sizeof(vhex), (somfy || io) ? "0x%06X" : "0x%07X",
+                 (unsigned)(somfy ? (v->virt_serial & SOMFY_RTS_ADDR_MAX) : v->virt_serial));
+        cJSON_AddStringToObject(o, "virt_serial", vhex);
+        if (io) {   /* releve de capture, panneau avance : TOUT est capte, rien en dur */
+            io_profile_t iop;
+            uint8_t src3[3] = { (uint8_t)(v->virt_serial >> 16), (uint8_t)(v->virt_serial >> 8), (uint8_t)v->virt_serial };
+            if (io_store_get_profile(src3, &iop)) {
+                char th[12];
+                snprintf(th, sizeof th, "%02X %02X %02X", iop.cmd_target[0], iop.cmd_target[1], iop.cmd_target[2]);
+                cJSON_AddStringToObject(o, "io_target", th);        /* dest des commandes, captee du 0x00 */
+                snprintf(th, sizeof th, "%02X %02X %02X", iop.enroll_target[0], iop.enroll_target[1], iop.enroll_target[2]);
+                cJSON_AddStringToObject(o, "io_enroll", th);        /* dest d'enrolement, captee du 0x30 */
+                static const char *const act_key[IO_ACTION_COUNT] = { "io_payload_up", "io_payload_stop", "io_payload_down" };
+                for (int a = 0; a < IO_ACTION_COUNT; a++) {
+                    char ph[3 * IO_PROFILE_PAYLOAD_MAX + 1]; int pp = 0;
+                    for (int b = 0; b < iop.payload_len[a] && pp < (int)sizeof(ph) - 3; b++)
+                        pp += snprintf(ph + pp, sizeof(ph) - pp, "%s%02X", b ? " " : "", iop.payload[a][b]);
+                    cJSON_AddStringToObject(o, act_key[a], ph);     /* charge reelle PAR action, rejouee verbatim */
                 }
+                char hx[6];
+                snprintf(hx, sizeof hx, "0x%02X", iop.low_power);
+                cJSON_AddStringToObject(o, "io_low_power", hx);     /* basse conso captee (solaire vs secteur) */
+                snprintf(hx, sizeof hx, "0x%02X", iop.man_id);
+                cJSON_AddStringToObject(o, "io_man_id", hx);        /* fabricant capte du 0x30 */
+                snprintf(hx, sizeof hx, "0x%02X", iop.pair_status);
+                cJSON_AddStringToObject(o, "io_pair_status", hx);   /* statut d'enrolement capte du 0x30 */
+                /* Marque DEDUITE du man_id capte, seulement si aucune n'est stockee (sinon doublon de cle "marque"). */
+                const char *mq = !v->marque[0] ? io_man_name(iop.man_id) : NULL;
+                if (mq) cJSON_AddStringToObject(o, "marque", mq);   /* resout le profil io (Somfy/Velux) a l'edition */
             }
         }
-        if (v->central) cJSON_AddBoolToObject(o, "central", true);
-        if (v->central || v->members) cJSON_AddStringToObject(o, "members", v->members ? v->members : "");   /* centrale : membres ; zone : suiveurs */
-        if (is_zone(v)) cJSON_AddBoolToObject(o, "zone", true);
-        if (zone_of(v)) {   /* zones que ce volet suit (il peut en suivre plusieurs) */
-            cJSON *fl = cJSON_AddArrayToObject(o, "follows");
-            for (int k = 0; k < s_nvolets; k++)
-                if (is_zone(&s_volets[k]) && in_members(s_volets[k].members, v->id)) cJSON_AddItemToArray(fl, cJSON_CreateString(s_volets[k].id));
-        }
-        cJSON_AddNumberToObject(o, "position", (int)(v->position + 0.5f));
-        cJSON_AddNumberToObject(o, "travel_up_ms", v->travel_up_ms);     /* pour reafficher la calibration dans l'UI */
-        cJSON_AddNumberToObject(o, "travel_down_ms", v->travel_down_ms);
-        cJSON_AddNumberToObject(o, "orientation", v->orientation);       /* azimut facade (-1 = non defini) */
-        cJSON_AddNumberToObject(o, "order", v->order);                   /* rang d'affichage UI (-1 = non range) */
-        /* Parametres d'emission PAR APPAREIL (etage 2, issue #111) : pour le panneau avance de l'UI
-         * (affichage + edition). tx_rpt/tx_rmt = tri-etat tx_override_t (0 heriter, 1 off, 2 on). */
-        if (v->marque[0]) cJSON_AddStringToObject(o, "marque", v->marque);
-        cJSON_AddNumberToObject(o, "freq_khz", v->freq_khz);
-        cJSON_AddNumberToObject(o, "te_us",    v->te_us);
-        cJSON_AddNumberToObject(o, "tx_rpt",   v->tx_rpt);
-        cJSON_AddNumberToObject(o, "tx_rmt",   v->tx_rmt);
-        cJSON_AddNumberToObject(o, "frame_bits", v->frame_bits);
-        cJSON *sr = cJSON_AddArrayToObject(o, "serials");
-        for (int j = 0; j < v->n_serials; j++) cJSON_AddItemToArray(sr, cJSON_CreateString(v->serials[j]));
-        /* etat des 3 commandes : bouton appris (nibble) si le slot est rempli, absent sinon.
-         * Permet a l'UI d'apprentissage centree-volet d'afficher appris / a capturer. */
-        cJSON *cmd = cJSON_AddObjectToObject(o, "cmd");
-        add_cmd_json(cmd, "up",   v->up,   v->up_btn);
-        add_cmd_json(cmd, "stop", v->stop, v->stop_btn);
-        add_cmd_json(cmd, "down", v->down, v->down_btn);
-        /* Rejeu brut (CAME et code fixe) : l'ecran de capture unifie en a besoin pour distinguer
-         * le moteur (rejeu vs clone KeeLoq) et montrer quelles commandes sont deja captees. Le cadre
-         * brut est range dans v->rejeu (JSON {f, up, stop, down}) ; on expose juste les commandes
-         * presentes, pas les impulsions. */
-        if (v->rejeu) {
-            cJSON_AddBoolToObject(o, "rejeu", true);
-            cJSON *rc = cJSON_AddObjectToObject(o, "rejeu_cmds");
-            cJSON *rj = cJSON_Parse(v->rejeu);
-            if (rj) {
-                for (const char *const *c = (const char *[]){ "up", "stop", "down", NULL }; *c; c++) {
-                    const char *s = cJSON_GetStringValue(cJSON_GetObjectItem(rj, *c));
-                    if (s && *s) cJSON_AddBoolToObject(rc, *c, true);
-                }
-                cJSON_Delete(rj);
+    }
+    if (v->central) cJSON_AddBoolToObject(o, "central", true);
+    if (v->central || v->members) cJSON_AddStringToObject(o, "members", v->members ? v->members : "");   /* centrale : membres ; zone : suiveurs */
+    if (is_zone(v)) cJSON_AddBoolToObject(o, "zone", true);
+    if (zone_of(v)) {   /* zones que ce volet suit (il peut en suivre plusieurs) */
+        cJSON *fl = cJSON_AddArrayToObject(o, "follows");
+        for (int k = 0; k < s_nvolets; k++)
+            if (is_zone(&s_volets[k]) && in_members(s_volets[k].members, v->id)) cJSON_AddItemToArray(fl, cJSON_CreateString(s_volets[k].id));
+    }
+    cJSON_AddNumberToObject(o, "position", (int)(v->position + 0.5f));
+    cJSON_AddNumberToObject(o, "travel_up_ms", v->travel_up_ms);     /* pour reafficher la calibration dans l'UI */
+    cJSON_AddNumberToObject(o, "travel_down_ms", v->travel_down_ms);
+    cJSON_AddNumberToObject(o, "orientation", v->orientation);       /* azimut facade (-1 = non defini) */
+    cJSON_AddNumberToObject(o, "order", v->order);                   /* rang d'affichage UI (-1 = non range) */
+    /* Parametres d'emission PAR APPAREIL (etage 2, issue #111) : pour le panneau avance de l'UI
+     * (affichage + edition). tx_rpt/tx_rmt = tri-etat tx_override_t (0 heriter, 1 off, 2 on). */
+    if (v->marque[0]) cJSON_AddStringToObject(o, "marque", v->marque);
+    cJSON_AddNumberToObject(o, "freq_khz", v->freq_khz);
+    cJSON_AddNumberToObject(o, "te_us",    v->te_us);
+    cJSON_AddNumberToObject(o, "tx_rpt",   v->tx_rpt);
+    cJSON_AddNumberToObject(o, "tx_rmt",   v->tx_rmt);
+    cJSON_AddNumberToObject(o, "frame_bits", v->frame_bits);
+    cJSON *sr = cJSON_AddArrayToObject(o, "serials");
+    for (int j = 0; j < v->n_serials; j++) cJSON_AddItemToArray(sr, cJSON_CreateString(v->serials[j]));
+    /* etat des 3 commandes : bouton appris (nibble) si le slot est rempli, absent sinon.
+     * Permet a l'UI d'apprentissage centree-volet d'afficher appris / a capturer. */
+    cJSON *cmd = cJSON_AddObjectToObject(o, "cmd");
+    add_cmd_json(cmd, "up",   v->up,   v->up_btn);
+    add_cmd_json(cmd, "stop", v->stop, v->stop_btn);
+    add_cmd_json(cmd, "down", v->down, v->down_btn);
+    /* Rejeu brut (CAME et code fixe) : l'ecran de capture unifie en a besoin pour distinguer
+     * le moteur (rejeu vs clone KeeLoq) et montrer quelles commandes sont deja captees. Le cadre
+     * brut est range dans v->rejeu (JSON {f, up, stop, down}) ; on expose juste les commandes
+     * presentes, pas les impulsions. */
+    if (v->rejeu) {
+        cJSON_AddBoolToObject(o, "rejeu", true);
+        cJSON *rc = cJSON_AddObjectToObject(o, "rejeu_cmds");
+        cJSON *rj = cJSON_Parse(v->rejeu);
+        if (rj) {
+            for (const char *const *c = (const char *[]){ "up", "stop", "down", NULL }; *c; c++) {
+                const char *s = cJSON_GetStringValue(cJSON_GetObjectItem(rj, *c));
+                if (s && *s) cJSON_AddBoolToObject(rc, *c, true);
             }
+            cJSON_Delete(rj);
         }
-        cJSON_AddItemToArray(vols, o);
     }
-    cJSON *rf = cJSON_AddArrayToObject(root, "rf");   /* recentes seulement ; les 300 via /api/rf */
-    for (int k = 0; k < STATUS_RF_SHOW; k++) {
-        int idx = (s_rfhead - 1 - k + 2 * RF_RING) % RF_RING;
-        rfrec_t *r = &s_rf[idx];
-        if (!r->serial[0]) continue;
-        cJSON *f = cJSON_CreateObject();
-        cJSON_AddNumberToObject(f, "t", r->t);
-        cJSON_AddStringToObject(f, "serial", r->serial);
-        char hx[10]; snprintf(hx, sizeof(hx), "%X", r->button); cJSON_AddStringToObject(f, "button", hx);
-        snprintf(hx, sizeof(hx), "%08X", (unsigned)r->hop); cJSON_AddStringToObject(f, "hop", hx);
-        cJSON_AddNumberToObject(f, "rssi", r->rssi);
-        cJSON_AddItemToArray(rf, f);
-    }
-    UNLOCK();
+    return o;
+}
+
+/* Une trame recente, deja copiee hors du ring. */
+static cJSON *status_rf_json(const rfrec_t *r) {
+    cJSON *f = cJSON_CreateObject();
+    cJSON_AddNumberToObject(f, "t", r->t);
+    cJSON_AddStringToObject(f, "serial", r->serial);
+    char hx[10]; snprintf(hx, sizeof(hx), "%X", r->button); cJSON_AddStringToObject(f, "button", hx);
+    snprintf(hx, sizeof(hx), "%08X", (unsigned)r->hop); cJSON_AddStringToObject(f, "hop", hx);
+    cJSON_AddNumberToObject(f, "rssi", r->rssi);
+    return f;
+}
+
+/* Queue : Wi-Fi, MQTT, ecoute, uptime. Hors LOCK. */
+static cJSON *status_tail_json(void) {
+    cJSON *root = cJSON_CreateObject();
     /* Statut Wi-Fi + MQTT (pour l'UI : pastilles + force du signal) */
     cJSON *wifi = cJSON_AddObjectToObject(root, "wifi");
     wifi_ap_record_t ap;
@@ -1963,21 +2324,106 @@ char *shutters_status_json(void) {
     cJSON_AddBoolToObject(root, "mqtt", s_mqtt_ready);
     cJSON_AddBoolToObject(root, "listening", s_log_frames);   /* ecoute permanente = position fiable */
     cJSON_AddNumberToObject(root, "uptime", (double)(esp_timer_get_time() / 1000000));   /* s depuis boot : date les trames RF cote UI */
-    char *js = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
+    return root;
+}
+
+/* Quel morceau construire. L'indice sert aux appareils, rec aux trames. */
+typedef enum { PART_HEAD, PART_DEVICE, PART_RF, PART_TAIL } status_part_t;
+
+/* Construit puis imprime un morceau. NULL si l'appareil n'existe plus (supprime entre deux
+ * morceaux) : *gone le dit, pour ne pas le confondre avec un manque de memoire. */
+static char *status_part_print(status_part_t part, int idx, const rfrec_t *rec, bool *gone) {
+    cJSON *o = NULL;
+    *gone = false;
+    if (part == PART_TAIL) {
+        o = status_tail_json();
+    } else if (part == PART_RF) {
+        o = status_rf_json(rec);
+    } else {
+        LOCK();
+        if (part == PART_HEAD) {
+            o = status_head_json();
+        } else {
+            if (idx < s_nvolets) o = status_device_json(&s_volets[idx]); else *gone = true;
+        }
+        UNLOCK();
+    }
+    if (!o) return NULL;
+    char *js = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
     return js;
+}
+
+/* Envoie un morceau. Un manque de memoire passager (pic de la verification GitHub) se reessaie,
+ * comme le faisait la construction d'un bloc : une fois l'en-tete parti, plus de 500 possible.
+ * inner : l'objet est verse dans l'objet englobant, sans ses accolades. Rend ESP_ERR_NOT_FOUND si
+ * l'element n'existe pas, ce qui n'est pas une erreur. */
+static esp_err_t status_part_emit(status_part_t part, int idx, const rfrec_t *rec, bool inner,
+                                  const char *prefix, shutters_emit_t emit, void *ctx) {
+    bool gone = false;
+    char *js = status_part_print(part, idx, rec, &gone);
+    for (int t = 0; !js && !gone && t < SH_BUILD_RETRIES; t++) {
+        vTaskDelay(pdMS_TO_TICKS(SH_BUILD_RETRY_MS));
+        js = status_part_print(part, idx, rec, &gone);
+    }
+    if (gone) return ESP_ERR_NOT_FOUND;
+    if (!js) return ESP_ERR_NO_MEM;
+    size_t n = strlen(js);
+    esp_err_t e = prefix[0] ? emit(prefix, strlen(prefix), ctx) : ESP_OK;
+    if (e == ESP_OK) e = inner ? (n > 2 ? emit(js + 1, n - 2, ctx) : ESP_OK) : emit(js, n, ctx);
+    free(js);
+    return e;
+}
+
+esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
+    esp_err_t e = emit("{", 1, ctx);
+    /* tete puis queue jamais vides (remotes, wifi toujours presents) : les virgules tombent juste */
+    if (e == ESP_OK) e = status_part_emit(PART_HEAD, 0, NULL, true, "", emit, ctx);
+    if (e == ESP_OK) e = emit(",\"volets\":[", 11, ctx);
+    bool first = true;
+    for (int i = 0; e == ESP_OK; i++) {
+        e = status_part_emit(PART_DEVICE, i, NULL, false, first ? "" : ",", emit, ctx);
+        if (e == ESP_ERR_NOT_FOUND) { e = ESP_OK; break; }   /* fin de la liste */
+        first = false;
+    }
+    if (e == ESP_OK) e = emit("],\"rf\":[", 8, ctx);   /* recentes seulement ; le reste via /api/rf */
+    /* Les trames recentes sont FIGEES d'un coup sous LOCK (revue Codex #138) : relues dans le ring
+     * morceau par morceau, une reception entre deux morceaux avancait la tete, et la liste sortait
+     * avec une trame en double et une autre perdue. Cout fixe : STATUS_RF_SHOW enregistrements. */
+    rfrec_t recent[STATUS_RF_SHOW];
+    int nrecent = 0;
+    LOCK();
+    for (int k = 0; k < STATUS_RF_SHOW; k++) {
+        const rfrec_t *r = &s_rf[(s_rfhead - 1 - k + 2 * s_rf_n) % s_rf_n];
+        if (r->serial[0]) recent[nrecent++] = *r;
+    }
+    UNLOCK();
+    for (int k = 0; e == ESP_OK && k < nrecent; k++)
+        e = status_part_emit(PART_RF, 0, &recent[k], false, k ? "," : "", emit, ctx);
+    if (e == ESP_OK) e = status_part_emit(PART_TAIL, 0, NULL, true, "],", emit, ctx);
+    if (e == ESP_OK) e = emit("}", 1, ctx);
+    return e;
 }
 
 /* ── Sauvegarde / restauration (telecommandes + noms + trames de reference + calibration) ── */
 char *shutters_export_json(void) {
+    /* Les horaires (sched_task.c), cle a part et seulement s'il y en a : sans programme, l'export reste identique a
+     * l'octet. Faute de memoire pour eux, ou pour les ajouter, la sauvegarde echoue (NULL : build_with_retry la
+     * refait, puis l'erreur remonte) au lieu de partir sans eux : restaurer ce fichier les perdrait. */
+    cJSON *h = NULL;
+    if (sched_export(&h) != 0) return NULL;
     LOCK();
     char *js = cfg_model_export(&s_model);
     UNLOCK();
     /* + la table d'enrolement des volets virtuels (cle a part, ignoree par cfg_model_import) */
     cJSON *root = js ? cJSON_Parse(js) : NULL;
-    if (!root) return js;
+    if (!root) {
+        if (!h) return js;   /* sans horaires a ajouter : comme avant */
+        cJSON_Delete(h); free(js); return NULL;
+    }
     free(js);
     cJSON_AddItemToObject(root, "pfx_enrol", pfx_enrol_export());
+    if (h && !cJSON_AddItemToObject(root, "horaires", h)) { cJSON_Delete(h); cJSON_Delete(root); return NULL; }
     js = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return js;
@@ -1992,6 +2438,13 @@ int shutters_import_json(const char *js, const char **err) {
     /* Une sauvegarde, et rien d'autre : l'export des trames (meme onglet), {} ou []
      * passaient, et remettaient toute la config a zero avant de n'importer rien. */
     if (!cfg_model_is_backup(root)) { cJSON_Delete(root); return -1; }
+    /* Les horaires (sched_task.c) d'abord : illisibles, toute la restauration est refusee AVANT de
+     * rien changer, plutot qu'une config restauree sans ses horaires. */
+    char sched_err[96] = "";
+    if (sched_backup_check(cJSON_GetObjectItem(root, "horaires"), sched_err, sizeof(sched_err)) != 0) {
+        cJSON_Delete(root);
+        *err = "horaires"; return -1;
+    }
     LOCK();
     /* Copie de la config courante, pour pouvoir revenir en arriere. Sans copie, on ne
      * remplace pas une config qui a des volets ; sans volet, il n'y a rien a perdre. */
@@ -2026,6 +2479,8 @@ int shutters_import_json(const char *js, const char **err) {
     /* Table d'enrolement, et compteurs-photo des volets virtuels restaures : non confirmes,
      * un re-enrolement sautera devant le moteur au lieu de repartir derriere (issue #45). */
     pfx_enrol_import(cJSON_GetObjectItem(root, "pfx_enrol"));
+    /* Absente : horaires actuels gardes. Un echec d'ecriture compte comme celui de la config. */
+    esp_err_t sched_saved = sched_import(cJSON_GetObjectItem(root, "horaires"));
     for (int i = 0; i < s_nvolets; i++) if (is_pfx_virt(&s_volets[i])) pfx_enrol_unconfirm(s_volets[i].virt_serial);
     /* L'echec d'ecriture remonte a l'UI : une restauration repondait "ok" meme
      * quand la NVS pleine l'empechait de survivre au redemarrage. */
@@ -2035,6 +2490,7 @@ int shutters_import_json(const char *js, const char **err) {
     UNLOCK();
     pub_flush();
     cJSON_Delete(root);
+    if (saved == ESP_OK) saved = sched_saved;
     ESP_LOGI(TAG, "config restauree : %d volets, %d telecommandes%s", s_nvolets, s_nremotes,
              saved == ESP_OK ? "" : " (NON enregistree en NVS)");
     *err = saved == ESP_OK ? NULL : "nvs";
@@ -2058,23 +2514,73 @@ bool shutters_prev_cfg_time(time_t *t) {
 
 /* ── Integration Home Assistant (MQTT) ── */
 /* Etat de l'entite update HA : version installee + derniere version GitHub connue. */
+/* Installation suivie par HA : HA_UPDATE_IDLE, ou le dernier pourcentage publie (ha_update.h). */
+static volatile int s_upd_pct = HA_UPDATE_IDLE;
+/* Un « Installer » arrive avant toute verification GitHub : la verification qu'il lance installe
+ * a sa fin (update_check_task). */
+static volatile bool s_upd_install_pending = false;
+/* Appele SOUS LOCK, comme pub_defer. */
 static void publish_update_state(void) {
-    if (!s_mqtt_ready) return;
+    if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;   /* local OU cloud, comme les volets */
     const esp_app_desc_t *d = esp_app_get_description();
-    const char *inst = d ? d->version : "?";
-    const char *latest = ota_latest_version();
-    if (!latest || !latest[0]) latest = inst;   /* pas encore verifie -> aucune MAJ signalee */
-    char pl[288];
-    snprintf(pl, sizeof(pl),
-        "{\"installed_version\":\"%s\",\"latest_version\":\"%s\",\"title\":\"OpenProfalux\","
-        "\"release_url\":\"https://github.com/Isno-Open/OpenProfalux/releases\"}", inst, latest);
+    ha_update_state_t st = { .installed = d ? d->version : NULL, .latest = ota_latest_version(),
+                             .percent = s_upd_pct };
+    char pl[320];
+    if (ha_update_state_json(pl, sizeof(pl), &st) < 0) { ESP_LOGE(TAG, "etat update : tampon trop petit"); return; }
     pub_defer("openprofalux/update/state", pl, 0, 1);
+}
+/* Suiveur du telechargement (ota_set_progress_cb) : tache de l'OTA, hors LOCK.
+ * La fin (echec OU redemarrage) remet HA a l'etat normal AVANT que le boitier ne redemarre : la
+ * version qui demarre ensuite peut etre une ancienne (retour en arriere, version anterieure a ce
+ * suivi) qui ne publie pas in_progress, et HA garderait alors « en cours (100 %) » sans fin
+ * (constate le 2026-12-02 sur l'ATOM, revenu a une version de test). */
+static void on_ota_progress(ota_state_t state, uint32_t written, uint32_t total) {
+    if (state == OTA_STATE_FAILED || state == OTA_STATE_REBOOTING) {
+        if (state == OTA_STATE_FAILED) ESP_LOGW(TAG, "MAJ interrompue : HA repasse a l'etat normal");
+        s_upd_pct = HA_UPDATE_IDLE;
+    } else {
+        int pct = ha_update_percent(written, total);
+        if (!ha_update_should_publish(s_upd_pct, pct)) return;
+        s_upd_pct = pct;
+    }
+    LOCK(); publish_update_state(); UNLOCK();
+    pub_flush();
+}
+/* Ordre « Installer » de HA : installer, ou verifier d'abord, ou dire pourquoi rien ne se passe. */
+static void update_install(void) {
+    const esp_app_desc_t *d = esp_app_get_description();
+    switch (ha_install_decide(d ? d->version : NULL, ota_latest_version(), ota_latest_url(), ota_busy())) {
+    case HA_INSTALL_NOW:
+        ESP_LOGW(TAG, "HA -> installer MAJ %s : %s", ota_latest_version(), ota_latest_url());
+        /* « en cours » des le clic : la poignee de main TLS du telechargement prend ~8 s (ATOM) */
+        s_upd_pct = 0;
+        LOCK(); publish_update_state(); UNLOCK();
+        pub_flush();
+        if (!ota_pull_async(ota_latest_url())) {
+            ESP_LOGE(TAG, "HA -> installation non lancee (memoire)");
+            s_upd_pct = HA_UPDATE_IDLE;
+            LOCK(); publish_update_state(); UNLOCK();
+            pub_flush();
+        }
+        break;
+    case HA_INSTALL_AFTER_CHECK:
+        ESP_LOGW(TAG, "HA -> installer : aucune version GitHub connue, verification puis installation");
+        s_upd_install_pending = true;
+        shutters_update_check_now();   /* deja en cours : celle-la installera a sa fin */
+        break;
+    case HA_INSTALL_UP_TO_DATE:
+        ESP_LOGW(TAG, "HA -> installer : la version %s tourne deja", ota_latest_version());
+        break;
+    case HA_INSTALL_BUSY:
+        ESP_LOGW(TAG, "HA -> installer : une installation est deja en cours");
+        break;
+    }
 }
 /* Decouverte HA de l'entite update (plateforme MQTT update, meme device "openprofalux"). */
 static void announce_update(void) {
     if (!s_mqtt_ready) return;
     char *pl = malloc(768); if (!pl) return;
-    const char *devname = (!s_device[0] || !strcmp(s_device, "openprofalux")) ? "OpenProfalux" : s_device;
+    const char *devname = ha_device_label();
     snprintf(pl, 768,
         "{\"name\":\"Firmware\",\"unique_id\":\"openprofalux_update\",\"object_id\":\"openprofalux_update\","
         "\"device_class\":\"firmware\",\"state_topic\":\"openprofalux/update/state\","
@@ -2087,21 +2593,317 @@ static void announce_update(void) {
     publish_update_state();
 }
 
+/* ── Programmation horaire vers Home Assistant et le portail (sched_task.c, sched_text.c) ──
+ * Etat retenu OPF_ROOT SCHED_TOPIC_STATE, republie a chaque changement (API, MQTT, restauration) :
+ *   {"presence":true,"ecart":20,"max":16,"programmes":[{"index":1,"actif":true,"libelle":"lun.-ven. 07:30 ouvrir Salon"}],
+ *    "generation":N}   (generation : SCHED_JSON_GENERATION, sched.h ; HA ne lit que presence et programmes)
+ * HA : un interrupteur « Simulation de presence » et un par programme, sous le meme appareil. Un programme qui
+ * disparait voit son annonce effacee (charge vide retenue) ; au premier envoi apres le demarrage, on ne sait pas
+ * combien en avaient ete annonces : tout ce qui depasse la liste est efface. Le portail lit le meme etat
+ * (greffon cloud). Les commandes arrivent par shutters_mqtt_on_message.
+ * Liste retenue OPF_ROOT SCHED_TOPIC_LIST, publiee avec l'etat : le JSON de GET /api/sched (sched_status_json, une
+ * seule definition du format), tous les champs de chaque programme et les limites du boitier. Le portail l'affiche
+ * et renvoie la liste modifiee par sched/set. Les champs qui dependent de l'heure (maintenant, aujourdhui, fait,
+ * prochain) sont ceux de l'instant de la publication, comme une reponse de l'API a cet instant. sched/state reste
+ * tel quel : HA le lit. */
+static volatile bool s_sched_pending = false;
+static int s_sched_announced = SCHED_MAX;   /* annonces HA de programmes faites ; touche par la seule tache sh_bulk */
+
+/* Rappel de sched_task (sched_set_change_cb) : pose une demande, traitee par sh_bulk. La restauration l'appelle
+ * SOUS le LOCK : il n'en prend aucun (bulk_spawn n'utilise qu'une section critique). */
+static void on_sched_change(void) { s_sched_pending = true; bulk_spawn(); }
+
+/* Nouvel essai d'une publication des horaires perdue (regle dans sched_text.h, testee) : arme par sh_bulk quand
+ * publish_sched echoue, consulte par tick_task a chaque tour, sous cette section critique. */
+static sched_retry_t s_sched_retry;
+static portMUX_TYPE s_sched_retry_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t sched_clock_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }   /* boucle tous les 49 jours */
+static void sched_publish_failed(void) {
+    taskENTER_CRITICAL(&s_sched_retry_mux);
+    sched_retry_failed(&s_sched_retry, sched_clock_ms());
+    uint32_t delay_ms = s_sched_retry.delay_ms;
+    taskEXIT_CRITICAL(&s_sched_retry_mux);
+    ESP_LOGW(TAG, "horaires : publication incomplete (memoire ou file pleine), nouvel essai dans %u s", (unsigned)(delay_ms / 1000));
+}
+static void sched_publish_done(void) {
+    taskENTER_CRITICAL(&s_sched_retry_mux);
+    sched_retry_done(&s_sched_retry);
+    taskEXIT_CRITICAL(&s_sched_retry_mux);
+}
+/* Echeance venue : la publication complete est redemandee, par le meme chemin qu'un changement (sh_bulk). */
+static void sched_retry_poll(void) {
+    taskENTER_CRITICAL(&s_sched_retry_mux);
+    bool due = sched_retry_due(&s_sched_retry, sched_clock_ms());
+    taskEXIT_CRITICAL(&s_sched_retry_mux);
+    if (due) on_sched_change();
+}
+
+/* Les textes des horaires vers HA s'ecrivent au fil de l'eau (sched_text.c, json_out.c), en deux passes : la
+ * longueur, puis le texte dans un tampon a sa juste taille. Un arbre cJSON coutait plusieurs fois le texte. */
+/* L'etat publie, sur le tas (a liberer), NULL sans memoire : jamais un etat tronque. */
+static char *sched_state_json(const sched_prog_t *progs, int n, const sched_opts_t *o, uint32_t generation) {
+    size_t len = sched_state_write(progs, n, o, generation, NULL, 0);
+    char *js = len != JSON_OUT_BAD ? malloc(len + 1) : NULL;
+    if (js && sched_state_write(progs, n, o, generation, js, len + 1) != len) { free(js); js = NULL; }
+    return js;
+}
+
+/* Annonce HA d'un interrupteur des horaires (un nom de volet peut contenir des guillemets : json_out les echappe).
+ * Appele SOUS LOCK, comme pub_defer. Rend faux si l'annonce n'est pas partie dans la file. */
+static bool announce_sched_switch(const char *config_topic, const char *name, const char *uid, const char *command_topic,
+                                  const char *value_template, const char *icon) {
+    char avail[64]; snprintf(avail, sizeof(avail), "openprofalux/%s/status", s_device);
+    const sched_ha_switch_t sw = {
+        .name = name, .unique_id = uid, .command_topic = command_topic, .state_topic = OPF_ROOT SCHED_TOPIC_STATE,
+        .value_template = value_template, .icon = icon,
+        .availability_topic = avail, .payload_available = "online", .payload_not_available = "offline",
+        .device_identifier = HA_DEVICE_IDENTIFIER, .device_name = ha_device_label(), .manufacturer = "isno.fr", .model = "OpenProfalux",
+    };
+    size_t len = sched_ha_switch_write(&sw, NULL, 0);
+    char *pl = len != JSON_OUT_BAD ? malloc(len + 1) : NULL;
+    if (pl && sched_ha_switch_write(&sw, pl, len + 1) != len) { free(pl); pl = NULL; }
+    if (!pl) { ESP_LOGE(TAG, "horaires : annonce HA %s non construite (memoire)", uid); return false; }
+    bool queued = pub_defer(config_topic, pl, 1, 1);
+    free(pl);
+    return queued;
+}
+
+/* La liste complete (portail) : jusqu'a quelques Ko pour 16 programmes. Construite hors LOCK, comme l'etat :
+ * sched_status_json lit la nature des cibles (shutters_target_kind prend le LOCK). Publiee DIRECTEMENT depuis son
+ * texte (mqtt_pub_retained_direct), sans passer par les files : par elles, elle etait copiee trois fois (file
+ * differee, puis une copie par connexion), et apres une reconnexion la copie ne trouvait plus de bloc de 2,8 Ko
+ * (mesure du 2026-12-03 sur l'ATOM, build de diagnostic : « message perdu (openprofalux/sched/list) » a chaque
+ * reconnexion). Le texte publie est le meme, en QoS 0 retenu comme avant ; seul le chemin change. Elle part apres
+ * l'etat, qui la precede encore dans la file : publish_sched attend que l'etat soit parti avant de l'appeler. */
+static bool publish_sched_list(bool cloud_only) {
+    char *list = sched_status_json();
+    if (!list) { ESP_LOGE(TAG, "horaires : liste non publiee (memoire)"); return false; }
+    int rc = mqtt_pub_retained_direct(OPF_ROOT SCHED_TOPIC_LIST, list, cloud_only);
+    free(list);
+    if (rc == MQTT_PUB_LOST) ESP_LOGE(TAG, "horaires : liste non publiee (envoi)");
+    return rc != MQTT_PUB_LOST;
+}
+
+#define SCHED_HA_ICON "mdi:calendar-clock"
+/* Avant chaque annonce HA des horaires (et avant de commencer, a la connexion, apres celles des appareils), on
+ * attend que les connexions aient tout envoye et que le broker ait accuse leurs QoS 1 (mqtt_wait_drained, au plus
+ * MQTT_DRAIN_WAIT_MS). Mesure le 2026-12-03 sur l'ATOM (16 programmes, Wi-Fi a 300 ms de RTT) : les 17 annonces
+ * lancees d'un coup faisaient tomber le tas sous 100 o, et l'etat et la liste, publies juste avant, ne trouvaient
+ * plus de quoi s'ecrire. Passe le delai, on publie quand meme : un echec arme le nouvel essai. */
+/* Publie l'etat des horaires (vers les deux brokers, ou le cloud seul a sa reconnexion) et, avec discovery, leurs
+ * annonces HA. Un message par lot, vide hors LOCK avant le suivant (comme pub_bulk). Jamais sous le LOCK : la
+ * copie des horaires prend leur propre verrou (ordre : jamais celui des horaires en tenant celui des volets).
+ * Un message perdu en route (memoire, file pleine) arme un nouvel essai de TOUT (sched_publish_failed) : l'etat,
+ * la liste et les annonces sont retenus, les republier ne change que ce qui manquait. */
+static void publish_sched(bool discovery, bool cloud_only) {
+    if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;   /* aucune connexion : chacune republie a son retour */
+    if (discovery) mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   /* les annonces d'avant (appareils, connexion) sont parties */
+    sched_prog_t *progs = malloc(SCHED_MAX * sizeof(*progs));
+    if (!progs) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); sched_publish_failed(); return; }
+    bool ok = true;
+    memstage("S-attente");
+    sched_opts_t o; uint32_t gen = 0; int n = sched_snapshot(progs, &o, &gen);
+    char *st = sched_state_json(progs, n, &o, gen);
+    if (!st) { ESP_LOGE(TAG, "horaires : etat non publie (memoire)"); ok = false; }
+    LOCK();
+    s_pub_cloud_only = cloud_only;
+    if (st && !pub_defer(OPF_ROOT SCHED_TOPIC_STATE, st, 0, 1)) ok = false;
+    s_pub_cloud_only = false;
+    bool ha = discovery && s_mqtt_ready;   /* les annonces HA ne vont qu'au broker local */
+    if (ha && !announce_sched_switch("homeassistant/switch/openprofalux_sched_presence/config", "Simulation de presence",
+                                     "openprofalux_sched_presence", OPF_ROOT SCHED_TOPIC_PRESENCE_SET,
+                                     "{{ '" SCHED_SWITCH_ON "' if value_json.presence else '" SCHED_SWITCH_OFF "' }}", SCHED_HA_ICON))
+        ok = false;
+    UNLOCK();
+    free(st);   /* copie dans la file */
+    if (!pub_flush()) ok = false;
+    memstage("S-etat");
+    mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   /* l'etat est parti : la liste, publiee hors file, ne le double pas */
+    if (!publish_sched_list(cloud_only)) ok = false;
+    memstage("S-liste");
+    if (ha) {
+        int upto = n > s_sched_announced ? n : s_sched_announced;
+        bool announced = true;
+        /* au premier echec, on s'arrete : le nouvel essai refait tout, inutile de presser un tas deja vide */
+        for (int i = 0; announced && i < upto; i++) {
+            char topic[96], uid[48], cmd[96];
+            snprintf(uid, sizeof(uid), "openprofalux_sched_%d", i + 1);
+            snprintf(topic, sizeof(topic), "homeassistant/switch/%s/config", uid);
+            mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   /* une annonce a la fois : la precedente est partie et accusee */
+            LOCK();
+            if (i < n) {
+                char label[SCHED_LABEL_LEN], name[SCHED_LABEL_LEN + 24], tpl[160];
+                if (sched_label(&progs[i], label, sizeof(label)) < 0) snprintf(label, sizeof(label), "?");
+                snprintf(name, sizeof(name), "Programme %d : %s", i + 1, label);
+                snprintf(cmd, sizeof(cmd), OPF_ROOT SCHED_TOPIC_PROGRAM "%d" SCHED_PROGRAM_SET_SUFFIX, i + 1);
+                /* l'etat d'un programme dans la liste ; absent (liste raccourcie avant l'effacement) : OFF */
+                snprintf(tpl, sizeof(tpl), "{{ '" SCHED_SWITCH_ON "' if (value_json.programmes | length) >= %d and value_json.programmes[%d].actif"
+                         " else '" SCHED_SWITCH_OFF "' }}", i + 1, i);
+                announced = announce_sched_switch(topic, name, uid, cmd, tpl, SCHED_HA_ICON);
+            } else {
+                announced = pub_defer(topic, "", 1, 1);   /* vide + retenu : HA retire l'interrupteur du programme disparu */
+            }
+            UNLOCK();
+            if (!pub_flush()) announced = false;
+        }
+        /* En echec, les places a effacer sont gardees : le nouvel essai les efface encore. */
+        s_sched_announced = announced ? n : upto;
+        if (!announced) ok = false;
+    }
+    free(progs);
+    if (!ok) sched_publish_failed();
+    else if (discovery && !cloud_only) sched_publish_done();   /* seule une publication complete solde un essai */
+}
+
+/* Une commande d'horaires refusee : l'etat est republie, pour que l'interrupteur (HA, portail) revienne a ce qui
+ * est vraiment en vigueur. */
+static void sched_cmd_result(const char *what, sched_set_rc_t rc, const char *err) {
+    if (rc == SCHED_SET_OK) return;
+    ESP_LOGW(TAG, "horaires : %s refuse (%s)", what, err);
+    on_sched_change();
+}
+
+/* Publications EN MASSE (decouverte HA, republication vers le cloud) : un appareil par lot, chaque
+ * lot vide hors LOCK (pub_flush) avant le suivant. Tout empile d'un coup depassait PUB_DEFER_BUDGET
+ * des une douzaine de volets : 24 volets aux noms courts perdaient 15 annonces, a chaque connexion,
+ * sans reessai (revue de la PR #124). Un lot = un appareil, toujours tres en dessous du budget.
+ * Chaque lot attend que le precedent soit parti et accuse (mqtt_wait_drained) : mesure du 2026-12-03 sur
+ * l'ATOM (build de diagnostic, memstage), les annonces de 4 volets et 7 piles de telecommandes enchainees a
+ * la reconnexion faisaient tomber le tas a 16 o, non par les copies en file (2 Ko au plus) mais par les trames
+ * en vol sur les deux connexions (tampons Wi-Fi, chiffrement, pbufs TCP).
+ * L'index est relu sous LOCK a chaque tour : la liste peut changer entre deux lots. */
+typedef void (*bulk_fn)(int i);
+static void announce_volet_at(int i) { announce_one(&s_volets[i]); }
+static void announce_batt_at(int i)  { if (s_remotes[i].name[0]) announce_batt(&s_remotes[i]); }   /* pile des telecommandes nommees */
+static void resync_volet_at(int i)   { publish_volet_state(&s_volets[i]); }
+static void resync_batt_at(int i)    { publish_batt_state(&s_remotes[i]); }
+static void pub_bulk(const int *count, bulk_fn fn, bool cloud_only) {
+    for (int i = 0;; i++) {
+        mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);   /* un lot a la fois : le precedent est parti et accuse */
+        LOCK();
+        bool more = i < *count;
+        if (more) { s_pub_cloud_only = cloud_only; fn(i); s_pub_cloud_only = false; }
+        UNLOCK();
+        if (!more) return;
+        pub_flush();
+    }
+}
+
+/* Les deux rappels de connexion (local et cloud) tournent dans la tache esp-mqtt, qui tient le
+ * verrou de son client : la tache d'envoi (mqtt_bridge.c) ne peut rien publier avant leur retour.
+ * Publier ici en masse remplissait la file d'envoi (6 Ko), puis attendait et perdait le reste, en
+ * bloquant la connexion (revue de la PR #130). Les rappels posent donc une DEMANDE, traitee par une
+ * tache a part (bulk_task), pendant que l'envoi vide la file au fil des lots. */
+static volatile bool s_announce_pending = false;
+static volatile bool s_resync_pending = false;
+
 void shutters_mqtt_announce(const char *device) {
     LOCK();
     strlcpy(s_device, (device && *device) ? device : "op", sizeof(s_device));
     s_mqtt_ready = true;
-    for (int i = 0; i < s_nvolets; i++) announce_one(&s_volets[i]);
-    announce_extras();           /* switch "Ecoute RF permanente" + capteur "Derniere trame" */
-    announce_update();           /* entite update HA (firmware) */
-    for (int i = 0; i < s_nremotes; i++) if (s_remotes[i].name[0]) announce_batt(&s_remotes[i]);   /* pile des telecommandes nommees */
     UNLOCK();
-    pub_flush();                 /* publie la decouverte HORS LOCK (anti-deadlock a la connexion) */
+    s_announce_pending = true;   /* -> announce_all, dans sh_bulk */
+    bulk_spawn();
+}
+
+static void announce_all(void) {
+    memstage("A-debut");
+    pub_bulk(&s_extras_n, announce_extra_at, false);   /* ecoute RF, derniere trame, entite update (un lot chacune) */
+    memstage("A-extras");
+    pub_bulk(&s_nvolets, announce_volet_at, false);
+    memstage("A-volets");
+    pub_bulk(&s_nremotes, announce_batt_at, false);
+    memstage("A-piles");
+    /* horaires : etat + interrupteurs HA. A chaque connexion, toutes les places au-dela de la liste sont effacees :
+     * un effacement perdu pendant une deconnexion (file d'envoi videe) serait sinon oublie pour de bon. */
+    s_sched_announced = SCHED_MAX;
+    publish_sched(true, false);
+    memstage("A-horaires");
     /* NB : plus de flush en masse du ring ici. Les frames/log/<slot> sont QoS1 RETAINED
      * (le broker les garde deja) + persistees en SPIFFS ; re-pousser tout le ring (jusqu'a
      * 1000 QoS1) SOUS LOCK dans la tache MQTT tenait le LOCK trop longtemps -> httpd/commandes
      * figes ("plante"). Les nouvelles trames sont publiees en direct par shutters_on_rx. */
     ESP_LOGI(TAG, "HA discovery publiee pour %d cover(s), device=%s", s_nvolets, s_device);
+}
+
+/* Connexion cloud (re)etablie : le portail n'a rien vu de ce qui s'est passe avant, et un appareil
+ * qui ne bouge pas ne republie rien. On republie description et etat de chaque appareil. */
+void shutters_cloud_resync(void) { s_resync_pending = true; bulk_spawn(); }   /* -> resync_all, dans sh_bulk */
+
+static void resync_all(void) {
+    /* tout part vers le cloud seul, espace (voir pub_flush), par lots (voir pub_bulk) */
+    pub_bulk(&s_nvolets, resync_volet_at, true);
+    pub_bulk(&s_nremotes, resync_batt_at, true);                                 /* pile des telecommandes */
+    LOCK();
+    s_pub_cloud_only = true;
+    s_remotes_force = true; remotes_sync();                                      /* telecommandes connues et ignorees */
+    s_pub_cloud_only = false;
+    UNLOCK();
+    pub_flush();                 /* hors LOCK (anti-deadlock), comme a la connexion locale */
+    LOCK();
+    s_pub_cloud_only = true;
+    publish_update_state();                                                      /* version installee / derniere */
+    pub_defer("openprofalux/listen/state", s_log_frames ? "ON" : "OFF", 0, 1);    /* ecoute permanente (portail) */
+    s_pub_cloud_only = false;
+    UNLOCK();
+    pub_flush();
+    memstage("R-etats");
+    publish_sched(false, true);  /* horaires (portail) */
+    memstage("R-horaires");
+    ESP_LOGI(TAG, "cloud : etat de %d appareil(s), %d telecommande(s), version et ecoute republies", s_nvolets, s_nremotes);
+}
+
+/* Tache NEE A LA DEMANDE pour les publications en masse, comme sh_upd : ni la tache esp-mqtt (son
+ * verrou bloque l'envoi, voir s_announce_pending), ni tick_task, qui arrete les volets envoyes vers
+ * une position intermediaire : la republication vers le cloud attend 30 ms par message (plus de 2 s
+ * pour 24 volets), et le volet aurait depasse sa cible pendant ce temps (revue de la PR #130).
+ * Elle traite les demandes jusqu'a ce qu'il n'y en ait plus, puis se supprime et rend sa pile. */
+/* 1552 o mesures sur l'ATOM le 2026-11-17 (2 volets, 8 telecommandes), + 1 Ko ; + 512 o pour la liste des horaires
+ * (sched/list) : publish_sched 672 o, sched_status_json 176, puis shutters_target_kind 320 ou l'ecriture cJSON
+ * (96 o par niveau, 4 niveaux), cadres mesures par -fstack-usage le 2026-12-02. Le journal de fin de tache dit
+ * la pile vraiment utilisee. */
+#define BULK_STACK 3072
+static TaskHandle_t s_bulk_task = NULL;   /* non NULL = la tache tourne ou va tourner */
+static portMUX_TYPE s_bulk_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void bulk_task(void *arg) {
+    (void)arg;
+    for (;;) {
+        if (s_announce_pending) { s_announce_pending = false; announce_all(); }
+        if (s_resync_pending)   { s_resync_pending = false; resync_all(); }
+        if (s_sched_pending)    { s_sched_pending = false; publish_sched(true, false); }   /* horaires changes */
+        /* fin decidee sous la meme section que la creation : une demande posee entre-temps
+         * trouve soit cette tache encore la (elle boucle), soit la place libre (nouvelle tache) */
+        taskENTER_CRITICAL(&s_bulk_mux);
+        bool more = s_announce_pending || s_resync_pending || s_sched_pending;
+        if (!more) s_bulk_task = NULL;
+        taskEXIT_CRITICAL(&s_bulk_mux);
+        if (!more) break;
+    }
+    ESP_LOGI(TAG, "publications en masse : pile %u/%u o utilises", (unsigned)(BULK_STACK - uxTaskGetStackHighWaterMark(NULL)),
+             (unsigned)BULK_STACK);
+    vTaskDelete(NULL);
+}
+
+/* Lance la tache si une demande attend et qu'aucune ne tourne. Sans memoire, la demande reste
+ * posee : tick_task rappelle cette fonction a chaque tour, la publication part des que possible. */
+static void bulk_spawn(void) {
+    if (!s_announce_pending && !s_resync_pending && !s_sched_pending) return;
+    taskENTER_CRITICAL(&s_bulk_mux);
+    bool busy = s_bulk_task != NULL;
+    if (!busy) s_bulk_task = (TaskHandle_t)1;   /* reserve la place avant de creer, hors section */
+    taskEXIT_CRITICAL(&s_bulk_mux);
+    if (busy) return;
+    TaskHandle_t t = NULL;
+    if (xTaskCreate(bulk_task, "sh_bulk", BULK_STACK, NULL, 4, &t) != pdPASS) {
+        taskENTER_CRITICAL(&s_bulk_mux);
+        s_bulk_task = NULL;
+        taskEXIT_CRITICAL(&s_bulk_mux);
+        return;
+    }
+    taskENTER_CRITICAL(&s_bulk_mux);
+    if (s_bulk_task == (TaskHandle_t)1) s_bulk_task = t;   /* deja finie : elle a remis NULL */
+    taskEXIT_CRITICAL(&s_bulk_mux);
 }
 
 void shutters_mqtt_lost(void) {
@@ -2113,13 +2915,49 @@ void shutters_mqtt_lost(void) {
 }
 
 void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
+    /* Horaires (HA, portail) : la liste entiere (le JSON de POST /api/sched), ou une commande ciblee. Tout passe
+     * par sched_task, le meme chemin que l'API : controle, ecriture en NVS, application, puis republication. */
+    if (!strcmp(topic, OPF_ROOT SCHED_TOPIC_SET)) {
+        char *body = malloc((size_t)len + 1), err[128] = "memoire";
+        sched_set_rc_t rc = SCHED_SET_NOT_SAVED;
+        if (body) { memcpy(body, data, (size_t)len); body[len] = '\0'; rc = sched_set_json(body, err, sizeof(err)); }
+        free(body);
+        /* Refus : la raison part d'abord (non retenue), puis sched/list est republiee telle quelle. Sans elle, le
+         * portail prendrait cette republication pour l'accord du boitier. */
+        if (rc != SCHED_SET_OK) {
+            LOCK();
+            pub_defer(OPF_ROOT SCHED_TOPIC_REFUSED, err, 0, 0);
+            UNLOCK();
+            pub_flush();
+        }
+        sched_cmd_result("liste", rc, err);
+        return;
+    }
+    if (!strcmp(topic, OPF_ROOT SCHED_TOPIC_PRESENCE_SET)) {
+        int on = sched_switch_payload(data, len);
+        char err[128] = "commande ni ON ni OFF";
+        sched_cmd_result("simulation de presence", on < 0 ? SCHED_SET_REFUSED : sched_set_presence(on == 1, err, sizeof(err)), err);
+        return;
+    }
+    if (!strncmp(topic, OPF_ROOT SCHED_TOPIC_PROGRAM, strlen(OPF_ROOT SCHED_TOPIC_PROGRAM))) {
+        int idx = sched_program_from_topic(topic + strlen(OPF_ROOT SCHED_TOPIC_PROGRAM)), on = sched_switch_payload(data, len);
+        char err[128] = "programme ou commande invalide";
+        sched_cmd_result("programme", idx < 0 || on < 0 ? SCHED_SET_REFUSED : sched_set_program_on(idx, on == 1, err, sizeof(err)), err);
+        return;
+    }
     /* Entite update HA : HA publie "INSTALL" -> on lance l'OTA de la derniere version connue. */
     if (!strcmp(topic, "openprofalux/update/install")) {
-        if (ota_latest_url()[0]) {
-            ESP_LOGW(TAG, "HA -> installer MAJ %s : %s", ota_latest_version(), ota_latest_url());
-            ota_pull_from_url(ota_latest_url());   /* telecharge + reboot (retour auto si elle plante, voir ota.c) */
+        update_install();   /* telecharge + reboot, hors de la tache MQTT (voir ota.c) */
+        return;
+    }
+    /* Retour a la version precedente (portail, avec confirmation cote utilisateur) : seulement si une
+     * version valide attend dans l'autre partition ; redemarre aussitot. */
+    if (!strcmp(topic, "openprofalux/ota/rollback")) {
+        if (len == 8 && !memcmp(data, "ROLLBACK", 8) && ota_rollback_possible()) {
+            ESP_LOGW(TAG, "portail -> retour a la version precedente");
+            ota_rollback();   /* reboote, ou echoue s'il n'y a pas d'image precedente valide */
         } else {
-            ESP_LOGW(TAG, "HA -> install demande mais aucune version GitHub connue");
+            ESP_LOGW(TAG, "retour a la version precedente refuse (commande ou image precedente)");
         }
         return;
     }
@@ -2174,6 +3012,43 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
             s_busy_until[idx] = (len >= 1 && data[0] == '1') ? (sync_now_ms() + SYNC_STALE_MS) : 0;
         return;
     }
+    /* Telecommandes connues (portail cloud, point 7) : la cible est le slug du serial (7 chiffres hexa).
+     *   remote/<slug>/set     DELETE | IGNORE   (refuse si un volet s'en sert, comme en local)
+     *   remote/<slug>/config  {"name":"..."}    (renommer ; vide = sans nom)
+     *   ignored/<slug>/set    ACCEPT            (n'est plus ignoree ; revient a son prochain appui) */
+    {
+        static const char R[] = "openprofalux/remote/", I[] = "openprofalux/ignored/";
+        bool is_r = !strncmp(topic, R, sizeof(R) - 1), is_i = !strncmp(topic, I, sizeof(I) - 1);
+        if (is_r || is_i) {
+            const char *after = topic + (is_r ? sizeof(R) : sizeof(I)) - 1, *slash = strchr(after, '/');
+            char serial[SH_SERIAL_LEN];
+            size_t n = slash ? (size_t)(slash - after) : 0;
+            bool hex = n == REMOTE_SERIAL_DIGITS;
+            for (size_t i = 0; hex && i < n; i++) hex = isxdigit((unsigned char)after[i]);
+            if (!hex) { ESP_LOGW(TAG, "telecommande : cible invalide (%s)", topic); return; }
+            snprintf(serial, sizeof(serial), "0x%.*s", (int)n, after);
+            for (char *c = serial + 2; *c; c++) *c = (char)toupper((unsigned char)*c);
+            const char *sub = slash + 1, *why = NULL;
+            int rc = -1;
+            if (is_r && !strcmp(sub, "set") && len == 6 && !memcmp(data, "DELETE", 6)) rc = shutters_delete_remote(serial, &why);
+            else if (is_r && !strcmp(sub, "set") && len == 6 && !memcmp(data, "IGNORE", 6)) rc = shutters_ignore_remote(serial, &why);
+            else if (is_i && !strcmp(sub, "set") && len == 6 && !memcmp(data, "ACCEPT", 6)) { rc = shutters_unignore_remote(serial); if (rc) why = "pas ignoree"; }
+            else if (is_r && !strcmp(sub, "config") && len > 0 && len < 256) {
+                char *js = strndup(data, (size_t)len);
+                cJSON *j = js ? cJSON_Parse(js) : NULL;
+                free(js);
+                const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
+                LOCK(); bool known = remote_find(serial) != NULL; UNLOCK();
+                if (!known) why = "telecommande inconnue";
+                else if (!name || strlen(name) > COVER_NAME_MAX) why = "nom absent ou trop long";
+                else rc = shutters_remote_name(serial, name);
+                cJSON_Delete(j);
+            } else why = "commande inconnue";
+            if (rc != 0) ESP_LOGW(TAG, "telecommande %s : %s refuse (%s)", serial, sub, why ? why : "?");
+            else ESP_LOGI(TAG, "telecommande %s : %s applique", serial, sub);
+            return;   /* la tache republie la liste (remotes_sync) */
+        }
+    }
     static const char P[] = "openprofalux/cover/";
     if (strncmp(topic, P, sizeof(P) - 1)) return;
     const char *after = topic + sizeof(P) - 1;
@@ -2186,6 +3061,66 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
     volet_t *v = find_volet_by_slug(slug);
     if (!v) { ESP_LOGW(TAG, "MQTT cmd : volet slug '%s' inconnu", slug); return; }
     char id[SH_ID_LEN]; strlcpy(id, v->id, sizeof(id));
+    /* Reglages d'un appareil (portail cloud, docs/CLOUD.md) : {"travel_up_ms":N,"travel_down_ms":N,
+     * "orientation":N,"rank":N,"members":["slug",...]}, chaque champ facultatif (les temps de course vont par deux). Tout
+     * champ present est verifie contre ses bornes : un seul faux, et rien n'est applique. Puis
+     * description et decouverte republiees (le volet peut devenir positionnel, changer de rang). */
+    if (!strcmp(sub, "config")) {
+        /* borne : de quoi tenir tous les membres possibles en slugs (centrale de SH_MAX_VOLETS appareils) */
+        if (len <= 0 || len > 64 + SH_MAX_VOLETS * (SH_ID_LEN + 3)) { ESP_LOGW(TAG, "config '%s' : taille %d refusee", id, len); return; }
+        char *js = strndup(data, (size_t)len);
+        cJSON *j = js ? cJSON_Parse(js) : NULL;
+        free(js);
+        cJSON *u = cJSON_GetObjectItem(j, "travel_up_ms"), *d = cJSON_GetObjectItem(j, "travel_down_ms");
+        cJSON *o = cJSON_GetObjectItem(j, "orientation"), *k = cJSON_GetObjectItem(j, "rank");
+        cJSON *mb = cJSON_GetObjectItem(j, "members");
+        bool has_travel = u || d;
+        /* membres (centrale ou zone deja creee sur le boitier) : liste de SLUGS -> ids reels, en CSV ;
+         * un slug inconnu refuse tout. Un appareil simple n'en a pas (le devenir se fait sur le boitier). */
+        /* sur le tas : ce gestionnaire tourne dans la tache MQTT locale ET dans la tache cloud */
+        char *members_csv = mb ? calloc(1, SH_MEMBERS_LEN) : NULL;
+        bool members_ok = !mb;
+        bool central = false;
+        if (mb && members_csv) {
+            LOCK();   /* la liste des volets ne bouge pas pendant la traduction */
+            size_t w = 0; central = v->central; members_ok = cJSON_IsArray(mb) && (central || is_zone(v));
+            cJSON *it;
+            cJSON_ArrayForEach(it, mb) {
+                if (!members_ok) break;
+                volet_t *m = cJSON_IsString(it) ? find_volet_by_slug(it->valuestring) : NULL;
+                int n = m ? snprintf(members_csv + w, SH_MEMBERS_LEN - w, "%s%s", w ? "," : "", m->id) : -1;
+                if (n < 0 || (size_t)n >= SH_MEMBERS_LEN - w) members_ok = false; else w += (size_t)n;
+            }
+            UNLOCK();
+        }
+        uint32_t up = cJSON_IsNumber(u) ? (uint32_t)cJSON_GetNumberValue(u) : 0, down = cJSON_IsNumber(d) ? (uint32_t)cJSON_GetNumberValue(d) : 0;
+        int ori = cJSON_IsNumber(o) ? (int)cJSON_GetNumberValue(o) : -2, rank = cJSON_IsNumber(k) ? (int)cJSON_GetNumberValue(k) : -2;
+        bool ok = j && (has_travel || o || k || mb) && members_ok
+            && (!has_travel || (cover_travel_ok(up) && cover_travel_ok(down)))
+            && (!o || (ori >= 0 && ori <= COVER_ORIENTATION_MAX))
+            && (!k || (rank >= 1 && rank <= COVER_DEVICES_MAX));
+        cJSON_Delete(j);
+        if (!ok) { ESP_LOGW(TAG, "config '%s' refusee (champ absent ou hors bornes)", id); free(members_csv); return; }
+        if ((has_travel && shutters_calibrate(id, up, down) != 0) || (ori >= 0 && shutters_set_orientation(id, ori) != 0)
+            || (rank >= 1 && shutters_set_rank(id, rank) != 0)) { free(members_csv); return; }
+        if (mb) {
+            /* centrale : sa liste de diffusion ; zone : ses suiveurs, avec les regles de la zone (pas de
+             * centrale ni de zone suiveuse). Une zone videe redevient un volet simple, comme en local. */
+            const char *why = NULL;
+            int rc = central ? shutters_set_central_members(id, members_csv, &why) : shutters_set_followers(id, members_csv, &why);
+            free(members_csv);
+            if (rc != 0) { ESP_LOGW(TAG, "config '%s' : membres refuses (%s)", id, why ? why : "?"); return; }
+        }
+        ESP_LOGI(TAG, "config '%s' appliquee", id);
+        LOCK();
+        /* le rang peut avoir change pour tous : chacun republie le sien */
+        for (int i = 0; i < s_nvolets; i++) publish_volet_state(&s_volets[i]);
+        volet_t *cv = find_volet(id);
+        if (cv) announce_one(cv);
+        UNLOCK();
+        pub_flush();   /* hors LOCK (anti-deadlock), comme a la connexion */
+        return;
+    }
     char payload[16]; int m = len < 15 ? len : 15; memcpy(payload, data, m); payload[m] = 0;
     if (!s_mqtt_obey) { ESP_LOGW(TAG, "MQTT cmd ignoree (obey=OFF) pour '%s'", id); return; }   /* carte secondaire : une seule carte emet un volet partage */
     if (!strcmp(sub, "set")) {
@@ -2215,7 +3150,9 @@ void shutters_set_log_frames(bool on) {
     LOCK();
     save_cfg();                                        /* persiste l'ecoute permanente -> restauree au boot */
     for (int i = 0; i < s_nvolets; i++) announce_one(&s_volets[i]);   /* re-publie la decouverte : position apparait/disparait selon l'option */
-    if (s_mqtt_ready) pub_defer("openprofalux/listen/state", on ? "ON" : "OFF", 0, 1);   /* etat du switch HA */
+    /* etat du switch HA et du portail : sans condition sur la liaison locale, le cloud peut etre
+     * connecte sans elle (pub_defer sert les deux) */
+    pub_defer("openprofalux/listen/state", on ? "ON" : "OFF", 0, 1);
     UNLOCK();
     pub_flush();
     ESP_LOGI(TAG, "log_frames=%d", on);
@@ -2237,23 +3174,87 @@ static void on_air(const char *bits, uint32_t serial, uint8_t button, uint32_t h
  * (projdefs.h), et 6 h = 21 600 000 ms x 1000 Hz depasse 2^32. Le delai retombait a
  * ~125 s : une connexion TLS vers GitHub toutes les ~2 min au lieu de 4 par jour. */
 static volatile bool s_upd_auto = true;
-static TaskHandle_t  s_upd_task = NULL;
+static TaskHandle_t  s_upd_task = NULL;        /* non NULL = une verification tourne */
+static portMUX_TYPE  s_upd_mux = portMUX_INITIALIZER_UNLOCKED;
+static esp_timer_handle_t s_upd_timer = NULL;
+#define UPD_STACK       5120                    /* client HTTPS + lecture par morceaux (ota.c) : 4480 o mesures sur l'ATOM le 2026-11-14 */
+#define UPD_FIRST_US    (30LL * 1000000)        /* laisse WiFi + MQTT monter */
+#define UPD_PERIOD_US   (6LL * 3600 * 1000000)  /* 6 h (64 bits : pas le piege de pdMS_TO_TICKS) */
 void shutters_set_update_auto(bool on) { s_upd_auto = on; ESP_LOGI(TAG, "verification MAJ auto %s", on ? "ON" : "OFF"); }
 bool shutters_get_update_auto(void)    { return s_upd_auto; }
-void shutters_update_check_now(void)   { if (s_upd_task) xTaskNotifyGive(s_upd_task); }
 
+/* Tache NEE A LA DEMANDE : elle verifie, publie, puis se supprime et rend sa pile. Permanente,
+ * elle tenait 6 Ko pour un travail de quelques secondes toutes les 6 h ; mesure le 2026-11-13
+ * sur l'ATOM, la memoire manquait justement au Wi-Fi et a TLS (voir mqtt_bridge.c, file d'envoi). */
+/* Pas de verification GitHub dans la minute qui suit une connexion du cloud : sa session TLS (~14 Ko)
+ * s'ajoutait a la pointe de la connexion (republication, retenus du broker), et la memoire tombait a
+ * quelques octets (mesures du 2026-11-16 sur l'ATOM). Le tour TLS n'espacait que les poignees de main. */
+#define UPD_CLOUD_QUIET_MS 60000
+#define UPD_QUIET_STEP_MS  5000
+#define UPD_QUIET_MAX_MS   300000   /* un cloud qui se reconnecte sans cesse ne repousse pas la verification sans fin */
+static volatile bool s_upd_waiting = false;   /* la verification attend la fin de la pointe du cloud */
 static void update_check_task(void *arg) {
     (void)arg;
-    const TickType_t six_h = (TickType_t)6 * 3600 * configTICK_RATE_HZ;
-    /* laisse WiFi + MQTT monter ; une demande explicite passe tout de suite */
-    bool demande = ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(30000)) > 0;
-    while (1) {
-        if (demande || s_upd_auto) {
-            ota_check_github();
-            if (s_mqtt_ready) { publish_update_state(); pub_flush(); }
-        }
-        demande = ulTaskNotifyTake(pdTRUE, six_h) > 0;
+    uint32_t age, waited = 0;
+    while (waited < UPD_QUIET_MAX_MS && (age = mqtt_cloud_connected_age_ms()) < UPD_CLOUD_QUIET_MS) {
+        s_upd_waiting = true;
+        uint32_t wait = UPD_CLOUD_QUIET_MS - age;
+        if (wait > UPD_QUIET_STEP_MS) wait = UPD_QUIET_STEP_MS;
+        vTaskDelay(pdMS_TO_TICKS(wait));
+        waited += wait;
     }
+    s_upd_waiting = false;
+    ota_check_github();
+    if (s_upd_install_pending) {   /* un « Installer » attendait cette verification */
+        s_upd_install_pending = false;
+        const esp_app_desc_t *d = esp_app_get_description();
+        if (ha_install_decide(d ? d->version : NULL, ota_latest_version(), ota_latest_url(), ota_busy()) == HA_INSTALL_NOW)
+            update_install();
+        else ESP_LOGW(TAG, "HA -> installer : rien a installer apres verification (%s)",
+                      ota_latest_url()[0] ? "a jour ou occupe" : "GitHub injoignable");
+    }
+    if (s_mqtt_ready) { LOCK(); publish_update_state(); UNLOCK(); pub_flush(); }   /* pub_defer : sous LOCK */
+    /* Pile reellement consommee : UPD_STACK se regle sur ce releve (une ligne toutes les 6 h). */
+    ESP_LOGI(TAG, "verification MAJ : pile %u/%u o utilises", (unsigned)(UPD_STACK - uxTaskGetStackHighWaterMark(NULL)),
+             (unsigned)UPD_STACK);
+    taskENTER_CRITICAL(&s_upd_mux);
+    s_upd_task = NULL;
+    taskEXIT_CRITICAL(&s_upd_mux);
+    vTaskDelete(NULL);
+}
+
+/* Lance une verification si aucune ne tourne. false = deja en cours ou pas de memoire (la
+ * suivante, 6 h plus tard ou a la demande, reessaiera). */
+static bool update_check_spawn(void) {
+    taskENTER_CRITICAL(&s_upd_mux);
+    bool busy = s_upd_task != NULL;
+    if (!busy) s_upd_task = (TaskHandle_t)1;   /* reserve la place avant de creer, hors section */
+    taskEXIT_CRITICAL(&s_upd_mux);
+    if (busy) return false;
+    TaskHandle_t t = NULL;
+    if (xTaskCreate(update_check_task, "sh_upd", UPD_STACK, NULL, 4, &t) != pdPASS) {
+        ESP_LOGW(TAG, "verification MAJ : tache non creee (memoire), reessai a la prochaine echeance");
+        taskENTER_CRITICAL(&s_upd_mux);
+        s_upd_task = NULL;
+        taskEXIT_CRITICAL(&s_upd_mux);
+        return false;
+    }
+    taskENTER_CRITICAL(&s_upd_mux);
+    if (s_upd_task == (TaskHandle_t)1) s_upd_task = t;   /* deja finie : elle a remis NULL */
+    taskEXIT_CRITICAL(&s_upd_mux);
+    return true;
+}
+
+void shutters_update_check_now(void) { update_check_spawn(); }
+bool shutters_update_checking(void) { return s_upd_task != NULL; }
+bool shutters_update_waiting(void)  { return s_upd_waiting; }
+
+/* Echeances : la premiere 30 s apres le demarrage, puis toutes les 6 h. */
+static void update_timer_cb(void *arg) {
+    (void)arg;
+    static bool first = true;
+    if (first) { first = false; esp_timer_start_periodic(s_upd_timer, UPD_PERIOD_US); }
+    if (s_upd_auto) update_check_spawn();
 }
 
 /* Migration : les anciens firmwares rangeaient l'identite d'emission 0x067 dans `serials`
@@ -2276,6 +3277,79 @@ static bool migrate_strip_virt_serial(void) {
     return changed;
 }
 
+/* Les sets de hops au-dela du plafond gardent leurs hops les plus recents. Caller detient le LOCK. */
+static void hops_shrink_to_cap(void) {
+    for (int i = 0; i < s_nremotes; i++) {
+        remote_t *rm = &s_remotes[i];
+        if (rm->caphops <= s_hops_cap) continue;
+        if (rm->nhops > s_hops_cap) {
+            memmove(rm->hops, rm->hops + (rm->nhops - s_hops_cap), (size_t)s_hops_cap * sizeof(dframe_t));
+            rm->nhops = s_hops_cap;
+        }
+        dframe_t *np = realloc(rm->hops, (size_t)s_hops_cap * sizeof(dframe_t));
+        if (np) { rm->hops = np; rm->caphops = s_hops_cap; }
+    }
+}
+
+void shutters_size_from_ram(void) {
+    if (s_ring_sized) return;
+    /* Ce qu'on peut donner : la memoire libre a l'instant (tout tourne : reseau, MQTT, serveur web,
+     * reserve TLS), plus ce que ring et sets tiennent deja et qu'on redistribue, moins le plancher
+     * du reste du firmware. Moitie au ring, moitie aux sets de hops. */
+    size_t hops_now = 0;
+    LOCK();
+    for (int i = 0; i < s_nremotes; i++) hops_now += (size_t)s_remotes[i].caphops * sizeof(dframe_t);
+    UNLOCK();
+    size_t pool = esp_get_free_heap_size() + hops_now + (size_t)s_rf_n * sizeof(rfrec_t);
+    size_t spare = pool > WORK_FLOOR_BYTES ? pool - WORK_FLOOR_BYTES : 0;
+    size_t ring_bytes = spare / 2;
+    /* le ring est un seul bloc : il doit tenir dans le plus grand bloc libre */
+    size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
+    if (ring_bytes > largest) ring_bytes = largest;
+    int n = (int)(ring_bytes / sizeof(rfrec_t));
+    if (n > RF_RING_MAX) n = RF_RING_MAX;
+    if (n < RF_RING_BOOT) n = RF_RING_BOOT;
+    /* n vaut au moins RF_RING_BOOT, meme quand spare n'y suffit pas : sans cette borne, la
+     * soustraction (non signee) bouclait et donnait aux sets de hops le MAXIMUM precisement quand
+     * la memoire manque (revue de la PR #127). */
+    size_t ring_used = (size_t)n * sizeof(rfrec_t);
+    size_t hops_budget = spare > ring_used ? spare - ring_used : 0;
+    size_t per_remote = hops_budget / ((size_t)(s_nremotes + HOPS_SPARE_REMOTES) * sizeof(dframe_t));
+    uint16_t cap = per_remote > SH_HOPS_MAX ? SH_HOPS_MAX : per_remote < SH_HOPS_MIN ? SH_HOPS_MIN : (uint16_t)per_remote;
+
+    rfrec_t *big = (n > s_rf_n) ? calloc((size_t)n, sizeof(rfrec_t)) : NULL;
+    LOCK();
+    s_hops_cap = cap;
+    hops_shrink_to_cap();
+    rfrec_t *old = NULL; int oldn = 0, oldhead = 0;
+    if (big) {
+        old = s_rf; oldn = s_rf_n; oldhead = s_rfhead;
+        s_rf = big; s_rf_n = n; s_rfhead = 0;
+    } else {
+        n = s_rf_n;   /* agrandissement impossible : on garde le ring de demarrage */
+    }
+    s_ring_sized = true;
+    load_ring();   /* trames de la flash dans le ring a sa taille (sous LOCK : la radio y ecrit aussi) */
+    /* puis celles recues depuis le demarrage, des plus anciennes aux plus recentes, sans doublon */
+    for (int k = 0; old && k < oldn; k++) {
+        rfrec_t *r = &old[(oldhead + k) % oldn];
+        if (!r->serial[0] || ring_contains(r->serial, r->hop)) continue;
+        s_rf[s_rfhead] = *r;
+        s_rfhead = (s_rfhead + 1) % s_rf_n;
+        s_ring_dirty = true;
+    }
+    UNLOCK();
+    free(old);
+    ESP_LOGI(TAG, "RAM : ring de %d trames (%u o), %u hops max par telecommande ; libre %u o (plancher %u)",
+             n, (unsigned)((size_t)n * sizeof(rfrec_t)), (unsigned)cap,
+             (unsigned)esp_get_free_heap_size(), (unsigned)WORK_FLOOR_BYTES);
+}
+
+void shutters_mem_sizes(int *ring, int *hops_cap) {
+    if (ring) *ring = s_rf_n;
+    if (hops_cap) *hops_cap = s_hops_cap;
+}
+
 void shutters_init(void) {
     s_lock = xSemaphoreCreateMutex();
     /* L'ORDRE compte sur une NVS de 16 Ko saturee : le dataset de trames doit
@@ -2290,11 +3364,20 @@ void shutters_init(void) {
     if (mig != ESP_OK) ESP_LOGE(TAG, "migration config : ecriture KO (%s), ancien format conserve", esp_err_to_name(mig));
     else if (lay == CFG_LAYOUT_LEGACY) ESP_LOGI(TAG, "migration config : %d volets, une cle NVS par volet", s_nvolets);
     if (migrate_strip_virt_serial()) { save_cfg(); ESP_LOGI(TAG, "migration : identite 0x067 retiree de la liste des vraies telecommandes"); }
-    load_ring();     /* restaure les trames recentes rejouables (bits reconstruits) apres reboot */
+    /* Ring de demarrage : les trames recues avant le calcul. Le ring de la flash est recharge
+     * par shutters_size_from_ram, a la taille deduite de la RAM. */
+    s_rf = calloc(RF_RING_BOOT, sizeof(rfrec_t));
+    s_rf_n = s_rf ? RF_RING_BOOT : 0;
     ignore_load();
     purge_ghost_remotes_once();   /* une fois : fantomes d'avant la confirmation des trames (#39) */
     xTaskCreate(tick_task, "sh_tick", 4096, NULL, 5, NULL);
-    xTaskCreate(update_check_task, "sh_upd", 6144, NULL, 4, &s_upd_task);   /* check GitHub -> entite update HA */
+    ota_set_progress_cb(on_ota_progress);   /* progression de l'installation vers HA (ha_update.h) */
+    sched_set_change_cb(on_sched_change);   /* horaires changes -> etat et interrupteurs HA, portail */
+    {   /* check GitHub -> entite update HA : minuterie, la tache nait a chaque echeance */
+        const esp_timer_create_args_t ta = { .callback = update_timer_cb, .name = "sh_upd" };
+        if (esp_timer_create(&ta, &s_upd_timer) == ESP_OK) esp_timer_start_once(s_upd_timer, UPD_FIRST_US);
+        else ESP_LOGE(TAG, "verification MAJ : minuterie non creee");
+    }
     radio_init();
     radio_start(on_air);   /* tache radio prete (arbitre TX) */
     update_listening();    /* ecoute si des volets sont deja appris (suivi position) ou si capture ON */
