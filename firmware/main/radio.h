@@ -13,6 +13,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>    /* size_t (radio_phy_selfcheck) : radio.h se compile aussi sur l'hote (bancs) */
 #include "io/io_store.h"   /* io_profile_t (appairage 1W io, #87) */
 
 /* Callback appele (hors mutex) pour chaque trame recue. bits = chaine '0'/'1' ordre du fil. */

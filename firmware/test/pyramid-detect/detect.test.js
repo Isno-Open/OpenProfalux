@@ -46,8 +46,13 @@ test('bande 433 + code fixe connu : CAME seul, Somfy ecarte (code incompatible)'
 
 test('bande 868 : toute la famille KeeLoq 868 proposee (Profalux cloner+nouvelle, Eveno, NeoSol)', () => {
   const r = rankProfiles({ band: '868' }, DOC);
-  assert.equal(r.proposed.length, 4);
+  /* La bande seule ne separe pas la famille KeeLoq (OOK) des profils io (2-FSK, meme bande) : tous les
+     profils 868 de la table sont proposes, l'utilisateur choisit. Le compte vient de la table. */
+  assert.equal(r.proposed.length, DOC.profils.filter((p) => p.band === '868').length);
   assert.ok(r.proposed.every((c) => c.profil.band === '868'));
+  const keeloq868 = DOC.profils.filter((p) => p.band === '868' && p.modulation === 'OOK');
+  assert.equal(keeloq868.length, 4);
+  assert.ok(keeloq868.every((p) => r.proposed.some((c) => c.profil === p)));
 });
 
 test('bande inconnue : aucune proposition forcee', () => {
