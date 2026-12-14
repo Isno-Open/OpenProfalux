@@ -66,6 +66,11 @@ jobs:
       # Pas de alert/confirm/prompt : bloques en silence par certains navigateurs integres (2026-11-16).
       - name: Aucune boite du navigateur dans l'interface
         run: python3 tools/check_web_dialogs.py
+      # Les composants communs vivent dans isno-ui (ui/shared) : une copie gardee dans ui/src (conflit resolu en la
+      # gardant) compilerait sans erreur, avec deux definitions du meme composant. Aucun import ne doit viser
+      # les anciens chemins.
+      - name: Aucun ancien chemin vers les composants communs
+        run: python3 tools/isno_ui_paths.py --check
 
   # L'interface web (ui/, Vue 3, TypeScript et Vite) : types verifies, construite une fois, puis embarquee par
   # chaque carte. Node fige (meme version que l'image de tools/build_ui.sh), paquets figes par
