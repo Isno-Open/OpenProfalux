@@ -44,13 +44,13 @@ import {
   BUTTON, COMMAND, DEVICE_TYPE, FAILURE, FLAG, FLOW, NO_SERIAL, SECTION, TAB, TONE, TRISTATE, type Command,
 } from '../../domain';
 import { ICON } from '../../icons';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpSelect from '../../components/base/OpSelect.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import OpSteps from '../../components/base/OpSteps.vue';
-import OpProgress from '../../components/base/OpProgress.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpSteps from '#isno-ui/components/OpSteps.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 import TxParamsPanel from '../../components/domain/TxParamsPanel.vue';
 import ShutterControl from '../../components/domain/ShutterControl.vue';
 

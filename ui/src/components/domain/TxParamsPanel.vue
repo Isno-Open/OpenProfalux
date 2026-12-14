@@ -10,13 +10,13 @@ import api from '../../api/index';
 import type { Profile } from '../../api/types';
 import { BUTTON, FAILURE, FIELD_KIND, SWEEP_STATUS, TONE, TRISTATE, TX_FIELD, type Tone, type TxFieldName } from '../../domain';
 import { ICON } from '../../icons';
-import OpDetails from '../base/OpDetails.vue';
-import OpField from '../base/OpField.vue';
-import OpSwitch from '../base/OpSwitch.vue';
-import OpSelect from '../base/OpSelect.vue';
-import OpButton from '../base/OpButton.vue';
-import OpStatline from '../base/OpStatline.vue';
-import OpProgress from '../base/OpProgress.vue';
+import OpDetails from '#isno-ui/components/OpDetails.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 
 export type TxValues = Partial<Record<TxFieldName, number>>;
 const props = withDefaults(defineProps<{

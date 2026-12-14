@@ -2,7 +2,7 @@
 // la table des profils et les messages. Les ecrans lisent ici et agissent par la couche api.
 import { reactive } from 'vue';
 import api from './api/index';
-import { whenUnauthorized } from './api/http';
+import { whenUnauthorized } from '#isno-ui/lib/http';
 import type { Device, OtaStatus, Profiles, RadioDetail, RadioSummary, ShutterOrder, Status, TypeEntry } from './api/types';
 import { COMMAND, DEVICE_TYPE, FAILURE, HTTP_UNAUTHORIZED, type Command } from './domain';
 import { updateAvailable } from './versions';

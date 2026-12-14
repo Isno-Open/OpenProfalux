@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Pile d'une telecommande (bit VLOW des trames) : rien tant qu'aucune trame n'a ete vue.
-import OpIcon from '../base/OpIcon.vue';
-import OpBadge from '../base/OpBadge.vue';
+import OpIcon from '#isno-ui/components/OpIcon.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
 import type { BatteryState } from '../../api/types';
 import { TONE } from '../../domain';
 import { ICON } from '../../icons';
