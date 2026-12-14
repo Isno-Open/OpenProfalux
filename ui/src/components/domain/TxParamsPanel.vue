@@ -99,7 +99,7 @@ const canTune = computed(() => props.tune && fields.value.some(f => f.name === T
           <p v-if="f.fixed" class="fixed"><b>{{ defaultSummary(f) }}</b> · fixe pour cette marque</p>
           <input v-else-if="f.kind === FIELD_KIND.number" :id="`${uid}-${f.name}`" v-model.number="numbers[f.name]" class="op-input mono" type="number" step="1">
           <OpSwitch v-else-if="f.kind === FIELD_KIND.toggle" v-model="toggles[f.name]">{{ toggles[f.name] ? 'Activé' : 'Désactivé' }}</OpSwitch>
-          <OpSelect v-else-if="f.kind === FIELD_KIND.choice" :id="`${uid}-${f.name}`" v-model="numbers[f.name]" :options="f.options ?? []" />
+          <OpSelect v-else-if="f.kind === FIELD_KIND.choice" :id="`${uid}-${f.name}`" :model-value="numbers[f.name]" :options="f.options ?? []" @update:model-value="(v) => (numbers[f.name] = Number(v))" />
         </OpField>
       </div>
       <div class="row">

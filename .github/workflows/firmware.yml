@@ -99,6 +99,15 @@ jobs:
           name: interface-web
           path: ui/dist
           retention-days: 14
+      # Temoin du controle de build_ui.sh, place apres l'envoi de ui/dist : un ui/shared decale d'un commit doit
+      # etre refuse. Si l'appel du controle disparait, build_ui.sh reconstruit sans rien dire et l'etape echoue.
+      - name: Temoin, un ui/shared qui n'est pas au commit epingle est refuse
+        run: |
+          git -C ui/shared -c user.name=temoin -c user.email=temoin@invalid commit -q --allow-empty -m temoin
+          if tools/build_ui.sh; then
+            echo "::error::build_ui.sh accepte un ui/shared qui n'est pas au commit epingle"
+            exit 1
+          fi
 
   build:
     needs: [cartes, interface]
