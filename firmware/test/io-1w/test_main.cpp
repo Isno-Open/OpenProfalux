@@ -142,18 +142,22 @@ static std::vector<std::vector<uint8_t>> air;
 static size_t air_pos = 0, rx_calls = 0;
 static int64_t fake_now = 0;
 static int64_t fake_clock() { return fake_now; }
+static uint32_t fake_khz = 0;                       // porteuse mesuree de la derniere trame entendue
+static uint32_t fake_carrier() { return fake_khz; }
 static int fake_rx(uint8_t *buf, size_t max, uint32_t timeout_ms) {
     rx_calls++;
     if (air_pos >= air.size()) { fake_now += (int64_t)(timeout_ms ? timeout_ms : 1) * 1000; return 0; }
     fake_now += 30000;
+    fake_khz = 868900 + (uint32_t)air_pos;           // chaque trame entendue a sa propre mesure
     const auto &f = air[air_pos++];
     if (f.size() > max) return -1;
     memcpy(buf, f.data(), f.size());
     return (int)f.size();
 }
+static uint32_t captured_khz = 0;
 static int capture_from(std::vector<std::vector<uint8_t>> frames, uint8_t *out) {
-    air = std::move(frames); air_pos = 0; rx_calls = 0; fake_now = 1000000;
-    return io_capture_command(out, 32, 8000, fake_rx, fake_clock);
+    air = std::move(frames); air_pos = 0; rx_calls = 0; fake_now = 1000000; captured_khz = 0;
+    return io_capture_command(out, 32, 8000, fake_rx, fake_clock, fake_carrier, &captured_khz);
 }
 
 static void test_command_capture() {
@@ -177,6 +181,7 @@ static void test_command_capture() {
     // La longue arrive d'abord, en quatre copies, puis la courte : c'est la courte qui est retenue.
     int n = capture_from({lng, lng, lng, lng, shrt}, out);
     assert(n == (int)shrt.size() && memcmp(out, shrt.data(), shrt.size()) == 0);
+    assert(captured_khz == 868900 + 4);                                        // la mesure de la courte
     io_profile_t p; memset(&p, 0, sizeof p);
     assert(io_profile_from_capture(out, n, &p, IO_ACTION_UP) == 0);
     assert(memcmp(p.cmd_target, IO_PAIR_BROADCAST, 3) == 0 && p.payload_len[IO_ACTION_UP] == 6);
@@ -187,15 +192,17 @@ static void test_command_capture() {
     n = capture_from({broken, shrt}, out);
     assert(n == (int)shrt.size() && memcmp(out, shrt.data(), shrt.size()) == 0);
     // Pas de forme courte du meme appui dans la fenetre : la longue reste (repli d'avant).
-    n = capture_from({lng, next}, out);
+    n = capture_from({lng, next, broken}, out);
     assert(n == (int)lng.size() && memcmp(out, lng.data(), lng.size()) == 0);
+    assert(captured_khz == 868900);                     // celle de la longue, pas des trames ignorees ensuite
     n = capture_from({lng}, out);
     assert(n == (int)lng.size() && memcmp(out, lng.data(), lng.size()) == 0);
     assert(fake_now - 1000000 < (int64_t)8000 * 1000);                         // la fenetre courte, pas les 8 s
     // Rien de valide : 0 ; arguments invalides : -1.
     assert(capture_from({broken}, out) == 0);
-    assert(io_capture_command(nullptr, 32, 10, fake_rx, fake_clock) == -1);
-    assert(io_capture_command(out, 32, 10, nullptr, fake_clock) == -1);
+    assert(io_capture_command(nullptr, 32, 10, fake_rx, fake_clock, fake_carrier, &captured_khz) == -1);
+    assert(io_capture_command(out, 32, 10, nullptr, fake_clock, fake_carrier, &captured_khz) == -1);
+    assert(io_capture_command(out, 32, 10, fake_rx, fake_clock, fake_carrier, nullptr) == -1);
 }
 
 int main() {

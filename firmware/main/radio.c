@@ -266,7 +266,10 @@ int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t k
     /* Geste 1 : une commande 0x00, de preference la forme courte vers la diffusion 1W quand la
      * telecommande emet aussi la longue (voir io_capture_command). Geste 2 : le 0x30 du PROG. */
     if (kind != IO_SNIFF_ENROLL) {
-        n = io_capture_command(buf, max, timeout_ms, io_radio_rx_packet, esp_timer_get_time);
+        uint32_t khz = 0;
+        n = io_capture_command(buf, max, timeout_ms, io_radio_rx_packet, esp_timer_get_time,
+                               io_radio_last_carrier_khz, &khz);
+        if (n > 0) io_radio_set_last_carrier_khz(khz);   /* la porteuse de la trame retenue, pas de la derniere entendue */
     } else {
         while (esp_timer_get_time() < end) {
             int64_t left_us = end - esp_timer_get_time();

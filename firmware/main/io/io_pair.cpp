@@ -174,8 +174,9 @@ extern "C" bool io_command_capture_prefer(const uint8_t *cur, int ncur, const ui
  * premiere emise sur une descente, et les commandes sont parties vers 00 01 BF ; le moteur n'a pas bouge.
  * La passerelle de reference ne pilote ce moteur qu'en forme courte vers 00 00 3F. */
 extern "C" int io_capture_command(uint8_t *buf, int max, uint32_t timeout_ms,
-                                  io_rx_packet_fn rx, io_clock_us_fn now_us) {
-    if (!buf || max <= 0 || !rx || !now_us) return -1;
+                                  io_rx_packet_fn rx, io_clock_us_fn now_us,
+                                  io_carrier_khz_fn carrier_khz, uint32_t *out_khz) {
+    if (!buf || max <= 0 || !rx || !now_us || !carrier_khz || !out_khz) return -1;
     uint8_t cand[FRAME_MAX_SIZE];
     int n = 0;
     int64_t until = now_us() + (int64_t)timeout_ms * 1000;
@@ -187,11 +188,13 @@ extern "C" int io_capture_command(uint8_t *buf, int max, uint32_t timeout_ms,
         if (n == 0) {
             memcpy(buf, cand, (size_t)k);
             n = k;
+            *out_khz = carrier_khz();
             if (targets_broadcast(buf)) break;                            /* deja la forme courte */
             until = now_us() + (int64_t)IO_CMD_COMPANION_WAIT_MS * 1000; /* attendre la courte du meme appui */
         } else if (io_command_capture_prefer(buf, n, cand, k)) {
             memcpy(buf, cand, (size_t)k);
             n = k;
+            *out_khz = carrier_khz();
             break;
         }
     }
