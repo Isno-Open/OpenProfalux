@@ -149,6 +149,55 @@ extern "C" int io_profile_from_capture(const uint8_t *frame, int n, io_profile_t
     return 0;
 }
 
+/* Commande 0x00 valide (meme controle que l'apprentissage), sans rien retenir. */
+static bool is_valid_command(const uint8_t *frame, int n) {
+    io_profile_t probe;
+    memset(&probe, 0, sizeof probe);
+    return io_profile_from_capture(frame, n, &probe, IO_ACTION_UP) == 0;
+}
+
+/* Le code roulant d'une commande 0x00 precede HMAC et CRC. */
+static int rolling_offset(int n) { return n - (int)(HMAC_SIZE + CRC_SIZE + ROLLING_CODE_SIZE); }
+
+static bool targets_broadcast(const uint8_t *frame) {
+    return memcmp(&frame[OFFSET_DEST_NODE], IO_PAIR_BROADCAST, NODE_ID_SIZE) == 0;
+}
+
+extern "C" bool io_command_capture_prefer(const uint8_t *cur, int ncur, const uint8_t *cand, int ncand) {
+    if (!cur || !cand || !is_valid_command(cur, ncur) || !is_valid_command(cand, ncand)) return false;
+    if (targets_broadcast(cur) || !targets_broadcast(cand)) return false;
+    if (memcmp(&cur[OFFSET_SRC_NODE], &cand[OFFSET_SRC_NODE], NODE_ID_SIZE) != 0) return false;
+    return memcmp(&cur[rolling_offset(ncur)], &cand[rolling_offset(ncand)], ROLLING_CODE_SIZE) == 0;
+}
+
+/* Releve du 15/12 chez Pascal : le geste 1 a retenu la forme longue (F8 .. 0001BF .. 0143C80080D30000),
+ * premiere emise sur une descente, et les commandes sont parties vers 00 01 BF ; le moteur n'a pas bouge.
+ * La passerelle de reference ne pilote ce moteur qu'en forme courte vers 00 00 3F. */
+extern "C" int io_capture_command(uint8_t *buf, int max, uint32_t timeout_ms,
+                                  io_rx_packet_fn rx, io_clock_us_fn now_us) {
+    if (!buf || max <= 0 || !rx || !now_us) return -1;
+    uint8_t cand[FRAME_MAX_SIZE];
+    int n = 0;
+    int64_t until = now_us() + (int64_t)timeout_ms * 1000;
+    for (;;) {
+        const int64_t left_us = until - now_us();
+        if (left_us <= 0) break;
+        const int k = rx(cand, sizeof cand, (uint32_t)(left_us / 1000));
+        if (k <= 0 || k > max || !is_valid_command(cand, k)) continue;   /* balise, CRC KO, autre commande */
+        if (n == 0) {
+            memcpy(buf, cand, (size_t)k);
+            n = k;
+            if (targets_broadcast(buf)) break;                            /* deja la forme courte */
+            until = now_us() + (int64_t)IO_CMD_COMPANION_WAIT_MS * 1000; /* attendre la courte du meme appui */
+        } else if (io_command_capture_prefer(buf, n, cand, k)) {
+            memcpy(buf, cand, (size_t)k);
+            n = k;
+            break;
+        }
+    }
+    return n;
+}
+
 /* Apprend l'enrolement depuis le 0x30 de la VRAIE telecommande, capte pendant sa fenetre PROG : sa
  * destination d'enrolement, son fabricant et son statut. Rien
  * n'est suppose, tout est lu. Remplit les champs d'enrolement de *out (deja mis a zero par l'appelant).

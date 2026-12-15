@@ -88,8 +88,9 @@ bool encrypt_1w_key(const uint8_t key[16], const uint8_t[3], uint8_t out[16]) {
 }
 }}
 
-// Rafale de COMMANDE = 4 trames meme compteur. first_ctrl1 = octet de controle 1 CAPTE (basse conso) ;
-// clear_after : la commande retire le bit LPM apres la 1re trame. (L'enrolement 0x30 utilise la paire
+// Rafale de COMMANDE = 4 trames meme compteur. first_ctrl1 = octet de controle 1 de la 1re copie : celui
+// capte AVEC le bit basse conso, pose d'office (passerelle de reference, 24/10) ; clear_after : la
+// commande retire le bit LPM apres la 1re trame. (L'enrolement 0x30 utilise la paire
 // de reference FC20->FC00, verifiee separement plus bas, pas cette fonction.)
 static void check_burst(uint16_t rolling, size_t counter_at, uint8_t first_ctrl1, bool clear_after) {
     assert(sent.size() == 4);
@@ -125,7 +126,80 @@ static std::vector<uint8_t> mkframe(uint8_t ctrl1, const uint8_t dest[3], uint8_
     return f;
 }
 
+// Commande 0x00 de la telecommande 6D1846 avec son code roulant, pour les essais de capture du geste 1.
+static std::vector<uint8_t> mkcmd(const uint8_t dest[3], std::vector<uint8_t> body, uint16_t rolling) {
+    auto f = mkframe(0x00, dest, CMD_EXECUTE, body, 6);
+    const size_t r = f.size() - 2 - 6 - 2;
+    f[r] = (uint8_t)(rolling >> 8); f[r + 1] = (uint8_t)rolling;
+    uint16_t c = crypto::compute_crc16(f.data(), f.size() - 2);
+    f[f.size() - 2] = (uint8_t)c; f[f.size() - 1] = (uint8_t)(c >> 8);
+    return f;
+}
+
+// Recepteur et horloge simules : chaque trame arrive 30 ms apres la precedente (ecart releve le 24/10
+// entre la forme longue et la courte) ; file vide = le delai demande s'ecoule sans rien.
+static std::vector<std::vector<uint8_t>> air;
+static size_t air_pos = 0, rx_calls = 0;
+static int64_t fake_now = 0;
+static int64_t fake_clock() { return fake_now; }
+static int fake_rx(uint8_t *buf, size_t max, uint32_t timeout_ms) {
+    rx_calls++;
+    if (air_pos >= air.size()) { fake_now += (int64_t)(timeout_ms ? timeout_ms : 1) * 1000; return 0; }
+    fake_now += 30000;
+    const auto &f = air[air_pos++];
+    if (f.size() > max) return -1;
+    memcpy(buf, f.data(), f.size());
+    return (int)f.size();
+}
+static int capture_from(std::vector<std::vector<uint8_t>> frames, uint8_t *out) {
+    air = std::move(frames); air_pos = 0; rx_calls = 0; fake_now = 1000000;
+    return io_capture_command(out, 32, 8000, fake_rx, fake_clock);
+}
+
+static void test_command_capture() {
+    const uint8_t longdst[3] = {0x00, 0x01, 0xBF};
+    // Releve du 15/12 chez Pascal : une descente = forme longue vers 00 01 BF puis courte vers 00 00 3F.
+    auto lng  = mkcmd(longdst, {0x01,0x43,0xC8,0x00,0x80,0xD3,0x00,0x00}, 0x1C5F);
+    auto shrt = mkcmd(IO_PAIR_BROADCAST, {0x01,0x43,0xC8,0x00,0x00,0x00}, 0x1C5F);
+    auto next = mkcmd(IO_PAIR_BROADCAST, {0x01,0x43,0xD2,0x00,0x00,0x00}, 0x1C60);   // appui suivant
+    // Choix entre deux trames d'un meme appui.
+    assert(io_command_capture_prefer(lng.data(), (int)lng.size(), shrt.data(), (int)shrt.size()));
+    assert(!io_command_capture_prefer(shrt.data(), (int)shrt.size(), lng.data(), (int)lng.size()));
+    assert(!io_command_capture_prefer(lng.data(), (int)lng.size(), next.data(), (int)next.size()));
+    auto other = shrt; other[5] ^= 0x01;                                       // autre source
+    { uint16_t c = crypto::compute_crc16(other.data(), other.size() - 2);
+      other[other.size() - 2] = (uint8_t)c; other[other.size() - 1] = (uint8_t)(c >> 8); }
+    assert(!io_command_capture_prefer(lng.data(), (int)lng.size(), other.data(), (int)other.size()));
+    auto broken = shrt; broken[9] ^= 0x01;                                     // CRC faux
+    assert(!io_command_capture_prefer(lng.data(), (int)lng.size(), broken.data(), (int)broken.size()));
+
+    uint8_t out[32];
+    // La longue arrive d'abord, en quatre copies, puis la courte : c'est la courte qui est retenue.
+    int n = capture_from({lng, lng, lng, lng, shrt}, out);
+    assert(n == (int)shrt.size() && memcmp(out, shrt.data(), shrt.size()) == 0);
+    io_profile_t p; memset(&p, 0, sizeof p);
+    assert(io_profile_from_capture(out, n, &p, IO_ACTION_UP) == 0);
+    assert(memcmp(p.cmd_target, IO_PAIR_BROADCAST, 3) == 0 && p.payload_len[IO_ACTION_UP] == 6);
+    // Un stop n'a que la courte : retenue d'emblee, sans attendre.
+    n = capture_from({next, lng}, out);
+    assert(n == (int)next.size() && memcmp(out, next.data(), next.size()) == 0 && rx_calls == 1);
+    // Trames invalides (CRC faux, rien) avant la bonne : ignorees.
+    n = capture_from({broken, shrt}, out);
+    assert(n == (int)shrt.size() && memcmp(out, shrt.data(), shrt.size()) == 0);
+    // Pas de forme courte du meme appui dans la fenetre : la longue reste (repli d'avant).
+    n = capture_from({lng, next}, out);
+    assert(n == (int)lng.size() && memcmp(out, lng.data(), lng.size()) == 0);
+    n = capture_from({lng}, out);
+    assert(n == (int)lng.size() && memcmp(out, lng.data(), lng.size()) == 0);
+    assert(fake_now - 1000000 < (int64_t)8000 * 1000);                         // la fenetre courte, pas les 8 s
+    // Rien de valide : 0 ; arguments invalides : -1.
+    assert(capture_from({broken}, out) == 0);
+    assert(io_capture_command(nullptr, 32, 10, fake_rx, fake_clock) == -1);
+    assert(io_capture_command(out, 32, 10, nullptr, fake_clock) == -1);
+}
+
 int main() {
+    test_command_capture();
     const uint8_t cmd_dst[3]    = {0x00, 0x01, 0xBF};    // dest des commandes (Somfy)
     const uint8_t enroll_dst[3] = {0x00, 0x00, 0x3F};    // dest d'enrolement (capte du 0x30)
     // Trois commandes 0x00 reelles d'un Somfy secteur (ctrl1 = 0x00) : seules [2] (bouton) et [5] different.
@@ -221,19 +295,20 @@ int main() {
     assert(io_store_get_profile(src, &stored_profile) && memcmp(&profile, &stored_profile, sizeof profile) == 0);
     assert(sent.empty());
 
-    // Commande MONTER : rejeu VERBATIM de payload[UP] (dest cmd_target, basse conso captee = 0x00).
+    // Commande MONTER : rejeu VERBATIM de payload[UP] (dest cmd_target). La telecommande captee ne met
+    // pas le bit basse conso (0x00) : la 1re copie le porte quand meme, comme la passerelle de reference.
     assert(io_hc_send_shutter_1w(src, key, IO_ACTION_UP) == 0);
     assert(sent[0].size() == 27 && memcmp(&sent[0][2], cmd_dst, 3) == 0);
     assert(sent[0][9+2] == 0x00 && sent[0][9+5] == 0xD3);   // bouton et [5] du vrai UP, non reecrits
     assert(sent[0][17] == 0x12 && sent[0][18] == 0x34);     // code roulant (payload 8 -> offset 17)
-    check_burst(0x1234, 17, 0x00, true);
+    check_burst(0x1234, 17, 0x20, true);
     assert(!io_store_set(src, key, &profile, 0x1234));       // deja consomme : jamais de recul
     assert(io_store_set(src, key, &profile, -1));
 
     // Commande DESCENDRE : payload[DOWN] verbatim ([2]=C8, [5]=D3), distinct de UP.
     assert(io_hc_send_shutter_1w(src, key, IO_ACTION_DOWN) == 0);
     assert(sent[0][9+2] == 0xC8 && sent[0][9+5] == 0xD3);
-    check_burst(0x1235, 17, 0x00, true);
+    check_burst(0x1235, 17, 0x20, true);
 
     // Enrolement ecole passerelle de reference (capture Somfy de Pascal 2026-11-08) : EXACTEMENT 2 copies a seq
     // CONSTANTE, FC20 (bit 0x20 de ctrl1) puis FC00. man_id = IO_ENROLL_MAN_ID (0x01, marque de
@@ -260,12 +335,12 @@ int main() {
     commit_ok = true;
     radio_ok = false;
     assert(io_hc_send_shutter_1w(src, key, IO_ACTION_DOWN) == -1);
-    check_burst(0x1237, 17, 0x00, true);   // une seule rafale meme si chaque TX echoue
+    check_burst(0x1237, 17, 0x20, true);   // une seule rafale meme si chaque TX echoue
     radio_ok = true;
     assert(io_store_set(src, key, &profile, 65535));
     assert(io_hc_send_shutter_1w(src, key, IO_ACTION_STOP) == 0);
     assert(sent[0][9+2] == 0xD2 && sent[0][9+5] == 0xD2);   // STOP : [5]=D2, pas D3
-    check_burst(65535, 17, 0x00, true);
+    check_burst(65535, 17, 0x20, true);
     assert(io_hc_send_shutter_1w(src, key, IO_ACTION_STOP) == -1 && sent.empty());
     assert(!io_store_set(src, key, &profile, 0));
     assert(io_store_erase_all() == 3);
