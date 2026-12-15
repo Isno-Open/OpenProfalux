@@ -838,6 +838,20 @@ jobs:
         working-directory: firmware/test/radio-modem
         run: ./run.sh
 
+  # Trames io 1W (firmware/main/io) : capture d'une commande au geste 1 (forme courte vers la diffusion
+  # quand la telecommande emet aussi la longue), rafales de commande (bit basse conso sur la 1re copie),
+  # paire d'enrolement 0x30, identites, compteur roulant et persistance. Pur, gcc suffit.
+  banc-io-1w:
+    name: Banc de test des trames io 1W
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: trames io 1W (g++ + AddressSanitizer)
+        working-directory: firmware/test/io-1w
+        run: make test
+
 env:
   # Version epinglee : une montee d'IDF se decide, elle ne se subit pas au
   # prochain build. Le depot compile sur v6.1 depuis la migration du 27/09.

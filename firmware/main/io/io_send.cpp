@@ -78,19 +78,11 @@ static bool send_signed_1w(const uint8_t src[3], const uint8_t key[16], const ui
     size_t nb = serialize_frame(&f, io_bytes, sizeof io_bytes);
     if (nb == 0 || nb > sizeof io_bytes) return false;
 
-    bool ok = false;
-    /* Un appui = une seule rafale, meme compteur ; seuls le bit LPM et le CRC changent apres la 1re. */
-    for (uint8_t i = 0; i < IO_TX_REPEATS; i++) {
-        if (i == 1) {
-            io_bytes[1] &= (uint8_t)~CTRL1_LOW_POWER;
-            const uint16_t crc = crypto::compute_crc16(io_bytes, nb - CRC_SIZE);
-            io_bytes[nb - 2] = (uint8_t)crc;
-            io_bytes[nb - 1] = (uint8_t)(crc >> 8);
-        }
-        if (io_radio_tx_frame(io_bytes, (uint8_t)nb) == 0) ok = true;
-        if (i + 1 < IO_TX_REPEATS) vTaskDelay(pdMS_TO_TICKS(40));
-    }
-    return ok;
+    /* Un appui = une seule rafale, meme compteur ; la 1re copie porte TOUJOURS le bit basse conso, les
+     * suivantes non, seuls ctrl1 et le CRC changent. Avant le 2026-12-15 le bit n'etait pose que s'il
+     * figurait dans la trame captee : la telecommande Somfy de Pascal ne le met jamais, donc nos
+     * commandes partaient sans, alors que la passerelle de reference qui pilote ce moteur le met. */
+    return io_hc_send_frame_lpm_burst(io_bytes, nb, IO_TX_REPEATS, IO_CMD_REPEAT_GAP_MS) == 0;
 }
 
 /* Emet UNE action de volet io en 1W (monter/stop/descendre), rejouee VERBATIM depuis la trame 0x00

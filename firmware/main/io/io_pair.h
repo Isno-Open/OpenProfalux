@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #include "io_store.h"
 
@@ -10,6 +11,25 @@ extern "C" {
  * Remplit cmd_target, payload[action] et low_power de *out (mis a zero par l'appelant, appele une fois
  * par action). CRC et longueur verifies. Rend 0 si exploitable. */
 int io_profile_from_capture(const uint8_t *frame, int n, io_profile_t *out, io_action_t action);
+/* Vrai si cand est l'AUTRE trame du MEME appui que cur (commande 0x00 valide, meme source, meme code
+ * roulant) et qu'elle vise la diffusion 1W (IO_PAIR_BROADCAST) alors que cur ne la vise pas. Une
+ * telecommande Somfy io emet a chaque montee ou descente une forme longue vers 00 01 BF PUIS la forme
+ * courte vers 00 00 3F, meme compteur ; seule la courte est celle d'une passerelle qui pilote le moteur
+ * (passerelle de reference, 24/10). */
+bool io_command_capture_prefer(const uint8_t *cur, int ncur, const uint8_t *cand, int ncand);
+/* Recepteur et horloge fournis par l'appelant (io_radio_rx_packet et esp_timer_get_time sur la
+ * carte, des simulations sur le banc hote). */
+typedef int (*io_rx_packet_fn)(uint8_t *buf, size_t max, uint32_t timeout_ms);
+typedef int64_t (*io_clock_us_fn)(void);
+typedef uint32_t (*io_carrier_khz_fn)(void);
+/* Geste 1 : capte UNE commande 0x00 valide de la vraie telecommande dans timeout_ms. Si la premiere
+ * entendue ne vise pas la diffusion 1W, ecoute encore IO_CMD_COMPANION_WAIT_MS la forme courte du MEME
+ * appui et la retient a sa place (io_command_capture_prefer). Sans forme courte, garde la premiere.
+ * La porteuse mesuree (carrier_khz, relue juste apres chaque reception) est rangee dans *out_khz AVEC la
+ * trame retenue : une trame ecoutee puis ignoree pendant l'attente ne doit pas lui preter la sienne.
+ * Rend la longueur de la trame rangee dans buf, 0 si rien de valide, -1 sur argument invalide. */
+int io_capture_command(uint8_t *buf, int max, uint32_t timeout_ms, io_rx_packet_fn rx, io_clock_us_fn now_us,
+                       io_carrier_khz_fn carrier_khz, uint32_t *out_khz);
 /* Apprend l'enrolement depuis le 0x30 de la vraie telecommande capte pendant sa fenetre PROG :
  * enroll_target, low_power, man_id et pair_status de *out. Rien n'est suppose. Rend 0 si 0x30 valide. */
 int io_enroll_from_capture(const uint8_t *frame, int n, io_profile_t *out);

@@ -263,31 +263,36 @@ int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t k
     int n = 0;
     io_profile_t probe;
     uint8_t enroll_frame[32];
-    while (esp_timer_get_time() < end) {
-        int64_t left_us = end - esp_timer_get_time();
-        if (left_us <= 0) break;
-        int k = io_radio_rx_packet(buf, (size_t)max, (uint32_t)(left_us / 1000));
-        if (k <= 0) continue;                   /* balise 0x20, CRC KO ou trame tronquee : on continue */
-        int ok = (kind == IO_SNIFF_ENROLL)
-                     ? io_enroll_from_capture(buf, k, &probe)                 /* 0x30 valide */
-                     : io_profile_from_capture(buf, k, &probe, IO_ACTION_UP); /* 0x00 valide ; probe jete, l'action ne sert qu'a remplir un slot ici inutilise */
-        if (ok == 0) {
-            n = k;
-            if (kind != IO_SNIFF_ENROLL) break;
-            /* Le 0x30 arrive au debut du PROG. Le conserver, puis ne rendre la main a l'UI qu'apres
-             * le 0x2e de fin (ou 6 s best-effort), afin que le clic Appairer distinct ne puisse pas
-             * partir au milieu de la ceremonie. Les trames suivantes vont reutiliser buf. */
-            memcpy(enroll_frame, buf, (size_t)n);
-            bool ended = false;
-            int64_t ceremony_end = esp_timer_get_time() + 6000 * 1000;
-            while (esp_timer_get_time() < ceremony_end) {
-                int q = io_radio_rx_packet(buf, (size_t)max, 200);
-                if (q > 0 && io_cmd_is_pair_confirm(io_frame_cmd(buf, q))) { ended = true; break; }
+    /* Geste 1 : une commande 0x00, de preference la forme courte vers la diffusion 1W quand la
+     * telecommande emet aussi la longue (voir io_capture_command). Geste 2 : le 0x30 du PROG. */
+    if (kind != IO_SNIFF_ENROLL) {
+        uint32_t khz = 0;
+        n = io_capture_command(buf, max, timeout_ms, io_radio_rx_packet, esp_timer_get_time,
+                               io_radio_last_carrier_khz, &khz);
+        if (n > 0) io_radio_set_last_carrier_khz(khz);   /* la porteuse de la trame retenue, pas de la derniere entendue */
+    } else {
+        while (esp_timer_get_time() < end) {
+            int64_t left_us = end - esp_timer_get_time();
+            if (left_us <= 0) break;
+            int k = io_radio_rx_packet(buf, (size_t)max, (uint32_t)(left_us / 1000));
+            if (k <= 0) continue;                   /* balise 0x20, CRC KO ou trame tronquee : on continue */
+            if (io_enroll_from_capture(buf, k, &probe) == 0) {   /* 0x30 valide */
+                n = k;
+                /* Le 0x30 arrive au debut du PROG. Le conserver, puis ne rendre la main a l'UI qu'apres
+                 * le 0x2e de fin (ou 6 s best-effort), afin que le clic Appairer distinct ne puisse pas
+                 * partir au milieu de la ceremonie. Les trames suivantes vont reutiliser buf. */
+                memcpy(enroll_frame, buf, (size_t)n);
+                bool ended = false;
+                int64_t ceremony_end = esp_timer_get_time() + 6000 * 1000;
+                while (esp_timer_get_time() < ceremony_end) {
+                    int q = io_radio_rx_packet(buf, (size_t)max, 200);
+                    if (q > 0 && io_cmd_is_pair_confirm(io_frame_cmd(buf, q))) { ended = true; break; }
+                }
+                memcpy(buf, enroll_frame, (size_t)n);
+                ESP_LOGW(TAG, "io PROG capture seule : 0x30 conserve, fin 0x2e %s ; pret pour clic Appairer",
+                         ended ? "vue" : "non vue (delai 6 s)");
+                break;
             }
-            memcpy(buf, enroll_frame, (size_t)n);
-            ESP_LOGW(TAG, "io PROG capture seule : 0x30 conserve, fin 0x2e %s ; pret pour clic Appairer",
-                     ended ? "vue" : "non vue (delai 6 s)");
-            break;
         }
     }
     io_radio_restore_ook();                 /* restaure la modulation OOK Profalux */

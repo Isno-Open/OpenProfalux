@@ -56,6 +56,7 @@ void io_radio_set_freq_offset(int32_t khz) {
 }
 
 uint32_t io_radio_last_carrier_khz(void) { return s_last_rx_carrier_khz; }
+void io_radio_set_last_carrier_khz(uint32_t khz) { s_last_rx_carrier_khz = khz; }
 
 uint32_t io_radio_channel_khz(io_channel_t ch) {
     if (ch < IO_CH1 || ch > IO_CH3) ch = IO_CH2;
