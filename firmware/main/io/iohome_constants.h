@@ -147,14 +147,19 @@ constexpr uint8_t IO_ENROLL_MAN_ID        = 0x01;
 // journal 6, 48 emissions chronometrees) : chaque trame est emise 4 FOIS, octet pour octet
 // IDENTIQUES, CRC compris, et le code roulant NE BOUGE PAS entre les repetitions ; repetitions
 // espacees de 25 ms (min 23, median 25).
-// Les commandes gardent l'espacement de 40 ms valide sur un Velux (io_send.cpp).
+// Les commandes ont leur propre rythme (IO_CMD_COPY_AT_MS).
 constexpr uint8_t  IO_TX_REPEATS          = 4;
 constexpr uint16_t IO_TX_REPEAT_GAP_MS    = 25;
-// Ecart entre les copies d'une COMMANDE, valide sur un Velux (#118). La 1re copie porte le bit basse
-// conso de ctrl1, les suivantes non (io_hc_send_frame_lpm_burst) : c'est le motif de la passerelle de
-// reference qui pilote le moteur Somfy de Pascal (journal du 24/10, F620 puis F600) et celui retenu
-// sur Velux par vodhash.
-constexpr uint16_t IO_CMD_REPEAT_GAP_MS   = 40;
+// Instants d'emission des copies d'une COMMANDE, en ms depuis le debut de la 1re copie (debut-a-debut).
+// Releves sur la passerelle de reference qui pilote reellement le moteur Somfy de Pascal (journal du
+// 2026-10-24, issue #87, identite 055A72, trois commandes) : F620 a 0, F600 a +134 ms (302222 ->
+// 302356, 304790 -> 304924), F600 a +854 ms (302222 -> 303075, 304790 -> 305644). Seule la 1re copie
+// porte le bit basse conso de ctrl1 (io_hc_send_frame_lpm_schedule), meme code roulant partout.
+// Avant le 2026-12-15 : 4 copies a 40 ms d'ecart (motif Velux #118), soit toute la rafale dans les
+// 0,2 s apres le preambule ; la forme courte exacte a ce rythme-la est restee sans effet sur ce moteur
+// (essai V4b du 30/11). La derniere copie a +854 ms laisse au moteur une deuxieme fenetre de reveil.
+constexpr uint16_t IO_CMD_COPY_AT_MS[] = {0, 134, 854};
+constexpr uint8_t  IO_CMD_COPIES       = sizeof IO_CMD_COPY_AT_MS / sizeof IO_CMD_COPY_AT_MS[0];
 // Geste 1 : apres une forme longue (00 01 BF), la telecommande emet la forme courte du meme appui
 // ~30 ms plus tard (journal du 24/10 : 219641 puis 219672 ms). On l'attend au plus ce delai.
 constexpr uint32_t IO_CMD_COMPANION_WAIT_MS = 600;

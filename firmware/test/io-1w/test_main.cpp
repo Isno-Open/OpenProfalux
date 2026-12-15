@@ -88,14 +88,16 @@ bool encrypt_1w_key(const uint8_t key[16], const uint8_t[3], uint8_t out[16]) {
 }
 }}
 
-// Rafale de COMMANDE = 4 trames meme compteur. first_ctrl1 = octet de controle 1 de la 1re copie : celui
-// capte AVEC le bit basse conso, pose d'office (passerelle de reference, 24/10) ; clear_after : la
-// commande retire le bit LPM apres la 1re trame. (L'enrolement 0x30 utilise la paire
-// de reference FC20->FC00, verifiee separement plus bas, pas cette fonction.)
+// Rafale de COMMANDE = IO_CMD_COPIES trames meme compteur, aux instants IO_CMD_COPY_AT_MS (debut-a-debut
+// depuis la 1re). first_ctrl1 = octet de controle 1 de la 1re copie : celui capte AVEC le bit basse
+// conso, pose d'office (passerelle de reference, 24/10) ; clear_after : la commande retire le bit LPM
+// apres la 1re trame. (L'enrolement 0x30 utilise la paire de reference FC20->FC00, verifiee separement
+// plus bas, pas cette fonction.)
 static void check_burst(uint16_t rolling, size_t counter_at, uint8_t first_ctrl1, bool clear_after) {
-    assert(sent.size() == 4);
+    assert(sent.size() == IO_CMD_COPIES);
     for (size_t i = 0; i < sent.size(); i++) {
         const auto &f = sent[i];
+        assert(sent_at[i] - sent_at[0] == (int64_t)IO_CMD_COPY_AT_MS[i] * 1000);
         assert(f.size() == sent.front().size());
         assert(std::equal(f.begin() + 2, f.end() - 2, sent.front().begin() + 2));
         assert(f[0] == sent.front()[0]);
