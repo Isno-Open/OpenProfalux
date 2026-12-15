@@ -100,6 +100,7 @@ Le même boîtier sait émettre deux autres protocoles, encore **en test**, à c
 ## Ce que fait le firmware (`firmware/`)
 
 - **Home Assistant** (MQTT discovery) : un *cover* par volet (ouvrir / fermer / stop / position), plus une entité **mise à jour firmware**, un interrupteur **écoute RF**, un capteur **dernière trame** et le **niveau de pile** par télécommande. MQTT en clair ou TLS.
+- **Jeedom** ([docs/jeedom](docs/jeedom/README.md)) : trois templates jMQTT (volet, volet sans position, portail). **Domoticz** ([docs/domoticz](docs/domoticz/README.md)) : découverte automatique, sans réglage.
 - **UI web embarquée** : pilotage, apprentissage, calibration, moniteur RF, config.
 - **Apprentissage** : capture ▲/▼/■ d'une vraie télécommande, ou enrôlement d'un volet.
 - **Position** estimée par le temps (calibration montée/descente, recalage aux butées).
