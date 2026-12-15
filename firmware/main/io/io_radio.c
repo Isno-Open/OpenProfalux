@@ -237,7 +237,6 @@ int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_
     uint8_t m = n > 32 ? 32 : n;
     for (uint8_t i = 0; i < m; i++) snprintf(hex + 2 * i, 3, "%02X", io_bytes[i]);
     hex[2 * m] = '\0';
-    ESP_LOGW(TAG, "Trame io emise (%u octets) : %s", (unsigned)n, hex);
 
     uint8_t fifo[64];
     size_t k = io_frame_to_fifo(io_bytes, n, fifo, sizeof fifo);
@@ -247,6 +246,9 @@ int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_
         return -1;
     }
     int rc = io_radio_tx_packet_at(fifo, k, data_start_us, actual_start_us);
+    /* Journal ecrit APRES l'emission : avant, il datait la mise en file et non le depart (une copie
+     * calee a +854 ms apparaissait a l'heure ou la precedente finissait). */
+    ESP_LOGW(TAG, "Trame io emise (%u octets) : %s", (unsigned)n, hex);
     /* Trace persistante : la trame, la porteuse programmee et le resultat rendu par la radio. Ecrite
      * APRES l'emission (tampon memoire seul), pour ne rien decaler dans la rafale. */
     /* Chaque trame porte ce que la PUCE avait en registres pour l'emettre, relu sur elle et non dans
