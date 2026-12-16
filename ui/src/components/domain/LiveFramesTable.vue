@@ -8,8 +8,8 @@ import { navigate } from '../../router';
 import api from '../../api/index';
 import type { RfFrame } from '../../api/types';
 import { COMMAND, EXISTING_DEVICE, MOVE_COMMANDS, SECTION, TAB, TONE, type MoveCommand } from '../../domain';
-import OpTable, { type Column } from '../base/OpTable.vue';
-import OpBadge from '../base/OpBadge.vue';
+import OpTable, { type Column } from '#isno-ui/components/OpTable.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
 
 const PAGE = 50;
 const REFRESH_MS = 5000;

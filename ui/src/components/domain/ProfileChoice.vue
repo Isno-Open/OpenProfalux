@@ -3,7 +3,7 @@
 // meme carte et menent au meme parcours. La phrase vient du champ description du profil.
 import { METHOD_SENTENCE, bandLabel, type ProfileView } from '../../profiles';
 import { TONE } from '../../domain';
-import OpBadge from '../base/OpBadge.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
 defineProps<{ profile: ProfileView; proposed?: boolean }>();
 defineEmits<{ choose: [profile: ProfileView] }>();
 </script>

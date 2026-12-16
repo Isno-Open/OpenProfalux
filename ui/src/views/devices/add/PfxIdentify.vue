@@ -23,11 +23,11 @@ import type { PfxCaptureReply } from '../../../api/types';
 import { BUTTON, FAILURE, NO_SERIAL, OUT_OF_BAND, OUT_OF_BAND_TEXT, SECTION, TAB, TONE } from '../../../domain';
 import { ICON } from '../../../icons';
 import type { ProcedureStep } from '../../../lib/procedure';
-import OpField from '../../../components/base/OpField.vue';
-import OpSelect from '../../../components/base/OpSelect.vue';
-import OpButton from '../../../components/base/OpButton.vue';
-import OpStatline from '../../../components/base/OpStatline.vue';
-import OpProgress from '../../../components/base/OpProgress.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 import TxParamsPanel from '../../../components/domain/TxParamsPanel.vue';
 import { active, captureStarted, draft, dropDraft, model, panel, pfx, profile as sessionProfile, read, txBody } from './pfx-session';
 

@@ -7,10 +7,10 @@ import api from '../../api/index';
 import type { Diag, RadioDetail } from '../../api/types';
 import { FAILURE, TONE, type Tone } from '../../domain';
 import { ICON } from '../../icons';
-import OpCard from '../../components/base/OpCard.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import OpProgress from '../../components/base/OpProgress.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 import RadioList from '../../components/domain/RadioList.vue';
 import CapturePanel from '../../components/domain/CapturePanel.vue';
 

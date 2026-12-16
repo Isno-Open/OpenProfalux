@@ -6,9 +6,9 @@ import { state, toast } from '../../../store';
 import { BUTTON, TONE, type Tone } from '../../../domain';
 import { ICON } from '../../../icons';
 import type { ProcedureStep } from '../../../lib/procedure';
-import OpButton from '../../../components/base/OpButton.vue';
-import OpStatline from '../../../components/base/OpStatline.vue';
-import OpProgress from '../../../components/base/OpProgress.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 import type { AddDriver } from './driver';
 
 const props = defineProps<{ step: ProcedureStep; emission: NonNullable<AddDriver['emit']>; current: boolean }>();

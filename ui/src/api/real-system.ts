@@ -4,7 +4,7 @@ import {
   CHECK_PHASE, DOWNLOAD, FAILURE, HTTP_UNAUTHORIZED, NO_SERIAL, OTA_STATE, REBOOT_MARGIN_MS, SCAN_STATE, bootInstant,
   type CheckPhase, type DownloadKey,
 } from '../domain';
-import { json, post, wait, poll, requireOk } from './http';
+import { json, post, wait, poll, requireOk } from '#isno-ui/lib/http';
 import type {
   CaptureLast, CloudGrantPoll, CloudGrantReply, CloudPairReply, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, Diag,
   GainCalibration, Health, MqttDiscovery, MultiCaptureReply, OkReply, OtaInstallReply, OtaStatus, RadiosReply, ReceptionTest,

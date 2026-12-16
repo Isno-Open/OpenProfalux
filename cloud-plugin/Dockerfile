@@ -1,7 +1,7 @@
 # Image du plugin OpenProfalux pour le catalogue d'OpenCloudApp, construite depuis la RACINE du depot
-# (les types d'appareils viennent de firmware/main/web/profiles.json, leurs icones de ui/src/assets/icons.svg.txt,
+# (les types d'appareils viennent de firmware/main/web/profiles.json, leurs icones de la planche du boitier,
 # les bornes et les mots des horaires des sources C du firmware, scripts/gen-sched.ts SCHED_SOURCES) :
-#   git submodule update --init cloud-plugin/opencloudapp
+#   git submodule update --init cloud-plugin/opencloudapp ui/shared
 #   docker build -f cloud-plugin/Dockerfile -t <registre>/openprofalux-cloud-plugin:<version> .
 # Contrat de l'image (docs/PLUGINS.md d'OpenCloudApp) : /plugin/index.js, les modules qu'il importe et
 # les contrats a cote, sans aucun import de paquet ; un shell pour la copie. Rien ne s'y execute.
@@ -9,7 +9,9 @@ FROM node:26.13.1-trixie-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY firmware/main/web/profiles.json ./firmware/main/web/profiles.json
-# les icones des types sont celles de la planche du boitier
+# les icones des types sont celles de la planche du boitier : les communes (isno-ui, sous-module ui/shared) et
+# celles du projet, les fichiers de SPRITE_FILES (scripts/gen-kinds.ts)
+COPY ui/shared/src/assets/icons.svg.txt ./ui/shared/src/assets/icons.svg.txt
 COPY ui/src/assets/icons.svg.txt ./ui/src/assets/icons.svg.txt
 # les horaires : ce que le firmware declare (nombre de programmes, bornes, ordres, sujets), lu par scripts/gen-sched.ts
 COPY firmware/main/sched.h firmware/main/sched_text.h firmware/main/sched_text.c firmware/main/sched_task.c firmware/main/cover_attrs.c firmware/main/catalog.h ./firmware/main/

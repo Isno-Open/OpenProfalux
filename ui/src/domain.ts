@@ -81,28 +81,23 @@ export const OUT_OF_BAND_TEXT = 'Fréquence hors des bandes de ce boîtier : rie
 
 /* Raisons de refus internes a l'interface (rejets de la couche api). */
 export const FAILURE = {
+  ...HTTP_FAILURE,             // timeout (delai d'attente depasse), refused (refus metier sans raison)
   nothing: 'nothing',          // rien capte
   busy: 'busy',                // radio deja prise
-  timeout: 'timeout',          // delai d'attente depasse
   silent: 'silent',            // le boitier ne repond pas
   github: 'github',            // verification GitHub finie sans resultat
   start: 'start',              // l'operation n'a pas demarre
-  refused: 'refused',          // refus metier sans raison
   backupFull: 'backupFull',    // la sauvegarde deborderait : capture refusee
   undecoded: 'undecoded',      // code fixe : la capture ne contient aucune trame du protocole
   format: 'format',            // reponse sans le contenu attendu
 } as const;
 export type Failure = ValueOf<typeof FAILURE>;
-export const HTTP_UNAUTHORIZED = 401;
-export const HTTP_CONFLICT = 409;
 
-/* Ton d'un message ou d'un badge (classe CSS du composant). */
-export const TONE = { ok: 'ok', warning: 'warning', danger: 'danger', neutral: 'neutral', accent: 'accent' } as const;
-export type Tone = ValueOf<typeof TONE>;
-
-/* Variante d'un bouton (classe CSS du composant). */
-export const BUTTON = { normal: 'normal', primary: 'primary', ghost: 'ghost', danger: 'danger' } as const;
-export type ButtonVariant = ValueOf<typeof BUTTON>;
+/* Valeurs communes aux interfaces ISNO, declarees dans isno-ui (ui/shared) : nommees ici comme les autres. Ton
+   d'un message ou d'un badge, variante d'un bouton, theme ; codes HTTP et rejets de la couche HTTP (FAILURE). */
+import { HTTP_FAILURE } from '#isno-ui/lib/http';
+export { BUTTON, THEME, TONE, type ButtonVariant, type Theme, type Tone } from '#isno-ui/kinds';
+export { HTTP_CONFLICT, HTTP_UNAUTHORIZED } from '#isno-ui/lib/http';
 
 /* Onglets et sections : les ancres d'adresse d'aujourd'hui (#control, #remotes/add, #sys/log...), qui sont des
    donnees (favoris, liens de la documentation, portail captif /#wifi). */
@@ -178,9 +173,7 @@ export type OtaSource = ValueOf<typeof OTA_SOURCE>;
 export const OTA_CONFIRM = { none: '', github: 'github', file: 'file', rollback: 'rollback' } as const;
 export type OtaConfirm = ValueOf<typeof OTA_CONFIRM>;
 
-/* Theme de l'interface (attribut data-theme, cle opfx_theme du navigateur). */
-export const THEME = { dark: 'dark', light: 'light' } as const;
-export type Theme = ValueOf<typeof THEME>;
+/* Cle du theme choisi dans le navigateur (THEME, attribut data-theme ; lue aussi par index.html). */
 export const THEME_STORAGE_KEY = 'opfx_theme';
 
 /* But d'un rapport Support (champ purpose de /api/report). */

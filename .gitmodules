@@ -1,3 +1,6 @@
 [submodule "cloud-plugin/opencloudapp"]
 	path = cloud-plugin/opencloudapp
 	url = https://github.com/Isno-Open/OpenCloudApp.git
+[submodule "ui/shared"]
+	path = ui/shared
+	url = https://github.com/Isno-Open/isno-ui.git

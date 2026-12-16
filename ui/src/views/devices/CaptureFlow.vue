@@ -4,7 +4,7 @@
 // suivre sa position. L'ajout d'un appareil passe par la procedure de son protocole (AddFlow).
 import { route, navigate } from '../../router';
 import { SECTION, TAB } from '../../domain';
-import OpCard from '../../components/base/OpCard.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
 import CaptureStep from '../../components/domain/CaptureStep.vue';
 
 /* L'adresse est lue une fois : l'ecran est reconstruit a chaque adresse (DevicesView). */

@@ -2,7 +2,8 @@
 // la table des profils et les messages. Les ecrans lisent ici et agissent par la couche api.
 import { reactive } from 'vue';
 import api from './api/index';
-import { whenUnauthorized } from './api/http';
+import { whenUnauthorized } from '#isno-ui/lib/http';
+import { toast } from '#isno-ui/toast';
 import type { OtaStatus, RadioDetail, RadioSummary, ShutterOrder, Status } from './api/types';
 import type { Catalog, Profile } from './api/catalog.generated';
 import { FAILURE, HTTP_UNAUTHORIZED, type Command } from './domain';
@@ -14,7 +15,6 @@ const STATUS_TIMEOUT_MS = 4000;         // au-dela, la requete est abandonnee
 const PROFILES_TIMEOUT_MS = 4000;       // de meme pour profiles.json
 const OFFLINE_AFTER_FAILURES = 2;       // bandeau « injoignable » apres deux echecs de suite
 const UPDATE_CHECK_PERIOD_MS = 30 * 60 * 1000; // relecture de la verification GitHub du boitier
-const TOAST_MS = 2600;
 
 interface AppState {
   ready: boolean;                       // la session est connue (sinon on n'affiche rien)
@@ -30,24 +30,19 @@ interface AppState {
   radioBusy: boolean;                   // une emission ou une capture est en cours : la radio est une ressource unique
   sending: { id: string; cmd: Command } | null;   // commande en cours, pour l'animer
   updateAvailable: boolean;             // une version plus recente attend sur GitHub : pastille sur l'onglet OTA
-  toast: { text: string } | null;
 }
 
 export const state = reactive<AppState>({
   ready: false, status: null, statusOkAt: null, profiles: null, userProfiles: [], orphanProfiles: [], isProtected: false, loggedIn: false, offline: false,
   missingRadios: [],
-  radioBusy: false, sending: null, updateAvailable: false, toast: null,
+  radioBusy: false, sending: null, updateAvailable: false,
 });
 
-let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let failures = 0, refreshing = false, launched = false;
 let loadingProfiles: Promise<void> | null = null;
 
-export function toast(text: string): void {
-  state.toast = { text };
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { state.toast = null; }, TOAST_MS);
-}
+/* Le message bref en bas de l'ecran (OpToast) : celui d'isno-ui, que les ecrans prennent ici avec le reste. */
+export { toast };
 
 /* Un 401 : la session a expire ou le mot de passe a change. La connexion ne s'affiche que si le boitier est
    vraiment protege (un 401 residuel apres un retrait de protection ne doit pas bloquer l'interface). */

@@ -39,11 +39,11 @@ import { navigate } from '../../router';
 import api from '../../api/index';
 import type { Device } from '../../api/types';
 import { BUTTON, SECTION, TAB, TONE } from '../../domain';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpSelect from '../../components/base/OpSelect.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 
 const DEFAULT_TRAVEL_S = { min: 1, max: 180 };
 const TICK_MS = 100;

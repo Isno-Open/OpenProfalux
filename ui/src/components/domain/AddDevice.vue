@@ -8,10 +8,10 @@ import { route, navigate } from '../../router';
 import { radios } from '../../store';
 import { profiles, types, typeIcon, methodRoute, bandLabel, bandColor, type ProfileView } from '../../profiles';
 import { SECTION, TAB } from '../../domain';
-import OpCard from '../base/OpCard.vue';
-import OpIcon from '../base/OpIcon.vue';
-import OpSteps from '../base/OpSteps.vue';
-import OpBadge from '../base/OpBadge.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpIcon from '#isno-ui/components/OpIcon.vue';
+import OpSteps from '#isno-ui/components/OpSteps.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
 import ProfileChoice from './ProfileChoice.vue';
 import DetectProposal from './DetectProposal.vue';
 

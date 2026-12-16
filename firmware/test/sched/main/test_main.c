@@ -30,6 +30,34 @@ static bool unpack_refuses(const uint8_t *src, size_t len, int at1, uint8_t v1, 
     return sched_unpack(copy, len, out, &n, &o) != 0 && n == -7 && o.jitter == 0;
 }
 
+/* SipHash-2-4, cle 00 01 ... 0f, message 00 01 ... (n - 1) pour n = 0 a 63 : les vecteurs de reference de
+ * l'algorithme, engendres par OpenSSL (openssl mac -macopt hexkey:000102030405060708090a0b0c0d0e0f -macopt size:8
+ * SIPHASH), une mise en oeuvre independante. Resultat lu poids faible d'abord. */
+static const uint64_t SIPHASH_REF[64] = {
+    0x726fdb47dd0e0e31ull, 0x74f839c593dc67fdull, 0x0d6c8009d9a94f5aull,
+    0x85676696d7fb7e2dull, 0xcf2794e0277187b7ull, 0x18765564cd99a68dull,
+    0xcbc9466e58fee3ceull, 0xab0200f58b01d137ull, 0x93f5f5799a932462ull,
+    0x9e0082df0ba9e4b0ull, 0x7a5dbbc594ddb9f3ull, 0xf4b32f46226bada7ull,
+    0x751e8fbc860ee5fbull, 0x14ea5627c0843d90ull, 0xf723ca908e7af2eeull,
+    0xa129ca6149be45e5ull, 0x3f2acc7f57c29bdbull, 0x699ae9f52cbe4794ull,
+    0x4bc1b3f0968dd39cull, 0xbb6dc91da77961bdull, 0xbed65cf21aa2ee98ull,
+    0xd0f2cbb02e3b67c7ull, 0x93536795e3a33e88ull, 0xa80c038ccd5ccec8ull,
+    0xb8ad50c6f649af94ull, 0xbce192de8a85b8eaull, 0x17d835b85bbb15f3ull,
+    0x2f2e6163076bcfadull, 0xde4daaaca71dc9a5ull, 0xa6a2506687956571ull,
+    0xad87a3535c49ef28ull, 0x32d892fad841c342ull, 0x7127512f72f27cceull,
+    0xa7f32346f95978e3ull, 0x12e0b01abb051238ull, 0x15e034d40fa197aeull,
+    0x314dffbe0815a3b4ull, 0x027990f029623981ull, 0xcadcd4e59ef40c4dull,
+    0x9abfd8766a33735cull, 0x0e3ea96b5304a7d0ull, 0xad0c42d6fc585992ull,
+    0x187306c89bc215a9ull, 0xd4a60abcf3792b95ull, 0xf935451de4f21df2ull,
+    0xa9538f0419755787ull, 0xdb9acddff56ca510ull, 0xd06c98cd5c0975ebull,
+    0xe612a3cb9ecba951ull, 0xc766e62cfcadaf96ull, 0xee64435a9752fe72ull,
+    0xa192d576b245165aull, 0x0a8787bf8ecb74b2ull, 0x81b3e73d20b49b6full,
+    0x7fa8220ba3b2eceaull, 0x245731c13ca42499ull, 0xb78dbfaf3a8d83bdull,
+    0xea1ad565322a1a0bull, 0x60e61c23a3795013ull, 0x6606d7e446282b93ull,
+    0x6ca4ecb15c5f91e1ull, 0x9f626da15c9625f3ull, 0xe51b38608ef25f57ull,
+    0x958a324ceb064572ull,
+};
+
 #define WEEKDAYS 0x1F
 #define MONDAY   0x01
 #define SUNDAY   0x40
@@ -38,6 +66,12 @@ int main(void) {
     const sched_opts_t home = { false, SCHED_JITTER_DEF };   /* sans simulation de presence */
     const sched_opts_t away = { true, SCHED_JITTER_DEF };    /* simulation de presence active */
     const uint32_t J = 20746;   /* mardi 2026-10-20 */
+    /* Graines de test : seed_a est la cle des vecteurs de reference de SipHash (00 01 ... 0f), seed_b n'en differe
+     * que d'un bit. */
+    sched_seed_t seed_a, seed_b;
+    for (int k = 0; k < SCHED_SEED_LEN; k++) seed_a.bytes[k] = (uint8_t)k;
+    seed_b = seed_a;
+    seed_b.bytes[SCHED_SEED_LEN - 1] ^= 0x80;
     printf("Banc sched\n");
 
     /* T0 : numero du jour civil, et jour de la semaine qui en decoule. */
@@ -46,55 +80,56 @@ int main(void) {
 
     /* T1 : heure exacte, jours coches. */
     sched_prog_t p = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false);
-    check(sched_due(&p, 0, J, 1, 450, &home, SCHED_NEVER), "T1 mardi 07:30 : part");
-    check(!sched_due(&p, 0, J, 5, 450, &home, SCHED_NEVER) && !sched_due(&p, 0, J, 6, 450, &home, SCHED_NEVER),
+    check(sched_due(&p, 0, J, 1, 450, &home, &seed_a, SCHED_NEVER), "T1 mardi 07:30 : part");
+    check(!sched_due(&p, 0, J, 5, 450, &home, &seed_a, SCHED_NEVER) && !sched_due(&p, 0, J, 6, 450, &home, &seed_a, SCHED_NEVER),
           "T1 samedi et dimanche non coches : ne part pas");
-    check(!sched_due(&p, 0, J, 1, 449, &home, SCHED_NEVER), "T1 07:29 : pas encore");
+    check(!sched_due(&p, 0, J, 1, 449, &home, &seed_a, SCHED_NEVER), "T1 07:29 : pas encore");
 
     /* T2 : rattrapage de SCHED_CATCHUP minutes, jamais plus. */
-    check(sched_due(&p, 0, J, 1, 451, &home, SCHED_NEVER) && sched_due(&p, 0, J, 1, 452, &home, SCHED_NEVER)
-          && !sched_due(&p, 0, J, 1, 453, &home, SCHED_NEVER), "T2 rattrapage : 07:31 et 07:32 oui, 07:33 non");
+    check(sched_due(&p, 0, J, 1, 451, &home, &seed_a, SCHED_NEVER) && sched_due(&p, 0, J, 1, 452, &home, &seed_a, SCHED_NEVER)
+          && !sched_due(&p, 0, J, 1, 453, &home, &seed_a, SCHED_NEVER), "T2 rattrapage : 07:31 et 07:32 oui, 07:33 non");
 
     /* T3 : une seule fois par jour ; le lendemain, de nouveau. */
-    check(!sched_due(&p, 0, J, 1, 450, &home, J) && sched_due(&p, 0, J + 1, 2, 450, &home, J),
+    check(!sched_due(&p, 0, J, 1, 450, &home, &seed_a, J) && sched_due(&p, 0, J + 1, 2, 450, &home, &seed_a, J),
           "T3 deja execute aujourd'hui : non ; demain : oui");
 
     /* T4 : heure repetee du passage a l'heure d'hiver (02:30 vu deux fois le 25/10). */
     sched_prog_t n = prog(SUNDAY, 2, 30, SCHED_UP, false);
-    bool first = sched_due(&n, 1, 20751, 6, 150, &home, SCHED_NEVER);
-    check(first && !sched_due(&n, 1, 20751, 6, 150, &home, 20751), "T4 02:30 repete : une seule execution");
+    bool first = sched_due(&n, 1, 20751, 6, 150, &home, &seed_a, SCHED_NEVER);
+    check(first && !sched_due(&n, 1, 20751, 6, 150, &home, &seed_a, 20751), "T4 02:30 repete : une seule execution");
 
     /* T5 : inactif : jamais. */
     sched_prog_t off = p; off.on = false;
-    check(!sched_due(&off, 0, J, 1, 450, &home, SCHED_NEVER), "T5 programme inactif : jamais");
+    check(!sched_due(&off, 0, J, 1, 450, &home, &seed_a, SCHED_NEVER), "T5 programme inactif : jamais");
 
     /* T6 : decalage de presence borne, stable, et des deux cotes. */
     bool bounded = true, stable = true, neg = false, pos = false;
     for (uint32_t d = J; d < J + 400; d++)
         for (int i = 0; i < SCHED_MAX; i++) {
-            int o = sched_offset(d, i, 20);
+            int o = sched_offset(&seed_a, d, i, 20);
             if (o < -20 || o > 20) bounded = false;
-            if (o != sched_offset(d, i, 20)) stable = false;
+            if (o != sched_offset(&seed_a, d, i, 20)) stable = false;
             if (o < 0) neg = true;
             if (o > 0) pos = true;
         }
-    check(bounded && stable && neg && pos && sched_offset(J, 0, 0) == 0,
+    check(bounded && stable && neg && pos && sched_offset(&seed_a, J, 0, 0) == 0,
           "T6 decalage dans [-20, +20], stable, des deux cotes ; ecart 0 = aucun");
-    check(sched_offset(J, 0, 20) != sched_offset(J + 1, 0, 20) || sched_offset(J, 0, 20) != sched_offset(J + 2, 0, 20),
+    check(sched_offset(&seed_a, J, 0, 20) != sched_offset(&seed_a, J + 1, 0, 20)
+          || sched_offset(&seed_a, J, 0, 20) != sched_offset(&seed_a, J + 2, 0, 20),
           "T6 le decalage change d'un jour a l'autre");
 
     /* T7 : seulement en absence, et pour les programmes « varier ». */
     sched_prog_t v = prog(WEEKDAYS, 7, 30, SCHED_UP, true);
-    int today_at = 450 + sched_offset(J, 3, SCHED_JITTER_DEF);
-    check(sched_minute_for(&v, 3, J, &away) == today_at && sched_minute_for(&v, 3, J, &home) == 450
-          && sched_minute_for(&p, 3, J, &away) == 450, "T7 decale en absence et si « varier », sinon heure fixe");
-    check(sched_due(&v, 3, J, 1, today_at, &away, SCHED_NEVER), "T7 part a l'heure decalee du jour");
+    int today_at = 450 + sched_offset(&seed_a, J, 3, SCHED_JITTER_DEF);
+    check(sched_minute_for(&v, 3, J, &away, &seed_a) == today_at && sched_minute_for(&v, 3, J, &home, &seed_a) == 450
+          && sched_minute_for(&p, 3, J, &away, &seed_a) == 450, "T7 decale en absence et si « varier », sinon heure fixe");
+    check(sched_due(&v, 3, J, 1, today_at, &away, &seed_a, SCHED_NEVER), "T7 part a l'heure decalee du jour");
 
     /* T8 : pas de passage a la veille ni au lendemain. */
     sched_prog_t early = prog(SCHED_ALL_DAYS, 0, 5, SCHED_UP, true), late = prog(SCHED_ALL_DAYS, 23, 55, SCHED_DOWN, true);
     bool in_day = true;
     for (uint32_t d = J; d < J + 400; d++) {
-        int a = sched_minute_for(&early, 0, d, &away), b = sched_minute_for(&late, 1, d, &away);
+        int a = sched_minute_for(&early, 0, d, &away, &seed_a), b = sched_minute_for(&late, 1, d, &away, &seed_a);
         if (a < 0 || a >= SCHED_DAY_MINUTES || b < 0 || b >= SCHED_DAY_MINUTES) in_day = false;
     }
     check(in_day, "T8 00:05 et 23:55 decales : toujours dans la journee");
@@ -103,18 +138,18 @@ int main(void) {
     sched_prog_t list[3] = { prog(WEEKDAYS, 7, 30, SCHED_UP, false), prog(WEEKDAYS, 21, 0, SCHED_DOWN, false),
                             prog(MONDAY, 12, 0, SCHED_POS, false) };
     int dd = -1, at = -1;
-    int i = sched_next(list, 3, J, 1, 600, &home, NULL, &dd, &at);
+    int i = sched_next(list, 3, J, 1, 600, &home, &seed_a, NULL, &dd, &at);
     check(i == 1 && dd == 0 && at == 1260, "T9 mardi 10:00 : prochain = 21:00 aujourd'hui");
-    i = sched_next(list, 3, J, 1, 1300, &home, NULL, &dd, &at);
+    i = sched_next(list, 3, J, 1, 1300, &home, &seed_a, NULL, &dd, &at);
     check(i == 0 && dd == 1 && at == 450, "T9 mardi 21:40 : prochain = mercredi 07:30");
     uint32_t last[3] = { SCHED_NEVER, J, SCHED_NEVER };
-    i = sched_next(list, 3, J, 1, 1260, &home, last, &dd, &at);
+    i = sched_next(list, 3, J, 1, 1260, &home, &seed_a, last, &dd, &at);
     check(i == 0 && dd == 1, "T9 21:00 deja execute : on passe au lendemain");
     sched_prog_t monday_only = prog(MONDAY, 8, 0, SCHED_UP, false);
-    i = sched_next(&monday_only, 1, J + 5, 6, 900, &home, NULL, &dd, &at);
+    i = sched_next(&monday_only, 1, J + 5, 6, 900, &home, &seed_a, NULL, &dd, &at);
     check(i == 0 && dd == 1 && at == 480, "T9 dimanche : prochain = lundi (changement de semaine)");
     sched_prog_t none = monday_only; none.on = false;
-    check(sched_next(&none, 1, J, 1, 0, &home, NULL, &dd, &at) == -1, "T9 aucun programme actif : -1");
+    check(sched_next(&none, 1, J, 1, 0, &home, &seed_a, NULL, &dd, &at) == -1, "T9 aucun programme actif : -1");
 
     /* T10 : controle des saisies. */
     sched_prog_t c = prog(WEEKDAYS, 7, 30, SCHED_POS, false); c.value = 30;
@@ -163,40 +198,40 @@ int main(void) {
     sched_prog_t a = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false), b = prog(WEEKDAYS, 20, 0, SCHED_UP, false);
     sched_prog_t olds[2] = { a, b };
     uint32_t old_last[2] = { J, SCHED_NEVER }, got[SCHED_MAX];   /* a a tourne aujourd'hui a 07:30, b pas encore */
-    sched_carry_last(olds, 2, olds, old_last, 2, true, J, 450, &home, got);
+    sched_carry_last(olds, 2, olds, old_last, 2, true, J, 450, &home, &seed_a, got);
     check(got[0] == J && got[1] == SCHED_NEVER, "T13 liste inchangee enregistree a 07:30 : le programme de 07:30 garde « fait » (pas de second ordre)");
     sched_prog_t b2 = prog(WEEKDAYS, 21, 0, SCHED_UP, false), news[2] = { a, b2 };
-    sched_carry_last(news, 2, olds, old_last, 2, true, J, 450, &home, got);
+    sched_carry_last(news, 2, olds, old_last, 2, true, J, 450, &home, &seed_a, got);
     check(got[0] == J && got[1] == SCHED_NEVER, "T13 un autre programme modifie : celui de 07:30 garde « fait », le modifie partira a son heure");
     sched_prog_t moved[1] = { a };
-    sched_carry_last(moved, 1, (sched_prog_t[]){ b, a }, (uint32_t[]){ SCHED_NEVER, J }, 2, true, J, 450, &home, got);
+    sched_carry_last(moved, 1, (sched_prog_t[]){ b, a }, (uint32_t[]){ SCHED_NEVER, J }, 2, true, J, 450, &home, &seed_a, got);
     check(got[0] == J, "T13 retrouve a une autre place (un programme supprime avant lui) : garde « fait »");
     sched_prog_t a_later = prog(WEEKDAYS, 7, 45, SCHED_DOWN, false), a_other = a, a_off = a;
     strcpy(a_other.target, "Volet salon"); a_off.on = false;
     sched_prog_t changed[3] = { a_later, a_other, a_off };
-    sched_carry_last(changed, 3, olds, old_last, 2, true, J, 450, &home, got);
+    sched_carry_last(changed, 3, olds, old_last, 2, true, J, 450, &home, &seed_a, got);
     check(got[0] == SCHED_NEVER && got[1] == SCHED_NEVER && got[2] == SCHED_NEVER,
           "T13 heure, cible ou etat change : c'est un autre programme, il ne reprend pas « fait »");
-    sched_carry_last((sched_prog_t[]){ a_later }, 1, olds, old_last, 2, true, J, 470, &home, got);
+    sched_carry_last((sched_prog_t[]){ a_later }, 1, olds, old_last, 2, true, J, 470, &home, &seed_a, got);
     uint32_t passed = got[0];
-    sched_carry_last((sched_prog_t[]){ a_later }, 1, olds, old_last, 2, false, J, 470, &home, got);
+    sched_carry_last((sched_prog_t[]){ a_later }, 1, olds, old_last, 2, false, J, 470, &home, &seed_a, got);
     check(passed == J && got[0] == SCHED_NEVER, "T13 nouveau programme dont l'heure est passee : « fait » ; sans heure synchronisee : jamais");
     /* Le cas de Codex : meme ordre a 07:30, l'un fixe (deja execute), l'autre a heure variable (prevu plus tard
      * aujourd'hui) ; reenregistres a 07:35, chacun garde SON jour. */
     sched_prog_t fixed = prog(WEEKDAYS, 7, 30, SCHED_DOWN, false), varied = prog(WEEKDAYS, 7, 30, SCHED_DOWN, true), pair[2] = { fixed, varied };
     uint32_t pair_last[2] = { J, SCHED_NEVER };
-    sched_carry_last(pair, 2, pair, pair_last, 2, true, J, 455, &away, got);
+    sched_carry_last(pair, 2, pair, pair_last, 2, true, J, 455, &away, &seed_a, got);
     check(got[0] == J && got[1] == SCHED_NEVER, "T13 meme ordre, l'un fixe execute, l'autre a heure variable pas encore : chacun garde le sien");
     sched_prog_t reordered[2] = { varied, fixed };
-    sched_carry_last(reordered, 2, pair, pair_last, 2, true, J, 455, &away, got);
+    sched_carry_last(reordered, 2, pair, pair_last, 2, true, J, 455, &away, &seed_a, got);
     check(got[0] == SCHED_NEVER && got[1] == J, "T13 le meme cas, programmes intervertis : chacun retrouve SON ancien (pas celui de la meme place)");
     sched_prog_t dup[2] = { a, a };
-    sched_carry_last(dup, 2, (sched_prog_t[]){ a }, (uint32_t[]){ J }, 1, true, J, 450, &home, got);
+    sched_carry_last(dup, 2, (sched_prog_t[]){ a }, (uint32_t[]){ J }, 1, true, J, 450, &home, &seed_a, got);
     check(got[0] == J && got[1] == SCHED_NEVER, "T13 programme duplique : la copie ne reprend pas « fait » de l'original");
     sched_prog_t twins[2] = { a, a };
-    sched_carry_last(twins, 2, twins, (uint32_t[]){ J, SCHED_NEVER }, 2, true, J, 450, &home, got);
+    sched_carry_last(twins, 2, twins, (uint32_t[]){ J, SCHED_NEVER }, 2, true, J, 450, &home, &seed_a, got);
     uint32_t t0 = got[0], t1 = got[1];
-    sched_carry_last((sched_prog_t[]){ a }, 1, twins, (uint32_t[]){ SCHED_NEVER, J }, 2, true, J, 450, &home, got);
+    sched_carry_last((sched_prog_t[]){ a }, 1, twins, (uint32_t[]){ SCHED_NEVER, J }, 2, true, J, 450, &home, &seed_a, got);
     check(t0 == J && t1 == SCHED_NEVER && got[0] == SCHED_NEVER, "T13 deux programmes identiques : un ancien ne sert qu'une fois, a la meme place d'abord");
     check(sched_same_program(&a, &a) && !sched_same_program(&fixed, &varied) && !sched_same_program(&a, &a_off) && !sched_same_program(&a, &a_other),
           "T13 programmes identiques en tout seulement (heure variable, etat et cible compris)");
@@ -350,6 +385,44 @@ int main(void) {
     sched_retry_failed(&r, UINT32_MAX - 1000);   /* l'horloge boucle pendant l'attente */
     check(!sched_retry_due(&r, UINT32_MAX) && sched_retry_due(&r, SCHED_RETRY_MAX_MS),
           "T19 horloge qui boucle : l'echeance reste juste");
+
+    /* T20 : graine propre au boitier (issue #176). Le hachage est SipHash-2-4 a l'octet pres ; le decalage depend de
+     * la valeur de la graine et de rien d'autre : la meme (une copie) redonne les memes heures, une autre (un seul
+     * bit de difference) en donne d'autres. Retirer la graine du hachage fait echouer ce test (temoin de la CI). */
+    uint8_t msg[64];
+    bool vectors = true;
+    for (int k = 0; k < 64; k++) msg[k] = (uint8_t)k;
+    for (int k = 0; k < 64; k++)
+        if (sched_siphash24(&seed_a, msg, (size_t)k) != SIPHASH_REF[k]) vectors = false;
+    check(vectors, "T20 SipHash-2-4 : les 64 vecteurs de reference (messages de 0 a 63 octets)");
+    sched_seed_t copy_a = seed_a, zero = { { 0 } };
+    int same_a = 0, differ_b = 0, differ_zero = 0, total = 0, seen[2 * 20 + 1] = { 0 };
+    for (uint32_t d = J; d < J + 400; d++)
+        for (int k = 0; k < SCHED_MAX; k++) {
+            int o = sched_offset(&seed_a, d, k, 20);
+            same_a += o == sched_offset(&copy_a, d, k, 20);
+            differ_b += o != sched_offset(&seed_b, d, k, 20);
+            differ_zero += o != sched_offset(&zero, d, k, 20);
+            seen[o + 20]++;
+            total++;
+        }
+    check(same_a == total, "T20 meme graine (une copie) : memes decalages sur 400 jours et 16 programmes");
+    /* Deux graines independantes tombent sur le meme decalage une fois sur 41 (ecart 20) : plus de 90 % de
+     * differences attendus, et la graine nulle n'a rien de particulier. */
+    check(differ_b * 10 > total * 9 && differ_zero * 10 > total * 9,
+          "T20 graine differente d'un seul bit, ou nulle : decalages differents (plus de 90 % des jours et programmes)");
+    bool every = true;
+    for (int k = 0; k <= 2 * 20; k++)
+        if (seen[k] < total / (2 * 20 + 1) / 2) every = false;   /* environ 156 chacune attendues, la moitie au moins */
+    check(every, "T20 toutes les valeurs de -20 a +20 sortent, sans en negliger aucune");
+    int differ_idx = 0;
+    for (uint32_t d = J; d < J + 400; d++) differ_idx += sched_offset(&seed_a, d, 0, 20) != sched_offset(&seed_a, d, 1, 20);
+    check(differ_idx * 10 > 400 * 9, "T20 deux programmes le meme jour : decalages differents (plus de 90 % des jours)");
+    sched_prog_t v20 = prog(SCHED_ALL_DAYS, 7, 30, SCHED_UP, true);
+    int moved_b = 0;
+    for (uint32_t d = J; d < J + 30; d++)
+        moved_b += sched_minute_for(&v20, 0, d, &away, &seed_a) != sched_minute_for(&v20, 0, d, &away, &seed_b);
+    check(moved_b > 20, "T20 l'heure du jour d'un programme « varier » change avec la graine (plus de 20 jours sur 30)");
 
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTout passe\n", g_fail);
     return g_fail ? 1 : 0;

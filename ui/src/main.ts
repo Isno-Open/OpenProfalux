@@ -1,6 +1,8 @@
 import { createApp } from 'vue';
-import './styles/tokens.css';
-import './styles/base.css';
+// La charte et la mise en page communes aux interfaces ISNO (isno-ui, ui/shared), puis ce qui est propre au projet.
+import '#isno-ui/styles/tokens.css';
+import '#isno-ui/styles/base.css';
+import './styles/bands.css';
 import App from './App.vue';
 
 createApp(App).mount('#app');

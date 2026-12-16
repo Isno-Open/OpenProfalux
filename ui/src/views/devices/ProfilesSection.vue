@@ -2,10 +2,10 @@
 // Appareils › Profils : les profils livres (on en derive) et ceux de l'utilisateur (on les modifie, on les supprime),
 // docs/PROFILES.md, section 5. La suite de l'adresse choisit l'ecran : la liste, ou l'editeur (PROFILE_ACTION).
 import { computed, ref } from 'vue';
-import OpCard from '../../components/base/OpCard.vue';
-import OpBadge from '../../components/base/OpBadge.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 import ProfileEditor from './ProfileEditor.vue';
 import { route, navigate } from '../../router';
 import api from '../../api/index';

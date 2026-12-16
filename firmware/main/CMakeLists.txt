@@ -141,6 +141,7 @@ idf_component_register(
         "${CATALOG_OUT}"
     REQUIRES
         nvs_flash
+        bootloader_support   # bootloader_random_enable : graine des horaires, tiree avant le Wi-Fi (sched_task.c)
         spiffs
         esp_wifi
         esp_netif

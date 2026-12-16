@@ -12,12 +12,12 @@ import {
   BUTTON, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TONE, WEEKDAYS_MASK,
   type SchedAction, type TargetKind, type Tone,
 } from '../domain';
-import OpCard from '../components/base/OpCard.vue';
-import OpField from '../components/base/OpField.vue';
-import OpSwitch from '../components/base/OpSwitch.vue';
-import OpButton from '../components/base/OpButton.vue';
-import OpStatline from '../components/base/OpStatline.vue';
-import OpChip from '../components/base/OpChip.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpChip from '#isno-ui/components/OpChip.vue';
 
 const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 const DAY_NAMES = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];

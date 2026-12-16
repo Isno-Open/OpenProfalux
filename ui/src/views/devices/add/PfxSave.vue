@@ -6,7 +6,7 @@ import { refresh, toast } from '../../../store';
 import { hasComma, nameMax, nameTooLong, nameTooLongText, type ProfileView } from '../../../profiles';
 import api from '../../../api/index';
 import { BUTTON } from '../../../domain';
-import OpButton from '../../../components/base/OpButton.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
 import { dropDraft, read } from './pfx-session';
 
 defineProps<{ profile: ProfileView }>();

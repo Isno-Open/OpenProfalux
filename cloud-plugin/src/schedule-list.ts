@@ -22,6 +22,7 @@
 // efface les programmes. writeList refuse donc d'ecrire sur une liste perimee, et le dit ; le firmware, lui,
 // refuse un sched/set dont la generation n'est pas la sienne (changement arrive entre la lecture et l'envoi).
 import { FACT, LIST_FIELD, WEEKDAY_PRESET, type BoxListDecl, type Fact, type FamilyCommand, type ListChoiceOption, type ListItem, type ListValue } from "../opencloudapp/server/src/family-contract.js";
+import { FEATURE } from "./features.js";
 import { DEVICE_ROLE, SCHED_ACTION, SCHED_ACTION_TEXT, SCHED_GENERATION_FIELD, SCHED_JITTER, SCHED_LIST_PAYLOAD_MAX, SCHED_MAX, SCHED_POS_MAX, SCHED_TARGET_KIND, SCHED_TOPIC, SHUTTER_TYPE } from "./sched.generated.js";
 
 /** Texte affiche : en francais, y compris dans le champ `en` que le contrat exige (comme schedules.ts). */
@@ -73,6 +74,8 @@ const PROGRAMMABLE: readonly TargetKind[] = [SCHED_TARGET_KIND.shutter, SCHED_TA
  *  le boitier coche quand sa simulation de presence est active et que le schema ne peut pas faire dependre. */
 export const SCHED_LIST = {
   id: SCHED_LIST_ID, label: fr("Horaires"), addLabel: fr("Ajouter un programme"), max: SCHED_MAX, enabled: LIST_KEY.enabled,
+  // un boitier d'avant les horaires garde l'onglet, qui dit la version requise au lieu d'un editeur vide
+  requires: FEATURE.schedules,
   hint: fr("Les programmes horaires de ce boîtier. Ils tournent dans le boîtier, même sans internet. Un portail ne se programme pas."),
   fields: [
     { kind: LIST_FIELD.toggle, key: LIST_KEY.enabled, label: fr("Actif") },

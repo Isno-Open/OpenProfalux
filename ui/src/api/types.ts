@@ -4,7 +4,8 @@
 import type { Command, Flag, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
-export interface OkReply { ok?: number; err?: string }
+import type { OkReply } from '#isno-ui/lib/http';
+export type { OkReply };
 
 export interface Session { protected: boolean; authed: boolean }
 

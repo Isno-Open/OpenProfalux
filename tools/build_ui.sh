@@ -10,6 +10,26 @@
 set -e
 NODE_IMAGE=node:22.23.3-alpine
 cd "$(dirname "$0")/.."
+# Les composants communs (isno-ui) sont un sous-module git : un clone sans --recurse-submodules ne les a pas.
+if [ ! -f ui/shared/src/kinds.ts ]; then
+  echo "build_ui.sh : ui/shared (isno-ui) est vide. Recuperer le sous-module : git submodule update --init ui/shared" >&2
+  exit 1
+fi
+# Present ne suffit pas : un sous-module reste sur un ancien commit apres un git pull ou un changement de branche,
+# et l'interface se construit alors sans erreur avec d'autres composants que ceux que le depot epingle.
+# git submodule status ecrit un espace en tete quand le commit est le bon, + quand il differe, - quand il manque,
+# U en cas de conflit : tout ce qui n'est pas l'espace est refuse. Hors d'un depot git (archive), rien a comparer.
+if command -v git >/dev/null 2>&1 && git rev-parse --git-dir >/dev/null 2>&1; then
+  shared_status="$(git submodule status ui/shared)"
+  case "$shared_status" in
+    " "*) ;;
+    *)
+      echo "build_ui.sh : ui/shared (isno-ui) n'est pas au commit que le depot epingle ($shared_status)." >&2
+      echo "Le remettre au bon commit : git submodule update --init ui/shared" >&2
+      exit 1
+      ;;
+  esac
+fi
 if command -v npm >/dev/null 2>&1; then
   (cd ui && npm ci --no-audit --no-fund && npm run build)
 elif command -v docker >/dev/null 2>&1; then

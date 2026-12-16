@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Les radios declarees par la carte : bande, frequence d'ecoute, role, detectee ou absente. Une carte bi-radio
 // dont une puce manque affiche la ligne en rouge : c'est un diagnostic.
-import OpBadge from '../base/OpBadge.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
 import { mhz } from '../../profiles';
 import type { RadioDetail } from '../../api/types';
 import { TONE } from '../../domain';

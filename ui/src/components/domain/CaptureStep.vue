@@ -16,9 +16,9 @@ import { isOtherRemote, type CaptureRequest } from '../../api/real';
 import {
   BUTTON, DEVICE_TYPE, FAILURE, FLOW, NEW_DEVICE, OUT_OF_BAND, OUT_OF_BAND_TEXT, SECTION, TAB, TONE, type Command, type Tone,
 } from '../../domain';
-import OpField from '../base/OpField.vue';
-import OpButton from '../base/OpButton.vue';
-import OpStatline from '../base/OpStatline.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 import ChipPicker from './ChipPicker.vue';
 import CaptureSlots, { type CaptureAction } from './CaptureSlots.vue';
 import TxParamsPanel from './TxParamsPanel.vue';

@@ -5,8 +5,8 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { BUTTON, TONE } from '../../../domain';
 import type { ProcedureStep } from '../../../lib/procedure';
-import OpButton from '../../../components/base/OpButton.vue';
-import OpStatline from '../../../components/base/OpStatline.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 
 const props = defineProps<{ step: ProcedureStep; deadline: number; current: boolean; canRetry: boolean }>();
 const emit = defineEmits<{ done: []; retry: [] }>();

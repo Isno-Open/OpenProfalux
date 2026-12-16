@@ -25,5 +25,11 @@
     "typescript": "6.0.3",
     "vite": "8.3.5",
     "vue-tsc": "3.3.14"
+  },
+  "imports": {
+    "#isno-ui/components/*": "./shared/src/components/*",
+    "#isno-ui/styles/*": "./shared/src/styles/*",
+    "#isno-ui/lib/*": "./shared/src/lib/*.ts",
+    "#isno-ui/*": "./shared/src/*.ts"
   }
 }

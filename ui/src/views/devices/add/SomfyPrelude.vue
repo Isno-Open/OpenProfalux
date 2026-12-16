@@ -7,9 +7,9 @@ import { state, refresh } from '../../../store';
 import { hasComma, nameMax, nameTooLong, nameTooLongText, type ProfileView } from '../../../profiles';
 import api from '../../../api/index';
 import { BUTTON, TONE } from '../../../domain';
-import OpField from '../../../components/base/OpField.vue';
-import OpButton from '../../../components/base/OpButton.vue';
-import OpStatline from '../../../components/base/OpStatline.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 import { address, created, createdWith, message, name, startOver } from './somfy-session';
 
 const props = defineProps<{ profile: ProfileView }>();

@@ -4,13 +4,13 @@
 // REMPLACE. Deux modes : des champs, ou le JSON tel qu'il sera enregistre (pour le copier, le coller, l'importer).
 // C'est le boitier qui decide : il controle le profil et dit pourquoi il le refuse.
 import { computed, reactive, ref } from 'vue';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpSelect from '../../components/base/OpSelect.vue';
-import OpSwitch from '../../components/base/OpSwitch.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import OpSubtabs from '../../components/base/OpSubtabs.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpSubtabs from '#isno-ui/components/OpSubtabs.vue';
 import api from '../../api/index';
 import { state, reloadUserProfiles, toast } from '../../store';
 import { frameBitsOf, profileById, txFields, types, typeView, mhz, type TxField } from '../../profiles';

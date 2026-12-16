@@ -5,12 +5,12 @@ import { useConfig } from '../../config';
 import { state, toast } from '../../store';
 import api from '../../api/index';
 import { BUTTON, TONE } from '../../domain';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpSwitch from '../../components/base/OpSwitch.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import SignalBars from '../../components/domain/SignalBars.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import SignalBars from '#isno-ui/components/SignalBars.vue';
 
 const DEFAULT_HOST = 'openprofalux';
 const DEFAULT_NAMES = [DEFAULT_HOST, 'volet_test'];

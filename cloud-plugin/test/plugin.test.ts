@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import plugin, { family, read, command, configure, ACTION_PAYLOAD } from "../src/index.js";
-import { kindsOf as kindsFrom, iconOf } from "../scripts/gen-kinds.js";
+import { kindsOf as kindsFrom, iconOf, readSprite as readSpriteFrom } from "../scripts/gen-kinds.js";
 import { asIcon } from "@isno-open/plugin-host";
 import { REMOTE_KIND } from "../src/remotes.js";
 import { SCHED_KIND, SCHED_DEVICE, SCHED_PATH } from "../src/schedules.js";
@@ -32,7 +32,7 @@ const REAL: readonly [string, string][] = [
 const here = dirname(fileURLToPath(import.meta.url));
 const profiles = (): unknown => JSON.parse(readFileSync(join(here, "../../../firmware/main/web/profiles.json"), "utf8"));
 /** La planche d'icones du boitier, et les types engendres avec elle. */
-const readSprite = (): string => readFileSync(join(here, "../../../ui/src/assets/icons.svg.txt"), "utf8");
+const readSprite = (): string => readSpriteFrom(join(here, "../../.."));
 const kindsOf = (src: unknown): unknown[] => kindsFrom(src, readSprite());
 
 test("la famille passe la verification du portail, et le plugin la declare", () => {

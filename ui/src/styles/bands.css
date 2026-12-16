@@ -1,0 +1,4 @@
+/* Les couleurs propres a OpenProfalux, en plus de la charte commune (isno-ui, ui/shared/src/styles/tokens.css) :
+   celle de chaque bande radio (tuiles de marque), a part des couleurs d'etat, meme si le 433 en reprend la teinte. */
+:root{--band-868:#3d8bff; --band-433:#ffb547}
+:root[data-theme="light"]{--band-868:#1d6fe0; --band-433:#9a6b00}
