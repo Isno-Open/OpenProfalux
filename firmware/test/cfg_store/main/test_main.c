@@ -627,7 +627,7 @@ int main(void) {
                     cJSON_DeleteItemFromObject(dup, "models");
                     /* Un portail KeeLoq a trois boutons : le pas a pas du type ne s'emet pas par un protocole a codes
                      * (catalog.c, pad_fits_encoder), le profil declare donc ses boutons */
-                    cJSON_AddItemToObject(dup, "buttons", cJSON_Parse("[{\"id\":\"up\",\"command\":\"up\"},{\"id\":\"stop\",\"command\":\"stop\"},{\"id\":\"down\",\"command\":\"down\"}]"));
+                    cJSON_AddItemToObject(dup, "buttons", cJSON_Parse("[{\"id\":\"up\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}},{\"id\":\"stop\",\"command\":\"stop\",\"position\":{\"row\":0,\"col\":1}},{\"id\":\"down\",\"command\":\"down\",\"position\":{\"row\":0,\"col\":2}}]"));
                     cJSON_AddItemToArray(cJSON_GetObjectItem(doc, "profiles"), dup);
                 }
                 char *js = doc ? cJSON_PrintUnformatted(doc) : NULL;

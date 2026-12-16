@@ -30,11 +30,17 @@ const BAND = { mhz433: '433', mhz868: '868', unknown: '915' };
 const MODULATION = { ook: 'OOK', fsk: '2-FSK' };
 const PROTOCOL = { profalux: 'profalux', came: 'came' };
 const BRAND = { came: 'CAME', somfy: 'Somfy RTS' };
-const PROFILE = { eveno: 'eveno-enrol' };
+const PROFILE = { eveno: 'eveno-enrol', remote433: 'remote-copy-433' };
+/* Le type des telecommandes a boutons : leurs profils de base (une par bande) partagent la bande et le protocole
+ * des portails CAME, mais ne se proposent que sur l'ecran de leur type. */
+const TYPE = { remote: 'telecommande' };
 /* Les traits, par leur chemin dans le profil resolu (catalogue, bloc traits). */
 const TRAIT = { add: 'add', protocol: 'protocol', band: 'radio.band', modulation: 'radio.modulation' };
 
-const brands = (r) => r.proposed.map((c) => c.profile.brand).sort();
+/* Les propositions pour un volet ou un portail. Comme l'interface (DetectProposal.vue), qui limite la proposition
+ * aux profils du type choisi : une telecommande a boutons ne se propose pas pour un volet. */
+const devices = (r) => r.proposed.filter((c) => !(c.profile.types ?? []).includes(TYPE.remote));
+const brands = (r) => devices(r).map((c) => c.profile.brand).sort();
 const isRanked = (r, brand) => r.ranked.some((c) => c.profile.brand === brand);
 const byId = (id) => resolveProfiles(DOC).find((p) => p.id === id);
 
@@ -68,16 +74,21 @@ test('bande 433 seule : CAME et Somfy proposes, utilisateur choisit', () => {
 
 test('bande 433 + protocole came : CAME seul, Somfy ecarte', () => {
   const r = rankProfiles({ [TRAIT.band]: BAND.mhz433, [TRAIT.protocol]: PROTOCOL.came }, DOC);
-  assert.equal(r.confident, true);
-  assert.equal(r.proposed[0].profile.brand, BRAND.came);
+  assert.deepEqual([...new Set(brands(r))], [BRAND.came]);
   assert.equal(isRanked(r, BRAND.somfy), false);
 });
 
 test('bande 868 : toute la famille KeeLoq proposee', () => {
   const r = rankProfiles({ [TRAIT.band]: BAND.mhz868 }, DOC);
   const keeloq = resolveProfiles(DOC).filter((p) => p.protocol === PROTOCOL.profalux);
-  assert.equal(r.proposed.length, keeloq.length);
+  assert.equal(devices(r).length, keeloq.length);
   assert.ok(r.proposed.every((c) => c.profile.radio.band === BAND.mhz868));
+});
+
+test('bande 433 : la telecommande a boutons de cette bande est proposee aussi, pour son propre type', () => {
+  const r = rankProfiles({ [TRAIT.band]: BAND.mhz433 }, DOC);
+  assert.ok(r.proposed.some((c) => c.profile.id === PROFILE.remote433));
+  assert.ok(r.proposed.filter((c) => (c.profile.types ?? []).includes(TYPE.remote)).every((c) => c.profile.radio.band === BAND.mhz433));
 });
 
 test('bande inconnue : aucune proposition forcee', () => {

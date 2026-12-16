@@ -1045,13 +1045,18 @@ static void end_of_travel(volet_t *v) {
     v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; radio_pause_rx(false);
 }
 /* Un appui : emet la trame du bouton pas a pas, avance le cycle et suit ce que fait le portail. false si rien
- * n'est parti. Le bouton pas a pas porte toutes les commandes de son cycle : sa trame est celle d'ouvrir. */
+ * n'est parti. La trame est celle que ce bouton a captee (sa cle de capture : `up` pour le portail d'avant), pas
+ * celle du bouton qui porte la commande d'ouvrir : un profil peut avoir un pas a pas ET un bouton Ouvrir a part. */
 static bool step_press_once(volet_t *v, const catalog_cycle_t *c) {
     /* Le mouvement en cours avance jusqu'a cet appui (la boucle de suivi a pu ne pas encore passer). S'il a atteint
      * sa butee, la carte a deja saute le stop. */
     if (integrate_move(v, esp_timer_get_time())) end_of_travel(v);
     radio_pause_rx(true);   /* comme start_move : l'ecoute ne doit pas bloquer le TX */
-    if (!emit_cmd(v, CAT_CMD_UP)) { radio_pause_rx(false); return false; }
+    const catalog_button_t *sb = catalog_pad_step_button(v->central ? NULL : cfg_device_pad(v));
+    if (!sb || !cfg_device_is_replay(v) || !rejeu_emit(v, catalog_button_capture(sb))) {
+        ESP_LOGW(TAG, "'%s' : pas de bouton pas a pas capture, appui refuse", v->id);
+        radio_pause_rx(false); return false;
+    }
     uint8_t n = step_next_of(v, c);
     const int a = step_press(c, &n);
     v->step_next = n; s_pos_dirty = true;   /* retenir la position du cycle au redemarrage */
@@ -1455,6 +1460,20 @@ static void announce_extra_at(int i) {
     free(pl);
 }
 
+/* Efface la decouverte HA des boutons pulse d'un appareil, ceux de son pave ACTUEL (announce_buttons). Appelee
+ * aussi avant qu'un profil change de pave : ses anciens boutons ne restent pas dans Home Assistant (l'annonce
+ * qui suit republie ceux qui restent ; pub_defer garde le dernier message d'un topic). Sous LOCK. */
+static void clear_buttons(const volet_t *v, const char *slug) {
+    const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
+    for (int i = 0; pad && i < pad->count; i++) {
+        const catalog_button_t *b = catalog_pad_button(pad, i);
+        if (b->command != CATALOG_BTN_PULSE) continue;
+        char btopic[160];
+        snprintf(btopic, sizeof btopic, "homeassistant/%s/openprofalux_%s_%s/config", catalog_component_name(CAT_COMPONENT_BUTTON), slug, b->id);
+        pub_defer(btopic, "", 0, 1);
+    }
+}
+
 /* Efface la decouverte HA d'un cover : payload retenu vide sur le topic de config (HA
  * retire alors l'entite) + ses topics d'etat/position/attrs. Sans ca, un volet supprime reste
  * affiche dans Home Assistant (le discovery retenu survit) et sur le portail cloud (attrs retenu,
@@ -1467,15 +1486,7 @@ static void clear_one(volet_t *v) {
         snprintf(topic, sizeof(topic), "homeassistant/%s/openprofalux_%s/config", catalog_component_name((catalog_component_t)c), slug);
         pub_defer(topic, "", 0, 1);   /* vide + retenu -> HA retire l'entite */
     }
-    /* Ses boutons pulse, ceux de son pave actuel (announce_buttons) */
-    const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
-    for (int i = 0; pad && i < pad->count; i++) {
-        const catalog_button_t *b = catalog_pad_button(pad, i);
-        if (b->command != CATALOG_BTN_PULSE) continue;
-        char btopic[160];
-        snprintf(btopic, sizeof btopic, "homeassistant/%s/openprofalux_%s_%s/config", catalog_component_name(CAT_COMPONENT_BUTTON), slug, b->id);
-        pub_defer(btopic, "", 0, 1);
-    }
+    clear_buttons(v, slug);
     snprintf(topic, sizeof(topic), "openprofalux/cover/%s/state", slug);
     pub_defer(topic, "", 0, 1);
     snprintf(topic, sizeof(topic), "openprofalux/cover/%s/position", slug);
@@ -2878,8 +2889,16 @@ int shutters_user_profile_save(const char *profile_json, const char **why) {
         cJSON_ArrayForEach(e, list) { if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id")) ?: "", id)) at = i; i++; }
         if (at >= 0) cJSON_ReplaceItemInArray(list, at, prof); else cJSON_AddItemToArray(list, prof);
         prof = NULL;   /* appartient a la liste */
+        /* les boutons des appareils de ce profil, avant que son pave change : l'annonce qui suit remet ceux qui restent */
+        for (int k = 0; k < s_nvolets; k++) {
+            if (strcmp(s_volets[k].profile, id)) continue;
+            char slug[SH_ID_LEN];
+            slugify(slug, sizeof slug, s_volets[k].id);
+            clear_buttons(&s_volets[k], slug);
+        }
         rc = user_profiles_replace(list, old, id);
-        if (rc == 0) for (int k = 0; k < s_nvolets; k++) if (!strcmp(s_volets[k].profile, id)) announce_one(&s_volets[k]);   /* il suit son profil */
+        /* il suit son profil ; refuse, l'ancien pave est revenu et se reannonce (ses boutons viennent d'etre effaces) */
+        for (int k = 0; k < s_nvolets; k++) if (!strcmp(s_volets[k].profile, id)) announce_one(&s_volets[k]);
     }
     UNLOCK();
     pub_flush();

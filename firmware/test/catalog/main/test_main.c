@@ -169,7 +169,7 @@ int main(int argc, char **argv) {
     refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"x\",\"command\":\"step\",\"cycle\":[\"up\",\"ouvre\"]}]}}}", "cycle : commande inconnue", "R17 cycle d'une commande inconnue");
     refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"x\",\"command\":\"step\",\"cycle\":[\"up\",\"stop\",\"down\",\"stop\",\"up\"],\"press_gap_ms\":1000}]}}}", "cycle trop long", "R18 cycle plus long que le lecteur");
     refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"x\",\"command\":\"step\",\"cycle\":[\"up\",\"down\"]}]}}}", "sans cycle ou sans press_gap_ms", "R19 bouton pas a pas sans delai");
-    refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"x\",\"command\":\"step\",\"cycle\":[\"up\",\"down\"],\"press_gap_ms\":1000},{\"id\":\"y\",\"command\":\"step\",\"cycle\":[\"up\",\"down\"],\"press_gap_ms\":1000}]}}}", "deux boutons pas a pas", "R20 deux boutons pas a pas");
+    refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"x\",\"command\":\"step\",\"cycle\":[\"up\",\"down\"],\"press_gap_ms\":1000,\"position\":{\"row\":0,\"col\":0}},{\"id\":\"y\",\"command\":\"step\",\"cycle\":[\"up\",\"down\"],\"press_gap_ms\":1000}]}}}", "deux boutons pas a pas", "R20 deux boutons pas a pas");
     refused("{\"protocols\":{},\"types\":{\"a\":{\"entity\":{\"component\":\"light\",\"device_class\":\"shutter\"}}}}", "entity.component inconnu", "R21 famille d'entite que ce firmware n'annonce pas");
     refused("{\"protocols\":{},\"types\":{\"a\":{\"entity\":{\"component\":\"cover\",\"device_class\":\"lumiere\"}}}}", "entity.device_class inconnue", "R22 classe d'entite inconnue");
     refused("{\"protocols\":{},\"types\":{\"a\":{}}}", "entity.component inconnu", "R23 type sans entite");
@@ -461,13 +461,27 @@ int main(int argc, char **argv) {
         catalog_load_user("[]", true, err, sizeof err);
         refused("{\"protocols\":{},\"types\":{\"a\":{\"entity\":{\"component\":\"" BUTTON_COMPONENT "\",\"device_class\":\"gate\"}}}}",
                 "la famille button n'en a pas", "B20 une classe sur la famille button");
-        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"commands\":{\"up\":{},\"stop\":{},\"down\":{}},\"buttons\":[{\"id\":\"up\",\"command\":\"up\"}]}}}",
+        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"commands\":{\"up\":{},\"stop\":{},\"down\":{}},\"buttons\":[{\"id\":\"up\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}}]}}}",
                 "une commande du type", "B21 un type dont les boutons ne portent pas ce qu'il exige");
-        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"up\",\"command\":\"up\"},{\"id\":\"haut\",\"command\":\"up\"}]}}}",
+        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"up\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}},{\"id\":\"haut\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":1}}]}}}",
                 "deux boutons pour la meme commande", "B22 deux boutons pour une commande");
-        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"up\",\"command\":\"up\"},{\"id\":\"x\",\"command\":\"down\",\"capture\":\"up\"}]}}}",
+        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"up\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}},{\"id\":\"x\",\"command\":\"down\",\"capture\":\"up\",\"position\":{\"row\":0,\"col\":1}}]}}}",
                 "meme cle", "B23 deux boutons qui rangeraient leur trame sous la meme cle");
         CHECK(catalog_load(real, err, sizeof err) == 0, "B24 relu entier apres les refus");
+        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"pulse\",\"label\":\"A\"}"), "position", "B25 un bouton sans place sur la grille");
+        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"pulse\",\"label\":\"A\",\"position\":{\"row\":-1,\"col\":0}}"), "position", "B25b une place hors de la grille");
+        {
+            /* un pas a pas ET un bouton Ouvrir a part : le pas a pas garde sa propre trame (catalog_pad_step_button) */
+            CHECK(catalog_load_user("[{\"id\":\"t\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"buttons\":["
+                                    "{\"id\":\"ouvrir\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":1}},"
+                                    "{\"id\":\"main\",\"command\":\"step\",\"cycle\":[\"up\",\"stop\",\"down\",\"stop\"],\"press_gap_ms\":3000,\"position\":{\"row\":0,\"col\":0}}]}]",
+                                    true, err, sizeof err) == 0, "B26 un portail avec un pas a pas et un bouton Ouvrir");
+            const catalog_profile_t *t = catalog_profile("t");
+            const catalog_button_t *sb = t ? catalog_pad_step_button(&t->pad) : NULL;
+            CHECK(sb && !strcmp(sb->id, "main") && !strcmp(catalog_button_capture(sb), "main"),
+                  "B26b le pas a pas emet SA trame (main), pas celle du bouton Ouvrir");
+            catalog_load_user("[]", true, err, sizeof err);
+        }
     }
 
     free(real);

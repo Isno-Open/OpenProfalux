@@ -280,6 +280,10 @@ static int read_pad(const cJSON *arr, bool defaults, catalog_pad_t *out, char *e
             if (!out->step.len || gap < 0) return fail(err, errlen, "bouton pas a pas sans cycle ou sans press_gap_ms", id);
             out->step.press_gap_ms = (uint16_t)gap;
         } else return fail(err, errlen, "bouton de commande inconnue", id);
+        /* sa place sur la grille du pave : l'interface le dessine la, et ne sait rien faire d'un bouton sans place */
+        const cJSON *pos = cJSON_GetObjectItemCaseSensitive(b, "position");
+        if (!cJSON_IsObject(pos) || int_in(pos, "row", 0, CATALOG_BUTTONS_MAX - 1) < 0 || int_in(pos, "col", 0, CATALOG_BUTTONS_MAX - 1) < 0)
+            return fail(err, errlen, "position {row, col} absente ou hors 0..11", id);
     }
     /* Une commande du cycle qu'aucun bouton ne porte en propre passe par le bouton pas a pas */
     for (int i = 0; i < out->count; i++) {
@@ -288,6 +292,14 @@ static int read_pad(const cJSON *arr, bool defaults, catalog_pad_t *out, char *e
     }
     s_n_buttons += out->count;
     return 0;
+}
+
+const catalog_button_t *catalog_pad_step_button(const catalog_pad_t *pad) {
+    for (int i = 0; pad && i < pad->count; i++) {
+        const catalog_button_t *b = catalog_pad_button(pad, i);
+        if (b && b->command == CATALOG_BTN_STEP) return b;
+    }
+    return NULL;
 }
 
 /* Un pave convient a un type : il porte chaque commande que le type exige ; un type de la famille button n'a que des

@@ -202,6 +202,8 @@ int catalog_builtin_count(void);
 bool catalog_encoder_captures(catalog_encoder_t enc);
 /* Le protocole d'un encodeur, NULL si le catalogue n'est pas lu ou ne le declare pas. */
 const catalog_protocol_t *catalog_protocol(catalog_encoder_t enc);
+/* Le bouton pas a pas d'un pave, NULL s'il n'en a pas. */
+const catalog_button_t *catalog_pad_step_button(const catalog_pad_t *pad);
 /* Code d'une commande pour un encodeur, CATALOG_NO_CODE si aucun. */
 int catalog_code(catalog_encoder_t enc, catalog_cmd_t cmd);
 /* Commande d'un nom (« up », « stop »...), -1 si inconnu. */
