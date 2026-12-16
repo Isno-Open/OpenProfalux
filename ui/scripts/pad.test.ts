@@ -2,7 +2,7 @@
 // mesure comme le firmware le mesure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PAD_COLUMNS, devicePad, labelTooLong, missingCommands, nextButtonId, padSource, samePlace, stepTemplate } from '../src/lib/pad.ts';
+import { PAD_COLUMNS, devicePad, labelTooLong, missingCommands, nextButtonId, profileCopyOf, padSource, samePlace, stepTemplate } from '../src/lib/pad.ts';
 import { PAD_LIMITS, type Button } from '../src/api/catalog.generated.ts';
 import { COMMAND } from '../src/domain.ts';
 
@@ -30,10 +30,21 @@ test('pave : le gabarit du pas a pas vient du catalogue, sinon pas de pas a pas'
   assert.deepEqual(stepTemplate([[press('a')], [step]]), { cycle: ['up', 'down'], press_gap_ms: 1234 });
 });
 
-test("pave : un id libre ne reprend pas celui d'un bouton present, meme apres un retrait", () => {
-  assert.equal(nextButtonId([]), 'b1');
-  assert.equal(nextButtonId([press('b1'), press('b3')]), 'b2');
-  assert.equal(nextButtonId([press('b1'), press('b2')]), 'b3');
+test("pave : un id neuf ne reprend jamais celui d'un bouton present, ni d'un retire", () => {
+  const first = nextButtonId([], 1000);
+  assert.match(first, /^b[a-z0-9]+$/);
+  assert.notEqual(nextButtonId([press(first)], 1000), first, 'pris : le suivant');
+  /* retirer b(1000) puis ajouter plus tard : l'instant a avance, l'id aussi */
+  assert.notEqual(nextButtonId([], 2000), first);
+  assert.ok(nextButtonId([], 36 ** 9).length <= 15, 'tient dans les 15 caracteres du firmware');
+});
+
+test("pave : recopier un pave de type garde la cle de capture comme id, sans `capture`", () => {
+  const typePad: Button[] = [{ id: 'main', command: COMMAND.step, capture: COMMAND.up, cycle: ['up', 'down'], press_gap_ms: 1, position: { row: 0, col: 0 } }];
+  const copy = profileCopyOf(typePad);
+  assert.equal(copy[0]?.id, COMMAND.up, 'la trame captee sous up reste celle de ce bouton');
+  assert.equal(copy[0]?.capture, undefined, 'un profil ne declare pas capture');
+  assert.equal(profileCopyOf([press('a')])[0]?.id, 'a');
 });
 
 test('pave : un nom se mesure en octets, comme le lecteur du firmware', () => {

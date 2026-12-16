@@ -318,7 +318,20 @@ static volet_t *get_or_create(const char *id) {
 static const catalog_profile_t *profile_of(const volet_t *v) { return catalog_profile(v->profile); }
 /* Encodeur et profil d'un appareil : cfg_model.c (cfg_device_encoder, cfg_device_assign_profile), ou le
  * banc cfg_store les eprouve. Sous LOCK. */
-static const catalog_profile_t *assign_profile(volet_t *v, const char *wanted) { return cfg_device_assign_profile(v, wanted); }
+/* Les ids des boutons pulse d'un appareil a un instant : pour retirer de Home Assistant ceux qu'un changement de
+ * pave fait disparaitre (leur annonce est retenue : sans effacement, l'entite resterait, ses appuis refuses). */
+struct pulse_ids { char id[CATALOG_BUTTONS_MAX][CATALOG_BUTTON_ID_MAX]; int n; };
+static void buttons_snapshot(const volet_t *v, struct pulse_ids *out);
+static void clear_dropped_buttons(const volet_t *v, const struct pulse_ids *before);
+/* Changer de profil change le pave : les boutons pulse qu'il n'a plus quittent Home Assistant (l'annonce qui suit
+ * ne parle que de ceux qui restent). */
+static const catalog_profile_t *assign_profile(volet_t *v, const char *wanted) {
+    struct pulse_ids before;
+    buttons_snapshot(v, &before);
+    const catalog_profile_t *p = cfg_device_assign_profile(v, wanted);
+    clear_dropped_buttons(v, &before);
+    return p;
+}
 
 /* nom volet -> slug HA-safe ([a-zA-Z0-9_-]) : espaces/accents interdits dans les topics
  * (decouverte HA ET command/state), sinon commandes/decouverte cassees. */
@@ -1237,7 +1250,7 @@ static void publish_volet_state(volet_t *v) {
     /* identifiant stable : un volet cree a l'instant, pas encore enregistre, le recoit ici */
     if (!v->uid[0]) cfg_model_ensure_uids(&s_model);
     /* positionnel = position publiee (meme regle que ci-dessous et que la decouverte HA) */
-    /* ses boutons pulse : le portail cloud en fait des boutons (parite avec Home Assistant) */
+    /* ses boutons pulse, publies pour le portail cloud (il ne les montre pas encore : voir le plugin) */
     int n_press = 0;
     const catalog_pad_t *pad = cfg_device_pad(v);
     for (int i = 0; pad && i < pad->count && n_press < CATALOG_BUTTONS_MAX; i++) {
@@ -1470,6 +1483,27 @@ static void clear_buttons(const volet_t *v, const char *slug) {
         if (b->command != CATALOG_BTN_PULSE) continue;
         char btopic[160];
         snprintf(btopic, sizeof btopic, "homeassistant/%s/openprofalux_%s_%s/config", catalog_component_name(CAT_COMPONENT_BUTTON), slug, b->id);
+        pub_defer(btopic, "", 0, 1);
+    }
+}
+
+static void buttons_snapshot(const volet_t *v, struct pulse_ids *out) {
+    memset(out, 0, sizeof *out);
+    const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
+    for (int i = 0; pad && i < pad->count && out->n < CATALOG_BUTTONS_MAX; i++) {
+        const catalog_button_t *b = catalog_pad_button(pad, i);
+        if (b->command == CATALOG_BTN_PULSE) snprintf(out->id[out->n++], CATALOG_BUTTON_ID_MAX, "%s", b->id);
+    }
+}
+static void clear_dropped_buttons(const volet_t *v, const struct pulse_ids *before) {
+    const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
+    char slug[SH_ID_LEN];
+    slugify(slug, sizeof slug, v->id);
+    for (int k = 0; k < before->n; k++) {
+        const catalog_button_t *b = catalog_pad_button(pad, catalog_pad_find(pad, before->id[k]));
+        if (b && b->command == CATALOG_BTN_PULSE) continue;   /* toujours la : l'annonce le garde */
+        char btopic[160];
+        snprintf(btopic, sizeof btopic, "homeassistant/%s/openprofalux_%s_%s/config", catalog_component_name(CAT_COMPONENT_BUTTON), slug, before->id[k]);
         pub_defer(btopic, "", 0, 1);
     }
 }
@@ -2667,9 +2701,13 @@ static cJSON *status_device_json(const volet_t *v) {
         cJSON *rc = cJSON_AddObjectToObject(o, "rejeu_cmds");
         cJSON *rj = v->rejeu ? cJSON_Parse(v->rejeu) : NULL;
         if (rj) {
-            for (const char *const *c = (const char *[]){ "up", "stop", "down", NULL }; *c; c++) {
-                const char *s = cJSON_GetStringValue(cJSON_GetObjectItem(rj, *c));
-                if (s && *s) cJSON_AddBoolToObject(rc, *c, true);
+            /* une cle par bouton de son pave (catalog_button_capture : `up` pour le portail d'avant, l'id d'un bouton
+             * pulse) : l'interface juge chaque bouton capte par SA cle, pas seulement les trois commandes */
+            const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
+            for (int i = 0; pad && i < pad->count; i++) {
+                const char *key = catalog_button_capture(catalog_pad_button(pad, i));
+                const char *s = key ? cJSON_GetStringValue(cJSON_GetObjectItem(rj, key)) : NULL;
+                if (s && *s && !cJSON_GetObjectItem(rc, key)) cJSON_AddBoolToObject(rc, key, true);
             }
             cJSON_Delete(rj);
         }
@@ -2889,16 +2927,19 @@ int shutters_user_profile_save(const char *profile_json, const char **why) {
         cJSON_ArrayForEach(e, list) { if (!strcmp(cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(e, "id")) ?: "", id)) at = i; i++; }
         if (at >= 0) cJSON_ReplaceItemInArray(list, at, prof); else cJSON_AddItemToArray(list, prof);
         prof = NULL;   /* appartient a la liste */
-        /* les boutons des appareils de ce profil, avant que son pave change : l'annonce qui suit remet ceux qui restent */
-        for (int k = 0; k < s_nvolets; k++) {
-            if (strcmp(s_volets[k].profile, id)) continue;
-            char slug[SH_ID_LEN];
-            slugify(slug, sizeof slug, s_volets[k].id);
-            clear_buttons(&s_volets[k], slug);
-        }
+        /* les boutons de CHAQUE appareil avant que le catalogue change : un profil qui derive de celui-ci change de
+         * pave lui aussi. Apres, ceux qui ont disparu quittent Home Assistant. */
+        static struct pulse_ids before[SH_MAX_VOLETS];
+        for (int k = 0; k < s_nvolets; k++) buttons_snapshot(&s_volets[k], &before[k]);
         rc = user_profiles_replace(list, old, id);
-        /* il suit son profil ; refuse, l'ancien pave est revenu et se reannonce (ses boutons viennent d'etre effaces) */
-        for (int k = 0; k < s_nvolets; k++) if (!strcmp(s_volets[k].profile, id)) announce_one(&s_volets[k]);
+        for (int k = 0; k < s_nvolets; k++) clear_dropped_buttons(&s_volets[k], &before[k]);
+        /* il suit son profil ; un appareil d'un profil qui en derive se reannonce si ses boutons ont change (un nom seul
+         * change sur un derive ne se voit pas ici : il suivra a sa prochaine annonce) */
+        if (rc == 0) for (int k = 0; k < s_nvolets; k++) {
+            struct pulse_ids now;
+            buttons_snapshot(&s_volets[k], &now);
+            if (!strcmp(s_volets[k].profile, id) || memcmp(&now, &before[k], sizeof now)) announce_one(&s_volets[k]);
+        }
     }
     UNLOCK();
     pub_flush();

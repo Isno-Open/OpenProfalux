@@ -91,9 +91,12 @@ typedef enum { CAT_COMPONENT_COVER, CAT_COMPONENT_BUTTON, CAT_COMPONENT_COUNT } 
 #define CATALOG_BUTTON_ID_MAX  16   /* identifiant d'un bouton, et cle de sa capture, zero final compris */
 #define CATALOG_BUTTON_LABEL_MAX 24 /* libelle d'un bouton pulse (le nom de son entite Home Assistant), zero final compris */
 /* Ce que fait un bouton, en plus des commandes (catalog_cmd_t) : parcourir un cycle (pas a pas), ou un appui sans etat
- * (« press », entite button de Home Assistant). */
+ * (« pulse », entite button de Home Assistant). */
 #define CATALOG_BTN_STEP  ((int8_t)CAT_CMD_COUNT)
 #define CATALOG_BTN_PULSE ((int8_t)(CAT_CMD_COUNT + 1))
+/* Leur nom dans profiles.json, et sur /api/shutter pour l'appui (shutters.h, CMD_PULSE) : une seule declaration. */
+#define CATALOG_BUTTON_STEP_NAME  "step"
+#define CATALOG_BUTTON_PULSE_NAME "pulse"
 /* Cles du document d'une capture de rejeu qui ne sont pas des boutons (cfg_model.h, REPLAY_KEY_*) : la porteuse, la
  * modulation, la deviation. Un bouton ne peut pas porter ces noms, sa capture les ecraserait. Leur seule definition. */
 #define CATALOG_REPLAY_KEY_FREQ      "f"

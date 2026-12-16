@@ -17,9 +17,9 @@ import { state, reloadUserProfiles, toast } from '../../store';
 import { COMPONENT_BUTTON, catalog, frameBitsOf, profileById, txFields, types, typeView, mhz, type TxField } from '../../profiles';
 import { resolveProfiles } from '../../lib/detection';
 import { PROFILE_ID, TEST_STATUS, contributionText, contributionUrl, isProfileShape, baseValues, idFromName, toDraft, toProfile, type BaseValues, type Buttons, type Draft } from '../../lib/user-profile';
-import { labelTooLong, missingCommands, samePlace, stepTemplate } from '../../lib/pad';
+import { labelTooLong, missingCommands, profileCopyOf, samePlace, stepTemplate } from '../../lib/pad';
 import { PAD_LIMITS, type Button } from '../../api/catalog.generated';
-import { BUTTON, COMMAND, MOVE_COMMANDS, isMoveCommand, CONTRIB_DIR, MODULATION, MODULATIONS_WITH_DEVIATION, PROFILE_ACTION, PROJECT_BRANCH, PROJECT_REPO, TONE, TX_FIELD, type ProfileAction, type TxFieldName } from '../../domain';
+import { BUTTON, COMMAND, MOVE_COMMANDS, PROTOCOL_BUTTONS, isMoveCommand, CONTRIB_DIR, MODULATION, MODULATIONS_WITH_DEVIATION, PROFILE_ACTION, PROJECT_BRANCH, PROJECT_REPO, TONE, TX_FIELD, type ProfileAction, type TxFieldName } from '../../domain';
 import type { Modulation, Profile } from '../../api/catalog.generated';
 
 const props = defineProps<{ action: ProfileAction; target: string }>();
@@ -120,13 +120,14 @@ const effectiveType = computed(() => draft.type ?? base?.type ?? '');
 const typeDef = computed(() => types()[effectiveType.value]);
 const remoteFamily = computed(() => typeDef.value?.entity.component === COMPONENT_BUTTON);
 const protocol = computed(() => (baseProfile?.protocol ? catalog()?.protocols[baseProfile.protocol] : undefined));
-const FIXED = 'fixed' satisfies NonNullable<typeof protocol.value>['buttons'];
+const FIXED = PROTOCOL_BUTTONS.fixed satisfies NonNullable<typeof protocol.value>['buttons'];
 const STEP_LIKE = stepTemplate(Object.values(types()).map(t => t.buttons));
 /* Les comportements qu'un bouton de ce profil peut prendre, avec leur nom a l'ecran. */
 const behaviours = computed<{ value: Button['command']; label: string }[]>(() => {
   const dpad = typeView(effectiveType.value).dpad;
   const move = MOVE_COMMANDS.map(c => ({ value: c, label: dpad[c] }));
-  if (remoteFamily.value) return [{ value: COMMAND.pulse, label: 'Appui' }];
+  /* une telecommande n'a que des appuis, qu'un protocole a codes ne sait pas emettre : rien a proposer */
+  if (remoteFamily.value) return protocol.value?.buttons === FIXED ? [] : [{ value: COMMAND.pulse, label: 'Appui' }];
   if (protocol.value?.buttons === FIXED) return move.filter(m => protocol.value?.commands?.[m.value]);
   return [...move, ...(STEP_LIKE ? [{ value: COMMAND.step, label: 'Pas à pas' }] : []), { value: COMMAND.pulse, label: 'Appui' }];
 });
@@ -136,13 +137,17 @@ const setButtons = (list: Button[]): void => {
   const [first, ...rest] = list;
   draft.buttons = first === undefined ? undefined : [first, ...rest] satisfies Buttons;
 };
-function customiseButtons(): void { setButtons(shownButtons.value.map(b => ({ ...b }))); }
+function customiseButtons(): void { setButtons(profileCopyOf(shownButtons.value)); }
 function inheritButtons(): void { draft.buttons = undefined; }
 const nameOf = (b: Button): string => b.label || behaviours.value.find(x => x.value === b.command)?.label || b.id;
 /* Ce que le pave ne porte pas encore, dit avant d'enregistrer (le boitier refait ces controles). */
 const buttonsProblem = computed(() => {
-  if (!ownButtons.value) return '';
   const list = shownButtons.value, dpad = typeView(effectiveType.value).dpad;
+  if (remoteFamily.value && !behaviours.value.length) return 'Ce protocole n\'émet que ses propres commandes : il ne fait pas une télécommande à boutons.';
+  if (!list.length) return 'Aucun bouton : ajoute ceux de ta télécommande (Modifier les boutons).';
+  if (!ownButtons.value) return '';
+  const odd = list.find(b => !behaviours.value.some(x => x.value === b.command));
+  if (odd) return `« ${nameOf(odd)} » fait quelque chose que ce profil ne sait pas émettre : choisis-lui un autre comportement.`;
   const missing = missingCommands(list, Object.keys(typeDef.value?.commands ?? {}));
   if (missing.length) return `Il manque un bouton pour : ${missing.map(c => (isMoveCommand(c) ? dpad[c] : c)).join(', ')}.`;
   const twice = list.find(b => b.id === samePlace(list));

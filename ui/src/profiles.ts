@@ -4,7 +4,7 @@
 import type { Device } from './api/types';
 import type { AddMethod, Band, Catalog, Command as ButtonCommand, DeviceType, Encoder, Modulation, Profile, Protocol, Radio } from './api/catalog.generated';
 import {
-  BAND, BRAND, COMMAND, DEVICE_TYPE, ENCODER, FIELD_KIND, FLOW, MECHANISM, MOVE_COMMANDS, PROTOCOL, SECTION, TAB, TX_FIELD, isMoveCommand,
+  BAND, BRAND, COMMAND, COMPONENT, DEVICE_TYPE, ENCODER, FIELD_KIND, FLOW, MECHANISM, MOVE_COMMANDS, PROTOCOL, SECTION, TAB, TX_FIELD, isMoveCommand,
   type Command, type FieldKind, type Flow, type Mechanism, type MoveCommand, type TxFieldName,
 } from './domain';
 import { resolveProfiles } from './lib/detection';
@@ -147,7 +147,7 @@ export interface TypeView {
 }
 const DEFAULT_DPAD: Record<MoveCommand, string> = { [COMMAND.up]: 'Montée', [COMMAND.stop]: 'Stop', [COMMAND.down]: 'Descente' };
 /* La famille d'entite d'une telecommande : des boutons, rien d'autre (schema, DeviceType.entity). */
-export const COMPONENT_BUTTON = 'button' satisfies DeviceType['entity']['component'];
+export const COMPONENT_BUTTON = COMPONENT.button satisfies DeviceType['entity']['component'];
 const fallbackPad = (): PadButton[] => MOVE_COMMANDS.map((cmd, col) => ({ id: cmd, cmd, label: DEFAULT_DPAD[cmd], key: cmd, row: 0, col }));
 
 /* Le pave d'un type, ou celui du profil quand il en declare un pour ce type (docs/PROFILES.md, section 5.1). Meme

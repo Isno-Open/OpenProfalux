@@ -470,6 +470,8 @@ int main(int argc, char **argv) {
         CHECK(catalog_load(real, err, sizeof err) == 0, "B24 relu entier apres les refus");
         user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"pulse\",\"label\":\"A\"}"), "position", "B25 un bouton sans place sur la grille");
         user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"pulse\",\"label\":\"A\",\"position\":{\"row\":-1,\"col\":0}}"), "position", "B25b une place hors de la grille");
+        user_refused("[{\"id\":\"t\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"types\":[\"telecommande\"]}]",
+                     "aucun bouton", "B27 une telecommande sans bouton (type sans pave par defaut)");
         {
             /* un pas a pas ET un bouton Ouvrir a part : le pas a pas garde sa propre trame (catalog_pad_step_button) */
             CHECK(catalog_load_user("[{\"id\":\"t\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"buttons\":["

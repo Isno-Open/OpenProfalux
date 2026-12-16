@@ -62,13 +62,23 @@ export function stepTemplate(typeButtons: readonly (readonly Button[])[]): Pick<
   return null;
 }
 
-/* Un identifiant libre : b1, b2... Il ne suit pas le nom, qui peut changer ; Home Assistant et la capture gardent l'id. */
-export function nextButtonId(list: readonly Button[]): string {
+/* Un identifiant neuf, jamais celui d'un bouton retire : la trame captee sous un id reste dans le document de
+   capture de chaque appareil, et Home Assistant garde son unique_id. Le reprendre ferait d'un bouton neuf un bouton
+   deja « capte », qui emettrait la trame de l'ancien (revue de la PR #156). L'instant en base 36 suffit a le rendre
+   neuf ; `now` en parametre pour l'essai. */
+export function nextButtonId(list: readonly Button[], now: number): string {
   const used = new Set(list.map(b => b.id));
-  for (let n = 1; ; n++) {
-    const id = `${ID_PREFIX}${n}`;
+  for (let n = now; ; n++) {
+    const id = `${ID_PREFIX}${n.toString(36)}`;
     if (!used.has(id)) return id;
   }
+}
+
+/* Les boutons d'un pave de TYPE recopies dans un profil. Un profil ne choisit pas sa cle de capture (le boitier
+   refuse `capture` hors d'un type) : un bouton qui en declare une prend cette cle pour id, pour que la trame deja
+   captee sous elle (le bouton du portail, rangee sous `up`) reste la sienne. */
+export function profileCopyOf(list: readonly Button[]): Button[] {
+  return list.map(({ capture, ...b }) => (capture && !list.some(o => o.id === capture) ? { ...b, id: capture } : { ...b }));
 }
 
 const utf8 = new TextEncoder();

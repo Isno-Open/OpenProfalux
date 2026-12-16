@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <time.h>
 #include "sched.h"   /* sched_target_kind_t (shutters_target_kind) */
+#include "catalog.h" /* CATALOG_BUTTON_PULSE_NAME (CMD_PULSE) */
 
 #define SH_MAX_VOLETS   24
 /* Longueur maximale (NUL compris) de la liste des membres d'une centrale, CSV
@@ -41,7 +42,7 @@ int  shutters_cmd(const char *id, const char *cmd, int value);
 #define CMD_POS  "pos"
 #define CMD_STEP "step"
 /* Un appui sur un bouton « pulse » : /api/shutter le porte avec l'id du bouton (champ « button »), shutters_pulse l'emet. */
-#define CMD_PULSE "pulse"
+#define CMD_PULSE CATALOG_BUTTON_PULSE_NAME
 #define SH_CMD_REFUSED (-3)   /* rien emis : aucun bouton du type ne porte la commande, ou sa trame manque */
 /* Comme shutters_cmd, mais synchronise le compteur roulant entre cartes (MQTT) et pose un verrou
  * d'emission : refuse (SH_CMD_BUSY) si une emission du meme serial est deja en cours. A appeler pour

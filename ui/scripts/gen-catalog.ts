@@ -9,7 +9,7 @@
 //   2. les regles qui relient les parties (docs/PROFILES.md, section 7) : checkCatalog.
 // Une seule erreur suffit a refuser : rien n'est engendre, et le code de sortie vaut 1.
 import { createRequire } from 'node:module';
-import { COMMAND, MODULATION, MODULATIONS_WITH_DEVIATION, MOVE_COMMANDS } from '../src/domain.ts';
+import { COMMAND, COMPONENT, MODULATION, MODULATIONS_WITH_DEVIATION, MOVE_COMMANDS, PROTOCOL_BUTTONS } from '../src/domain.ts';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -45,11 +45,11 @@ const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
 const entries = (x: unknown): [string, Json][] => Object.entries(obj(x)).filter(([k]) => !k.startsWith('_')).map(([k, v]) => [k, obj(v)]);
 
 /* Valeurs du catalogue que les regles nomment (les memes que le schema enumere). */
-const BUTTONS = { fixed: 'fixed', free: 'free' } as const;
+const BUTTONS = PROTOCOL_BUTTONS;
 const STEP_COMMAND = COMMAND.step;
 const PULSE_COMMAND = COMMAND.pulse;
 /* La famille d'entites d'un type sans entite a lui : chacun de ses boutons pulse en est une (catalog.h). */
-const COMPONENT_BUTTON = 'button';
+const COMPONENT_BUTTON = COMPONENT.button;
 const STEP_INSTRUCTION = 'instruction';
 /* Ce qu'un protocole a boutons libres (capture) sait emettre : une trame par bouton, rangee sous sa cle de capture, que
    le bouton porte une commande, un cycle pas a pas ou un appui sans etat (pulse). Pas la commande d'apprentissage. */

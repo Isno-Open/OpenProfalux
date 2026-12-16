@@ -4,7 +4,7 @@
 // case (echange s'il y en a deja un), ou au clavier, fleches, une fois choisi. Le bouton choisi s'edite en dessous :
 // son nom, ce qu'il fait. Ce que le profil permet (behaviours) vient de l'appelant, qui connait le protocole ; une
 // commande deja portee par un autre bouton ne se propose pas (le boitier refuse « deux boutons pour la meme commande »).
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import OpChip from '#isno-ui/components/OpChip.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import { BUTTON, COMMAND, COMMAND_SYMBOL } from '../../domain';
@@ -46,7 +46,7 @@ const patch = (id: string, change: (b: Button) => Button): void => update(props.
 function add(row: number, col: number): void {
   const free = freeBehaviour.value;
   if (!canAdd.value || !free) return;
-  const id = nextButtonId(props.buttons);
+  const id = nextButtonId(props.buttons, Date.now());
   update([...props.buttons, { id, command: free.value, label: `Bouton ${props.buttons.length + 1}`, position: { row, col } }]);
   selected.value = id;
 }
@@ -57,13 +57,26 @@ function moveTo(id: string, row: number, col: number): void {
   const from = moving.position;
   update(props.buttons.map(b => (b.id === id ? { ...b, position: { row, col } } : there && b.id === there.id ? { ...b, position: from } : b)));
 }
-const STEP_KEYS: Record<string, [number, number]> = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+/* Deplacer d'une case : aux fleches du clavier, ou aux fleches du panneau (un telephone ne glisse pas). Le focus
+   suit le bouton deplace : on peut enchainer les pas. */
+const DIRECTIONS = { up: [-1, 0], down: [1, 0], left: [0, -1], right: [0, 1] } as const satisfies Record<string, readonly [number, number]>;
+type Direction = keyof typeof DIRECTIONS;
+const ARROW_KEYS: Record<string, Direction> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+const keyRefs = new Map<string, HTMLElement>();
+const setKeyRef = (id: string, el: unknown): void => { if (el instanceof HTMLElement) keyRefs.set(id, el); else keyRefs.delete(id); };
+function step(b: Button, dir: Direction, focus: boolean): void {
+  const [dr, dc] = DIRECTIONS[dir];
+  const row = b.position.row + dr, col = b.position.col + dc;
+  if (!props.editable || row < 0 || row >= maxRows || col < 0 || col >= PAD_COLUMNS) return;
+  moveTo(b.id, row, col);
+  if (focus) void nextTick(() => keyRefs.get(b.id)?.focus());
+}
 function onKey(b: Button, e: KeyboardEvent): void {
-  const step = STEP_KEYS[e.key];
-  if (!step || !props.editable) return;
+  const dir = ARROW_KEYS[e.key];
+  if (!dir) return;
   e.preventDefault();
-  const row = b.position.row + step[0], col = b.position.col + step[1];
-  if (row >= 0 && row < maxRows && col >= 0 && col < PAD_COLUMNS) moveTo(b.id, row, col);
+  selected.value = b.id;
+  step(b, dir, true);
 }
 const dragged = ref('');
 function drop(row: number, col: number): void { if (dragged.value) moveTo(dragged.value, row, col); dragged.value = ''; }
@@ -76,6 +89,10 @@ function rename(e: Event): void {
 function setBehaviour(command: Button['command']): void {
   patch(selected.value, ({ cycle: _c, press_gap_ms: _g, ...b }) => (command === COMMAND.step && props.step ? { ...b, command, ...props.step } : { ...b, command }));
 }
+const MOVES: { dir: Direction; label: string; glyph: string }[] = [
+  { dir: 'left', label: 'Vers la gauche', glyph: '←' }, { dir: 'up', label: 'Vers le haut', glyph: '↑' },
+  { dir: 'down', label: 'Vers le bas', glyph: '↓' }, { dir: 'right', label: 'Vers la droite', glyph: '→' },
+];
 function remove(): void {
   update(props.buttons.filter(b => b.id !== selected.value));
   selected.value = '';
@@ -84,13 +101,13 @@ function remove(): void {
 
 <template>
   <div class="pad-editor">
-    <div class="grid" role="grid" :aria-label="editable ? 'Pavé : choisis un bouton, ou + pour en poser un' : 'Pavé hérité'">
-      <template v-for="c in cells" :key="`${c.row}:${c.col}`">
-        <button v-if="c.b" type="button" class="key" :class="{ on: selected === c.b.id }"
+    <div class="grid" role="group" :aria-label="editable ? 'Pavé : choisis un bouton, ou + pour en poser un' : 'Pavé hérité'">
+      <template v-for="c in cells" :key="c.b ? c.b.id : `${c.row}:${c.col}`">
+        <button v-if="c.b" :ref="el => c.b && setKeyRef(c.b.id, el)" type="button" class="key" :class="{ on: selected === c.b.id }"
                 :draggable="editable" :aria-pressed="selected === c.b.id" :disabled="!editable"
                 :style="{ gridRow: c.row + 1, gridColumn: c.col + 1 }"
                 @click="selected = c.b.id" @keydown="onKey(c.b, $event)"
-                @dragstart="dragged = c.b.id" @dragover.prevent @drop.prevent="drop(c.row, c.col)">
+                @dragstart="dragged = c.b.id" @dragend="dragged = ''" @dragover.prevent @drop.prevent="drop(c.row, c.col)">
           <span v-if="COMMAND_SYMBOL[c.b.command]" class="sym" aria-hidden="true">{{ COMMAND_SYMBOL[c.b.command] }}</span>
           <span class="lbl">{{ nameOf(c.b) }}</span>
         </button>
@@ -98,7 +115,7 @@ function remove(): void {
                 :style="{ gridRow: c.row + 1, gridColumn: c.col + 1 }" @click="add(c.row, c.col)" @dragover.prevent @drop.prevent="drop(c.row, c.col)">+</button>
       </template>
     </div>
-    <p v-if="editable" class="hint">Glisse un bouton pour le déplacer, ou choisis-le et utilise les flèches.</p>
+    <p v-if="editable" class="hint">Glisse un bouton pour le déplacer, ou choisis-le puis utilise les flèches.</p>
 
     <div v-if="editable && current" class="detail">
       <label class="field"><span>Nom</span>
@@ -108,6 +125,11 @@ function remove(): void {
         <div class="chips" role="group" aria-label="Ce que fait le bouton">
           <OpChip v-for="b in behaviours" :key="b.value" :on="current.command === b.value" :disabled="takenElsewhere(current.id, b.value)"
                   @click="setBehaviour(b.value)">{{ COMMAND_SYMBOL[b.value] }} {{ b.label }}</OpChip>
+        </div>
+      </div>
+      <div class="field"><span>Déplacer</span>
+        <div class="row">
+          <OpButton v-for="d in MOVES" :key="d.dir" :variant="BUTTON.ghost" :aria-label="d.label" :title="d.label" @click="step(current, d.dir, false)">{{ d.glyph }}</OpButton>
         </div>
       </div>
       <div class="row"><OpButton :variant="BUTTON.ghost" :disabled="buttons.length === 1" @click="remove">Retirer ce bouton</OpButton></div>

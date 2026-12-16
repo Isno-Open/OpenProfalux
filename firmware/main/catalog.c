@@ -21,8 +21,8 @@ static const char *const COVER_CLASS[] = { CATALOG_COVER_CLASSES };
 _Static_assert(sizeof COMPONENT_NAME / sizeof COMPONENT_NAME[0] == CAT_COMPONENT_COUNT, "CATALOG_COMPONENTS : un nom par famille");
 
 /* Ce que fait un bouton (buttons[].command), en plus des commandes : parcourir son cycle, ou un appui sans etat. */
-#define BUTTON_STEP  "step"
-#define BUTTON_PULSE "pulse"
+#define BUTTON_STEP CATALOG_BUTTON_STEP_NAME
+#define BUTTON_PULSE CATALOG_BUTTON_PULSE_NAME
 static const char *const REPLAY_KEYS[] = { CATALOG_REPLAY_KEYS };
 /* Methode d'ajout d'un profil (« add ») qui fait apprendre le boitier au moteur ; l'autre est la copie. */
 #define ADD_ENROL "enrol"
@@ -462,6 +462,9 @@ static int read_profile(const cJSON *p, const cJSON *protocols, char *err, size_
         out->own_buttons = true;
     } else if (!out->own_buttons) out->pad = t->pad;
     if (pad_fits_type(&out->pad, t, err, errlen, id) != 0) return -1;
+    /* une telecommande sans aucun bouton (son type n'en donne pas par defaut) : l'appareil n'aurait ni entite Home
+     * Assistant ni tuile. Meme regle que le generateur. */
+    if (t->component == CAT_COMPONENT_BUTTON && !out->pad.count) return fail(err, errlen, "aucun bouton : son type n'en a pas par defaut, le profil doit declarer les siens", id);
     if (!pad_fits_encoder(&out->pad, out->encoder)) return fail(err, errlen, "un bouton ne s'emet pas par ce protocole", id);
     s_n_profiles++;
     return 0;

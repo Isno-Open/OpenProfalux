@@ -14,6 +14,11 @@ export type Command = ValueOf<typeof COMMAND>;
 /* Ce qui designe un bouton du pave pendant son emission : son id pour un appui (une telecommande en a plusieurs),
    sa commande sinon. */
 export const padKey = (cmd: Command, button?: string): string => (cmd === COMMAND.pulse && button ? button : cmd);
+/* La famille d'entites d'un type (profiles.json, entity.component) : button = une telecommande, des appuis. */
+export const COMPONENT = { cover: 'cover', button: 'button' } as const;
+/* Ce qu'un protocole fait des boutons (profiles.json, protocols[].buttons) : fixed, il n'emet que ses commandes
+   codees ; free, chaque bouton emet la trame capturee pour lui. */
+export const PROTOCOL_BUTTONS = { fixed: 'fixed', free: 'free' } as const;
 /* Le symbole d'un bouton du pave, selon ce qu'il fait : la tuile et l'editeur de profil dessinent le meme. */
 export const COMMAND_SYMBOL: Partial<Record<Command, string>> = { [COMMAND.up]: '▲', [COMMAND.stop]: '■', [COMMAND.down]: '▼', [COMMAND.step]: '⏻', [COMMAND.prog]: 'PROG', [COMMAND.pulse]: '●' };
 export const MOVE_COMMANDS = [COMMAND.up, COMMAND.stop, COMMAND.down] as const;
