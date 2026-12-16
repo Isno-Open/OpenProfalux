@@ -8,6 +8,11 @@ export const PAD_COLUMNS = 3;
    catalog.h) ne commence ainsi ; le schema et le boitier refusent de toute facon un id reserve. */
 const ID_PREFIX = 'b';
 
+/* Les boutons d'un appareil : ceux de son profil s'il en declare pour ce type, sinon ceux du type. Meme regle que
+   cfg_device_pad du firmware : un profil d'un autre type (fiche dont le type a ete corrige) ne prete pas ses boutons. */
+export const padSource = (typeKey: string, typeButtons: readonly Button[], profile?: { types?: readonly string[]; buttons?: readonly Button[] }): readonly Button[] =>
+  (profile?.buttons && profile.types?.[0] === typeKey ? profile.buttons : typeButtons);
+
 /* La place de chaque bouton suit son rang dans la liste. */
 export const padButtonsOf = (list: readonly Button[]): Button[] =>
   list.map((b, i) => ({ ...b, position: { row: Math.floor(i / PAD_COLUMNS), col: i % PAD_COLUMNS } }));

@@ -2,7 +2,7 @@
 // mesure comme le firmware le mesure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PAD_COLUMNS, labelTooLong, nextButtonId, padButtonsOf } from '../src/lib/pad.ts';
+import { PAD_COLUMNS, labelTooLong, nextButtonId, padButtonsOf, padSource } from '../src/lib/pad.ts';
 import { PAD_LIMITS, type Button } from '../src/api/catalog.generated.ts';
 import { COMMAND } from '../src/domain.ts';
 
@@ -25,4 +25,12 @@ test('pave : un nom se mesure en octets, comme le lecteur du firmware', () => {
   assert.equal(labelTooLong('a'.repeat(PAD_LIMITS.labelBytes), PAD_LIMITS.labelBytes), false);
   assert.equal(labelTooLong('a'.repeat(PAD_LIMITS.labelBytes + 1), PAD_LIMITS.labelBytes), true);
   assert.equal(labelTooLong('é'.repeat(Math.floor(PAD_LIMITS.labelBytes / 2) + 1), PAD_LIMITS.labelBytes), true);
+});
+
+test("pave : celui du profil s'il en declare pour ce type, sinon celui du type", () => {
+  const typeButtons = [press('up')], own = [press('a'), press('b')];
+  assert.deepEqual(padSource('telecommande', typeButtons, { types: ['telecommande'], buttons: own }), own);
+  assert.deepEqual(padSource('portail', typeButtons, { types: ['telecommande'], buttons: own }), typeButtons);
+  assert.deepEqual(padSource('telecommande', typeButtons, { types: ['telecommande'] }), typeButtons);
+  assert.deepEqual(padSource('telecommande', typeButtons), typeButtons);
 });

@@ -8,6 +8,7 @@ import {
   type Command, type FieldKind, type Flow, type Mechanism, type MoveCommand, type TxFieldName,
 } from './domain';
 import { resolveProfiles } from './lib/detection';
+import { padSource } from './lib/pad';
 import { resolveProcedure, type ProcedureStep } from './lib/procedure';
 import { TEST_STATUS } from './lib/user-profile';
 import { ICON, type IconName } from './icons';
@@ -166,7 +167,7 @@ export function typeView(key: string, profileId?: string): TypeView {
     [COMMAND.down]: t.commands.down?.label ?? DEFAULT_DPAD.down,
   };
   const profile = profileId ? resolvedProfile(profileId) : undefined;
-  const declared = profile?.buttons && profile.types?.[0] === key ? profile.buttons : t.buttons;
+  const declared = padSource(key, t.buttons, profile);
   const buttons = [...declared].sort((a, b) => a.position.row - b.position.row || a.position.col - b.position.col)
     .flatMap(b => (isCommand(b.command) ? [{
       id: b.id, cmd: b.command,

@@ -516,3 +516,21 @@ test('code fixe : le schema borne la trame comme le firmware', () => {
   const so = schemaCopy(); so.$defs.Frame.properties.order.enum.push('milieu');
   assert.match(checkSchemaFirmware(so, limits).join('\n'), /Frame\.order/);
 });
+
+/* Le pave d'un profil (docs/PROFILES.md, section 5.1) : controle comme celui d'un type, sur le profil lui-meme. */
+const REMOTE = 'remote-copy-433';
+test("profil : un bouton press sans libelle est refuse", () => {
+  const doc = real(); delete profile(doc, REMOTE).buttons[0].label;
+  refuses(doc, /profil remote-copy-433 : le bouton press a n'a pas de libelle/);
+});
+
+test("profil : un bouton de profil ne choisit pas sa cle de capture", () => {
+  const doc = real(); profile(doc, REMOTE).buttons[1].capture = 'up';
+  refuses(doc, /profil remote-copy-433 : capture est reserve aux boutons par defaut d'un type/);
+});
+
+test("profil : un pave de portail qui ne porte pas toutes les commandes du type est refuse", () => {
+  const doc = real();
+  profile(doc, PROFILE.cameReplay).buttons = [{ id: 'up', command: 'up', position: { row: 0, col: 0 } }];
+  refuses(doc, /profil came-replay : la commande stop n'est portee par aucun bouton/);
+});
