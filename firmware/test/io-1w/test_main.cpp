@@ -5,6 +5,7 @@
 #include "iohome_constants.h"
 #include "io_pair.h"
 #include "io_send.h"
+#include "io_framer.h"
 #include "io_radio.h"
 #include "nvs.h"
 #include <cassert>
@@ -207,8 +208,33 @@ static void test_command_capture() {
     assert(io_capture_command(out, 32, 10, fake_rx, fake_clock, fake_carrier, nullptr) == -1);
 }
 
+/* Encapsulation pour l'emission : la trame relue bit a bit, puis au moins 48 bits de ligne au repos
+ * avant la coupure (mesure du 16/12 : sans cette queue, la copie basse conso n'etait pas recue). */
+static void test_framer_tail() {
+    const uint8_t frame[25] = {0xF6,0x20,0x00,0x00,0x3F,0x07,0x63,0x46,0x00,0x01,0x43,0xD2,0,0,0,0,
+                               0x10,0x9C,0xB3,0xA5,0xC7,0x54,0x62,0x78,0x35};
+    uint8_t out[64];
+    size_t n = io_frame_to_fifo(frame, sizeof frame, out, sizeof out);
+    assert(n > 0 && n <= 60 && out[0] == 0x99);
+    auto bit = [&](size_t i) { return (out[i >> 3] >> (7 - (i & 7))) & 1; };
+    size_t p = 8;
+    for (size_t k = 0; k < sizeof frame; k++) {
+        assert(bit(p) == 0);
+        uint8_t b = 0; for (int i = 0; i < 8; i++) b |= (uint8_t)(bit(p + 1 + i) << i);
+        assert(b == frame[k] && bit(p + 9) == 1);
+        p += 10;
+    }
+    assert(n * 8 - p >= 48);
+    for (size_t i = p; i < n * 8; i++) assert(bit(i) == 1);
+    /* La plus longue trame io (32 octets) tient toujours dans la FIFO d'emission (60 octets). */
+    uint8_t big[32] = {0};
+    size_t m = io_frame_to_fifo(big, sizeof big, out, sizeof out);
+    assert(m > 0 && m <= 60);
+}
+
 int main() {
     test_command_capture();
+    test_framer_tail();
     const uint8_t cmd_dst[3]    = {0x00, 0x01, 0xBF};    // dest des commandes (Somfy)
     const uint8_t enroll_dst[3] = {0x00, 0x00, 0x3F};    // dest d'enrolement (capte du 0x30)
     // Trois commandes 0x00 reelles d'un Somfy secteur (ctrl1 = 0x00) : seules [2] (bouton) et [5] different.
