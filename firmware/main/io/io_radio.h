@@ -54,6 +54,11 @@ typedef struct {
     uint8_t  lpm;
 } io_copy_t;
 
+/* Delai entre le 0x2e qui clot la ceremonie PROG de la telecommande et le debut du 0x30 de
+ * l'enroleur. Releve sur la passerelle de reference (enregistrement brut du 2026-12-16, 19 h 48) :
+ * 0x2e a 52,571 s, 1re copie du 0x30 a 57,413 s. */
+#define IO_ENROLL_AFTER_CONFIRM_MS 4800
+
 /* Premiere trame : preambule 500 ms ; suivantes : 10 ms. Une config ouvre une rafale. */
 int io_radio_tx_packet(const uint8_t *buf, size_t len);
 

@@ -245,6 +245,10 @@ void radio_set_io_listening(bool on) {
 }
 bool radio_is_io_listening(void) { return s_io_listen; }
 
+/* Instant esp_timer du 0x2e qui a clos le dernier PROG capte (geste 2) ; 0 = pas vu. Le clic
+ * Appairer s'y cale : notre 0x30 part IO_ENROLL_AFTER_CONFIRM_MS apres, comme la passerelle. */
+static int64_t s_pair_confirm_us;
+
 int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t kind, uint32_t freq_khz) {
     if (!s_mtx || !buf || max <= 0) return -1;
     bool was = s_paused; s_paused = true;
@@ -283,10 +287,15 @@ int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t k
                  * partir au milieu de la ceremonie. Les trames suivantes vont reutiliser buf. */
                 memcpy(enroll_frame, buf, (size_t)n);
                 bool ended = false;
+                s_pair_confirm_us = 0;
                 int64_t ceremony_end = esp_timer_get_time() + 6000 * 1000;
                 while (esp_timer_get_time() < ceremony_end) {
                     int q = io_radio_rx_packet(buf, (size_t)max, 200);
-                    if (q > 0 && io_cmd_is_pair_confirm(io_frame_cmd(buf, q))) { ended = true; break; }
+                    if (q > 0 && io_cmd_is_pair_confirm(io_frame_cmd(buf, q))) {
+                        ended = true;
+                        s_pair_confirm_us = esp_timer_get_time();
+                        break;
+                    }
                 }
                 memcpy(buf, enroll_frame, (size_t)n);
                 ESP_LOGW(TAG, "io PROG capture seule : 0x30 conserve, fin 0x2e %s ; pret pour clic Appairer",
@@ -425,7 +434,7 @@ static bool io_wait_ceremony_end(uint32_t car_khz, uint32_t timeout_ms) {
     }
     if (seen) {
         ESP_LOGW(TAG, "io DIAG : fin de ceremonie detectee, emission de notre 0x30 dans ~5 s");
-        vTaskDelay(pdMS_TO_TICKS(5000));
+        vTaskDelay(pdMS_TO_TICKS(IO_ENROLL_AFTER_CONFIRM_MS));
     } else {
         ESP_LOGW(TAG, "io DIAG : pas de 0x2e vu en %u ms, emission best-effort (voir caveat)", (unsigned)timeout_ms);
     }
@@ -448,19 +457,31 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
         /* Flux fusionne historique : attendre le 0x2e. Avec les trois actions separees, la ceremonie
          * a deja ete capturee et l'utilisateur vient de cliquer Appairer : emission immediate. */
         if (wait_ceremony_end) io_wait_ceremony_end(emit_khz, 6000);
+        else if (s_pair_confirm_us) {
+            /* Clic Appairer : notre 0x30 part IO_ENROLL_AFTER_CONFIRM_MS apres le 0x2e capte au geste 2,
+             * comme la passerelle de reference, quel que soit le moment du clic. Clic plus tardif :
+             * emission immediate. */
+            const int64_t at = s_pair_confirm_us + (int64_t)IO_ENROLL_AFTER_CONFIRM_MS * 1000;
+            const int64_t wait_us = at - esp_timer_get_time();
+            io_trace_event("APPAIRAGE : 0x2e de fin de PROG vu il y a %lld ms, emission %s",
+                           (long long)((esp_timer_get_time() - s_pair_confirm_us) / 1000),
+                           wait_us > 0 ? "calee a 0x2e + 4,8 s" : "immediate (clic apres 0x2e + 4,8 s)");
+            if (wait_us > 0) vTaskDelay(pdMS_TO_TICKS(wait_us / 1000));
+            s_pair_confirm_us = 0;   /* un seul enrolement par PROG capte */
+        }
         uint8_t ourframe[31];
         int ourlen = 0;
-        /* Forme de l'enroleur ACCEPTE par le moteur Somfy de reference (capture du 2026-11-08) : rien
-         * d'autre que NOTRE 0x30, en paire FC20 puis FC00 a 143 ms, vers la destination d'enrolement
+        /* Forme de l'enroleur relevee sur la passerelle de reference (brut du 2026-12-16) : rien
+         * d'autre que NOTRE 0x30, en 4 copies (IO_ENROLL_SCHEDULE), vers la destination d'enrolement
          * captee, man_id de l'enroleur, compteur initial. Ni 0x39 avant, ni autres destinataires, ni
          * commandes apres. Cette forme n'avait jamais ete recue lisible avant le 2026-11-29 (bus SPI,
          * quartz) : les essais qui l'avaient « ecartee » ne prouvaient rien. La ceremonie a quatre
          * destinataires (io_hc_pair_1w_ceremony) reste dans io_pair.cpp, non appelee. */
-        io_trace_event("APPAIRAGE : paire 0x30 (FC20 puis FC00) a %u kHz, vers %02X%02X%02X, man_id capte 0x%02X, statut 0x%02X",
+        io_trace_event("APPAIRAGE : 0x30 en 4 copies (FC20, FC00, FC20, FC00) a %u kHz, vers %02X%02X%02X, man_id capte 0x%02X, statut 0x%02X",
                        (unsigned)emit_khz, profile->enroll_target[0], profile->enroll_target[1],
                        profile->enroll_target[2], profile->man_id, profile->pair_status);
         r = io_hc_pair_1w(profile, src, key, ourframe, &ourlen);
-        io_trace_event("APPAIRAGE : paire %s, man_id emis 0x%02X", r == 0 ? "emise en entier" : "INTERROMPUE (voir les lignes TX ci-dessus)",
+        io_trace_event("APPAIRAGE : rafale %s, man_id emis 0x%02X", r == 0 ? "emise en entier" : "INTERROMPUE (voir les lignes TX ci-dessus)",
                        (ourlen > 25 ? ourframe[25] : 0));
         if (r == 0) {
             /* Banniere d'emission : NOTRE 0x30 est parti (horodatage ESP), sa frequence, sa dest
@@ -470,7 +491,7 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
             int m = ourlen < (int)sizeof(ourframe) ? ourlen : (int)sizeof(ourframe);
             for (int i = 0; i < m; i++) snprintf(&ohex[i * 2], 3, "%02X", ourframe[i]);
             /* man_id EMIS (octet 25 de notre trame). */
-            ESP_LOGW(TAG, "===== io ETAPE : paire 0x30 emise (FC20 puis FC00) ; NOTRE 0x30 vers %02X%02X%02X (man_id 0x%02X, %u kHz) : %s =====",
+            ESP_LOGW(TAG, "===== io ETAPE : 0x30 emis en 4 copies ; NOTRE 0x30 vers %02X%02X%02X (man_id 0x%02X, %u kHz) : %s =====",
                      profile->enroll_target[0], profile->enroll_target[1], profile->enroll_target[2],
                      (ourlen > 25 ? ourframe[25] : 0), (unsigned)emit_khz, ohex);
             io_probe_motor_response(emit_khz);   /* DIAG : le moteur repond-il ? (1W vs 2W), + capte le 0x2e de fin, passif */
