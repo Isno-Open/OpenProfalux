@@ -4,7 +4,7 @@
 import type { Device } from './api/types';
 import type { AddMethod, Band, Catalog, Command as ButtonCommand, DeviceType, Encoder, Modulation, Profile, Protocol, Radio } from './api/catalog.generated';
 import {
-  BAND, BRAND, COMMAND, DEVICE_TYPE, ENCODER, FIELD_KIND, FLOW, MECHANISM, MOVE_COMMANDS, PROTOCOL, SECTION, TAB, TX_FIELD, isCommand, isMoveCommand,
+  BAND, BRAND, COMMAND, DEVICE_TYPE, ENCODER, FIELD_KIND, FLOW, MECHANISM, MOVE_COMMANDS, PROTOCOL, SECTION, TAB, TX_FIELD, isMoveCommand,
   type Command, type FieldKind, type Flow, type Mechanism, type MoveCommand, type TxFieldName,
 } from './domain';
 import { resolveProfiles } from './lib/detection';
