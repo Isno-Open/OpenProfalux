@@ -8,7 +8,7 @@ import {
   type Command, type FieldKind, type Flow, type Mechanism, type MoveCommand, type TxFieldName,
 } from './domain';
 import { resolveProfiles } from './lib/detection';
-import { padSource } from './lib/pad';
+import { devicePad, type PadButton } from './lib/pad';
 import { resolveProcedure, type ProcedureStep } from './lib/procedure';
 import { TEST_STATUS } from './lib/user-profile';
 import { ICON, type IconName } from './icons';
@@ -131,13 +131,7 @@ const isIconName = (name: string | undefined): name is IconName => name !== unde
 const declaredIcon = (name: string | undefined, fallback: IconName): IconName => (isIconName(name) ? name : fallback);
 export const typeIcon = (key: string): IconName => declaredIcon(types()[key]?.icon, ICON.shutter);
 
-/** Un bouton du pave d'un appareil, tel que les ecrans le lisent. */
-export interface PadButton {
-  id: string;        // son identifiant stable (profiles.json) : ce que l'appui press envoie
-  cmd: Command;      // ce qu'il fait : une commande, un pas a pas (step) ou un appui (press)
-  label: string;
-  key: string;       // la cle de sa trame dans la capture d'un appareil copie (catalog_button_capture du firmware)
-}
+export type { PadButton } from './lib/pad';
 /** Un type d'appareil, avec le pave de son profil quand il en declare un. */
 export interface TypeView {
   key: string;
@@ -167,13 +161,7 @@ export function typeView(key: string, profileId?: string): TypeView {
     [COMMAND.down]: t.commands.down?.label ?? DEFAULT_DPAD.down,
   };
   const profile = profileId ? resolvedProfile(profileId) : undefined;
-  const declared = padSource(key, t.buttons, profile);
-  const buttons = [...declared].sort((a, b) => a.position.row - b.position.row || a.position.col - b.position.col)
-    .flatMap(b => (isCommand(b.command) ? [{
-      id: b.id, cmd: b.command,
-      label: b.label ?? (isMoveCommand(b.command) ? dpad[b.command] : t.label),
-      key: b.capture ?? b.id,
-    }] : []));
+  const buttons = devicePad(key, t.buttons, profile, command => (isMoveCommand(command) ? dpad[command] : t.label));
   const step = buttons.find(b => b.cmd === STEP);
   return {
     key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture: buttons,

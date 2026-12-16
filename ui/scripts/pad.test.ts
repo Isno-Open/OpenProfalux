@@ -2,7 +2,7 @@
 // mesure comme le firmware le mesure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PAD_COLUMNS, labelTooLong, nextButtonId, padButtonsOf, padSource } from '../src/lib/pad.ts';
+import { PAD_COLUMNS, devicePad, labelTooLong, nextButtonId, padButtonsOf, padSource } from '../src/lib/pad.ts';
 import { PAD_LIMITS, type Button } from '../src/api/catalog.generated.ts';
 import { COMMAND } from '../src/domain.ts';
 
@@ -32,5 +32,14 @@ test("pave : celui du profil s'il en declare pour ce type, sinon celui du type",
   assert.deepEqual(padSource('telecommande', typeButtons, { types: ['telecommande'], buttons: own }), own);
   assert.deepEqual(padSource('portail', typeButtons, { types: ['telecommande'], buttons: own }), typeButtons);
   assert.deepEqual(padSource('telecommande', typeButtons, { types: ['telecommande'] }), typeButtons);
-  assert.deepEqual(padSource('telecommande', typeButtons), typeButtons);
+  assert.deepEqual(padSource('telecommande', typeButtons, undefined), typeButtons);
+});
+
+test("pave d'un appareil : les boutons du profil, ranges par leur place, chacun avec sa cle de capture", () => {
+  const typeButtons: Button[] = [{ id: 'main', command: COMMAND.step, position: { row: 0, col: 0 }, capture: COMMAND.up }];
+  const own: Button[] = [{ ...press('b'), position: { row: 0, col: 1 } }, { ...press('a'), position: { row: 0, col: 0 } }];
+  const fromType = devicePad('portail', typeButtons, undefined, () => 'Portail');
+  assert.deepEqual(fromType, [{ id: 'main', cmd: COMMAND.step, label: 'Portail', key: COMMAND.up }]);
+  const fromProfile = devicePad('telecommande', typeButtons, { types: ['telecommande'], buttons: own }, () => '');
+  assert.deepEqual(fromProfile.map(b => [b.id, b.key]), [['a', 'a'], ['b', 'b']]);
 });
