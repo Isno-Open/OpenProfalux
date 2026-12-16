@@ -335,23 +335,11 @@ extern "C" int io_hc_pair_1w(const io_profile_t *profile, const uint8_t src[3],
      * rafale 0x20 est du REGLAGE DE FINS DE COURSE et dereglerait un moteur deja regle.
      * ⚠️ Les deux copies gardent la MEME seq (seuls ctrl1 et son CRC changent) : repasser par le
      *    constructeur incrementerait le code roulant. */
-    /* Rafale d'enrolement, ecole passerelle de reference (capture Somfy de Pascal, 2026-11-08) : DEUX copies a seq
-     * CONSTANTE, la 1re avec le bit 0x20 de ctrl1 (FC20, debut de rafale), la 2e sans (FC00),
-     * ~143 ms d'ecart. Le CRC couvre ctrl1, recalcule pour la variante FC20. io12k emettait 4x
-     * FC00 (ni la reference ni vodhash) -> refus du Somfy. L'ecole vodhash/Velux (4x FC20 identiques)
-     * reste un autre motif prouve, non retenu ici car la cible est un Somfy. */
-    uint8_t f20[31];
-    memcpy(f20, f, sizeof f);
-    f20[OFFSET_CTRL_BYTE_1] = (uint8_t)(f[OFFSET_CTRL_BYTE_1] | CTRL1_LOW_POWER); /* bit 0x20 -> FC20 */
-    uint16_t crc20 = crypto::compute_crc16(f20, 29);
-    f20[29] = (uint8_t)crc20;          /* CRC propre a la variante FC20 */
-    f20[30] = (uint8_t)(crc20 >> 8);
-
-    int64_t start20 = 0;
-    const int rc20 = io_radio_tx_frame_at(f20, sizeof f20, 0, &start20); /* copie 1 : FC20 */
-    const int64_t start00 = start20 + (int64_t)IO_ENROLL_CTRL1_GAP_MS * 1000;
-    const int rc00 = io_radio_tx_frame_at(f, sizeof f, start00, NULL);   /* FC00 exactement +143 ms */
-    return (rc20 == 0 && rc00 == 0) ? 0 : -1;                     /* une paire partielle n'est pas un succes */
+    /* Rafale d'enrolement de la passerelle de reference, relevee au bit pres (IO_ENROLL_SCHEDULE) :
+     * 4 copies a seq CONSTANTE, FC20 / FC00 / FC20 / FC00, chaque copie avec son preambule. Seuls ctrl1
+     * et son CRC changent d'une copie a l'autre (io_hc_send_frame_schedule les refait). */
+    const int n = io_hc_send_frame_schedule(f, sizeof f, IO_ENROLL_SCHEDULE, IO_ENROLL_COPIES);
+    return n == IO_ENROLL_COPIES ? 0 : -1;   /* une rafale partielle n'est pas un succes */
 }
 
 /* Ceremonie d'ajout d'un emetteur 1W, recette iohc-flipper (voir IO_PAIR_* dans iohome_constants.h) :

@@ -26,6 +26,7 @@ static std::map<std::string, std::vector<uint8_t>> saved, pending;
 static bool commit_ok = true, radio_ok = true;
 static std::vector<std::vector<uint8_t>> sent;
 static std::vector<int64_t> sent_at;
+static std::vector<int32_t> sent_pre;   /* preambule demande pour chaque copie (us) */
 
 extern "C" {
 int nvs_open(const char *, int, nvs_handle_t *h) { *h = 1; pending = saved; return ESP_OK; }
@@ -46,11 +47,11 @@ int nvs_set_u32(nvs_handle_t h, const char *key, uint32_t n) { return nvs_set_bl
 int nvs_get_used_entry_count(nvs_handle_t, size_t *n) { *n = saved.size(); return ESP_OK; }
 int nvs_erase_all(nvs_handle_t) { pending.clear(); return ESP_OK; }
 int io_radio_tx_frame(const uint8_t *p, uint8_t n) {
-    return io_radio_tx_frame_at(p, n, 0, NULL);
+    return io_radio_tx_frame_at(p, n, 0, -1, NULL);
 }
-int io_radio_tx_frame_at(const uint8_t *p, uint8_t n, int64_t at, int64_t *actual) {
+int io_radio_tx_frame_at(const uint8_t *p, uint8_t n, int64_t at, int32_t preamble_us, int64_t *actual) {
     const int64_t start = at ? at : (sent_at.empty() ? 1000000 : sent_at.back() + 10000);
-    sent.emplace_back(p, p + n); sent_at.push_back(start);
+    sent.emplace_back(p, p + n); sent_at.push_back(start); sent_pre.push_back(preamble_us);
     if (actual) *actual = start;
     return radio_ok ? 0 : -1;
 }
@@ -89,7 +90,7 @@ bool encrypt_1w_key(const uint8_t key[16], const uint8_t[3], uint8_t out[16]) {
 }
 }}
 
-// Rafale de COMMANDE = IO_CMD_COPIES trames meme compteur, aux instants IO_CMD_COPY_AT_MS (debut-a-debut
+// Rafale de COMMANDE = IO_CMD_COPIES trames meme compteur, au calendrier IO_CMD_SCHEDULE (debut des donnees
 // depuis la 1re). first_ctrl1 = octet de controle 1 de la 1re copie : celui capte AVEC le bit basse
 // conso, pose d'office (passerelle de reference, 24/10) ; clear_after : la commande retire le bit LPM
 // apres la 1re trame. (L'enrolement 0x30 utilise la paire de reference FC20->FC00, verifiee separement
@@ -98,17 +99,19 @@ static void check_burst(uint16_t rolling, size_t counter_at, uint8_t first_ctrl1
     assert(sent.size() == IO_CMD_COPIES);
     for (size_t i = 0; i < sent.size(); i++) {
         const auto &f = sent[i];
-        assert(sent_at[i] - sent_at[0] == (int64_t)IO_CMD_COPY_AT_MS[i] * 1000);
+        assert(sent_at[i] - sent_at[0] == (int64_t)IO_CMD_SCHEDULE[i].sync_ms * 1000);
+        assert(sent_pre[i] == (int32_t)IO_CMD_SCHEDULE[i].preamble_ms * 1000);
         assert(f.size() == sent.front().size());
         assert(std::equal(f.begin() + 2, f.end() - 2, sent.front().begin() + 2));
         assert(f[0] == sent.front()[0]);
-        uint8_t expect1 = (i == 0 || !clear_after) ? first_ctrl1 : (uint8_t)(first_ctrl1 & ~0x20);
+        uint8_t expect1 = (IO_CMD_SCHEDULE[i].lpm || !clear_after) ? first_ctrl1 : (uint8_t)(first_ctrl1 & ~0x20);
         assert(f[1] == expect1);
         assert(f[counter_at] == (rolling >> 8) && f[counter_at + 1] == (rolling & 255));
         assert(crypto::verify_crc16(f.data(), f.size()));
     }
     sent.clear();
     sent_at.clear();
+    sent_pre.clear();
 }
 
 // Fabrique une trame io valide pour le banc (CRC = celui du stub). hmac=6 pour une commande, 0 pour un 0x30.
@@ -345,24 +348,26 @@ int main() {
     assert(sent[0][9+2] == 0xC8 && sent[0][9+5] == 0xD3);
     check_burst(0x1235, 17, 0x20, true);
 
-    // Enrolement ecole passerelle de reference (capture Somfy de Pascal 2026-11-08) : EXACTEMENT 2 copies a seq
-    // CONSTANTE, FC20 (bit 0x20 de ctrl1) puis FC00. man_id = IO_ENROLL_MAN_ID (0x01, marque de
-    // l'ENROLEUR), PAS le man_id capte du remote (0x02 ici). Le CRC couvre ctrl1 : propre a chaque
-    // variante. (Ni 4x FC00 d'io12k, ni 4x FC20 de vodhash : la paire du Somfy.)
+    // Enrolement de la passerelle de reference (enregistrement brut du 16/12) : 4 copies a seq CONSTANTE,
+    // FC20 / FC00 / FC20 / FC00, au calendrier IO_ENROLL_SCHEDULE (instants et preambules). man_id =
+    // IO_ENROLL_MAN_ID (0x01, marque de l'ENROLEUR), PAS le man_id capte du remote (0x02 ici).
     assert(io_hc_pair_1w(&profile, src, key, NULL, NULL) == 0);
-    assert(sent.size() == 2);                                              // paire de reference, pas 4 copies
-    for (const auto &f : sent) {
+    assert(sent.size() == IO_ENROLL_COPIES && IO_ENROLL_COPIES == 4);
+    for (size_t i = 0; i < sent.size(); i++) {
+        const auto &f = sent[i];
         assert(f.size() == 31 && f[8] == 0x30 && memcmp(&f[2], enroll_dst, 3) == 0);
         assert(f[25] == IO_ENROLL_MAN_ID && f[26] == 0x01);               // enroleur 0x01, statut 0x01
-        assert(f[27] == 0x12 && f[28] == 0x36);                           // MEME seq 0x1236 sur les 2
+        assert(f[27] == 0x12 && f[28] == 0x36);                           // MEME seq 0x1236 partout
         assert(crypto::verify_crc16(f.data(), f.size()));                 // CRC propre a chaque variante
+        assert(f[1] == (IO_ENROLL_SCHEDULE[i].lpm ? 0x20 : 0x00));        // FC20, FC00, FC20, FC00
+        assert(sent_at[i] - sent_at[0] == (int64_t)IO_ENROLL_SCHEDULE[i].sync_ms * 1000);
+        assert(sent_pre[i] == (int32_t)IO_ENROLL_SCHEDULE[i].preamble_ms * 1000);
+        assert(std::equal(f.begin() + 2, f.end() - 2, sent[0].begin() + 2));   // seul ctrl1+CRC changent
     }
-    assert(sent[0][1] == 0x20 && sent[1][1] == 0x00);                     // copie 1 = FC20, copie 2 = FC00
-    assert(sent_at[1] - sent_at[0] == (int64_t)IO_ENROLL_CTRL1_GAP_MS * 1000); // debut-a-debut = 143 ms
-    assert(std::equal(sent[0].begin() + 2, sent[0].end() - 2, sent[1].begin() + 2));  // seul ctrl1+CRC changent
-    assert(sent[0][0] == sent[1][0]);
+    assert(sent[0][1] == 0x20 && sent[1][1] == 0x00 && sent[2][1] == 0x20 && sent[3][1] == 0x00);
     sent.clear();
     sent_at.clear();
+    sent_pre.clear();
 
     commit_ok = false;
     assert(io_hc_send_shutter_1w(src, key, IO_ACTION_DOWN) == -1 && sent.empty());
@@ -392,7 +397,7 @@ int main() {
     // MEME code roulant, avec le man_id de l'ENROLEUR (IO_ENROLL_MAN_ID), pas celui capte. Rien apres le
     // 0x30 : STOP et DESCENTE sont desactives (essai du 2026-11-29). Chaque trame : 4 copies, la 1re avec
     // le bit basse conso, un code roulant par trame.
-    sent.clear(); sent_at.clear();
+    sent.clear(); sent_at.clear(); sent_pre.clear();
     assert(io_store_set(src, key, &profile, 0x0100));
     uint8_t cer30[31]; int cer30_len = 0;
     assert(io_hc_pair_1w_ceremony(&profile, src, key, cer30, &cer30_len) == 0);
@@ -415,7 +420,7 @@ int main() {
     }
     assert(profile.man_id == 0x02 && IO_ENROLL_MAN_ID == 0x01);          // le man_id capte (0x02) n'est PAS emis
     assert(cer30_len == 31 && memcmp(&cer30[2], IO_PAIR_DESTS[0], 3) == 0 && cer30[8] == 0x30);
-    sent.clear(); sent_at.clear();
+    sent.clear(); sent_at.clear(); sent_pre.clear();
     io_profile_t no_man = profile;
     no_man.man_id = 0;                                                   // pas de 0x30 capte : on ne devine pas
     assert(io_hc_pair_1w_ceremony(&no_man, src, key, NULL, NULL) == -1 && sent.empty());

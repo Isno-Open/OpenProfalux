@@ -139,11 +139,11 @@ static void wait_until_us(int64_t target_us) {
 }
 
 static int io_radio_tx_packet_at(const uint8_t *buf, size_t len, int64_t data_start_us,
-                                 int64_t *actual_start_us) {
+                                 int32_t preamble_us, int64_t *actual_start_us) {
     if (!buf || len == 0 || len > 60) return -1;     /* trame io encapsulee ~40 o, < taille FIFO 64 */
-    /* Pour une emission programmee, garder le preambule normal de 10 ms au lieu de commencer TX
-     * tout de suite et de fabriquer artificiellement un preambule long de plus de 100 ms. */
-    if (data_start_us > 0) wait_until_us(data_start_us - 10000);
+    /* Emission programmee : allumer l'emetteur `preamble_us` avant l'instant des donnees (10 ms par
+     * defaut). Le CC1101 tient le preambule tant que la FIFO est vide (fiche technique 15.2). */
+    if (data_start_us > 0) wait_until_us(data_start_us - (preamble_us >= 0 ? preamble_us : 10000));
     cc1101_strobe_cmd(CC_SIDLE);
     /* Premiere trame d'une rafale : ce que la puce va REELLEMENT emettre (modulation, format, debit,
      * excursion, puissance), relu juste avant STX et ecrit dans la trace. Les suivantes partent sous
@@ -160,6 +160,7 @@ static int io_radio_tx_packet_at(const uint8_t *buf, size_t len, int64_t data_st
     }
     /* Reveil fixe de 500 ms (suffit a un Velux solaire), a affiner en mesurant la fenetre RX du moteur. */
     if (data_start_us > 0) wait_until_us(data_start_us);
+    else if (preamble_us >= 0) wait_until_us(esp_timer_get_time() + preamble_us);
     else if (first_tx) vTaskDelay(pdMS_TO_TICKS(500));
     else esp_rom_delay_us(10000);
     if (actual_start_us) *actual_start_us = esp_timer_get_time();
@@ -182,7 +183,7 @@ failed:
 }
 
 int io_radio_tx_packet(const uint8_t *buf, size_t len) {
-    return io_radio_tx_packet_at(buf, len, 0, NULL);
+    return io_radio_tx_packet_at(buf, len, 0, -1, NULL);
 }
 
 /* Recoit UNE trame io et la rend DESASSEMBLEE (octets io, pas les octets FIFO encapsules UART).
@@ -231,7 +232,7 @@ int io_radio_rx_packet(uint8_t *buf, size_t max, uint32_t timeout_ms) {
     return 0;   /* rien recu dans le delai */
 }
 
-int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_us,
+int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_us, int32_t preamble_us,
                          int64_t *actual_start_us) {
     char hex[2 * 32 + 1];
     uint8_t m = n > 32 ? 32 : n;
@@ -245,7 +246,7 @@ int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_
         io_trace_event("TX REFUSEE (encapsulation, %u octets) : %s", (unsigned)n, hex);
         return -1;
     }
-    int rc = io_radio_tx_packet_at(fifo, k, data_start_us, actual_start_us);
+    int rc = io_radio_tx_packet_at(fifo, k, data_start_us, preamble_us, actual_start_us);
     /* Journal ecrit APRES l'emission : avant, il datait la mise en file et non le depart (une copie
      * calee a +854 ms apparaissait a l'heure ou la precedente finissait). */
     ESP_LOGW(TAG, "Trame io emise (%u octets) : %s", (unsigned)n, hex);
@@ -264,5 +265,5 @@ int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_
 }
 
 int io_radio_tx_frame(const uint8_t *io_bytes, uint8_t n) {
-    return io_radio_tx_frame_at(io_bytes, n, 0, NULL);
+    return io_radio_tx_frame_at(io_bytes, n, 0, -1, NULL);
 }

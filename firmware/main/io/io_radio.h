@@ -45,6 +45,15 @@ uint32_t io_radio_channel_khz(io_channel_t ch);
  * A appeler APRES io_radio_config (qui a charge l'offset). Sans appel = CH2 868950 par defaut. */
 void io_radio_set_carrier_khz(uint32_t khz);
 
+/* Une copie d'une rafale io, calee comme sur l'air : instant du DEBUT DES DONNEES (synchro) compte
+ * depuis celui de la 1re copie, duree du preambule qui la precede (l'emetteur est allume
+ * preamble_ms avant), et bit basse conso de ctrl1. Les valeurs vivent dans iohome_constants.h. */
+typedef struct {
+    uint16_t sync_ms;
+    uint16_t preamble_ms;
+    uint8_t  lpm;
+} io_copy_t;
+
 /* Premiere trame : preambule 500 ms ; suivantes : 10 ms. Une config ouvre une rafale. */
 int io_radio_tx_packet(const uint8_t *buf, size_t len);
 
@@ -56,10 +65,12 @@ int io_radio_tx_packet(const uint8_t *buf, size_t len);
  * a test8 (issue #87) on a compare notre INTENTION au trafic d'une passerelle tierce, jamais nos octets aux
  * siens. Un defaut d'assemblage ne pouvait se voir nulle part. */
 int io_radio_tx_frame(const uint8_t *io_bytes, uint8_t n);
-/* Variante horodatee pour une paire dont l'intervalle RF doit etre exact. `data_start_us == 0`
- * conserve le preambule normal ; sinon les premiers bits de donnees sont programmes a cet instant
- * esp_timer. `actual_start_us` recoit l'instant effectif de remplissage de la FIFO. */
-int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_us,
+/* Variante calee pour une rafale dont les instants RF doivent etre exacts. `data_start_us == 0` :
+ * les donnees partent des que possible ; sinon les premiers bits de donnees sont programmes a cet
+ * instant esp_timer. `preamble_us` : duree pendant laquelle l'emetteur tient le preambule avant les
+ * donnees ; negatif = regle historique (500 ms sur la 1re trame d'une config, 10 ms ensuite).
+ * `actual_start_us` recoit l'instant effectif de remplissage de la FIFO (debut des donnees). */
+int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_us, int32_t preamble_us,
                          int64_t *actual_start_us);
 int io_radio_rx_packet(uint8_t *buf, size_t max, uint32_t timeout_ms);
 

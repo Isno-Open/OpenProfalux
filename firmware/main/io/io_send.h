@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "io_store.h"   /* io_action_t */
+#include "io_radio.h"   /* io_copy_t */
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,8 +21,9 @@ int io_hc_send_shutter_1w(const uint8_t src[3], const uint8_t key[16], io_action
 /* Emet une trame io deja construite en `copies` copies, gap_ms d'ecart : la 1re avec le bit basse
  * conso de ctrl1, les suivantes sans (CRC recalcule). Modifie io_bytes. Rend 0 si une copie est partie. */
 int io_hc_send_frame_lpm_burst(uint8_t *io_bytes, size_t nb, uint8_t copies, uint16_t gap_ms);
-/* Meme motif, copies calees a at_ms[i] ms du debut de la 1re (rythme d'une commande). */
-int io_hc_send_frame_lpm_schedule(uint8_t *io_bytes, size_t nb, const uint16_t *at_ms, uint8_t copies);
+/* Emet io_bytes selon un calendrier de copies (io_copy_t : instant des donnees, preambule, bit basse
+ * conso), meme code roulant ; ctrl1 et CRC refaits par copie. Rend le nombre de copies parties. */
+int io_hc_send_frame_schedule(uint8_t *io_bytes, size_t nb, const io_copy_t *plan, uint8_t copies);
 
 /* Construit une trame 1W signee (cmd + charge utile + code roulant + HMAC) vers dst et l'emet en
  * rafale basse conso puis normale. Un code roulant par rafale. Rend 0 si une copie est partie. */

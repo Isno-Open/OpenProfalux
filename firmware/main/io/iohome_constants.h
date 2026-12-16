@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "io_radio.h"   /* io_copy_t */
 
 namespace iohome {
 
@@ -147,29 +148,38 @@ constexpr uint8_t IO_ENROLL_MAN_ID        = 0x01;
 // journal 6, 48 emissions chronometrees) : chaque trame est emise 4 FOIS, octet pour octet
 // IDENTIQUES, CRC compris, et le code roulant NE BOUGE PAS entre les repetitions ; repetitions
 // espacees de 25 ms (min 23, median 25).
-// Les commandes ont leur propre rythme (IO_CMD_COPY_AT_MS).
+// Les commandes ont leur propre rythme (IO_CMD_SCHEDULE).
 constexpr uint8_t  IO_TX_REPEATS          = 4;
 constexpr uint16_t IO_TX_REPEAT_GAP_MS    = 25;
-// Instants d'emission des copies d'une COMMANDE, en ms depuis le debut de la 1re copie (debut-a-debut).
-// Releves sur la passerelle de reference qui pilote reellement le moteur Somfy de Pascal (journal du
-// 2026-10-24, issue #87, identite 055A72, trois commandes) : F620 a 0, F600 a +134 ms (302222 ->
-// 302356, 304790 -> 304924), F600 a +854 ms (302222 -> 303075, 304790 -> 305644). Seule la 1re copie
-// porte le bit basse conso de ctrl1 (io_hc_send_frame_lpm_schedule), meme code roulant partout.
-// Avant le 2026-12-15 : 4 copies a 40 ms d'ecart (motif Velux #118), soit toute la rafale dans les
-// 0,2 s apres le preambule ; la forme courte exacte a ce rythme-la est restee sans effet sur ce moteur
-// (essai V4b du 30/11). La derniere copie a +854 ms laisse au moteur une deuxieme fenetre de reveil.
-constexpr uint16_t IO_CMD_COPY_AT_MS[] = {0, 134, 854};
-constexpr uint8_t  IO_CMD_COPIES       = sizeof IO_CMD_COPY_AT_MS / sizeof IO_CMD_COPY_AT_MS[0];
+// Rafale d'une COMMANDE, relevee au bit pres sur la passerelle de reference qui pilote le moteur Somfy
+// de Pascal (enregistrement brut rtl_433 du 2026-12-16, io15, identite 046EB4, trois appuis identiques) :
+// 4 copies au meme compteur. Copie 1 (basse conso) apres ~93 ms de preambule ; copie 2 a +124 ms,
+// preambule court ; copie 3 (basse conso) apres un LONG preambule de ~518 ms ; copie 4 a +831 ms.
+// Instants = debut des donnees (synchro), comptes depuis celui de la 1re copie.
+// Avant : {0, 134, 854} tire du journal de la carte (24/10), sans la copie 3 ni les preambules ; nos
+// copies basse conso n'etaient alors jamais recues (voir aussi IOHC_TX_TAIL_IDLE_BITS, io_framer.c).
+constexpr io_copy_t IO_CMD_SCHEDULE[] = {
+    {   0,  93, 1 },
+    { 124,   5, 0 },
+    { 729, 518, 1 },
+    { 831,   5, 0 },
+};
+constexpr uint8_t IO_CMD_COPIES = sizeof IO_CMD_SCHEDULE / sizeof IO_CMD_SCHEDULE[0];
 // Geste 1 : apres une forme longue (00 01 BF), la telecommande emet la forme courte du meme appui
 // ~30 ms plus tard (journal du 24/10 : 219641 puis 219672 ms). On l'attend au plus ce delai.
 constexpr uint32_t IO_CMD_COMPANION_WAIT_MS = 600;
 
-// Ecole passerelle de reference (capture Somfy de Pascal, 2026-11-08) : l'enrolement 0x30 reussi n'est PAS une
-// rafale identique. C'est DEUX copies a seq CONSTANTE : la 1re avec le bit 0x20 de ctrl1 (FC20),
-// la 2e sans (FC00), espacees d'environ 143 ms debut-a-debut (W77472826 -> W77472969). Le CRC
-// couvre ctrl1, donc recalcule par variante. (L'ecole vodhash/Velux = 4x FC20 identiques : autre
-// motif prouve, non retenu ici car la cible est un Somfy.)
-constexpr uint16_t IO_ENROLL_CTRL1_GAP_MS = 143;
+// Rafale d'ENROLEMENT 0x30, relevee au bit pres sur la passerelle de reference (enregistrement brut
+// rtl_433 du 2026-12-16 a 19 h 48, io20, identite 055A72, moteur Somfy de Pascal) : 4 copies au meme
+// compteur, ctrl1 FC20 / FC00 / FC20 / FC00, meme calendrier que les commandes a quelques ms pres.
+// Avant : deux copies FC20 puis FC00 a 143 ms (journal de la carte du 2026-11-08, qui n'en voyait que 2).
+constexpr io_copy_t IO_ENROLL_SCHEDULE[] = {
+    {   0,  94, 1 },
+    { 169,   5, 0 },
+    { 764, 460, 1 },
+    { 907,   5, 0 },
+};
+constexpr uint8_t IO_ENROLL_COPIES = sizeof IO_ENROLL_SCHEDULE / sizeof IO_ENROLL_SCHEDULE[0];
 
 // Ceremonie d'ajout d'un emetteur 1W, recette de samr037/iohc-flipper (CC1101 comme nous, validee sur
 // du vrai materiel Somfy ET Velux avec une seule et meme ceremonie, tx_runner.c send_pair_with_identity) :

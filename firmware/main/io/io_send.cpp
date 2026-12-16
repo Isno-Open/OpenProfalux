@@ -39,22 +39,22 @@ extern "C" int io_hc_send_frame_lpm_burst(uint8_t *io_bytes, size_t nb, uint8_t 
     return ok ? 0 : -1;
 }
 
-/* Emet io_bytes en copies calees sur des instants absolus : copie i a at_ms[i] ms du debut de la 1re
- * (debut-a-debut, io_radio_tx_frame_at). La 1re porte le bit basse conso, les suivantes non, meme code
- * roulant. Si la 1re n'a pas demarre (pas d'instant de reference), les suivantes partent sans attendre. io_bytes
- * est modifie (ctrl1 et CRC). Rend 0 si au moins une copie est partie. */
-extern "C" int io_hc_send_frame_lpm_schedule(uint8_t *io_bytes, size_t nb, const uint16_t *at_ms, uint8_t copies) {
-    if (!io_bytes || !at_ms || nb < 2 + CRC_SIZE || nb > FRAME_MAX_SIZE || copies == 0) return -1;
-    bool ok = false;
+/* Emet io_bytes selon le calendrier `plan` : copie i a plan[i].sync_ms du debut des donnees de la 1re,
+ * precedee de plan[i].preamble_ms de preambule, bit basse conso selon plan[i].lpm, meme code roulant.
+ * Si la 1re n'a pas demarre (pas d'instant de reference), les suivantes partent sans attendre. io_bytes
+ * est modifie (ctrl1 et CRC). Rend le nombre de copies parties. */
+extern "C" int io_hc_send_frame_schedule(uint8_t *io_bytes, size_t nb, const io_copy_t *plan, uint8_t copies) {
+    if (!io_bytes || !plan || nb < 2 + CRC_SIZE || nb > FRAME_MAX_SIZE || copies == 0) return 0;
+    int sent = 0;
     int64_t first_start = 0;
     for (uint8_t i = 0; i < copies; i++) {
-        set_lpm(io_bytes, nb, i == 0);
-        const int64_t at = (i == 0 || first_start == 0) ? 0 : first_start + (int64_t)at_ms[i] * 1000;
+        set_lpm(io_bytes, nb, plan[i].lpm != 0);
+        const int64_t at = (i == 0 || first_start == 0) ? 0 : first_start + (int64_t)plan[i].sync_ms * 1000;
         int64_t start = 0;
-        if (io_radio_tx_frame_at(io_bytes, (uint8_t)nb, at, &start) == 0) ok = true;
+        if (io_radio_tx_frame_at(io_bytes, (uint8_t)nb, at, (int32_t)plan[i].preamble_ms * 1000, &start) == 0) sent++;
         if (i == 0) first_start = start;   /* pose des que les donnees partent, meme si la fin echoue */
     }
-    return ok ? 0 : -1;
+    return sent;
 }
 
 /* Construit une trame 1W signee (un code roulant pour toute la rafale) et l'emet en rafale
@@ -100,14 +100,14 @@ static bool send_signed_1w(const uint8_t src[3], const uint8_t key[16], const ui
      * suivantes non, seuls ctrl1 et le CRC changent. Avant le 2026-12-15 le bit n'etait pose que s'il
      * figurait dans la trame captee : la telecommande Somfy de Pascal ne le met jamais, donc nos
      * commandes partaient sans, alors que la passerelle de reference qui pilote ce moteur le met. */
-    return io_hc_send_frame_lpm_schedule(io_bytes, nb, IO_CMD_COPY_AT_MS, IO_CMD_COPIES) == 0;
+    return io_hc_send_frame_schedule(io_bytes, nb, IO_CMD_SCHEDULE, IO_CMD_COPIES) > 0;
 }
 
 /* Emet UNE action de volet io en 1W (monter/stop/descendre), rejouee VERBATIM depuis la trame 0x00
  * REELLE de cette action, captee de la vraie telecommande (profil appris a l'appairage). On ne reecrit
  * RIEN : ni le bouton, ni le reste. La destination (cmd_target), la charge utile (payload[action]) et
  * la basse conso (low_power) viennent toutes du profil capte ; source, code roulant et HMAC sont les
- * notres. Repete au rythme de la passerelle de reference (IO_CMD_COPY_AT_MS). Rend 0 si au moins une trame est emise,
+ * notres. Repete au rythme de la passerelle de reference (IO_CMD_SCHEDULE). Rend 0 si au moins une trame est emise,
  * -1 si l'action n'est pas captee ou en cas d'echec radio. */
 extern "C" int io_hc_send_shutter_1w(const uint8_t src[3], const uint8_t key[16], io_action_t action) {
     if (!src || !key || action < 0 || action >= IO_ACTION_COUNT) return -1;
