@@ -358,9 +358,9 @@ static esp_err_t h_shutter(httpd_req_t *r) {
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
     const char *id = jstr(j, "id"), *cmd = jstr(j, "cmd");
     cJSON *val = cJSON_GetObjectItem(j, "value");
-    /* Un bouton press est designe par son id (« button ») : il n'est pas une commande de l'appareil */
+    /* Un bouton pulse est designe par son id (« button ») : il n'est pas une commande de l'appareil */
     int rc = !id || !cmd ? -1
-           : !strcmp(cmd, CMD_PRESS) ? shutters_press(id, jstr(j, "button"))
+           : !strcmp(cmd, CMD_PULSE) ? shutters_pulse(id, jstr(j, "button"))
            : shutters_cmd_synced(id, cmd, val ? (int)val->valuedouble : 0);
     cJSON_Delete(j);
     char resp[72];

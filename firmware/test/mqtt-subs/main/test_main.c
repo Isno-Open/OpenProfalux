@@ -36,7 +36,7 @@ static int split(const char *prefix, const char *const *t, int n, int cap) {
 
 int main(void) {
     /* Les abonnements reels d'une connexion cloud (le prefixe le plus long : 28 o), ceux du local. */
-    static const char *const cloud[] = { "status", "cover/+/set", "cover/+/set_position", "cover/+/press", "cover/+/config", "listen/#",
+    static const char *const cloud[] = { "status", "cover/+/set", "cover/+/set_position", "cover/+/pulse", "cover/+/config", "listen/#",
         "ota/pull", "update/install", "ota/rollback", "remote/+/set", "remote/+/config", "ignored/+/set", "sched/set",
         "sched/presence/set", "sched/program/+/set", "backup/get", "cloud/forget", "cloud/name" };
     const int nc = (int)(sizeof(cloud) / sizeof(cloud[0]));

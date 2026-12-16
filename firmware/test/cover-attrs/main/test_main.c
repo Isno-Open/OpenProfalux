@@ -134,12 +134,12 @@ int main(int argc, char **argv) {
         check(dm && sscanf(dm, "\"devices_max\": %u", &dmax) == 1 && dmax == COVER_DEVICES_MAX, "T21 nombre maximal d'appareils : celui de profiles.json");
     }
     {
-        /* Les boutons press d'une telecommande copiee : publies pour un appareil simple, jamais pour une centrale */
+        /* Les boutons pulse d'une telecommande copiee : publies pour un appareil simple, jamais pour une centrale */
         char big[512];
         const cover_button_t bt[2] = { { "a", "Lumi\xc3\xa8re" }, { "b", "Dit \"oui\"" } };
         check(cover_attrs_json(&(cover_attrs_t){ .type = "telecommande", .orientation = -1, .buttons = bt, .n_buttons = 2 }, big, sizeof big) > 0
               && !strcmp(big, "{\"type\":\"telecommande\",\"positional\":false,\"buttons\":[{\"id\":\"a\",\"label\":\"Lumi\xc3\xa8re\"},{\"id\":\"b\",\"label\":\"Dit \\\"oui\\\"\"}]}"),
-              "T33 boutons press : id et libelle, libelle echappe pour JSON, accents intacts");
+              "T33 boutons pulse : id et libelle, libelle echappe pour JSON, accents intacts");
         check(cover_attrs_json(&(cover_attrs_t){ .type = SHUTTER, .orientation = -1, .role = COVER_ROLE_CENTRAL, .members = "", .buttons = bt, .n_buttons = 2 }, big, sizeof big) > 0
               && !strstr(big, "buttons"), "T34 une centrale ne publie pas de boutons");
         check(cover_attrs_json(&(cover_attrs_t){ .type = "telecommande", .orientation = -1, .buttons = bt, .n_buttons = 2 }, big, 60) == -1 && big[0] == 0,

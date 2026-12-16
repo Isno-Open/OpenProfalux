@@ -2,7 +2,7 @@
 // (scripts/pad.test.ts).
 import type { Button, Command } from '../api/catalog.generated';
 
-/* Colonnes du pave : les boutons s'y rangent dans l'ordre, une rangee apres l'autre (DevicePad les montre ainsi). */
+/* Colonnes de la grille ou l'editeur place les boutons d'un pave (rangee, colonne : DevicePad les montre a cette place). */
 export const PAD_COLUMNS = 3;
 /* Prefixe des identifiants donnes par l'editeur : b1, b2... Aucune cle reservee du document de capture (f, m, dv,
    catalog.h) ne commence ainsi ; le schema et le boitier refusent de toute facon un id reserve. */
@@ -10,8 +10,10 @@ const ID_PREFIX = 'b';
 
 /** Un bouton du pave d'un appareil, tel que les ecrans le lisent. */
 export interface PadButton {
-  id: string;        // son identifiant stable (profiles.json) : ce que l'appui press envoie
-  cmd: Command;      // ce qu'il fait : une commande, un pas a pas (step) ou un appui (press)
+  row: number;       // sa place sur la grille du pave (profiles.json, position)
+  col: number;
+  id: string;        // son identifiant stable (profiles.json) : ce que l'appui pulse envoie
+  cmd: Command;      // ce qu'il fait : une commande, un pas a pas (step) ou un appui (pulse)
   label: string;
   key: string;       // la cle de sa trame dans la capture d'un appareil copie (catalog_button_capture du firmware)
 }
@@ -30,12 +32,35 @@ export function devicePad(typeKey: string, typeButtons: readonly Button[], profi
   labelOf: (command: Command) => string): PadButton[] {
   return [...padSource(typeKey, typeButtons, profile)]
     .sort((a, b) => a.position.row - b.position.row || a.position.col - b.position.col)
-    .map(b => ({ id: b.id, cmd: b.command, label: b.label ?? labelOf(b.command), key: b.capture ?? b.id }));
+    .map(b => ({ id: b.id, cmd: b.command, label: b.label ?? labelOf(b.command), key: b.capture ?? b.id, row: b.position.row, col: b.position.col }));
 }
 
-/* La place de chaque bouton suit son rang dans la liste. */
-export const padButtonsOf = (list: readonly Button[]): Button[] =>
-  list.map((b, i) => ({ ...b, position: { row: Math.floor(i / PAD_COLUMNS), col: i % PAD_COLUMNS } }));
+/* Deux boutons a la meme place : le pave dessine n'en montrerait qu'un. Rend l'id du second, '' sinon. */
+export function samePlace(list: readonly Button[]): string {
+  const seen = new Set<string>();
+  for (const b of list) {
+    const cell = `${b.position.row}:${b.position.col}`;
+    if (seen.has(cell)) return b.id;
+    seen.add(cell);
+  }
+  return '';
+}
+/* Les commandes qu'un pave ne porte pas, parmi celles que son type exige (ses commands) : celles d'un bouton, et
+   celles qu'enchaine un bouton pas a pas. Meme regle que le firmware et le generateur, qui refusent un tel pave. */
+export function missingCommands(list: readonly Button[], required: readonly string[]): string[] {
+  const carried = new Set<string>(list.flatMap(b => [b.command, ...(b.cycle ?? [])]));
+  return required.filter(c => !carried.has(c));
+}
+
+/* Le gabarit d'un bouton pas a pas : le cycle et le delai entre appuis du premier qu'un type du catalogue declare.
+   L'editeur le reprend quand on donne ce comportement a un bouton ; sans aucun, il ne propose pas le pas a pas. */
+export function stepTemplate(typeButtons: readonly (readonly Button[])[]): Pick<Button, 'cycle' | 'press_gap_ms'> | null {
+  for (const list of typeButtons) {
+    const b = list.find(x => x.cycle && x.press_gap_ms !== undefined);
+    if (b?.cycle) return { cycle: [...b.cycle], press_gap_ms: b.press_gap_ms };
+  }
+  return null;
+}
 
 /* Un identifiant libre : b1, b2... Il ne suit pas le nom, qui peut changer ; Home Assistant et la capture gardent l'id. */
 export function nextButtonId(list: readonly Button[]): string {

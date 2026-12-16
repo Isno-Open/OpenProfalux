@@ -519,9 +519,9 @@ test('code fixe : le schema borne la trame comme le firmware', () => {
 
 /* Le pave d'un profil (docs/PROFILES.md, section 5.1) : controle comme celui d'un type, sur le profil lui-meme. */
 const REMOTE = 'remote-copy-433';
-test("profil : un bouton press sans libelle est refuse", () => {
+test("profil : un bouton pulse sans libelle est refuse", () => {
   const doc = real(); delete profile(doc, REMOTE).buttons[0].label;
-  refuses(doc, /profil remote-copy-433 : le bouton press a n'a pas de libelle/);
+  refuses(doc, /profil remote-copy-433 : le bouton pulse a n'a pas de libelle/);
 });
 
 test("profil : un bouton de profil ne choisit pas sa cle de capture", () => {

@@ -1,28 +1,25 @@
 <script setup lang="ts">
 // Le pave d'un appareil : les boutons que son profil declare, sinon ceux de son type (profiles.json, buttons), dans
 // l'ordre de leur place, en grille. Un volet a ▲ ■ ▼, un portail le bouton unique de sa telecommande, une telecommande
-// copiee ses boutons nommes (appuis press). La tuile de l'onglet Volets et l'etape « tester » de l'ajout montrent ainsi le meme
+// copiee ses boutons nommes (appuis pulse). La tuile de l'onglet Volets et l'etape « tester » de l'ajout montrent ainsi le meme
 // pave. `directional` donne ▲ ■ ▼ quel que soit le type : une centrale ou une zone diffuse ces trois commandes a ses
 // membres, meme si sa fiche a garde le type d'un portail.
 import { computed } from 'vue';
-import { COMMAND, MOVE_COMMANDS, padKey, type Command } from '../../domain';
+import { COMMAND_SYMBOL as SYMBOL, MOVE_COMMANDS, padKey, type Command } from '../../domain';
 import type { PadButton, TypeView } from '../../profiles';
-import { PAD_COLUMNS } from '../../lib/pad';
 
 const props = withDefaults(defineProps<{ type: TypeView; sending?: string; disabled?: boolean; directional?: boolean }>(), { sending: '' });
 defineEmits<{ command: [cmd: Command, button?: string] }>();
-const buttons = computed<PadButton[]>(() => (props.directional ? MOVE_COMMANDS.map(cmd => ({ id: cmd, cmd, label: props.type.dpad[cmd], key: cmd })) : props.type.buttons));
-/* PAD_COLUMNS colonnes au plus : au-dela, les boutons passent a la ligne (une telecommande de dix boutons tient sur
-   quatre rangees). */
-const columns = computed(() => Math.min(buttons.value.length, PAD_COLUMNS));
+const buttons = computed<PadButton[]>(() => (props.directional ? MOVE_COMMANDS.map((cmd, col) => ({ id: cmd, cmd, label: props.type.dpad[cmd], key: cmd, row: 0, col })) : props.type.buttons));
+/* Chaque bouton a la place que son profil ou son type declare (rangee, colonne) : le pave dessine la telecommande
+   comme l'editeur l'a disposee. Autant de colonnes que la plus a droite. */
+const columns = computed(() => Math.max(1, ...buttons.value.map(b => b.col + 1)));
 const keyOf = (b: PadButton): string => padKey(b.cmd, b.id);
-/* Le symbole de chaque commande ; une commande sans symbole n'a que son libelle. */
-const SYMBOL: Partial<Record<Command, string>> = { [COMMAND.up]: '▲', [COMMAND.stop]: '■', [COMMAND.down]: '▼', [COMMAND.step]: '⏻', [COMMAND.prog]: 'PROG' };
 </script>
 
 <template>
   <div class="pad" :style="{ '--n': columns }">
-    <button v-for="b in buttons" :key="keyOf(b)" type="button" :class="{ sending: sending === keyOf(b) }" :disabled="disabled && sending !== keyOf(b)"
+    <button v-for="b in buttons" :key="keyOf(b)" type="button" :style="{ gridRow: b.row + 1, gridColumn: b.col + 1 }" :class="{ sending: sending === keyOf(b) }" :disabled="disabled && sending !== keyOf(b)"
             :title="b.label" :aria-label="b.label" @click="$emit('command', b.cmd, b.id)">
       <span v-if="SYMBOL[b.cmd]" class="sym" aria-hidden="true">{{ SYMBOL[b.cmd] }}</span><span class="lbl">{{ b.label }}</span>
     </button>

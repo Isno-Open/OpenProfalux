@@ -399,9 +399,9 @@ int main(int argc, char **argv) {
               "B1 le type telecommande : famille button, sans classe ni position, sans bouton par defaut ni commande exigee");
         const catalog_profile_t *rc = catalog_profile(REMOTE_PROFILE);
         const catalog_button_t *b0 = rc ? catalog_pad_button(&rc->pad, 0) : NULL;
-        CHECK(rc && rc->own_buttons && rc->pad.count == 4 && b0 && b0->command == CATALOG_BTN_PRESS && b0->label[0]
+        CHECK(rc && rc->own_buttons && rc->pad.count == 4 && b0 && b0->command == CATALOG_BTN_PULSE && b0->label[0]
               && !strcmp(catalog_button_capture(b0), b0->id) && catalog_pad_find(&rc->pad, "d") == 3,
-              "B2 une telecommande de base declare ses boutons press, chacun range sa trame sous son id");
+              "B2 une telecommande de base declare ses boutons pulse, chacun range sa trame sous son id");
         const catalog_profile_t *came = catalog_profile(REPLAY_PROFILE);
         const catalog_type_t *gt2 = catalog_type(GATE_KEY);
         CHECK(came && gt2 && !came->own_buttons && came->pad.count == gt2->pad.count && came->pad.first == gt2->pad.first,
@@ -410,7 +410,7 @@ int main(int argc, char **argv) {
         char doc[2048];
         int w = snprintf(doc, sizeof doc, "[{\"id\":\"ma-telecommande\",\"inherits\":\"" REMOTE_PROFILE "\",\"name\":\"n\",\"buttons\":[");
         for (int i = 0; i < 10; i++)
-            w += snprintf(doc + w, sizeof doc - w, "%s{\"id\":\"b%d\",\"command\":\"press\",\"label\":\"Bouton %d\",\"position\":{\"row\":%d,\"col\":%d}}",
+            w += snprintf(doc + w, sizeof doc - w, "%s{\"id\":\"b%d\",\"command\":\"pulse\",\"label\":\"Bouton %d\",\"position\":{\"row\":%d,\"col\":%d}}",
                           i ? "," : "", i, i + 1, i / 2, i % 2);
         snprintf(doc + w, sizeof doc - w, "]}]");
         CHECK(catalog_load_user(doc, true, err, sizeof err) == 0, "B4 un profil derive declare dix boutons");
@@ -420,18 +420,18 @@ int main(int argc, char **argv) {
         CHECK(catalog_load_user(doc, true, err, sizeof err) == 0 && catalog_load_user(doc, true, err, sizeof err) == 0
               && catalog_profile("ma-telecommande")->pad.count == 10, "B6 recharger la couche rend ses boutons a la reserve (pas de fuite)");
         /* Un enfant qui ne declare rien herite les boutons de sa base */
-        CHECK(catalog_load_user("[{\"id\":\"base-t\",\"inherits\":\"" REMOTE_PROFILE "\",\"name\":\"n\",\"buttons\":[{\"id\":\"x\",\"command\":\"press\",\"label\":\"X\",\"position\":{\"row\":0,\"col\":0}}]},"
+        CHECK(catalog_load_user("[{\"id\":\"base-t\",\"inherits\":\"" REMOTE_PROFILE "\",\"name\":\"n\",\"buttons\":[{\"id\":\"x\",\"command\":\"pulse\",\"label\":\"X\",\"position\":{\"row\":0,\"col\":0}}]},"
                                 "{\"id\":\"enfant-t\",\"inherits\":\"base-t\",\"name\":\"n2\"}]", true, err, sizeof err) == 0
               && catalog_profile("enfant-t")->own_buttons && catalog_profile("enfant-t")->pad.count == 1, "B7 un derive herite les boutons de sa base");
         #define USER_BTN(extra) "[{\"id\":\"t\",\"inherits\":\"" REMOTE_PROFILE "\",\"name\":\"n\",\"buttons\":[" extra "]}]"
-        #define PRESS(id, label) "{\"id\":\"" id "\",\"command\":\"press\",\"label\":\"" label "\",\"position\":{\"row\":0,\"col\":0}}"
-        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"press\",\"position\":{\"row\":0,\"col\":0}}"), "libelle", "B8 un bouton press sans libelle");
+        #define PRESS(id, label) "{\"id\":\"" id "\",\"command\":\"pulse\",\"label\":\"" label "\",\"position\":{\"row\":0,\"col\":0}}"
+        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"pulse\",\"position\":{\"row\":0,\"col\":0}}"), "libelle", "B8 un bouton pulse sans libelle");
         user_refused(USER_BTN(PRESS("a", "A") "," PRESS("a", "B")), "bouton en double", "B9 deux boutons du meme id");
         user_refused(USER_BTN(PRESS(CATALOG_REPLAY_KEY_FREQ, "F")), "reserve", "B10 un bouton qui prendrait la cle de la porteuse");
         user_refused(USER_BTN(PRESS("Aa", "A")), "hors [a-z]", "B11 un id hors du motif");
-        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"press\",\"label\":\"A\",\"capture\":\"up\",\"position\":{\"row\":0,\"col\":0}}"),
+        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"pulse\",\"label\":\"A\",\"capture\":\"up\",\"position\":{\"row\":0,\"col\":0}}"),
                      "capture", "B12 un bouton de profil ne choisit pas sa cle de capture");
-        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}}"), "famille button", "B13 la famille button n'a que des boutons press");
+        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}}"), "famille button", "B13 la famille button n'a que des boutons pulse");
         user_refused(USER_BTN(PRESS("a", "0123456789012345678901234")), "libelle de bouton trop long", "B14 un libelle plus long que le lecteur");
         user_refused(USER_BTN(PRESS("a", "A\\tB")), "caractere de controle", "B14b un libelle avec un caractere de controle");
         {
@@ -444,7 +444,7 @@ int main(int argc, char **argv) {
         user_refused("[{\"id\":\"t\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"buttons\":["
                      "{\"id\":\"up\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}},{\"id\":\"stop\",\"command\":\"stop\",\"position\":{\"row\":1,\"col\":0}},"
                      "{\"id\":\"down\",\"command\":\"down\",\"position\":{\"row\":2,\"col\":0}}," PRESS("a", "A") "]}]",
-                     "ne s'emet pas", "B16 un protocole a codes n'a pas de bouton press");
+                     "ne s'emet pas", "B16 un protocole a codes n'a pas de bouton pulse");
         user_refused("[{\"id\":\"t\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"buttons\":["
                      "{\"id\":\"up\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}},{\"id\":\"stop\",\"command\":\"stop\",\"position\":{\"row\":1,\"col\":0}}]}]",
                      "une commande du type", "B17 un volet dont le pave ne porte pas la descente");
@@ -457,7 +457,7 @@ int main(int argc, char **argv) {
                                 "{\"id\":\"main\",\"command\":\"step\",\"cycle\":[\"up\",\"stop\",\"down\",\"stop\"],\"press_gap_ms\":3000,\"position\":{\"row\":0,\"col\":0}},"
                                 PRESS("pieton", "Portillon") "]}]", true, err, sizeof err) == 0
               && catalog_pad_find(&catalog_profile("t")->pad, "pieton") == 1,
-              "B19 un portail avec un bouton de portillon en plus (press)");
+              "B19 un portail avec un bouton de portillon en plus (pulse)");
         catalog_load_user("[]", true, err, sizeof err);
         refused("{\"protocols\":{},\"types\":{\"a\":{\"entity\":{\"component\":\"" BUTTON_COMPONENT "\",\"device_class\":\"gate\"}}}}",
                 "la famille button n'en a pas", "B20 une classe sur la famille button");

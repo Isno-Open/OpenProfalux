@@ -8,12 +8,14 @@ type ValueOf<T> = T[keyof T];
 
 /* Commandes d'un appareil (corps de /api/shutter, /api/pfx/cmd, captures). */
 /* step : un appui du bouton pas a pas d'un portail (le boitier suit son cycle ; #134, etape 5). */
-export const COMMAND = { up: 'up', stop: 'stop', down: 'down', position: 'pos', prog: 'prog', step: 'step', press: 'press' } as const;
+export const COMMAND = { up: 'up', stop: 'stop', down: 'down', position: 'pos', prog: 'prog', step: 'step', pulse: 'pulse' } as const;
 export type Command = ValueOf<typeof COMMAND>;
 /* Les trois commandes d'un pave, dans l'ordre d'affichage. */
 /* Ce qui designe un bouton du pave pendant son emission : son id pour un appui (une telecommande en a plusieurs),
    sa commande sinon. */
-export const padKey = (cmd: Command, button?: string): string => (cmd === COMMAND.press && button ? button : cmd);
+export const padKey = (cmd: Command, button?: string): string => (cmd === COMMAND.pulse && button ? button : cmd);
+/* Le symbole d'un bouton du pave, selon ce qu'il fait : la tuile et l'editeur de profil dessinent le meme. */
+export const COMMAND_SYMBOL: Partial<Record<Command, string>> = { [COMMAND.up]: '▲', [COMMAND.stop]: '■', [COMMAND.down]: '▼', [COMMAND.step]: '⏻', [COMMAND.prog]: 'PROG', [COMMAND.pulse]: '●' };
 export const MOVE_COMMANDS = [COMMAND.up, COMMAND.stop, COMMAND.down] as const;
 export type MoveCommand = (typeof MOVE_COMMANDS)[number];
 const COMMAND_VALUES: readonly string[] = Object.values(COMMAND);

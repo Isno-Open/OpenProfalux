@@ -22,7 +22,7 @@ _Static_assert(sizeof COMPONENT_NAME / sizeof COMPONENT_NAME[0] == CAT_COMPONENT
 
 /* Ce que fait un bouton (buttons[].command), en plus des commandes : parcourir son cycle, ou un appui sans etat. */
 #define BUTTON_STEP  "step"
-#define BUTTON_PRESS "press"
+#define BUTTON_PULSE "pulse"
 static const char *const REPLAY_KEYS[] = { CATALOG_REPLAY_KEYS };
 /* Methode d'ajout d'un profil (« add ») qui fait apprendre le boitier au moteur ; l'autre est la copie. */
 #define ADD_ENROL "enrol"
@@ -263,9 +263,9 @@ static int read_pad(const cJSON *arr, bool defaults, catalog_pad_t *out, char *e
             if (out->slot[cmd] != CATALOG_NO_SLOT) return fail(err, errlen, "deux boutons pour la meme commande", id);
             bt->command = (int8_t)cmd;
             out->slot[cmd] = (int8_t)idx;
-        } else if (command && !strcmp(command, BUTTON_PRESS)) {
-            if (!bt->label[0]) return fail(err, errlen, "un bouton press a un libelle (le nom de son entite)", id);
-            bt->command = CATALOG_BTN_PRESS;
+        } else if (command && !strcmp(command, BUTTON_PULSE)) {
+            if (!bt->label[0]) return fail(err, errlen, "un bouton pulse a un libelle (le nom de son entite)", id);
+            bt->command = CATALOG_BTN_PULSE;
         } else if (command && !strcmp(command, BUTTON_STEP)) {
             if (out->step.len) return fail(err, errlen, "deux boutons pas a pas", id);
             bt->command = CATALOG_BTN_STEP;
@@ -291,22 +291,22 @@ static int read_pad(const cJSON *arr, bool defaults, catalog_pad_t *out, char *e
 }
 
 /* Un pave convient a un type : il porte chaque commande que le type exige ; un type de la famille button n'a que des
- * boutons press. */
+ * boutons pulse. */
 static int pad_fits_type(const catalog_pad_t *pad, const catalog_type_t *t, char *err, size_t errlen, const char *where) {
     for (int c = 0; c < CAT_CMD_COUNT; c++)
         if ((t->required & (1u << c)) && pad->slot[c] == CATALOG_NO_SLOT) return fail(err, errlen, "une commande du type n'est portee par aucun bouton", where);
     for (int i = 0; t->component == CAT_COMPONENT_BUTTON && i < pad->count; i++)
-        if (s_buttons[pad->first + i].command != CATALOG_BTN_PRESS) return fail(err, errlen, "la famille button n'a que des boutons press", where);
+        if (s_buttons[pad->first + i].command != CATALOG_BTN_PULSE) return fail(err, errlen, "la famille button n'a que des boutons pulse", where);
     return 0;
 }
 
 /* Un pave s'emet par un encodeur : un encodeur a codes (KeeLoq, Somfy) n'emet que les commandes qu'il code, sans bouton
- * pas a pas ni press ; un encodeur de capture emet chaque bouton par sa trame, jamais une commande d'apprentissage. */
+ * pas a pas ni pulse ; un encodeur de capture emet chaque bouton par sa trame, jamais une commande d'apprentissage. */
 static bool pad_fits_encoder(const catalog_pad_t *pad, catalog_encoder_t enc) {
     for (int i = 0; i < pad->count; i++) {
         const int8_t cmd = s_buttons[pad->first + i].command;
         if (catalog_encoder_captures(enc)) { if (cmd == CAT_CMD_PROG) return false; continue; }
-        if (cmd == CATALOG_BTN_STEP || cmd == CATALOG_BTN_PRESS || catalog_code(enc, (catalog_cmd_t)cmd) == CATALOG_NO_CODE) return false;
+        if (cmd == CATALOG_BTN_STEP || cmd == CATALOG_BTN_PULSE || catalog_code(enc, (catalog_cmd_t)cmd) == CATALOG_NO_CODE) return false;
     }
     return true;
 }

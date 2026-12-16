@@ -79,7 +79,7 @@ typedef enum { CAT_COMPONENT_COVER, CAT_COMPONENT_BUTTON, CAT_COMPONENT_COUNT } 
 #define CATALOG_COVER_CLASSES "awning", "blind", "curtain", "damper", "door", "garage", "gate", "shade", "shutter", "window"
 #define CATALOG_CLASS_MAX 16            /* plus longue classe, zero final compris */
 /* Un type de la famille « button » n'a pas d'entite a lui : chacun de ses boutons s'annonce comme une entite button de
- * Home Assistant. Il n'a ni classe, ni position, ni commande de mouvement ; seulement des boutons « press ». */
+ * Home Assistant. Il n'a ni classe, ni position, ni commande de mouvement ; seulement des boutons « pulse ». */
 
 /* ── Les boutons (docs/PROFILES.md, section 5.1 ; issue #134, section 4) ──
  * Le TYPE declare des boutons par defaut ; le PROFIL peut declarer les siens (buttons), qui remplacent ceux du type.
@@ -89,11 +89,11 @@ typedef enum { CAT_COMPONENT_COVER, CAT_COMPONENT_BUTTON, CAT_COMPONENT_COUNT } 
 #define CATALOG_BUTTONS_MAX    12   /* boutons d'un pave (type ou profil) */
 #define CATALOG_BUTTON_POOL    64   /* boutons de tout le catalogue, types et profils, livres et de l'utilisateur */
 #define CATALOG_BUTTON_ID_MAX  16   /* identifiant d'un bouton, et cle de sa capture, zero final compris */
-#define CATALOG_BUTTON_LABEL_MAX 24 /* libelle d'un bouton press (le nom de son entite Home Assistant), zero final compris */
+#define CATALOG_BUTTON_LABEL_MAX 24 /* libelle d'un bouton pulse (le nom de son entite Home Assistant), zero final compris */
 /* Ce que fait un bouton, en plus des commandes (catalog_cmd_t) : parcourir un cycle (pas a pas), ou un appui sans etat
  * (« press », entite button de Home Assistant). */
 #define CATALOG_BTN_STEP  ((int8_t)CAT_CMD_COUNT)
-#define CATALOG_BTN_PRESS ((int8_t)(CAT_CMD_COUNT + 1))
+#define CATALOG_BTN_PULSE ((int8_t)(CAT_CMD_COUNT + 1))
 /* Cles du document d'une capture de rejeu qui ne sont pas des boutons (cfg_model.h, REPLAY_KEY_*) : la porteuse, la
  * modulation, la deviation. Un bouton ne peut pas porter ces noms, sa capture les ecraserait. Leur seule definition. */
 #define CATALOG_REPLAY_KEY_FREQ      "f"
@@ -134,8 +134,8 @@ typedef struct {
 /* Un bouton. */
 typedef struct {
     char   id[CATALOG_BUTTON_ID_MAX];       /* stable : l'interface, Home Assistant et le cloud le designent par lui */
-    char   label[CATALOG_BUTTON_LABEL_MAX]; /* son libelle ; exige pour un bouton press, vide sinon permis */
-    int8_t command;                         /* catalog_cmd_t, CATALOG_BTN_STEP ou CATALOG_BTN_PRESS */
+    char   label[CATALOG_BUTTON_LABEL_MAX]; /* son libelle ; exige pour un bouton pulse, vide sinon permis */
+    int8_t command;                         /* catalog_cmd_t, CATALOG_BTN_STEP ou CATALOG_BTN_PULSE */
     /* La cle de sa trame dans la capture d'un appareil copie : son id, sauf pour un bouton par defaut d'un type qui en
      * declare une autre (« capture », une commande : le bouton du portail range la sienne sous « up »). -1 : son id. */
     int8_t capture_cmd;

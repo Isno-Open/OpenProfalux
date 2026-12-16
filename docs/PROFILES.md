@@ -211,7 +211,7 @@ Le type est une famille d'appareils, partagée par tous les profils de cette fam
 | des boutons par défaut | ▲ ■ ▼ | un bouton pas à pas | aucun : chaque profil déclare les siens |
 
 Un type `cover` exige toujours ouvrir, arrêter et fermer : Home Assistant les envoie. Un type de la famille `button`
-n'a que des boutons d'appui (`press`) : chacun devient une entité `button`, sans état.
+n'a que des boutons d'appui (`pulse`) : chacun devient une entité `button`, sans état.
 
 Les familles d'entités (`cover` positionnel, `cover` sans position, `button`, `switch`, `light`) sont du code : le
 firmware sait les annoncer à Home Assistant. Un type nouveau d'une famille existante (porte de garage, prise) se
@@ -243,8 +243,8 @@ ceux de sa base, puis ceux de son type. Le pavé d'un appareil est donc celui de
 | Champ | Sens | Exemple |
 |---|---|---|
 | `id` | identifiant stable : l'interface, Home Assistant et le cloud le désignent par lui. C'est aussi la clé de sa trame dans la capture d'un appareil copié. Minuscules, 15 caractères au plus, ni `f`, ni `m`, ni `dv` (les clés du document de capture) | `main`, `lumiere` |
-| `command` | ce qu'il fait : une commande (`up`, `stop`, `down`, `prog`), un pas à pas (`step`), ou un appui (`press`) | `step` |
-| `label`, `position` | ce que voit l'utilisateur ; un bouton `press` a toujours un libellé, qui nomme son entité Home Assistant | « Portail », ligne 0 colonne 0 |
+| `command` | ce qu'il fait : une commande (`up`, `stop`, `down`, `prog`), un pas à pas (`step`), ou un appui (`pulse`) | `step` |
+| `label`, `position` | ce que voit l'utilisateur ; un bouton `pulse` a toujours un libellé, qui nomme son entité Home Assistant | « Portail », ligne 0 colonne 0 |
 | `capture` | dans le pavé d'un **type** seulement : la clé sous laquelle sa trame se range, si ce n'est pas son `id`. Garde les captures d'avant (le bouton du portail range la sienne sous `up`) | `up` |
 | `cycle`, `press_gap_ms` | pour un bouton pas à pas : ce que fait chaque appui, et le délai entre deux appuis enchaînés | `["up", "stop", "down", "stop"]`, 3000 |
 
@@ -254,9 +254,18 @@ captée pour ce bouton, et n'a pas de `prog`.
 
 Un pavé a 12 boutons au plus (`CATALOG_BUTTONS_MAX`), aux identifiants uniques, et au plus un bouton par commande.
 
-Côté Home Assistant, un bouton `press` s'annonce sur `homeassistant/button/openprofalux_<appareil>_<id>/config` ; un
-appui arrive sur `openprofalux/cover/<appareil>/press`, avec l'`id` du bouton pour contenu. L'interface envoie le même
-appui par `/api/shutter` (`cmd` `press`, `button` l'`id`).
+Dans l'éditeur de profil, **tout profil** a sa section « Boutons », et la grille du pavé EST l'éditeur : chaque
+bouton occupe sa case, comme sur la tuile. « Modifier les boutons » copie ceux qu'il hérite ; un « + » dans une case
+vide y pose un bouton ; un bouton se déplace en le glissant sur une autre case (les deux échangent si elle est prise),
+ou au clavier, flèches, une fois choisi. Le bouton choisi s'édite sous la grille : son nom, et ce qu'il fait. Ce
+qu'il peut faire suit le protocole : un protocole à codes n'offre que ses commandes ; un protocole de capture offre
+aussi le pas à pas (avec le cycle et le délai du premier pas à pas que le catalogue déclare) et l'appui. Une commande
+déjà portée par un autre bouton est grisée. L'éditeur dit, au-dessus de la grille, s'il manque une commande que le
+type exige ; le boîtier refait ces contrôles de toute façon.
+
+Côté Home Assistant, un bouton `pulse` s'annonce sur `homeassistant/button/openprofalux_<appareil>_<id>/config` ; un
+appui arrive sur `openprofalux/cover/<appareil>/pulse`, avec l'`id` du bouton pour contenu. L'interface envoie le même
+appui par `/api/shutter` (`cmd` `pulse`, `button` l'`id`).
 
 ### 5.2 Exemples
 
@@ -268,7 +277,7 @@ profil « Nouvelle télécommande Franciaflex » : hérite de « Nouvelle télé
 profil « Portail CAME » : type portail, protocole came (boutons libres), marque CAME,
     bouton « Portail » : capture, pas à pas, cycle ouvre / stop / ferme / stop
 profil « Télécommande jardin » : hérite de « Télécommande à boutons (433 MHz) », type telecommande,
-    dix boutons press : « Lumière salon », « Sonnette », « Portillon »... chacun capturé à l'ajout
+    dix boutons pulse : « Lumière salon », « Sonnette », « Portillon »... chacun capturé à l'ajout
 appareil « Volet chambre » : profil, identité, compteur
 ```
 
@@ -292,7 +301,7 @@ démarrage (`catalog.c`) et refuse ce qu'il ne sait pas faire :
 - l'encodeur du protocole existe dans ce firmware ;
 - chaque commande exigée par le type est portée par un bouton du pavé (celui du profil, sinon celui du type) ;
 - chaque bouton émet une commande que le protocole connaît, ou une capture ;
-- un bouton `press` a un libellé ; la famille `button` n'a que des boutons `press` ;
+- un bouton `pulse` a un libellé ; la famille `button` n'a que des boutons `pulse` ;
 - deux boutons ne rangent pas leur trame sous la même clé, et aucun ne prend une clé réservée ;
 - un protocole à boutons imposés : le profil ne déclare que des boutons du protocole ;
 - un bouton pas à pas a un cycle et un délai entre appuis, et ses actions sont connues ;

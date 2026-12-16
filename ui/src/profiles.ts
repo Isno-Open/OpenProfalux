@@ -148,7 +148,7 @@ export interface TypeView {
 const DEFAULT_DPAD: Record<MoveCommand, string> = { [COMMAND.up]: 'Montée', [COMMAND.stop]: 'Stop', [COMMAND.down]: 'Descente' };
 /* La famille d'entite d'une telecommande : des boutons, rien d'autre (schema, DeviceType.entity). */
 export const COMPONENT_BUTTON = 'button' satisfies DeviceType['entity']['component'];
-const fallbackPad = (): PadButton[] => MOVE_COMMANDS.map(cmd => ({ id: cmd, cmd, label: DEFAULT_DPAD[cmd], key: cmd }));
+const fallbackPad = (): PadButton[] => MOVE_COMMANDS.map((cmd, col) => ({ id: cmd, cmd, label: DEFAULT_DPAD[cmd], key: cmd, row: 0, col }));
 
 /* Le pave d'un type, ou celui du profil quand il en declare un pour ce type (docs/PROFILES.md, section 5.1). Meme
    regle que cfg_device_pad du firmware : un profil d'un autre type (fiche corrigee) ne prete pas ses boutons. */

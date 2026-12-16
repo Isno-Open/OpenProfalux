@@ -2,17 +2,32 @@
 // mesure comme le firmware le mesure.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { PAD_COLUMNS, devicePad, labelTooLong, nextButtonId, padButtonsOf, padSource } from '../src/lib/pad.ts';
+import { PAD_COLUMNS, devicePad, labelTooLong, missingCommands, nextButtonId, padSource, samePlace, stepTemplate } from '../src/lib/pad.ts';
 import { PAD_LIMITS, type Button } from '../src/api/catalog.generated.ts';
 import { COMMAND } from '../src/domain.ts';
 
-const press = (id: string): Button => ({ id, command: COMMAND.press, label: id, position: { row: 9, col: 9 } });
+const press = (id: string): Button => ({ id, command: COMMAND.pulse, label: id, position: { row: 9, col: 9 } });
 
-test('pave : la place de chaque bouton suit son rang, PAD_COLUMNS par rangee', () => {
-  const list = padButtonsOf(Array.from({ length: 10 }, (_, i) => press(`b${i + 1}`)));
-  assert.deepEqual(list[0]?.position, { row: 0, col: 0 });
-  assert.deepEqual(list[PAD_COLUMNS]?.position, { row: 1, col: 0 });
-  assert.deepEqual(list[9]?.position, { row: Math.floor(9 / PAD_COLUMNS), col: 9 % PAD_COLUMNS });
+const at = (b: Button, row: number, col: number): Button => ({ ...b, position: { row, col } });
+
+test('pave : deux boutons a la meme place sont signales, par le second', () => {
+  assert.equal(samePlace([at(press('a'), 0, 0), at(press('b'), 0, 1)]), '');
+  assert.equal(samePlace([at(press('a'), 1, 2), at(press('b'), 0, 1), at(press('c'), 1, 2)]), 'c');
+});
+
+test("pave : une commande exigee par le type et qu'aucun bouton ne porte est signalee", () => {
+  const move = (c: 'up' | 'stop' | 'down'): Button => ({ id: c, command: c, position: { row: 0, col: 0 } });
+  const required = [COMMAND.up, COMMAND.stop, COMMAND.down];
+  assert.deepEqual(missingCommands([move('up'), move('down')], required), [COMMAND.stop]);
+  const step: Button = { id: 'main', command: COMMAND.step, cycle: ['up', 'stop', 'down', 'stop'], press_gap_ms: 1, position: { row: 0, col: 0 } };
+  assert.deepEqual(missingCommands([step], required), [], 'un pas a pas porte les commandes de son cycle');
+  assert.deepEqual(missingCommands([press('a')], []), [], 'une telecommande n\'exige rien');
+});
+
+test('pave : le gabarit du pas a pas vient du catalogue, sinon pas de pas a pas', () => {
+  assert.equal(stepTemplate([[press('a')]]), null);
+  const step: Button = { id: 'main', command: COMMAND.step, cycle: ['up', 'down'], press_gap_ms: 1234, position: { row: 0, col: 0 } };
+  assert.deepEqual(stepTemplate([[press('a')], [step]]), { cycle: ['up', 'down'], press_gap_ms: 1234 });
 });
 
 test("pave : un id libre ne reprend pas celui d'un bouton present, meme apres un retrait", () => {
@@ -39,7 +54,7 @@ test("pave d'un appareil : les boutons du profil, ranges par leur place, chacun 
   const typeButtons: Button[] = [{ id: 'main', command: COMMAND.step, position: { row: 0, col: 0 }, capture: COMMAND.up }];
   const own: Button[] = [{ ...press('b'), position: { row: 0, col: 1 } }, { ...press('a'), position: { row: 0, col: 0 } }];
   const fromType = devicePad('portail', typeButtons, undefined, () => 'Portail');
-  assert.deepEqual(fromType, [{ id: 'main', cmd: COMMAND.step, label: 'Portail', key: COMMAND.up }]);
+  assert.deepEqual(fromType, [{ id: 'main', cmd: COMMAND.step, label: 'Portail', key: COMMAND.up, row: 0, col: 0 }]);
   const fromProfile = devicePad('telecommande', typeButtons, { types: ['telecommande'], buttons: own }, () => '');
-  assert.deepEqual(fromProfile.map(b => [b.id, b.key]), [['a', 'a'], ['b', 'b']]);
+  assert.deepEqual(fromProfile.map(b => [b.id, b.key, b.row, b.col]), [['a', 'a', 0, 0], ['b', 'b', 0, 1]], 'chacun garde sa place declaree');
 });

@@ -44,8 +44,8 @@ typedef enum { COVER_ROLE_SIMPLE = 0, COVER_ROLE_CENTRAL, COVER_ROLE_ZONE, COVER
 /* Nom d'un role tel que profiles.json le declare, NULL pour un appareil simple ou un role inconnu. */
 const char *cover_role_name(cover_role_t role);
 
-/* Un bouton d'appui (press) d'un appareil : son identifiant stable et son libelle, tels que son profil les declare
- * (docs/PROFILES.md, section 5.1). Le portail en fait un bouton ; un appui revient sur cover/<slug>/press. */
+/* Un bouton d'appui (pulse) d'un appareil : son identifiant stable et son libelle, tels que son profil les declare
+ * (docs/PROFILES.md, section 5.1). Le portail en fait un bouton ; un appui revient sur cover/<slug>/pulse. */
 typedef struct { const char *id, *label; } cover_button_t;
 
 /* Description d'un appareil pour le portail. name NULL ou vide : pas de champ name ; temps de course
@@ -61,7 +61,7 @@ typedef struct {
     cover_role_t role;
     const char  *members;      /* centrale ou zone : SLUGS de ses membres separes par des virgules (NULL = aucun) */
     const char  *uid;          /* identifiant stable (cover_uid_ok), NULL ou invalide = non publie */
-    const cover_button_t *buttons;   /* ses boutons press, publies pour un appareil simple seulement */
+    const cover_button_t *buttons;   /* ses boutons pulse, publies pour un appareil simple seulement */
     int          n_buttons;
 } cover_attrs_t;
 

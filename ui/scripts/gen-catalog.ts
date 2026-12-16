@@ -47,13 +47,13 @@ const entries = (x: unknown): [string, Json][] => Object.entries(obj(x)).filter(
 /* Valeurs du catalogue que les regles nomment (les memes que le schema enumere). */
 const BUTTONS = { fixed: 'fixed', free: 'free' } as const;
 const STEP_COMMAND = COMMAND.step;
-const PRESS_COMMAND = COMMAND.press;
-/* La famille d'entites d'un type sans entite a lui : chacun de ses boutons press en est une (catalog.h). */
+const PULSE_COMMAND = COMMAND.pulse;
+/* La famille d'entites d'un type sans entite a lui : chacun de ses boutons pulse en est une (catalog.h). */
 const COMPONENT_BUTTON = 'button';
 const STEP_INSTRUCTION = 'instruction';
 /* Ce qu'un protocole a boutons libres (capture) sait emettre : une trame par bouton, rangee sous sa cle de capture, que
-   le bouton porte une commande, un cycle pas a pas ou un appui sans etat (press). Pas la commande d'apprentissage. */
-export const CAPTURED_COMMANDS: readonly string[] = [...MOVE_COMMANDS, STEP_COMMAND, PRESS_COMMAND];
+   le bouton porte une commande, un cycle pas a pas ou un appui sans etat (pulse). Pas la commande d'apprentissage. */
+export const CAPTURED_COMMANDS: readonly string[] = [...MOVE_COMMANDS, STEP_COMMAND, PULSE_COMMAND];
 
 /** Bande autorisee d'une radio, telle qu'une carte la declare (boards/<carte>.json). */
 export interface BandAllowed { radio: string; low: number; high: number }
@@ -350,8 +350,8 @@ export function checkCatalog(doc: unknown, bands: readonly BandAllowed[], icons:
   const types = new Map(entries(root.types));
 
   // Un pave (les boutons d'un type, ou ceux qu'un profil declare a sa place) : ids et cles de capture uniques, un bouton
-  // pas a pas au plus avec son cycle et son delai, un libelle pour chaque bouton press (le nom de son entite), chaque
-  // commande que le type exige portee par un bouton ; la famille button n'a que des boutons press. `defaults` : le pave
+  // pas a pas au plus avec son cycle et son delai, un libelle pour chaque bouton pulse (le nom de son entite), chaque
+  // commande que le type exige portee par un bouton ; la famille button n'a que des boutons pulse. `defaults` : le pave
   // d'un type, seul a pouvoir ranger une trame sous une autre cle que l'id (capture).
   const checkPad = (where: string, buttons: Json[], type: Json, defaults: boolean): void => {
     const commands = Object.keys(obj(type.commands));
@@ -366,7 +366,7 @@ export function checkCatalog(doc: unknown, bands: readonly BandAllowed[], icons:
       if (b.capture !== undefined && !defaults) fail(`${where} : capture est reserve aux boutons par defaut d'un type (${id})`);
       if (captures.has(capture)) fail(`${where} : deux boutons rangent leur trame sous ${capture}`);
       captures.add(capture);
-      if (remote && command !== PRESS_COMMAND) fail(`${where} : un type de la famille button n'a que des boutons press (${id})`);
+      if (remote && command !== PULSE_COMMAND) fail(`${where} : un type de la famille button n'a que des boutons pulse (${id})`);
       if (command === STEP_COMMAND) {
         if (!Array.isArray(b.cycle) || typeof b.press_gap_ms !== 'number') fail(`${where} : le bouton pas a pas ${id} doit declarer cycle et press_gap_ms`);
         // le schema limite le cycle aux commandes que tout type expose (up, stop, down)
@@ -374,8 +374,8 @@ export function checkCatalog(doc: unknown, bands: readonly BandAllowed[], icons:
         continue;
       }
       if (b.cycle !== undefined || b.press_gap_ms !== undefined) fail(`${where} : cycle et press_gap_ms sont reserves a un bouton pas a pas (${id})`);
-      if (command === PRESS_COMMAND) {
-        if (b.label === undefined) fail(`${where} : le bouton press ${id} n'a pas de libelle (le nom de son entite Home Assistant)`);
+      if (command === PULSE_COMMAND) {
+        if (b.label === undefined) fail(`${where} : le bouton pulse ${id} n'a pas de libelle (le nom de son entite Home Assistant)`);
         continue;
       }
       if (!commands.includes(command) && b.label === undefined) fail(`${where} : le bouton ${id} emet ${command}, sans libelle ni commande du type qui en donne un`);
@@ -447,7 +447,7 @@ export function checkCatalog(doc: unknown, bands: readonly BandAllowed[], icons:
     }
 
     // ses boutons : les siens (declares, ou herites d'une base qui les declare), sinon ceux de son type ; un protocole a
-    // codes ne sait emettre que ses commandes, sans pas a pas ni press ; un protocole libre, chaque bouton par sa capture
+    // codes ne sait emettre que ses commandes, sans pas a pas ni pulse ; un protocole libre, chaque bouton par sa capture
     const codes = Object.keys(obj(protocol.commands));
     for (const t of list(p.types)) {
       const type = types.get(String(t));

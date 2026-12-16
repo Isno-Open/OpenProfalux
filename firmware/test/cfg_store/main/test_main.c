@@ -1606,8 +1606,8 @@ int main(void) {
         volet_t v; memset(&v, 0, sizeof v);
         char err[CATALOG_ERR_MAX];
         const bool loaded = catalog_load_user("[{\"id\":\"ma-telecommande\",\"inherits\":\"remote-copy-433\",\"name\":\"n\",\"buttons\":["
-            "{\"id\":\"lumiere\",\"command\":\"press\",\"label\":\"Lumiere\",\"position\":{\"row\":0,\"col\":0}},"
-            "{\"id\":\"sonnette\",\"command\":\"press\",\"label\":\"Sonnette\",\"position\":{\"row\":0,\"col\":1}}]}]", true, err, sizeof err) == 0;
+            "{\"id\":\"lumiere\",\"command\":\"pulse\",\"label\":\"Lumiere\",\"position\":{\"row\":0,\"col\":0}},"
+            "{\"id\":\"sonnette\",\"command\":\"pulse\",\"label\":\"Sonnette\",\"position\":{\"row\":0,\"col\":1}}]}]", true, err, sizeof err) == 0;
         snprintf(v.type, sizeof v.type, "telecommande");
         snprintf(v.profile, sizeof v.profile, "ma-telecommande");
         const catalog_pad_t *pad = cfg_device_pad(&v);

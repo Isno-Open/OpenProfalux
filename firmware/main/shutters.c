@@ -1207,7 +1207,7 @@ static void publish_volet_state(volet_t *v) {
     /* attrs : type, positionnel, reglages (~120 o) + le nom echappe (SH_ID_LEN octets, au pire x6 en
      * \\u00XX) + pour une centrale ou une zone, ses membres (slugs entre guillemets). STATIQUES : trop gros
      * pour la pile de la tache appelante, et on est sous LOCK (un seul appelant a la fois). */
-    /* Les membres (centrale, zone) et les boutons press (appareil simple) ne partent jamais ensemble : la place
+    /* Les membres (centrale, zone) et les boutons pulse (appareil simple) ne partent jamais ensemble : la place
      * est celle du plus long. Un bouton : {"id":..,"label":..} avec l'id et le libelle echappes (2 octets par octet
      * au pire, le catalogue refuse les caracteres de controle). */
     #define ATTRS_MEMBERS_LEN (SH_MAX_VOLETS * (SH_ID_LEN + 3))
@@ -1232,12 +1232,12 @@ static void publish_volet_state(volet_t *v) {
     /* identifiant stable : un volet cree a l'instant, pas encore enregistre, le recoit ici */
     if (!v->uid[0]) cfg_model_ensure_uids(&s_model);
     /* positionnel = position publiee (meme regle que ci-dessous et que la decouverte HA) */
-    /* ses boutons press : le portail cloud en fait des boutons (parite avec Home Assistant) */
+    /* ses boutons pulse : le portail cloud en fait des boutons (parite avec Home Assistant) */
     int n_press = 0;
     const catalog_pad_t *pad = cfg_device_pad(v);
     for (int i = 0; pad && i < pad->count && n_press < CATALOG_BUTTONS_MAX; i++) {
         const catalog_button_t *b = catalog_pad_button(pad, i);
-        if (b && b->command == CATALOG_BTN_PRESS) press[n_press++] = (cover_button_t){ .id = b->id, .label = b->label };
+        if (b && b->command == CATALOG_BTN_PULSE) press[n_press++] = (cover_button_t){ .id = b->id, .label = b->label };
     }
     const cover_attrs_t ca = { .type = v->type, .positional = volet_positional(v), .name = v->id, .up_ms = v->travel_up_ms,
                                .down_ms = v->travel_down_ms, .rank = volet_rank(v), .orientation = v->orientation,
@@ -1322,22 +1322,22 @@ static void announce_batt(remote_t *r) {
     publish_batt_state(r);
 }
 
-/* Les boutons press d'un appareil (docs/PROFILES.md, section 5.1) : une entite button de Home Assistant par bouton,
- * nommee « <appareil> <libelle> ». Un appui publie l'id du bouton sur openprofalux/cover/<slug>/press, que
- * shutters_mqtt_on_message rend a shutters_press. pl : un tampon de travail de cap octets. Sous LOCK. */
-#define TOPIC_PRESS "press"
+/* Les boutons pulse d'un appareil (docs/PROFILES.md, section 5.1) : une entite button de Home Assistant par bouton,
+ * nommee « <appareil> <libelle> ». Un appui publie l'id du bouton sur openprofalux/cover/<slug>/pulse, que
+ * shutters_mqtt_on_message rend a shutters_pulse. pl : un tampon de travail de cap octets. Sous LOCK. */
+#define TOPIC_PULSE "pulse"
 static void announce_buttons(const volet_t *v, const char *slug, const char *devname, char *pl, size_t cap) {
     const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
     char topic[160];
     for (int i = 0; pad && i < pad->count; i++) {
         const catalog_button_t *b = catalog_pad_button(pad, i);
-        if (b->command != CATALOG_BTN_PRESS) continue;
+        if (b->command != CATALOG_BTN_PULSE) continue;
         cJSON *o = cJSON_CreateObject();   /* cJSON : un libelle avec guillemets ne casse pas le JSON */
         if (!o) return;
         char name[SH_ID_LEN + CATALOG_BUTTON_LABEL_MAX + 1], uid[64], cmd_topic[96];
         snprintf(name, sizeof name, "%s %s", v->id, b->label);
         snprintf(uid, sizeof uid, "openprofalux_%s_%s", slug, b->id);
-        snprintf(cmd_topic, sizeof cmd_topic, "openprofalux/cover/%s/" TOPIC_PRESS, slug);
+        snprintf(cmd_topic, sizeof cmd_topic, "openprofalux/cover/%s/" TOPIC_PULSE, slug);
         cJSON_AddStringToObject(o, "name", name);
         cJSON_AddStringToObject(o, "unique_id", uid);
         cJSON_AddStringToObject(o, "object_id", uid);
@@ -1393,7 +1393,7 @@ static void announce_one(volet_t *v) {
      * device_class. Un type que le catalogue ne declare pas n'est pas annonce : il n'a ni boutons ni entite. */
     const catalog_type_t *type = catalog_type(v->type);
     if (!type) { ESP_LOGW(TAG, "%s : type %s inconnu du catalogue, pas annonce a Home Assistant", v->id, v->type); free(pl); return; }
-    /* Ses boutons press : une entite button chacun, sous le meme appareil */
+    /* Ses boutons pulse : une entite button chacun, sous le meme appareil */
     announce_buttons(v, slug, devname, pl, 1536);
     /* La famille button n'a pas d'entite a elle : seulement ses boutons */
     if (type->component == CAT_COMPONENT_BUTTON) { free(pl); return; }
@@ -1467,11 +1467,11 @@ static void clear_one(volet_t *v) {
         snprintf(topic, sizeof(topic), "homeassistant/%s/openprofalux_%s/config", catalog_component_name((catalog_component_t)c), slug);
         pub_defer(topic, "", 0, 1);   /* vide + retenu -> HA retire l'entite */
     }
-    /* Ses boutons press, ceux de son pave actuel (announce_buttons) */
+    /* Ses boutons pulse, ceux de son pave actuel (announce_buttons) */
     const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
     for (int i = 0; pad && i < pad->count; i++) {
         const catalog_button_t *b = catalog_pad_button(pad, i);
-        if (b->command != CATALOG_BTN_PRESS) continue;
+        if (b->command != CATALOG_BTN_PULSE) continue;
         char btopic[160];
         snprintf(btopic, sizeof btopic, "homeassistant/%s/openprofalux_%s_%s/config", catalog_component_name(CAT_COMPONENT_BUTTON), slug, b->id);
         pub_defer(btopic, "", 0, 1);
@@ -1617,18 +1617,18 @@ int shutters_cmd_synced(const char *id, const char *cmd, int value) {
     return rc;
 }
 
-/* Un appui sur un bouton « press » d'un appareil copie : sa trame, rejouee une fois, sans suivi de position (un tel
+/* Un appui sur un bouton « pulse » d'un appareil copie : sa trame, rejouee une fois, sans suivi de position (un tel
  * bouton n'a pas d'etat). Seul un encodeur de capture en a (catalog.c, pad_fits_encoder) : pas de compteur roulant a
  * synchroniser entre cartes. 0 si emis ; -1 appareil introuvable ; SH_CMD_REFUSED si le bouton n'est pas un bouton
  * press de son pave, ou si sa trame manque. */
-int shutters_press(const char *id, const char *button) {
+int shutters_pulse(const char *id, const char *button) {
     LOCK();
     volet_t *v = find_volet(id);
     if (!v) { UNLOCK(); return -1; }
     const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
     const catalog_button_t *b = catalog_pad_button(pad, catalog_pad_find(pad, button));
     int rc = SH_CMD_REFUSED;
-    if (!b || b->command != CATALOG_BTN_PRESS) ESP_LOGW(TAG, "'%s' : %s n'est pas un bouton press de son pave, refuse", v->id, button ? button : "(null)");
+    if (!b || b->command != CATALOG_BTN_PULSE) ESP_LOGW(TAG, "'%s' : %s n'est pas un bouton pulse de son pave, refuse", v->id, button ? button : "(null)");
     else if (!cfg_device_is_replay(v)) ESP_LOGW(TAG, "'%s' : bouton %s sans capture, refuse", v->id, b->id);
     else {
         radio_pause_rx(true);
@@ -3597,12 +3597,12 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
     volet_t *v = find_volet_by_slug(slug);
     if (!v) { ESP_LOGW(TAG, "MQTT cmd : volet slug '%s' inconnu", slug); return; }
     char id[SH_ID_LEN]; strlcpy(id, v->id, sizeof(id));
-    /* Un appui sur un bouton press (entite button de HA) : le message est l'id du bouton */
-    if (!strcmp(sub, TOPIC_PRESS)) {
+    /* Un appui sur un bouton pulse (entite button de HA) : le message est l'id du bouton */
+    if (!strcmp(sub, TOPIC_PULSE)) {
         char button[CATALOG_BUTTON_ID_MAX];
-        if (len <= 0 || len >= (int)sizeof button) { ESP_LOGW(TAG, "press '%s' : bouton de taille %d refuse", id, len); return; }
+        if (len <= 0 || len >= (int)sizeof button) { ESP_LOGW(TAG, "pulse '%s' : bouton de taille %d refuse", id, len); return; }
         memcpy(button, data, (size_t)len); button[len] = 0;
-        if (shutters_press(id, button) != 0) ESP_LOGW(TAG, "press '%s' : bouton %s refuse", id, button);
+        if (shutters_pulse(id, button) != 0) ESP_LOGW(TAG, "pulse '%s' : bouton %s refuse", id, button);
         return;
     }
     /* Reglages d'un appareil (portail cloud, docs/CLOUD.md) : {"travel_up_ms":N,"travel_down_ms":N,

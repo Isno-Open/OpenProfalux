@@ -95,7 +95,7 @@
       "pattern": "^[a-z][a-z0-9-]*$"
     },
     "Command": {
-      "description": "Commande d'un appareil, telle qu'elle part sur le fil (corps de /api/shutter). press : un appui sur un bouton sans etat, designe par son id (champ button).",
+      "description": "Commande d'un appareil, telle qu'elle part sur le fil (corps de /api/shutter). pulse : un appui sur un bouton sans etat, designe par son id (champ button).",
       "type": "string",
       "enum": [
         "up",
@@ -103,7 +103,7 @@
         "down",
         "prog",
         "step",
-        "press"
+        "pulse"
       ]
     },
     "MoveCommand": {
@@ -412,7 +412,7 @@
       }
     },
     "Button": {
-      "description": "Un bouton d'un pave (types[].buttons, ou profiles[].buttons qui remplace celui du type). Son libelle est celui de sa commande, sauf s'il en declare un ; un bouton press en declare toujours un (le nom de son entite Home Assistant). docs/PROFILES.md, section 5.1.",
+      "description": "Un bouton d'un pave (types[].buttons, ou profiles[].buttons qui remplace celui du type). Son libelle est celui de sa commande, sauf s'il en declare un ; un bouton pulse en declare toujours un (le nom de son entite Home Assistant). docs/PROFILES.md, section 5.1.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -514,7 +514,7 @@
           "pattern": "^[a-z][a-z0-9-]*$"
         },
         "entity": {
-          "description": "L'entite Home Assistant du type. Un cover a une classe ; la famille button n'a pas d'entite pour l'appareil, mais une entite button par bouton press.",
+          "description": "L'entite Home Assistant du type. Un cover a une classe ; la famille button n'a pas d'entite pour l'appareil, mais une entite button par bouton pulse.",
           "oneOf": [
             {
               "type": "object",

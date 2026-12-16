@@ -40,16 +40,16 @@ int  shutters_cmd(const char *id, const char *cmd, int value);
  * du bouton pas a pas d'un portail. */
 #define CMD_POS  "pos"
 #define CMD_STEP "step"
-/* Un appui sur un bouton « press » : /api/shutter le porte avec l'id du bouton (champ « button »), shutters_press l'emet. */
-#define CMD_PRESS "press"
+/* Un appui sur un bouton « pulse » : /api/shutter le porte avec l'id du bouton (champ « button »), shutters_pulse l'emet. */
+#define CMD_PULSE "pulse"
 #define SH_CMD_REFUSED (-3)   /* rien emis : aucun bouton du type ne porte la commande, ou sa trame manque */
 /* Comme shutters_cmd, mais synchronise le compteur roulant entre cartes (MQTT) et pose un verrou
  * d'emission : refuse (SH_CMD_BUSY) si une emission du meme serial est deja en cours. A appeler pour
  * tout ordre venant de HA ou de l'UI ; shutters_cmd reste l'emission brute (zones, centrales). */
 int  shutters_cmd_synced(const char *id, const char *cmd, int value);
-/* Un appui sur le bouton « press » `button` (son id) d'un appareil copie (docs/PROFILES.md, section 5.1). 0 si emis ;
- * -1 appareil introuvable ; SH_CMD_REFUSED sinon (pas un bouton press de son pave, ou trame absente). */
-int  shutters_press(const char *id, const char *button);
+/* Un appui sur le bouton « pulse » `button` (son id) d'un appareil copie (docs/PROFILES.md, section 5.1). 0 si emis ;
+ * -1 appareil introuvable ; SH_CMD_REFUSED sinon (pas un bouton pulse de son pave, ou trame absente). */
+int  shutters_pulse(const char *id, const char *button);
 int  shutters_delete_volet(const char *id);
 int  shutters_delete_remote(const char *serial, const char **why);   /* refuse si un volet s'en sert (*why) */
 int  shutters_ignore_remote(const char *serial, const char **why);   /* retire + n'enregistre plus ; refuse si un volet s'en sert */
