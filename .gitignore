@@ -37,3 +37,9 @@ firmware/release/
 firmware/release-test/
 firmware/sdkconfig.devkit
 dist/
+
+# Executables des bancs d essai sur PC (firmware/test/*), produits par la CI ou en local : jamais commites.
+firmware/test/sched/sched_host_test
+firmware/test/sched-list/sched_list_*
+!firmware/test/sched-list/sched_list_*.c
+!firmware/test/sched-list/sched_list_*.h
