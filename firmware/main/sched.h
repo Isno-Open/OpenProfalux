@@ -3,9 +3,10 @@
  *
  * Un programme vise une cible (volet, centrale ou zone, jamais un portail) a une heure locale, certains jours de
  * la semaine. En simulation de presence, son heure est decalee chaque jour d'un ecart tire au
- * hasard, mais STABLE pour un jour et un programme donnes : l'interface peut afficher l'heure
- * reelle du jour, et un redemarrage ne la change pas. L'execution (shutters_cmd_synced), le stockage
- * et l'API vivent dans sched_task.c.
+ * hasard, mais STABLE pour un jour, un programme et un boitier donnes : l'interface peut afficher l'heure
+ * reelle du jour, et un redemarrage ne la change pas. Le hasard vient d'une graine secrete propre au boitier
+ * (sched_seed_t) : connaitre le firmware ne suffit pas a prevoir l'heure. L'execution (shutters_cmd_synced), le
+ * stockage et l'API vivent dans sched_task.c.
  *
  * Unite PURE (aucune dependance ESP-IDF) : testee sur PC, cf firmware/test/sched. */
 #include <stdbool.h>
@@ -72,27 +73,41 @@ typedef struct {
     uint8_t jitter;                     /* ecart maximal, en minutes */
 } sched_opts_t;
 
+/* Graine de la simulation de presence : une cle de 128 bits, tiree une fois par boitier et gardee en NVS
+ * (sched_task.c). Elle reste SECRETE : ni API, ni MQTT, ni sauvegarde, ni journal. Sans elle, l'heure decalee de
+ * chaque jour ne se calcule pas, meme en connaissant le firmware et l'heure reglee ; et voir l'heure d'un jour
+ * (page du boitier, portail) n'apprend rien sur celle des jours suivants. Un type a part, et non un nombre : le
+ * compilateur refuse un appel qui l'oublie ou qui la confond avec un autre parametre. */
+#define SCHED_SEED_LEN 16
+typedef struct {
+    uint8_t bytes[SCHED_SEED_LEN];
+} sched_seed_t;
+
 /* Numero du jour civil (jours depuis le 1er janvier 1970), pour une date locale. */
 uint32_t sched_day(int year, int month, int mday);
 
-/* Decalage du jour, en minutes, dans [-jitter, +jitter] : stable pour (day, idx). */
-int sched_offset(uint32_t day, int idx, int jitter);
+/* SipHash-2-4 : hachage a cle de 128 bits, concu pour les messages courts dont la cle doit rester secrete. Rend
+ * les 64 bits du resultat ; teste sur les vecteurs de reference (firmware/test/sched, T20). */
+uint64_t sched_siphash24(const sched_seed_t *key, const uint8_t *msg, size_t len);
+
+/* Decalage du jour, en minutes, dans [-jitter, +jitter] : stable pour (seed, day, idx), imprevisible sans seed. */
+int sched_offset(const sched_seed_t *seed, uint32_t day, int idx, int jitter);
 
 /* Heure reelle du programme ce jour-la (minutes), decalage de presence compris, bornee a la
  * journee : un decalage ne fait jamais passer un programme sur la veille ou le lendemain. */
-int sched_minute_for(const sched_prog_t *p, int idx, uint32_t day, const sched_opts_t *o);
+int sched_minute_for(const sched_prog_t *p, int idx, uint32_t day, const sched_opts_t *o, const sched_seed_t *seed);
 
 /* Le programme doit-il partir maintenant ? wday : 0 = lundi ... 6 = dimanche ; last_day : jour
  * de sa derniere execution (SCHED_NEVER = jamais). Vrai si le programme est actif, le jour coche,
  * l'heure atteinte depuis au plus SCHED_CATCHUP minutes, et s'il n'a pas deja tourne ce jour-la. */
 bool sched_due(const sched_prog_t *p, int idx, uint32_t day, int wday, int minute,
-               const sched_opts_t *o, uint32_t last_day);
+               const sched_opts_t *o, const sched_seed_t *seed, uint32_t last_day);
 
 /* Prochain declenchement a partir de (day, wday, minute), sur les 8 jours qui viennent. Rend
  * l'index du programme (-1 : aucun) ; *in_days (0 = aujourd'hui) et *at (minutes) le situent.
  * last_day (un par programme, peut etre NULL) ecarte ce qui a deja tourne aujourd'hui. */
 int sched_next(const sched_prog_t *progs, int n, uint32_t day, int wday, int minute,
-               const sched_opts_t *o, const uint32_t *last_day, int *in_days, int *at);
+               const sched_opts_t *o, const sched_seed_t *seed, const uint32_t *last_day, int *in_days, int *at);
 
 /* Controle d'un programme saisi : NULL s'il est correct, sinon la raison, en clair. Une position
  * ne vise qu'un volet ; un portail, ou une centrale qui en contient un, est refuse. */
@@ -123,7 +138,8 @@ bool sched_same_program(const sched_prog_t *a, const sched_prog_t *b);
  * Reenregistrer ne relance donc pas un programme deja execute. Les autres : « fait » si leur heure du jour est
  * passee (enregistrer a 07:31 un programme de 07:30 ne le lance pas), jamais sinon, ou sans heure synchronisee. */
 void sched_carry_last(const sched_prog_t *progs, int n, const sched_prog_t *old, const uint32_t *old_last, int n_old,
-                      bool synced, uint32_t day, int minute, const sched_opts_t *o, uint32_t *last);
+                      bool synced, uint32_t day, int minute, const sched_opts_t *o, const sched_seed_t *seed,
+                      uint32_t *last);
 
 /* Enregistrement en NVS, en binaire : bien plus petit que le JSON (500 o au plus, au lieu d'environ 2 Ko), et un
  * blob peut s'etendre sur plusieurs pages de la NVS, une chaine non. Format numerote, independant de l'agencement

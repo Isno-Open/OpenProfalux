@@ -2,8 +2,8 @@
 
 Teste `sched.c`, compilé **tel quel**, sur PC. Un programme vise un volet, une centrale ou une zone (jamais un portail) à une
 heure locale, certains jours. En simulation de présence, son heure est décalée chaque jour d'un écart tiré
-au hasard, mais stable pour un jour et un programme donnés. L'unité est **pure** (aucune dépendance
-ESP-IDF), un simple `gcc`/`clang` suffit.
+au hasard, mais stable pour un jour, un programme et un boîtier donnés (graine secrète propre au boîtier, voir plus
+bas). L'unité est **pure** (aucune dépendance ESP-IDF), un simple `gcc`/`clang` suffit.
 
 ```bash
 cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
@@ -24,7 +24,7 @@ du JSON converti en entier avant d'être borné (T12).
 | T3 | une seule exécution par jour ; le lendemain, de nouveau |
 | T4 | 02:30 vu deux fois au passage à l'heure d'hiver : une seule exécution |
 | T5 | un programme inactif ne part jamais |
-| T6 | décalage de présence dans [-écart, +écart], stable, des deux côtés, différent d'un jour à l'autre |
+| T6 | décalage de présence dans [-écart, +écart], stable pour une graine donnée, des deux côtés, différent d'un jour à l'autre |
 | T7 | décalé seulement en absence et pour un programme « varier » ; part à l'heure décalée |
 | T8 | 00:05 et 23:55 décalés restent dans la journée |
 | T9 | prochain déclenchement : plus tard aujourd'hui, demain, après une exécution, changement de semaine, aucun |
@@ -35,6 +35,7 @@ du JSON converti en entier avant d'être borné (T12).
 | T14 | nature d'une cible d'après tout ce que l'ordre atteint : un portail à suiveurs reste un portail, une zone qui fait suivre un portail est refusée, une centrale qui atteint un portail (membre, ou suiveur d'une zone membre) aussi |
 | T15 | enregistrement binaire en NVS : 16 programmes aux cibles de 23 caractères en 500 o, relus à l'identique ; format inconnu, taille fausse, valeurs hors bornes ou cible sans zéro final refusés sans rien rendre |
 | T19 | nouvel essai d'une publication des horaires perdue : un seul essai à l'échéance, délai qui double jusqu'à `SCHED_RETRY_MAX_MS`, échéance non reculée par un second échec, soldé par une publication complète, horloge qui boucle |
+| T20 | graine propre au boîtier : les 64 vecteurs de référence de SipHash-2-4 ; la même graine (une copie) redonne les mêmes décalages, une graine différente d'un seul bit (ou nulle) en donne d'autres ; toutes les valeurs de l'écart sortent ; deux programmes le même jour ont des décalages différents ; l'heure du jour d'un programme « varier » suit la graine |
 
 ## Le câblage
 
@@ -90,3 +91,22 @@ La CI le relance sur une copie où le recontrôle de la cible est retiré : il d
   2026-12-03 sur l'ATOM : lancées d'un coup, les 17 annonces s'empilaient dans la file d'envoi et dans celle
   d'esp-mqtt, et l'état et la liste publiés à la reconnexion ne trouvaient plus de mémoire. `check_wiring.py`
   refuse une boucle d'annonces sans cette attente ; témoin de mutation en CI : retirer l'appel dans la boucle.
+
+## La graine de la simulation de présence (#176)
+
+- `sched_offset` hache le jour et le numéro du programme par SipHash-2-4, sous une clé de 128 bits propre au
+  boîtier (`sched_seed_t`). Sans elle, l'heure d'un jour ne se calcule pas, même en connaissant le firmware et
+  l'heure réglée, et voir l'heure d'un jour (page du boîtier, portail) n'apprend rien sur celle des suivants. Avec
+  une graine de 32 bits, quelques jours d'heures relevées depuis la rue suffiraient à la retrouver par force brute.
+- T20 vérifie le hachage sur les 64 vecteurs de référence, engendrés par OpenSSL (une mise en œuvre indépendante) :
+  `openssl mac -macopt hexkey:000102030405060708090a0b0c0d0e0f -macopt size:8 SIPHASH`, sur les messages 00 01 ...
+- `load_seed` (`sched_task.c`) la relit en NVS (`cfg/sched_seed`) ou, absente ou illisible, en tire une neuve,
+  jamais nulle. Les horaires démarrent avant le Wi-Fi, quand le générateur matériel n'est que pseudo-aléatoire : la
+  source d'entropie du démarrage (`bootloader_random_enable`) est allumée le temps du tirage, puis coupée. La graine
+  ne sort jamais du boîtier : ni API, ni MQTT, ni sauvegarde, ni journal.
+- `check_wiring.py` refuse une graine pas chargée avant la tâche, tirée hors de la source d'entropie, oubliée par un
+  calcul de l'heure du jour (tâche, enregistrement, liste), lue ou écrite hors de `load_seed`, écrite dans un texte
+  ou un journal, ou lue dans un autre fichier, et un `sched_start()` après `wifi_bridge_init()`. Témoins de mutation
+  en CI : la graine retirée du hachage (banc `sched`), la tâche sans la graine, la liste qui ne la reçoit pas, le
+  tirage hors de la source d'entropie (`check_wiring.py`), et l'heure du jour écrite sans la graine (banc
+  `sched-list`).
