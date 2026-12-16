@@ -6,7 +6,7 @@ import { whenUnauthorized } from '#isno-ui/lib/http';
 import { toast } from '#isno-ui/toast';
 import type { OtaStatus, RadioDetail, RadioSummary, ShutterOrder, Status } from './api/types';
 import type { Catalog, Profile } from './api/catalog.generated';
-import { FAILURE, HTTP_UNAUTHORIZED, type Command } from './domain';
+import { FAILURE, HTTP_UNAUTHORIZED, padKey } from './domain';
 import { updateAvailable } from './versions';
 import { catalogWithUser } from './lib/user-profile';
 
@@ -28,7 +28,7 @@ interface AppState {
   offline: boolean;                     // le boitier ne repond plus
   missingRadios: RadioDetail[];         // radios declarees par la carte qui ne repondent pas (module absent ou mal cable)
   radioBusy: boolean;                   // une emission ou une capture est en cours : la radio est une ressource unique
-  sending: { id: string; cmd: Command } | null;   // commande en cours, pour l'animer
+  sending: { id: string; key: string } | null;   // bouton en cours d'emission (padKey), pour l'animer
   updateAvailable: boolean;             // une version plus recente attend sur GitHub : pastille sur l'onglet OTA
 }
 
@@ -181,7 +181,7 @@ export function protectionRemoved(): void {
 export async function sendCommand(order: ShutterOrder): Promise<boolean> {
   if (state.radioBusy) { toast('Radio occupée, réessaie dans un instant'); return false; }
   state.radioBusy = true;
-  state.sending = { id: order.id, cmd: order.cmd };
+  state.sending = { id: order.id, key: padKey(order.cmd, order.button) };
   try {
     const r = await api.sendShutter(order);
     if (r && r.ok === 1) return true;

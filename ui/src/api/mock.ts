@@ -265,13 +265,13 @@ export default {
     return r && r.band === BAND.mhz868 ? { n: 4, band: BAND.mhz868, rssi: -61 } : { n: 0 };
   },
   /* Capture d'une commande (clone KeeLoq ou rejeu brut). Cree l'appareil au premier appui. */
-  async capture({ id, action, replay, type, brand, remoteName }: CaptureRequest): Promise<CaptureResult> {
+  async capture({ id, action, key, replay, type, brand, profile, remoteName }: CaptureRequest): Promise<CaptureResult> {
     await wait(2300);
     const serial = '0x0E5A3B9';
     const d = find(id) ?? (replay
-      ? newDevice({ id, type, marque: brand, rejeu: true, rejeu_cmds: {}, position: undefined })
+      ? newDevice({ id, type, profile, marque: brand, rejeu: true, rejeu_cmds: {}, position: undefined })
       : newDevice({ id, type, marque: brand, serials: [serial] }));
-    if (replay) { d.rejeu_cmds = { ...d.rejeu_cmds, [action]: true }; return { n: 412 }; }
+    if (replay) { d.rejeu_cmds = { ...d.rejeu_cmds, [key]: true }; return { n: 412 }; }
     const learned: LearnedCommand = { b: BUTTON_CODE[action] ?? 0, s: serial };
     d.cmd[action] = learned;
     if (remoteName) remotes[serial] = remoteName;

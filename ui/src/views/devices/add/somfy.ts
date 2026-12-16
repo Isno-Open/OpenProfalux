@@ -18,6 +18,6 @@ export const somfyDriver: AddDriver = {
       return { ok: false, tone: TONE.danger, text: 'Appairage non émis : rien n\'est parti, réessaie.' };
     },
   },
-  command: async (cmd: Command) => { await sendCommand({ id: created.value, cmd }); },
-  sending: computed(() => (state.sending && state.sending.id === created.value ? state.sending.cmd : '')),
+  command: async (cmd: Command, button?: string) => { await sendCommand({ id: created.value, cmd, button }); },
+  sending: computed(() => (state.sending && state.sending.id === created.value ? state.sending.key : '')),
 };

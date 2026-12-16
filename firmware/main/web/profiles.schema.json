@@ -95,14 +95,15 @@
       "pattern": "^[a-z][a-z0-9-]*$"
     },
     "Command": {
-      "description": "Commande d'un appareil, telle qu'elle part sur le fil (corps de /api/shutter).",
+      "description": "Commande d'un appareil, telle qu'elle part sur le fil (corps de /api/shutter). press : un appui sur un bouton sans etat, designe par son id (champ button).",
       "type": "string",
       "enum": [
         "up",
         "stop",
         "down",
         "prog",
-        "step"
+        "step",
+        "press"
       ]
     },
     "MoveCommand": {
@@ -411,7 +412,7 @@
       }
     },
     "Button": {
-      "description": "Un bouton du pave d'un type. Son libelle est celui de sa commande, sauf s'il en declare un.",
+      "description": "Un bouton d'un pave (types[].buttons, ou profiles[].buttons qui remplace celui du type). Son libelle est celui de sa commande, sauf s'il en declare un ; un bouton press en declare toujours un (le nom de son entite Home Assistant). docs/PROFILES.md, section 5.1.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -421,15 +422,25 @@
       ],
       "properties": {
         "id": {
+          "description": "Stable : l'interface, Home Assistant et le cloud le designent par lui. C'est aussi la cle de sa trame dans la capture d'un appareil copie (sauf capture). Ni f, ni m, ni dv : les cles du document de capture (catalog.h, CATALOG_REPLAY_KEYS).",
           "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*$"
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "maxLength": 15,
+          "not": {
+            "enum": [
+              "f",
+              "m",
+              "dv"
+            ]
+          }
         },
         "command": {
           "$ref": "#/$defs/Command"
         },
         "label": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "pattern": "^[^\\u0000-\\u001f]*$"
         },
         "en": {
           "type": "string",
@@ -452,6 +463,10 @@
               "minimum": 0
             }
           }
+        },
+        "capture": {
+          "description": "Bouton par defaut d'un TYPE seulement : la cle sous laquelle sa trame se range, quand ce n'est pas son id (le bouton du portail range la sienne sous up depuis les premieres versions). Un bouton de profil range la sienne sous son id.",
+          "$ref": "#/$defs/MoveCommand"
         },
         "cycle": {
           "description": "Bouton pas a pas : les commandes que le moteur enchaine, un appui chacune.",
@@ -499,38 +514,52 @@
           "pattern": "^[a-z][a-z0-9-]*$"
         },
         "entity": {
-          "description": "L'entite Home Assistant du type.",
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "component",
-            "device_class"
-          ],
-          "properties": {
-            "component": {
-              "description": "La famille d'entites Home Assistant : du code, celles que le firmware sait annoncer (catalog.h, CATALOG_COMPONENTS).",
-              "type": "string",
-              "enum": [
-                "cover"
-              ]
+          "description": "L'entite Home Assistant du type. Un cover a une classe ; la famille button n'a pas d'entite pour l'appareil, mais une entite button par bouton press.",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "component",
+                "device_class"
+              ],
+              "properties": {
+                "component": {
+                  "description": "La famille d'entites Home Assistant : du code, celles que le firmware sait annoncer (catalog.h, CATALOG_COMPONENTS).",
+                  "const": "cover"
+                },
+                "device_class": {
+                  "type": "string",
+                  "description": "Les classes d'un cover de Home Assistant, celles que le firmware connait (catalog.h, CATALOG_COVER_CLASSES) : le generateur refuse toute divergence.",
+                  "enum": [
+                    "awning",
+                    "blind",
+                    "curtain",
+                    "damper",
+                    "door",
+                    "garage",
+                    "gate",
+                    "shade",
+                    "shutter",
+                    "window"
+                  ]
+                }
+              }
             },
-            "device_class": {
-              "type": "string",
-              "description": "Les classes d'un cover de Home Assistant, celles que le firmware connait (catalog.h, CATALOG_COVER_CLASSES) : le generateur refuse toute divergence.",
-              "enum": [
-                "awning",
-                "blind",
-                "curtain",
-                "damper",
-                "door",
-                "garage",
-                "gate",
-                "shade",
-                "shutter",
-                "window"
-              ]
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "component"
+              ],
+              "properties": {
+                "component": {
+                  "description": "La famille d'entites Home Assistant : du code, celles que le firmware sait annoncer (catalog.h, CATALOG_COMPONENTS).",
+                  "const": "button"
+                }
+              }
             }
-          }
+          ]
         },
         "positional": {
           "type": "boolean"
@@ -554,14 +583,10 @@
           }
         },
         "commands": {
-          "description": "Ce que le type expose a Home Assistant et au cloud, avec ses libelles.",
+          "description": "Ce que le type exige et expose a Home Assistant et au cloud, avec ses libelles : tout pave de ce type (le sien, ou celui d'un profil) porte chacune de ces commandes. Vide pour la famille button.",
           "type": "object",
           "additionalProperties": false,
-          "required": [
-            "up",
-            "stop",
-            "down"
-          ],
+          "required": [],
           "properties": {
             "up": {
               "$ref": "#/$defs/CommandLabel"
@@ -583,10 +608,11 @@
         },
         "buttons": {
           "type": "array",
-          "minItems": 1,
+          "minItems": 0,
           "items": {
             "$ref": "#/$defs/Button"
-          }
+          },
+          "description": "Ses boutons par defaut : ceux d'un profil qui ne declare pas les siens. Vide pour un type dont chaque profil declare ses boutons (telecommande)."
         },
         "legacy": {
           "description": "Mode legacy : le numero de ce type dans les fiches des versions publiees (v0.2.21 et avant). Lu pour les migrer, et ecrit dans chaque fiche de ce type : une version publiee relue apres un retour (OTA, repli, sauvegarde) ne lit que lui, et sans lui un portail y redevient un volet. Un type sans numero ecrit sa cle sous type_key.",
@@ -761,6 +787,15 @@
                 "minLength": 1
               }
             }
+          }
+        },
+        "buttons": {
+          "description": "Ses boutons, qui remplacent ceux de son type (docs/PROFILES.md, section 5.1). Protocole a boutons imposes : seulement des commandes qu'il code, le profil choisit lesquelles montrer et ou. Protocole a boutons libres : ceux de la telecommande d'origine, chacun rempli par sa capture. Herites tels quels d'une base qui les declare.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 12,
+          "items": {
+            "$ref": "#/$defs/Button"
           }
         },
         "test": {

@@ -18,7 +18,8 @@ export const isOtherRemote = (e: unknown): e is OtherRemote => typeof e === 'obj
 
 export interface CaptureRequest {
   id: string;
-  action: Command;
+  action: Command;   // la commande du bouton : un clone range sa trame sous elle
+  key: string;       // la cle de sa trame dans la capture d'un rejeu (catalog_button_capture du firmware)
   replay: boolean;
   type: string;   // cle d'un type du catalogue
   brand?: string;
@@ -72,10 +73,10 @@ export default {
   /* Capture d'une commande : rejeu brut (CAME, code fixe) ou clone KeeLoq. Rejets : FAILURE.nothing (rien
      capte), OtherRemote (une autre telecommande que celle de l'appareil). */
   async capture(req: CaptureRequest): Promise<CaptureResult> {
-    const { id, action, replay, type, profile, radio, freq_khz, rx, remoteName, exists, knownSerials = [], virtual } = req;
+    const { id, action, key, replay, type, profile, radio, freq_khz, rx, remoteName, exists, knownSerials = [], virtual } = req;
     if (replay) {
       if (!exists) await requireOk(post('/api/rejeu/create', { id, type })).catch(() => Promise.reject(FAILURE.nothing));
-      const body: Record<string, unknown> = { id, cmd: action, radio };
+      const body: Record<string, unknown> = { id, cmd: key, radio };
       if (profile) body.profile = profile;   /* pose avant la capture : sa modulation, et le decodage d'un code fixe */
       if (freq_khz) body.freq_khz = freq_khz;
       if (rx && typeof rx.datarate_baud === 'number' && typeof rx.bandwidth_khz === 'number') {

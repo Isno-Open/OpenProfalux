@@ -124,6 +124,16 @@ int cover_attrs_json(const cover_attrs_t *a, char *out, size_t cap) {
             p = e ? e + 1 : p + n;
         }
         if (!put(out, cap, &w, "]", 1)) { out[0] = 0; return -1; }
+    } else if (a->n_buttons > 0 && a->buttons) {
+        if (!put(out, cap, &w, ",\"buttons\":[", 12)) { out[0] = 0; return -1; }
+        for (int i = 0; i < a->n_buttons; i++) {
+            const cover_button_t *b = &a->buttons[i];
+            if ((i && !put(out, cap, &w, ",", 1)) || !put(out, cap, &w, "{\"id\":", 6) || !put_json_string(out, cap, &w, b->id ? b->id : "")
+                || !put(out, cap, &w, ",\"label\":", 9) || !put_json_string(out, cap, &w, b->label ? b->label : "") || !put(out, cap, &w, "}", 1)) {
+                out[0] = 0; return -1;
+            }
+        }
+        if (!put(out, cap, &w, "]", 1)) { out[0] = 0; return -1; }
     }
     if (!put(out, cap, &w, "}", 1)) { out[0] = 0; return -1; }
     return (int)w;

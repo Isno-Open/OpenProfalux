@@ -89,6 +89,14 @@ export function profiles(): ProfileView[] {
   return cache.list;
 }
 export const profileById = (id: string): ProfileView | null => profiles().find(p => p.id === id) ?? null;
+/* Le profil resolu tel que le catalogue l'ecrit (heritage applique), pour ce que la vue ne met pas a plat. */
+let resolvedCache: { source: Catalog; list: Profile[] } | null = null;
+function resolvedProfile(id: string): Profile | undefined {
+  const doc = state.profiles;
+  if (!doc) return undefined;
+  if (resolvedCache?.source !== doc) resolvedCache = { source: doc, list: resolveProfiles(doc) };
+  return resolvedCache.list.find(p => p.id === id);
+}
 /* Longueur maximale d'un nom (appareil, telecommande), en octets : name_max de profiles.json (SH_ID_LEN - 1 cote
    firmware). Le repli sert tant que profiles.json n'est pas lu, et contre un name_max a 0, qui refuserait tous les
    noms. */
@@ -122,44 +130,61 @@ const isIconName = (name: string | undefined): name is IconName => name !== unde
 const declaredIcon = (name: string | undefined, fallback: IconName): IconName => (isIconName(name) ? name : fallback);
 export const typeIcon = (key: string): IconName => declaredIcon(types()[key]?.icon, ICON.shutter);
 
-/* Ou le firmware range la trame d'un bouton capture. Le pas a pas n'existe pas encore pour lui (#134, etape 5) :
-   il range la trame unique du portail sous « up » et la rejoue pour les trois commandes. */
-const captureSlot = (command: ButtonCommand): Command => (command !== STEP && isCommand(command) ? command : COMMAND.up);
-
-/** Un type d'appareil, tel que les ecrans le lisent. */
+/** Un bouton du pave d'un appareil, tel que les ecrans le lisent. */
+export interface PadButton {
+  id: string;        // son identifiant stable (profiles.json) : ce que l'appui press envoie
+  cmd: Command;      // ce qu'il fait : une commande, un pas a pas (step) ou un appui (press)
+  label: string;
+  key: string;       // la cle de sa trame dans la capture d'un appareil copie (catalog_button_capture du firmware)
+}
+/** Un type d'appareil, avec le pave de son profil quand il en declare un. */
 export interface TypeView {
   key: string;
   label: string;
   positional: boolean;
   travel_s?: DeviceType['travel_s'];
-  dpad: Record<MoveCommand, string>;          // libelles des commandes (pave, Home Assistant, cloud)
-  capture: { cmd: Command; label: string }[]; // un creneau de capture par bouton
-  stepLabel: string | null;                   // le bouton pas a pas du type (portail), null s'il n'en a pas
+  dpad: Record<MoveCommand, string>;          // libelles des commandes de mouvement (centrale, zone)
+  capture: PadButton[];                       // un creneau de capture par bouton (rejeu)
+  stepLabel: string | null;                   // le bouton pas a pas du pave (portail), null s'il n'en a pas
   timed: boolean;                             // le boitier suit sa course (volet positionnel, portail pas a pas) : il s'etalonne
-  buttons: PadButton[];                       // les boutons declares, dans l'ordre de leur place (rangee, puis colonne) : le pave
+  remote: boolean;                            // famille button : des appuis, ni position ni mouvement
+  buttons: PadButton[];                       // le pave, dans l'ordre de la place de ses boutons (rangee, puis colonne)
 }
-/** Un bouton du pave d'un appareil : la commande qu'il envoie, et son libelle. */
-export interface PadButton { cmd: Command; label: string }
 const DEFAULT_DPAD: Record<MoveCommand, string> = { [COMMAND.up]: 'Montée', [COMMAND.stop]: 'Stop', [COMMAND.down]: 'Descente' };
-export function typeView(key: string): TypeView {
+/* La famille d'entite d'une telecommande : des boutons, rien d'autre (schema, DeviceType.entity). */
+export const COMPONENT_BUTTON = 'button' satisfies DeviceType['entity']['component'];
+const fallbackPad = (): PadButton[] => MOVE_COMMANDS.map(cmd => ({ id: cmd, cmd, label: DEFAULT_DPAD[cmd], key: cmd }));
+
+/* Le pave d'un type, ou celui du profil quand il en declare un pour ce type (docs/PROFILES.md, section 5.1). Meme
+   regle que cfg_device_pad du firmware : un profil d'un autre type (fiche corrigee) ne prete pas ses boutons. */
+export function typeView(key: string, profileId?: string): TypeView {
   const t = types()[key];
-  if (!t) return { key, label: 'Volet', positional: true, dpad: DEFAULT_DPAD, capture: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })), stepLabel: null, timed: true, buttons: MOVE_COMMANDS.map(cmd => ({ cmd, label: DEFAULT_DPAD[cmd] })) };
-  const dpad = { [COMMAND.up]: t.commands.up.label, [COMMAND.stop]: t.commands.stop.label, [COMMAND.down]: t.commands.down.label };
-  const capture = t.buttons.map(b => ({
-    cmd: captureSlot(b.command),
-    label: b.label ?? (b.command === COMMAND.up || b.command === COMMAND.stop || b.command === COMMAND.down ? dpad[b.command] : b.command),
-  }));
-  const step = t.buttons.find(b => b.command === STEP);
-  const buttons = [...t.buttons].sort((a, b) => a.position.row - b.position.row || a.position.col - b.position.col)
-    .flatMap(b => (isCommand(b.command) ? [{ cmd: b.command, label: b.label ?? (isMoveCommand(b.command) ? dpad[b.command] : t.label) }] : []));
-  return { key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture, stepLabel: step ? step.label ?? t.label : null, timed: t.positional || !!step, buttons };
+  if (!t) return { key, label: 'Volet', positional: true, dpad: DEFAULT_DPAD, capture: fallbackPad(), stepLabel: null, timed: true, remote: false, buttons: fallbackPad() };
+  const dpad = {
+    [COMMAND.up]: t.commands.up?.label ?? DEFAULT_DPAD.up,
+    [COMMAND.stop]: t.commands.stop?.label ?? DEFAULT_DPAD.stop,
+    [COMMAND.down]: t.commands.down?.label ?? DEFAULT_DPAD.down,
+  };
+  const profile = profileId ? resolvedProfile(profileId) : undefined;
+  const declared = profile?.buttons && profile.types?.[0] === key ? profile.buttons : t.buttons;
+  const buttons = [...declared].sort((a, b) => a.position.row - b.position.row || a.position.col - b.position.col)
+    .flatMap(b => (isCommand(b.command) ? [{
+      id: b.id, cmd: b.command,
+      label: b.label ?? (isMoveCommand(b.command) ? dpad[b.command] : t.label),
+      key: b.capture ?? b.id,
+    }] : []));
+  const step = buttons.find(b => b.cmd === STEP);
+  return {
+    key, label: t.label, positional: t.positional, travel_s: t.travel_s, dpad, capture: buttons,
+    stepLabel: step ? step.label : null, timed: t.positional || !!step, remote: t.entity.component === COMPONENT_BUTTON, buttons,
+  };
 }
 
 /* Le type d'un appareil : la cle que porte sa fiche (le firmware traduit l'ancien numero, mode legacy). Une cle que
    ce catalogue ne connait pas s'affiche comme un volet. */
 export const typeKey = (device: Pick<Device, 'type'> | null | undefined): string =>
   (device?.type && types()[device.type] ? device.type : DEVICE_TYPE.shutter);
-export const typeOf = (device: Pick<Device, 'type'> | null | undefined): TypeView => typeView(typeKey(device));
+export const typeOf = (device: Pick<Device, 'type' | 'profile'> | null | undefined): TypeView => typeView(typeKey(device), device?.profile);
 
 export function deviceIcon(device: Device): IconName {
   if (device.central) return declaredIcon(state.profiles?.roles?.central?.icon, ICON.central);

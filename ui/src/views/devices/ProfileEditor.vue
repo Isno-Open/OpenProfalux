@@ -15,8 +15,10 @@ import api from '../../api/index';
 import { state, reloadUserProfiles, toast } from '../../store';
 import { frameBitsOf, profileById, txFields, types, typeView, mhz, type TxField } from '../../profiles';
 import { resolveProfiles } from '../../lib/detection';
-import { PROFILE_ID, TEST_STATUS, contributionText, contributionUrl, isProfileShape, baseValues, idFromName, toDraft, toProfile, type BaseValues, type Draft } from '../../lib/user-profile';
-import { BUTTON, CONTRIB_DIR, MODULATION, MODULATIONS_WITH_DEVIATION, PROFILE_ACTION, PROJECT_BRANCH, PROJECT_REPO, TONE, TX_FIELD, type ProfileAction, type TxFieldName } from '../../domain';
+import { PROFILE_ID, TEST_STATUS, contributionText, contributionUrl, isProfileShape, baseValues, idFromName, toDraft, toProfile, type BaseValues, type Buttons, type Draft } from '../../lib/user-profile';
+import { padButtonsOf, nextButtonId, labelTooLong } from '../../lib/pad';
+import { PAD_LIMITS, type Button } from '../../api/catalog.generated';
+import { BUTTON, COMMAND, CONTRIB_DIR, MODULATION, MODULATIONS_WITH_DEVIATION, PROFILE_ACTION, PROJECT_BRANCH, PROJECT_REPO, TONE, TX_FIELD, type ProfileAction, type TxFieldName } from '../../domain';
 import type { Modulation, Profile } from '../../api/catalog.generated';
 
 const props = defineProps<{ action: ProfileAction; target: string }>();
@@ -108,6 +110,35 @@ function setGestures(e: Event): void {
 }
 const setText = (key: 'description' | 'brand' | 'before', e: Event): void => { const v = inputValue(e).trim(); draft[key] = v || undefined; };
 
+/* Les boutons d'une telecommande copiee (famille button) : chacun un appui, nomme ; son id ne change plus une fois
+   donne (Home Assistant et la capture le designent). Rien de dit = les boutons de la base. */
+const effectiveType = computed(() => draft.type ?? base?.type ?? '');
+const remoteFamily = computed(() => typeView(effectiveType.value).remote);
+const shownButtons = computed<Button[]>(() => draft.buttons ?? base?.buttons ?? []);
+const ownButtons = computed(() => draft.buttons !== undefined);
+const setButtons = (list: Button[]): void => {
+  const [first, ...rest] = padButtonsOf(list);
+  draft.buttons = first === undefined ? undefined : [first, ...rest] satisfies Buttons;
+};
+function customiseButtons(): void { setButtons([...shownButtons.value]); }
+function addButton(): void {
+  const list = [...shownButtons.value];
+  if (list.length >= PAD_LIMITS.buttons) return;
+  list.push({ id: nextButtonId(list), command: COMMAND.press, label: `Bouton ${list.length + 1}`, position: { row: 0, col: 0 } });
+  setButtons(list);
+}
+function removeButton(i: number): void { setButtons(shownButtons.value.filter((_, k) => k !== i)); }
+function renameButton(i: number, e: Event): void {
+  setButtons(shownButtons.value.map((b, k) => (k === i ? { ...b, label: inputValue(e) } : b)));
+}
+function moveButton(i: number, step: number): void {
+  const list = [...shownButtons.value], j = i + step, a = list[i], b = list[j];
+  if (!a || !b) return;
+  list[i] = b; list[j] = a;
+  setButtons(list);
+}
+function inheritButtons(): void { draft.buttons = undefined; }
+
 /* Le profil tel qu'il partira : depuis les champs, ou depuis le JSON. */
 function profileToSave(): Profile | string {
   if (mode.value === MODE.json) {
@@ -119,6 +150,8 @@ function profileToSave(): Profile | string {
   if (!base) return 'Base introuvable.';
   if (!draft.name.trim()) return 'Donne un nom au profil.';
   if (!PROFILE_ID.test(draft.id)) return 'Identifiant : minuscules, chiffres et tirets.';
+  if (draft.buttons?.some(b => !b.label?.trim())) return 'Chaque bouton a un nom : c\'est celui de son entité dans Home Assistant.';
+  if (draft.buttons?.some(b => labelTooLong(b.label ?? '', PAD_LIMITS.labelBytes))) return `Nom de bouton trop long : ${PAD_LIMITS.labelBytes} octets au plus (un accent en compte deux).`;
   return toProfile(draft, base);
 }
 function chooseMode(m: Mode): void {
@@ -194,6 +227,32 @@ const CONTRIBUTION = { repo: PROJECT_REPO, branch: PROJECT_BRANCH, dir: CONTRIB_
           </OpField>
         </div>
 
+        <section v-if="remoteFamily" class="buttons" aria-labelledby="up-buttons">
+          <div class="buttons-head">
+            <b id="up-buttons">Boutons</b>
+            <span class="hint">{{ shownButtons.length }} sur {{ PAD_LIMITS.buttons }} · {{ ownButtons ? 'propres à ce profil' : 'hérités de la base' }}</span>
+          </div>
+          <p class="hint">Un bouton par touche de ta télécommande. Chacun se capture à l'ajout de l'appareil, et devient un bouton dans Home Assistant.</p>
+          <ol class="button-list">
+            <li v-for="(b, i) in shownButtons" :key="b.id" class="button-row">
+              <input class="op-input" :value="b.label ?? ''" :aria-label="`Nom du bouton ${i + 1}`" :disabled="!ownButtons" @input="renameButton(i, $event)">
+              <code class="button-id" title="Identifiant : il ne change plus">{{ b.id }}</code>
+              <span v-if="ownButtons" class="button-tools">
+                <button type="button" :disabled="i === 0" aria-label="Avancer" title="Avancer" @click="moveButton(i, -1)">▲</button>
+                <button type="button" :disabled="i === shownButtons.length - 1" aria-label="Reculer" title="Reculer" @click="moveButton(i, 1)">▼</button>
+                <button type="button" :disabled="shownButtons.length === 1" aria-label="Retirer" title="Retirer" @click="removeButton(i)">✕</button>
+              </span>
+            </li>
+          </ol>
+          <div class="row">
+            <OpButton v-if="!ownButtons" @click="customiseButtons">Modifier les boutons</OpButton>
+            <template v-else>
+              <OpButton :disabled="shownButtons.length >= PAD_LIMITS.buttons" @click="addButton">Ajouter un bouton</OpButton>
+              <OpButton :variant="BUTTON.ghost" @click="inheritButtons">Reprendre ceux de la base</OpButton>
+            </template>
+          </div>
+        </section>
+
         <OpField label="Consigne avant d'émettre" control="up-before"><textarea id="up-before" class="op-input" rows="2" :value="draft.before ?? ''" :placeholder="placeholder(base.before)" @input="setText('before', $event)" /></OpField>
         <OpField label="Gestes, un par ligne" control="up-gestures"><textarea id="up-gestures" class="op-input" rows="3" :value="gesturesText" :placeholder="(base.gestures ?? []).join('\n')" @input="setGestures" /></OpField>
         <OpField label="Testé sur un vrai appareil" hint="Un profil créé ou modifié part « non testé » : passe-le à « testé » quand ton appareil répond.">
@@ -234,7 +293,16 @@ const CONTRIBUTION = { repo: PROJECT_REPO, branch: PROJECT_BRANCH, dir: CONTRIB_
 @media (min-width:620px){.grid{grid-template-columns:1fr 1fr}}
 .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
 textarea.op-input{resize:vertical;min-height:2.5em}
-.row.end{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.row.end{justify-content:flex-end}
+.buttons{display:grid;gap:10px;border-top:1px solid var(--border);padding-top:14px}
+.buttons-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.button-list{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.button-row{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:8px}
+.button-id{font-family:var(--mono);font-size:.78rem;color:var(--muted)}
+.button-tools{display:flex;gap:4px}
+.button-tools button{border:1px solid var(--border);background:transparent;color:var(--text);border-radius:8px;padding:4px 8px;cursor:pointer}
+.button-tools button:disabled{opacity:.4;cursor:not-allowed}
 .propose{display:grid;gap:10px;border-top:1px solid var(--border);padding-top:14px}
 .hint{margin:0;font-size:.85rem;color:var(--muted)}
 .json{margin:0;padding:10px 12px;max-height:16em;overflow:auto;font-family:var(--mono);font-size:.8rem;background:color-mix(in srgb,var(--muted) 10%,transparent);border-radius:var(--radius-sm)}

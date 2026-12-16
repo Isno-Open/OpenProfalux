@@ -610,7 +610,8 @@ int main(void) {
                 CHECK(c2.freq_khz == 868999, "copie qui avait deja son profil : ses reglages ne bougent pas");
             }
             /* Profil de copie choisi a l'ajout, d'un autre type que volet : il type la fiche des la premiere trame
-             * (revue de la PR #156). Le catalogue n'en a pas : on en declare un, le temps de l'essai. */
+             * (revue de la PR #156). Le catalogue n'en a pas : on en declare un, le temps de l'essai. Il serait refuse
+             * sans ses boutons (le cas est verifie au banc du catalogue, B16 et B17). */
             {
                 char *text = cfg_read_file(CATALOG_PATH, 1 << 18, NULL);
                 cJSON *doc = text ? cJSON_Parse(text) : NULL;
@@ -624,6 +625,9 @@ int main(void) {
                     cJSON *types = cJSON_CreateArray(); cJSON_AddItemToArray(types, cJSON_CreateString(gate));
                     cJSON_ReplaceItemInObject(dup, "types", types);
                     cJSON_DeleteItemFromObject(dup, "models");
+                    /* Un portail KeeLoq a trois boutons : le pas a pas du type ne s'emet pas par un protocole a codes
+                     * (catalog.c, pad_fits_encoder), le profil declare donc ses boutons */
+                    cJSON_AddItemToObject(dup, "buttons", cJSON_Parse("[{\"id\":\"up\",\"command\":\"up\"},{\"id\":\"stop\",\"command\":\"stop\"},{\"id\":\"down\",\"command\":\"down\"}]"));
                     cJSON_AddItemToArray(cJSON_GetObjectItem(doc, "profiles"), dup);
                 }
                 char *js = doc ? cJSON_PrintUnformatted(doc) : NULL;
@@ -1582,24 +1586,51 @@ int main(void) {
         volet_t v; memset(&v, 0, sizeof v);
         const char *shutter = catalog_type_of_legacy(0), *gate = catalog_type_of_legacy(1);
         snprintf(v.type, sizeof v.type, "%s", shutter ? shutter : "");
-        bool vol = cfg_device_slot(&v, CAT_CMD_UP) == CAT_CMD_UP && cfg_device_slot(&v, CAT_CMD_STOP) == CAT_CMD_STOP
-                && cfg_device_slot(&v, CAT_CMD_DOWN) == CAT_CMD_DOWN && cfg_device_slot(&v, CAT_CMD_PROG) == CATALOG_NO_SLOT;
+        /* la cle de capture du bouton qui porte la commande : ce que l'emission rejoue */
+        #define KEY_IS(v, cmd, want) (cfg_device_button((v), (cmd)) && !strcmp(catalog_button_capture(cfg_device_button((v), (cmd))), (want)))
+        bool vol = KEY_IS(&v, CAT_CMD_UP, "up") && KEY_IS(&v, CAT_CMD_STOP, "stop")
+                && KEY_IS(&v, CAT_CMD_DOWN, "down") && !cfg_device_button(&v, CAT_CMD_PROG);
         snprintf(v.type, sizeof v.type, "%s", gate ? gate : "");
-        bool gat = cfg_device_slot(&v, CAT_CMD_UP) == CAT_CMD_UP && cfg_device_slot(&v, CAT_CMD_STOP) == CAT_CMD_UP
-                && cfg_device_slot(&v, CAT_CMD_DOWN) == CAT_CMD_UP;
+        bool gat = KEY_IS(&v, CAT_CMD_UP, "up") && KEY_IS(&v, CAT_CMD_STOP, "up") && KEY_IS(&v, CAT_CMD_DOWN, "up");
         snprintf(v.type, sizeof v.type, "type-d-une-autre-version");
-        bool unk = cfg_device_slot(&v, CAT_CMD_UP) == CATALOG_NO_SLOT && cfg_device_slot(&v, CAT_CMD_COUNT) == CATALOG_NO_SLOT;
+        bool unk = !cfg_device_button(&v, CAT_CMD_UP) && !cfg_device_button(&v, CAT_CMD_COUNT);
         CHECK(shutter && gate && vol, "volet : chaque commande par son bouton, prog refusee");
         CHECK(gat, "portail : ouvrir, stop et fermer par son bouton pas a pas");
         CHECK(unk, "type inconnu de ce catalogue : tout est refuse");
         printf("  volet %s, portail %s, type inconnu refuse %s\n", vol ? "OK" : "KO", gat ? "OK" : "KO", unk ? "OK" : "KO");
     }
 
+    /* ── T17b. Le pave d'un appareil : celui de son profil (boutons declares), sinon celui de son type ── */
+    printf("\n[T17b] Pave d'un appareil : les boutons de son profil, ceux de son type sinon\n");
+    {
+        volet_t v; memset(&v, 0, sizeof v);
+        char err[CATALOG_ERR_MAX];
+        const bool loaded = catalog_load_user("[{\"id\":\"ma-telecommande\",\"inherits\":\"remote-copy-433\",\"name\":\"n\",\"buttons\":["
+            "{\"id\":\"lumiere\",\"command\":\"press\",\"label\":\"Lumiere\",\"position\":{\"row\":0,\"col\":0}},"
+            "{\"id\":\"sonnette\",\"command\":\"press\",\"label\":\"Sonnette\",\"position\":{\"row\":0,\"col\":1}}]}]", true, err, sizeof err) == 0;
+        snprintf(v.type, sizeof v.type, "telecommande");
+        snprintf(v.profile, sizeof v.profile, "ma-telecommande");
+        const catalog_pad_t *pad = cfg_device_pad(&v);
+        bool own = loaded && pad && pad->count == 2 && catalog_pad_find(pad, "sonnette") == 1 && !cfg_device_button(&v, CAT_CMD_UP);
+        /* une fiche dont le type a ete corrige ne prend pas les boutons d'un profil d'un autre type */
+        snprintf(v.type, sizeof v.type, "%s", catalog_type_of_legacy(1));
+        pad = cfg_device_pad(&v);
+        bool other = pad && pad == &catalog_type(v.type)->pad && cfg_device_button(&v, CAT_CMD_UP);
+        /* sans profil connu : le type */
+        snprintf(v.profile, sizeof v.profile, "profil-disparu");
+        bool gone = cfg_device_pad(&v) == &catalog_type(v.type)->pad;
+        catalog_load_user("[]", true, err, sizeof err);
+        CHECK(own, "profil a boutons : le pave de l'appareil est le sien, sans commande de mouvement");
+        CHECK(other, "type corrige : le pave du type, pas celui du profil");
+        CHECK(gone, "profil inconnu : le pave du type");
+        printf("  profil %s, type corrige %s, profil inconnu %s\n", own ? "OK" : "KO", other ? "OK" : "KO", gone ? "OK" : "KO");
+    }
+
     /* ── T18. Bouton pas a pas : le cycle du portail (catalogue), et sa position retenue par la fiche ── */
     printf("\n[T18] Pas a pas : nombre d'appuis par etat, fin de course, position du cycle retenue\n");
     {
         const catalog_type_t *gt = catalog_type(catalog_type_of_legacy(1));
-        const catalog_cycle_t *c = gt ? &gt->step : NULL;
+        const catalog_cycle_t *c = gt ? &gt->pad.step : NULL;
         const step_state_t closed = { 0, false, true }, open = { 0, true, false }, opening = { +1, false, false },
                            midway = { 0, false, false };
         bool came = c && c->len == 4 && c->act[0] == CAT_CMD_UP && c->act[1] == CAT_CMD_STOP && c->act[2] == CAT_CMD_DOWN

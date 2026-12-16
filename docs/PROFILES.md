@@ -202,13 +202,16 @@ cette règle, sans modulation rangée, est en OOK.
 
 Le type est une famille d'appareils, partagée par tous les profils de cette famille. Il ne connaît aucune trame.
 
-| Il déclare | Exemple pour `volet` | Exemple pour `portail` |
-|---|---|---|
-| l'entité Home Assistant | `cover`, classe `shutter` | `cover`, classe `gate` |
-| s'il a une position | oui | non |
-| la durée de course possible | 1 à 180 s | 1 à 180 s |
-| les commandes exigées | ouvrir, arrêter, fermer | ouvrir, arrêter, fermer |
-| des boutons par défaut | ▲ ■ ▼ | un bouton pas à pas |
+| Il déclare | Exemple pour `volet` | Exemple pour `portail` | Exemple pour `telecommande` |
+|---|---|---|---|
+| l'entité Home Assistant | `cover`, classe `shutter` | `cover`, classe `gate` | `button`, sans classe |
+| s'il a une position | oui | non | non |
+| la durée de course possible | 1 à 180 s | 1 à 180 s | aucune |
+| les commandes exigées | ouvrir, arrêter, fermer | ouvrir, arrêter, fermer | aucune |
+| des boutons par défaut | ▲ ■ ▼ | un bouton pas à pas | aucun : chaque profil déclare les siens |
+
+Un type `cover` exige toujours ouvrir, arrêter et fermer : Home Assistant les envoie. Un type de la famille `button`
+n'a que des boutons d'appui (`press`) : chacun devient une entité `button`, sans état.
 
 Les familles d'entités (`cover` positionnel, `cover` sans position, `button`, `switch`, `light`) sont du code : le
 firmware sait les annoncer à Home Assistant. Un type nouveau d'une famille existante (porte de garage, prise) se
@@ -230,18 +233,30 @@ Le profil est ce que l'utilisateur crée et partage. Il déclare :
 - son **statut de test** ;
 - éventuellement sa **base** (`inherits`) : il ne contient alors que ce qu'il remplace.
 
-Un profil qui ne déclare pas de boutons prend ceux de son type (protocole libre) ou ceux de son protocole (protocole
-à boutons imposés).
+Un profil qui déclare des boutons **remplace** ceux de son type, en entier ; un profil dérivé qui n'en dit rien prend
+ceux de sa base, puis ceux de son type. Le pavé d'un appareil est donc celui de son profil, sinon celui de son type
+(`cfg_device_pad` du firmware, `typeView` de l'interface). Une fiche dont le type a été corrigé et ne correspond plus
+à son profil reprend le pavé de son type.
 
 ### 5.1 Un bouton
 
 | Champ | Sens | Exemple |
 |---|---|---|
-| `id` | identifiant stable du bouton | `main` |
-| `label`, `position` | ce que voit l'utilisateur | « Portail », ligne 0 colonne 0 |
-| `cmd`, `behavior` | ce qu'il fait pour Home Assistant | `step` |
-| la trame | une commande du protocole, ou une capture | `{ "source": "capture", "repeats": 8, "gap_us": 12000 }` |
-| `cycle`, `press_gap_ms` | pour un bouton pas à pas : ce que fait chaque appui, et le délai entre deux appuis enchaînés | `["open", "stop", "close", "stop"]`, 3000 |
+| `id` | identifiant stable : l'interface, Home Assistant et le cloud le désignent par lui. C'est aussi la clé de sa trame dans la capture d'un appareil copié. Minuscules, 15 caractères au plus, ni `f`, ni `m`, ni `dv` (les clés du document de capture) | `main`, `lumiere` |
+| `command` | ce qu'il fait : une commande (`up`, `stop`, `down`, `prog`), un pas à pas (`step`), ou un appui (`press`) | `step` |
+| `label`, `position` | ce que voit l'utilisateur ; un bouton `press` a toujours un libellé, qui nomme son entité Home Assistant | « Portail », ligne 0 colonne 0 |
+| `capture` | dans le pavé d'un **type** seulement : la clé sous laquelle sa trame se range, si ce n'est pas son `id`. Garde les captures d'avant (le bouton du portail range la sienne sous `up`) | `up` |
+| `cycle`, `press_gap_ms` | pour un bouton pas à pas : ce que fait chaque appui, et le délai entre deux appuis enchaînés | `["up", "stop", "down", "stop"]`, 3000 |
+
+Ce que le bouton émet dépend de l'encodeur du protocole : un protocole à codes (`keeloq`, `somfy-rts`) émet le code de
+sa commande, et n'a donc ni pas à pas ni appui ; un protocole de capture (`raw-replay`, `fixed-code`) rejoue la trame
+captée pour ce bouton, et n'a pas de `prog`.
+
+Un pavé a 12 boutons au plus (`CATALOG_BUTTONS_MAX`), aux identifiants uniques, et au plus un bouton par commande.
+
+Côté Home Assistant, un bouton `press` s'annonce sur `homeassistant/button/openprofalux_<appareil>_<id>/config` ; un
+appui arrive sur `openprofalux/cover/<appareil>/press`, avec l'`id` du bouton pour contenu. L'interface envoie le même
+appui par `/api/shutter` (`cmd` `press`, `button` l'`id`).
 
 ### 5.2 Exemples
 
@@ -252,6 +267,8 @@ profil « Nouvelle télécommande Franciaflex » : hérite de « Nouvelle télé
     fréquence 868,425
 profil « Portail CAME » : type portail, protocole came (boutons libres), marque CAME,
     bouton « Portail » : capture, pas à pas, cycle ouvre / stop / ferme / stop
+profil « Télécommande jardin » : hérite de « Télécommande à boutons (433 MHz) », type telecommande,
+    dix boutons press : « Lumière salon », « Sonnette », « Portillon »... chacun capturé à l'ajout
 appareil « Volet chambre » : profil, identité, compteur
 ```
 
@@ -273,8 +290,10 @@ catalogue du projet, à chaque construction de l'interface et dans la CI. Le bo�
 démarrage (`catalog.c`) et refuse ce qu'il ne sait pas faire :
 
 - l'encodeur du protocole existe dans ce firmware ;
-- chaque commande exigée par le type est portée par un bouton du profil ;
+- chaque commande exigée par le type est portée par un bouton du pavé (celui du profil, sinon celui du type) ;
 - chaque bouton émet une commande que le protocole connaît, ou une capture ;
+- un bouton `press` a un libellé ; la famille `button` n'a que des boutons `press` ;
+- deux boutons ne rangent pas leur trame sous la même clé, et aucun ne prend une clé réservée ;
 - un protocole à boutons imposés : le profil ne déclare que des boutons du protocole ;
 - un bouton pas à pas a un cycle et un délai entre appuis, et ses actions sont connues ;
 - la fréquence est dans les bandes que la carte autorise (`bands_allowed_khz`). Une carte DIY (région `chip`) autorise ce que sa puce sait émettre (`boards/chips/cc1101.json`) : OpenProfalux ne règle pas ce que la loi de chaque pays permet. Une carte qui a une conformité à tenir, comme la Super, déclare sa propre plage, jamais au-delà de la puce ;
@@ -329,11 +348,11 @@ passent par le modèle « Capture radio ».
 |---|---|
 | encodeurs | `keeloq`, `somfy-rts`, `raw-replay`, `fixed-code` (CAME TOP-432, à essayer sur un vrai portail) ; `io-homecontrol` en cours (#87) |
 | protocoles | déclarés dans `profiles.json` (`profalux`, `rts`, `came`, `came-top432`) : codes des commandes, trames par appui, trame d'apprentissage, procédures. Le firmware les lit (`catalog.c`) |
-| boutons | portés par le **type** (`commands`, `buttons`) ; le protocole dit s'il les impose (`fixed`) ou non (`free`) |
+| boutons | déclarés par le **type** (pavé par défaut) et, s'il le veut, par le **profil**, qui les remplace (section 5.1) ; le protocole dit s'il les impose (`fixed`) ou non (`free`). Le type `telecommande` n'en a pas : ses profils de base (`remote-copy-433`, `remote-copy-868`) déclarent quatre boutons, qu'un profil dérivé nomme et complète dans l'éditeur |
 | types par profil | une liste (`types`) dans le schéma, mais un seul type par profil : la fiche n'en retient qu'un, et le générateur comme le boîtier refusent davantage |
 | type de l'appareil | le type du catalogue (`volet`, `portail`), attribué par le profil choisi à l'ajout ; Home Assistant reçoit la famille et la classe du type. Dans la fiche, un type qui a un numéro (mode legacy) l'écrit en **nombre** sous `type` (un portail toujours, `1`) : les versions publiées ne lisent que lui, et une clé en texte y faisait d'un portail un volet après un retour OTA. Un type sans numéro écrit sa clé sous `type_key`. Banc `cfg_store`, T0q |
 | procédures d'ajout | déclarées par protocole et par méthode, avec les textes du profil (`before`, `gestures`). Un seul écran les déroule (`AddFlow.vue`, adresse `#remotes/ajout/<profil>`) : il lit les étapes, et chaque méthode n'apporte que ce qui parle à son API (identifier, capturer, émettre, piloter, enregistrer). Retirer une étape du catalogue la retire de l'écran |
-| pavé de commande | choisi d'après les boutons du type (`DevicePad.vue`) : un bouton pas à pas donne le bouton unique du portail, sinon ▲ ■ ▼ ; le même dans l'onglet Volets et à l'étape « tester » |
+| pavé de commande | celui du profil de l'appareil, sinon celui de son type (`DevicePad.vue`), trois boutons par rangée : ▲ ■ ▼ d'un volet, le bouton unique du portail, les boutons nommés d'une télécommande ; le même dans l'onglet Volets et à l'étape « tester » |
 | héritage | `inherits`, résolu par le générateur et par le boîtier, sans boucle |
 | schéma | `profiles.schema.json` ; le générateur engendre les types TypeScript et refuse un catalogue que le firmware ne saurait pas lire |
 | fiches d'avant #134 | migrées au démarrage : le numéro de type (mode legacy) devient sa clé, et chaque fiche reçoit son profil |

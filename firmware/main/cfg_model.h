@@ -22,11 +22,11 @@
 /* Nom du fichier d'une capture de rejeu : "rj" + 8 chiffres hexadecimaux + ".json", zero final compris. */
 #define CFG_REPLAY_NAME_LEN 16
 /* Cle de la porteuse (kHz) dans le document d'une capture de rejeu : {"f":freq_khz,"up":"<csv>",...}. */
-#define REPLAY_KEY_FREQ "f"
+#define REPLAY_KEY_FREQ CATALOG_REPLAY_KEY_FREQ
 /* La modulation de la capture et sa deviation (kHz), rangees avec elle : la forme captee n'a de sens que dans la
  * modulation ou elle a ete demodulee. Absentes : OOK, comme toutes les captures d'avant (rien a migrer). */
-#define REPLAY_KEY_MOD "m"
-#define REPLAY_KEY_DEVIATION "dv"
+#define REPLAY_KEY_MOD CATALOG_REPLAY_KEY_MOD
+#define REPLAY_KEY_DEVIATION CATALOG_REPLAY_KEY_DEVIATION
 
 /* Protocole d'emission d'un volet VIRTUEL (qui GENERE sa trame). Profalux/KeeLoq est le
  * seul cable aujourd'hui, et vaut 0 : les volets deja persistes, sans ce champ, le
@@ -174,10 +174,13 @@ bool cfg_device_rebase_tx(volet_t *v, const catalog_profile_t *p, const cfg_tx_t
  * Applique a la migration et a chaque ecriture des reglages (shutters_set_tx_params). */
 void cfg_device_inherit_equal(volet_t *v, const catalog_profile_t *p);
 
-/* Le creneau dont l'appareil emet la commande `cmd` : celui du bouton de son type qui la porte
- * (catalog_type_t.slot). CATALOG_NO_SLOT si aucun bouton ne la porte, ou si ce catalogue ne connait pas
- * son type : la commande est alors REFUSEE, jamais acquittee sans emission (docs/PROFILES.md, section 7). */
-int cfg_device_slot(const volet_t *v, catalog_cmd_t cmd);
+/* Le pave de l'appareil : les boutons de son profil quand ce profil est du type de la fiche, sinon ceux de son type
+ * (fiche sans profil, ou dont le type a ete corrige). NULL si ce catalogue ne connait ni l'un ni l'autre. */
+const catalog_pad_t *cfg_device_pad(const volet_t *v);
+/* Le bouton dont l'appareil emet la commande `cmd` : le sien, ou le bouton pas a pas dont le cycle la porte. NULL si
+ * aucun bouton ne la porte : la commande est alors REFUSEE, jamais acquittee sans emission (docs/PROFILES.md,
+ * section 7). */
+const catalog_button_t *cfg_device_button(const volet_t *v, catalog_cmd_t cmd);
 /* Document de rejeu d'un appareil cree sans capture encore ("{}", sur le tas ; NULL sans memoire). */
 char *cfg_replay_empty(void);
 /* Fiche qui n'a rien a emettre : ni identite generee, ni rejeu, ni trame copiee (une centrale n'en est

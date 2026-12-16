@@ -66,7 +66,7 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_FI
 /* Ce qu'un profil DERIVE (ecrit sur le boitier, ou propose dans profiles/<id>.json) peut porter : catalog_load_user les
  * lit, et refuse tout autre champ. Le generateur de l'interface relit ces listes ici, leur seule definition, pour
  * controler les profils proposes avec les memes regles. */
-#define CATALOG_DERIVED_KEYS       "id", "inherits", "name", "description", "brand", "types", "radio", "tx", "instructions", "test", "note"
+#define CATALOG_DERIVED_KEYS       "id", "inherits", "name", "description", "brand", "types", "radio", "tx", "instructions", "buttons", "test", "note"
 #define CATALOG_DERIVED_RADIO_KEYS "freq_khz", "modulation", "deviation_khz"
 #define CATALOG_DERIVED_TX_KEYS    "te_us", "repeat_bit", "rmt", "frame_bits"
 
@@ -74,10 +74,32 @@ typedef enum { CAT_ENC_KEELOQ, CAT_ENC_SOMFY_RTS, CAT_ENC_RAW_REPLAY, CAT_ENC_FI
  * annoncer celles-ci, et seulement celles-ci. La CLASSE (device_class) est une donnee : un type nouveau d'une
  * famille connue (porte de garage, store) se declare sans firmware. Les deux listes sont celles de Home
  * Assistant ; le schema de profiles.json les enumere a l'identique, le generateur refuse toute divergence. */
-typedef enum { CAT_COMPONENT_COVER, CAT_COMPONENT_COUNT } catalog_component_t;
-#define CATALOG_COMPONENTS "cover"
+typedef enum { CAT_COMPONENT_COVER, CAT_COMPONENT_BUTTON, CAT_COMPONENT_COUNT } catalog_component_t;
+#define CATALOG_COMPONENTS "cover", "button"
 #define CATALOG_COVER_CLASSES "awning", "blind", "curtain", "damper", "door", "garage", "gate", "shade", "shutter", "window"
 #define CATALOG_CLASS_MAX 16            /* plus longue classe, zero final compris */
+/* Un type de la famille « button » n'a pas d'entite a lui : chacun de ses boutons s'annonce comme une entite button de
+ * Home Assistant. Il n'a ni classe, ni position, ni commande de mouvement ; seulement des boutons « press ». */
+
+/* ── Les boutons (docs/PROFILES.md, section 5.1 ; issue #134, section 4) ──
+ * Le TYPE declare des boutons par defaut ; le PROFIL peut declarer les siens (buttons), qui remplacent ceux du type.
+ * Un protocole a boutons imposes (codes) n'emet que ses commandes : le profil y choisit lesquelles montrer et ou. Un
+ * protocole a boutons libres (capture) laisse le profil declarer les boutons de la telecommande d'origine, chacun
+ * rempli par sa capture. */
+#define CATALOG_BUTTONS_MAX    12   /* boutons d'un pave (type ou profil) */
+#define CATALOG_BUTTON_POOL    64   /* boutons de tout le catalogue, types et profils, livres et de l'utilisateur */
+#define CATALOG_BUTTON_ID_MAX  16   /* identifiant d'un bouton, et cle de sa capture, zero final compris */
+#define CATALOG_BUTTON_LABEL_MAX 24 /* libelle d'un bouton press (le nom de son entite Home Assistant), zero final compris */
+/* Ce que fait un bouton, en plus des commandes (catalog_cmd_t) : parcourir un cycle (pas a pas), ou un appui sans etat
+ * (« press », entite button de Home Assistant). */
+#define CATALOG_BTN_STEP  ((int8_t)CAT_CMD_COUNT)
+#define CATALOG_BTN_PRESS ((int8_t)(CAT_CMD_COUNT + 1))
+/* Cles du document d'une capture de rejeu qui ne sont pas des boutons (cfg_model.h, REPLAY_KEY_*) : la porteuse, la
+ * modulation, la deviation. Un bouton ne peut pas porter ces noms, sa capture les ecraserait. Leur seule definition. */
+#define CATALOG_REPLAY_KEY_FREQ      "f"
+#define CATALOG_REPLAY_KEY_MOD       "m"
+#define CATALOG_REPLAY_KEY_DEVIATION "dv"
+#define CATALOG_REPLAY_KEYS CATALOG_REPLAY_KEY_FREQ, CATALOG_REPLAY_KEY_MOD, CATALOG_REPLAY_KEY_DEVIATION
 
 typedef struct {
     bool     present;
@@ -109,18 +131,37 @@ typedef struct {
     uint16_t press_gap_ms;
 } catalog_cycle_t;
 
+/* Un bouton. */
+typedef struct {
+    char   id[CATALOG_BUTTON_ID_MAX];       /* stable : l'interface, Home Assistant et le cloud le designent par lui */
+    char   label[CATALOG_BUTTON_LABEL_MAX]; /* son libelle ; exige pour un bouton press, vide sinon permis */
+    int8_t command;                         /* catalog_cmd_t, CATALOG_BTN_STEP ou CATALOG_BTN_PRESS */
+    /* La cle de sa trame dans la capture d'un appareil copie : son id, sauf pour un bouton par defaut d'un type qui en
+     * declare une autre (« capture », une commande : le bouton du portail range la sienne sous « up »). -1 : son id. */
+    int8_t capture_cmd;
+} catalog_button_t;
+
+/* Le pave d'un type ou d'un profil : ses boutons (count places a partir de first dans la reserve du catalogue). */
+typedef struct {
+    uint8_t first, count;
+    /* Pour chaque commande, l'indice (dans le pave) du bouton qui la porte : le sien, ou le bouton pas a pas dont le
+     * cycle la contient. CATALOG_NO_SLOT : aucun bouton ne la porte, et l'appareil la refuse (docs/PROFILES.md,
+     * section 7). */
+    int8_t slot[CAT_CMD_COUNT];
+    catalog_cycle_t step;           /* son bouton pas a pas, s'il en a un */
+} catalog_pad_t;
+
 /* Un type d'appareil (catalogue « types »). */
 typedef struct {
     char key[CATALOG_ID_MAX];       /* la cle, ecrite dans la fiche (« volet », « portail ») */
     int  legacy;                    /* mode legacy : numero des fiches v0.2.16, CATALOG_NO_LEGACY sinon */
     bool positional;
-    /* Pour chaque commande, le creneau qui porte sa trame : celui de son bouton (« command »), ou, pour un
-     * bouton pas a pas, celui de ce bouton si la commande est dans son cycle. CATALOG_NO_SLOT : aucun
-     * bouton du type ne la porte, et l'appareil la refuse (docs/PROFILES.md, section 7). */
-    int8_t slot[CAT_CMD_COUNT];
-    catalog_cycle_t step;           /* son bouton pas a pas, s'il en a un */
+    /* Les commandes qu'il exige (commands), un bit par catalog_cmd_t : tout pave de ce type doit les porter, sinon Home
+     * Assistant proposerait un ordre que l'appareil refuse. Aucune pour la famille button. */
+    uint8_t required;
+    catalog_pad_t pad;              /* ses boutons par defaut */
     catalog_component_t component;  /* son entite Home Assistant : la famille... */
-    char device_class[CATALOG_CLASS_MAX];   /* ...et la classe */
+    char device_class[CATALOG_CLASS_MAX];   /* ...et la classe (vide pour la famille button) */
 } catalog_type_t;
 
 /* Un profil RESOLU (heritage applique) : ce qu'une fiche herite quand elle laisse un reglage a 0. */
@@ -138,6 +179,8 @@ typedef struct {
     int8_t            repeat_bit, rmt;           /* -1 = le profil n'en dit rien */
     uint8_t           frame_bits;                /* 0 = le profil n'en dit rien */
     bool              user;                      /* ecrit par l'utilisateur (catalog_load_user), pas livre */
+    bool              own_buttons;               /* il (ou sa base) declare ses boutons ; sinon ceux de son type */
+    catalog_pad_t     pad;                       /* ses boutons : les siens, ou ceux de son type */
 } catalog_profile_t;
 
 /* Lit le catalogue. 0 si tout est lu ; -1 sinon, avec la raison dans err (et le catalogue vide). */
@@ -171,6 +214,15 @@ const char *catalog_cmd_name(catalog_cmd_t cmd);
  * garde en NVS le numero de son modele. On ajoute a la fin, on ne reordonne pas. */
 int                    catalog_model_count(void);
 const catalog_model_t *catalog_model(int i);   /* NULL hors borne */
+
+/* Le bouton d'indice i d'un pave, NULL hors borne. */
+const catalog_button_t *catalog_pad_button(const catalog_pad_t *pad, int i);
+/* La cle de capture d'un bouton (catalog_button_t.capture_cmd), NULL pour NULL. */
+const char *catalog_button_capture(const catalog_button_t *b);
+/* L'indice du bouton d'un pave par son id, -1 s'il n'y est pas. */
+int catalog_pad_find(const catalog_pad_t *pad, const char *id);
+/* Vrai si une cle de capture est une des cles reservees du document de capture (CATALOG_REPLAY_KEYS). */
+bool catalog_replay_key_reserved(const char *key);
 
 /* Le type d'une cle, NULL si le catalogue ne le declare pas. */
 const catalog_type_t *catalog_type(const char *key);

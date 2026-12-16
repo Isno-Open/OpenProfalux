@@ -20,12 +20,10 @@ static const char *const COVER_CLASS[] = { CATALOG_COVER_CLASSES };
 #define COVER_CLASS_COUNT (sizeof COVER_CLASS / sizeof COVER_CLASS[0])
 _Static_assert(sizeof COMPONENT_NAME / sizeof COMPONENT_NAME[0] == CAT_COMPONENT_COUNT, "CATALOG_COMPONENTS : un nom par famille");
 
-/* Commande d'un bouton pas a pas (types[].buttons[].command) : il parcourt son cycle. */
-#define BUTTON_STEP "step"
-/* Creneau ou se range la trame d'un bouton pas a pas. Le pas a pas n'est pas encore emis (#134, etape 5) :
- * la trame unique du portail se capture sous « up » (ui/src/profiles.ts, captureSlot) et porte les
- * commandes de son cycle. */
-#define STEP_SLOT CAT_CMD_UP
+/* Ce que fait un bouton (buttons[].command), en plus des commandes : parcourir son cycle, ou un appui sans etat. */
+#define BUTTON_STEP  "step"
+#define BUTTON_PRESS "press"
+static const char *const REPLAY_KEYS[] = { CATALOG_REPLAY_KEYS };
 /* Methode d'ajout d'un profil (« add ») qui fait apprendre le boitier au moteur ; l'autre est la copie. */
 #define ADD_ENROL "enrol"
 
@@ -37,6 +35,9 @@ static int                s_n_types;
 static catalog_profile_t  s_profiles[CATALOG_PROFILES_MAX];
 static int                s_n_profiles;
 static int                s_n_builtin;   /* profils livres ; les suivants sont ceux de l'utilisateur */
+static catalog_button_t   s_buttons[CATALOG_BUTTON_POOL];   /* les boutons de tous les paves */
+static int                s_n_buttons;
+static int                s_n_builtin_buttons;              /* ceux des types et des profils livres */
 
 int catalog_cmd_of(const char *name) {
     for (int c = 0; name && c < CAT_CMD_COUNT; c++) if (!strcmp(name, COMMAND_NAME[c])) return c;
@@ -66,6 +67,9 @@ static void reset(void) {
     memset(s_profiles, 0, sizeof s_profiles);
     s_n_profiles = 0;
     s_n_builtin = 0;
+    memset(s_buttons, 0, sizeof s_buttons);
+    s_n_buttons = 0;
+    s_n_builtin_buttons = 0;
 }
 
 /* Une erreur : sa raison dans err. Ne vide rien : catalog_load vide le catalogue entier s'il echoue, alors qu'un
@@ -192,6 +196,121 @@ bool catalog_key_ok(const char *key) {
     return true;
 }
 
+/* Identifiant d'un bouton : [a-z][a-z0-9_]*, le motif du schema (Button.id), assez court pour une cle de capture. */
+static bool button_id_ok(const char *id) {
+    if (!id || !(*id >= 'a' && *id <= 'z') || strlen(id) >= CATALOG_BUTTON_ID_MAX) return false;
+    for (const char *c = id + 1; *c; c++)
+        if (!((*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_')) return false;
+    return true;
+}
+bool catalog_replay_key_reserved(const char *key) {
+    for (size_t i = 0; key && i < sizeof REPLAY_KEYS / sizeof *REPLAY_KEYS; i++) if (!strcmp(key, REPLAY_KEYS[i])) return true;
+    return false;
+}
+const catalog_button_t *catalog_pad_button(const catalog_pad_t *pad, int i) {
+    return (pad && i >= 0 && i < pad->count) ? &s_buttons[pad->first + i] : NULL;
+}
+const char *catalog_button_capture(const catalog_button_t *b) {
+    if (!b) return NULL;
+    return b->capture_cmd >= 0 && b->capture_cmd < CAT_CMD_COUNT ? COMMAND_NAME[b->capture_cmd] : b->id;
+}
+int catalog_pad_find(const catalog_pad_t *pad, const char *id) {
+    for (int i = 0; pad && id && i < pad->count; i++) if (!strcmp(s_buttons[pad->first + i].id, id)) return i;
+    return -1;
+}
+
+/* Un pave (buttons) : ses boutons ranges dans la reserve, et pour chaque commande le bouton qui la porte. defaults : le
+ * pave d'un TYPE, dont un bouton peut ranger sa trame sous une autre cle que son id (« capture », pour les captures
+ * d'avant : le bouton du portail range la sienne sous « up »). Un pave de profil n'a pas ce champ : la cle est l'id. */
+static int read_pad(const cJSON *arr, bool defaults, catalog_pad_t *out, char *err, size_t errlen, const char *where) {
+    memset(out, 0, sizeof *out);
+    for (int c = 0; c < CAT_CMD_COUNT; c++) out->slot[c] = CATALOG_NO_SLOT;
+    out->first = (uint8_t)s_n_buttons;
+    if (!arr) return 0;
+    if (!cJSON_IsArray(arr)) return fail(err, errlen, "buttons : liste attendue", where);
+    if (cJSON_GetArraySize(arr) > CATALOG_BUTTONS_MAX) return fail(err, errlen, "plus de boutons que le lecteur n'en prend", where);
+    if (s_n_buttons + cJSON_GetArraySize(arr) > CATALOG_BUTTON_POOL) return fail(err, errlen, "plus de place pour les boutons du catalogue", where);
+    const cJSON *b;
+    cJSON_ArrayForEach(b, arr) {
+        if (!cJSON_IsObject(b)) return fail(err, errlen, "bouton : objet attendu", where);
+        const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "id"));
+        const cJSON *cap_item = cJSON_GetObjectItemCaseSensitive(b, "capture");
+        const char *command = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "command"));
+        const char *label = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "label"));
+        if (!button_id_ok(id) || catalog_replay_key_reserved(id)) return fail(err, errlen, "id de bouton absent, reserve ou hors [a-z][a-z0-9_]* (15 caracteres)", where);
+        if (label && strlen(label) >= CATALOG_BUTTON_LABEL_MAX) return fail(err, errlen, "libelle de bouton trop long", id);
+        /* une ligne de texte : sans caractere de controle, le libelle echappe pour JSON tient en 2 octets par octet
+         * (guillemet, barre oblique), ce que la description du cloud prevoit (shutters.c, ATTRS_BUTTONS_LEN) */
+        for (const unsigned char *c = (const unsigned char *)label; label && *c; c++)
+            if (*c < 0x20) return fail(err, errlen, "libelle de bouton : caractere de controle", id);
+        int capture_cmd = -1;
+        if (cap_item) {
+            if (!defaults) return fail(err, errlen, "capture : seul un bouton par defaut d'un type la declare", id);
+            capture_cmd = catalog_cmd_of(cJSON_GetStringValue(cap_item));
+            if (capture_cmd < 0) return fail(err, errlen, "capture : une commande attendue", id);
+        }
+        if (catalog_pad_find(out, id) >= 0) return fail(err, errlen, "bouton en double", id);
+        catalog_button_t *bt = &s_buttons[out->first + out->count];
+        snprintf(bt->id, sizeof bt->id, "%s", id);
+        if (label) snprintf(bt->label, sizeof bt->label, "%s", label);
+        bt->capture_cmd = (int8_t)capture_cmd;
+        for (int i = 0; i < out->count; i++)
+            if (!strcmp(catalog_button_capture(&s_buttons[out->first + i]), catalog_button_capture(bt)))
+                return fail(err, errlen, "deux boutons rangent leur trame sous la meme cle", id);
+        const int idx = out->count++;
+        const int cmd = catalog_cmd_of(command);
+        if (cmd >= 0) {
+            if (out->slot[cmd] != CATALOG_NO_SLOT) return fail(err, errlen, "deux boutons pour la meme commande", id);
+            bt->command = (int8_t)cmd;
+            out->slot[cmd] = (int8_t)idx;
+        } else if (command && !strcmp(command, BUTTON_PRESS)) {
+            if (!bt->label[0]) return fail(err, errlen, "un bouton press a un libelle (le nom de son entite)", id);
+            bt->command = CATALOG_BTN_PRESS;
+        } else if (command && !strcmp(command, BUTTON_STEP)) {
+            if (out->step.len) return fail(err, errlen, "deux boutons pas a pas", id);
+            bt->command = CATALOG_BTN_STEP;
+            const cJSON *step;
+            cJSON_ArrayForEach(step, cJSON_GetObjectItemCaseSensitive(b, "cycle")) {
+                const int sc = catalog_cmd_of(cJSON_GetStringValue(step));
+                if (sc < 0 || sc == CAT_CMD_PROG) return fail(err, errlen, "cycle : commande inconnue", id);
+                if (out->step.len >= CATALOG_CYCLE_MAX) return fail(err, errlen, "cycle trop long", id);
+                out->step.act[out->step.len++] = (int8_t)sc;
+            }
+            const long gap = int_in(b, "press_gap_ms", 1, CATALOG_PRESS_GAP_MAX_MS);
+            if (!out->step.len || gap < 0) return fail(err, errlen, "bouton pas a pas sans cycle ou sans press_gap_ms", id);
+            out->step.press_gap_ms = (uint16_t)gap;
+        } else return fail(err, errlen, "bouton de commande inconnue", id);
+    }
+    /* Une commande du cycle qu'aucun bouton ne porte en propre passe par le bouton pas a pas */
+    for (int i = 0; i < out->count; i++) {
+        if (s_buttons[out->first + i].command != CATALOG_BTN_STEP) continue;
+        for (int k = 0; k < out->step.len; k++) if (out->slot[out->step.act[k]] == CATALOG_NO_SLOT) out->slot[out->step.act[k]] = (int8_t)i;
+    }
+    s_n_buttons += out->count;
+    return 0;
+}
+
+/* Un pave convient a un type : il porte chaque commande que le type exige ; un type de la famille button n'a que des
+ * boutons press. */
+static int pad_fits_type(const catalog_pad_t *pad, const catalog_type_t *t, char *err, size_t errlen, const char *where) {
+    for (int c = 0; c < CAT_CMD_COUNT; c++)
+        if ((t->required & (1u << c)) && pad->slot[c] == CATALOG_NO_SLOT) return fail(err, errlen, "une commande du type n'est portee par aucun bouton", where);
+    for (int i = 0; t->component == CAT_COMPONENT_BUTTON && i < pad->count; i++)
+        if (s_buttons[pad->first + i].command != CATALOG_BTN_PRESS) return fail(err, errlen, "la famille button n'a que des boutons press", where);
+    return 0;
+}
+
+/* Un pave s'emet par un encodeur : un encodeur a codes (KeeLoq, Somfy) n'emet que les commandes qu'il code, sans bouton
+ * pas a pas ni press ; un encodeur de capture emet chaque bouton par sa trame, jamais une commande d'apprentissage. */
+static bool pad_fits_encoder(const catalog_pad_t *pad, catalog_encoder_t enc) {
+    for (int i = 0; i < pad->count; i++) {
+        const int8_t cmd = s_buttons[pad->first + i].command;
+        if (catalog_encoder_captures(enc)) { if (cmd == CAT_CMD_PROG) return false; continue; }
+        if (cmd == CATALOG_BTN_STEP || cmd == CATALOG_BTN_PRESS || catalog_code(enc, (catalog_cmd_t)cmd) == CATALOG_NO_CODE) return false;
+    }
+    return true;
+}
+
 static int read_type(const cJSON *t, char *err, size_t errlen) {
     if (!catalog_key_ok(t->string)) return fail(err, errlen, "cle de type hors [a-z][a-z0-9-]*", t->string);
     if (s_n_types >= CATALOG_TYPES_MAX) return fail(err, errlen, "trop de types", t->string);
@@ -199,45 +318,41 @@ static int read_type(const cJSON *t, char *err, size_t errlen) {
     catalog_type_t *out = &s_types[s_n_types++];
     snprintf(out->key, sizeof out->key, "%s", t->string);
     out->positional = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(t, "positional"));
-    /* L'entite Home Assistant : une famille que ce firmware sait annoncer, une classe de cette famille */
+    /* L'entite Home Assistant : une famille que ce firmware sait annoncer ; une classe de cette famille pour un ouvrant,
+     * aucune pour la famille button (chaque bouton y est sa propre entite) */
     const cJSON *entity = cJSON_GetObjectItemCaseSensitive(t, "entity");
     const char *component = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entity, "component"));
-    const char *dclass = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(entity, "device_class"));
+    const cJSON *dclass_item = cJSON_GetObjectItemCaseSensitive(entity, "device_class");
+    const char *dclass = cJSON_GetStringValue(dclass_item);
     int comp = -1;
     for (int c = 0; component && c < CAT_COMPONENT_COUNT; c++) if (!strcmp(component, COMPONENT_NAME[c])) comp = c;
     if (comp < 0) return fail(err, errlen, "entity.component inconnu", t->string);
     out->component = (catalog_component_t)comp;
-    bool known = false;
-    for (size_t c = 0; dclass && c < COVER_CLASS_COUNT; c++) if (!strcmp(dclass, COVER_CLASS[c])) known = true;
-    if (!known) return fail(err, errlen, "entity.device_class inconnue", t->string);
-    snprintf(out->device_class, sizeof out->device_class, "%s", dclass);
+    if (out->component == CAT_COMPONENT_BUTTON) {
+        if (dclass_item) return fail(err, errlen, "entity.device_class : la famille button n'en a pas", t->string);
+        if (out->positional) return fail(err, errlen, "la famille button n'a pas de position", t->string);
+    } else {
+        bool known = false;
+        for (size_t c = 0; dclass && c < COVER_CLASS_COUNT; c++) if (!strcmp(dclass, COVER_CLASS[c])) known = true;
+        if (!known) return fail(err, errlen, "entity.device_class inconnue", t->string);
+        snprintf(out->device_class, sizeof out->device_class, "%s", dclass);
+    }
     const cJSON *legacy = cJSON_GetObjectItemCaseSensitive(t, "legacy");
     out->legacy = legacy ? (int)int_in(legacy, "code", 0, 255) : CATALOG_NO_LEGACY;
     if (legacy && out->legacy < 0) return fail(err, errlen, "legacy.code hors 0..255", t->string);
     for (int i = 0; i + 1 < s_n_types; i++)
         if (out->legacy != CATALOG_NO_LEGACY && s_types[i].legacy == out->legacy) return fail(err, errlen, "meme numero legacy", t->string);
-    /* Les boutons : quelle commande chacun porte, et ou se range sa trame */
-    for (int c = 0; c < CAT_CMD_COUNT; c++) out->slot[c] = CATALOG_NO_SLOT;
-    const cJSON *b;
-    cJSON_ArrayForEach(b, cJSON_GetObjectItemCaseSensitive(t, "buttons")) {
-        const char *command = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(b, "command"));
-        const int c = catalog_cmd_of(command);
-        if (c >= 0) { out->slot[c] = (int8_t)c; continue; }
-        if (!command || strcmp(command, BUTTON_STEP)) return fail(err, errlen, "bouton de commande inconnue", t->string);
-        if (out->step.len) return fail(err, errlen, "deux boutons pas a pas", t->string);
-        const cJSON *step;
-        cJSON_ArrayForEach(step, cJSON_GetObjectItemCaseSensitive(b, "cycle")) {
-            const int sc = catalog_cmd_of(cJSON_GetStringValue(step));
-            if (sc < 0 || sc == CAT_CMD_PROG) return fail(err, errlen, "cycle : commande inconnue", t->string);
-            if (out->step.len >= CATALOG_CYCLE_MAX) return fail(err, errlen, "cycle trop long", t->string);
-            out->step.act[out->step.len++] = (int8_t)sc;
-            if (out->slot[sc] == CATALOG_NO_SLOT) out->slot[sc] = STEP_SLOT;
-        }
-        const long gap = int_in(b, "press_gap_ms", 1, CATALOG_PRESS_GAP_MAX_MS);
-        if (!out->step.len || gap < 0) return fail(err, errlen, "bouton pas a pas sans cycle ou sans press_gap_ms", t->string);
-        out->step.press_gap_ms = (uint16_t)gap;
+    /* Les commandes qu'il exige (commands) : chacune doit etre portee par un bouton de tout pave de ce type */
+    const cJSON *c;
+    cJSON_ArrayForEach(c, cJSON_GetObjectItemCaseSensitive(t, "commands")) {
+        const int cmd = catalog_cmd_of(c->string);
+        if (cmd < 0 || cmd == CAT_CMD_PROG) return fail(err, errlen, "commands : commande inconnue", t->string);
+        if (out->component == CAT_COMPONENT_BUTTON) return fail(err, errlen, "commands : la famille button n'en exige pas", t->string);
+        out->required |= (uint8_t)(1u << cmd);
     }
-    return 0;
+    /* Ses boutons par defaut : ceux d'un profil qui ne declare pas les siens */
+    if (read_pad(cJSON_GetObjectItemCaseSensitive(t, "buttons"), true, &out->pad, err, errlen, t->string) != 0) return -1;
+    return pad_fits_type(&out->pad, out, err, errlen, t->string);
 }
 
 /* Les profils, resolus : un profil qui herite prend de sa base ce qu'il ne dit pas (objets fusionnes sur
@@ -326,6 +441,16 @@ static int read_profile(const cJSON *p, const cJSON *protocols, char *err, size_
     if (out->encoder == CAT_ENC_COUNT || !out->type[0] || !out->freq_khz)
         return fail(err, errlen, "profil sans protocole, type ou porteuse (ni declare ni herite)", id);
     if (!out->band[0]) return fail(err, errlen, "radio.band manquant (ni declare ni herite)", id);
+    /* Ses boutons : les siens (declares ici, ou herites d'une base qui les declare), sinon ceux de son type */
+    const catalog_type_t *t = catalog_type(out->type);
+    if (!t) return fail(err, errlen, "type inconnu", out->type);
+    const cJSON *buttons = cJSON_GetObjectItemCaseSensitive(p, "buttons");
+    if (buttons) {
+        if (read_pad(buttons, false, &out->pad, err, errlen, id) != 0) return -1;
+        out->own_buttons = true;
+    } else if (!out->own_buttons) out->pad = t->pad;
+    if (pad_fits_type(&out->pad, t, err, errlen, id) != 0) return -1;
+    if (!pad_fits_encoder(&out->pad, out->encoder)) return fail(err, errlen, "un bouton ne s'emet pas par ce protocole", id);
     s_n_profiles++;
     return 0;
 }
@@ -375,7 +500,7 @@ int catalog_load(const char *json, char *err, size_t errlen) {
     }
     cJSON_Delete(root);
     if (rc) reset();
-    else s_n_builtin = s_n_profiles;
+    else { s_n_builtin = s_n_profiles; s_n_builtin_buttons = s_n_buttons; }
     return rc;
 }
 
@@ -405,16 +530,6 @@ static bool profile_id_ok(const char *id) {
     }
     return true;
 }
-/* Le type choisi doit pouvoir s'emettre par le protocole herite : un protocole a codes (KeeLoq, Somfy) n'emet que les
- * commandes qu'il code, et pas de bouton pas a pas ; un rejeu ne capture que montee, stop, descente et pas a pas. */
-static bool type_fits(const catalog_type_t *t, catalog_encoder_t enc) {
-    for (int c = 0; c < CAT_CMD_COUNT; c++) {
-        if (t->slot[c] == CATALOG_NO_SLOT) continue;
-        if (catalog_encoder_captures(enc)) { if (c == CAT_CMD_PROG) return false; continue; }
-        if (t->step.len || catalog_code(enc, (catalog_cmd_t)c) == CATALOG_NO_CODE) return false;
-    }
-    return true;
-}
 static int read_user_profile(const cJSON *p, char *err, size_t errlen) {
     const char *id = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(p, "id"));
     const char *bad = NULL;
@@ -432,13 +547,11 @@ static int read_user_profile(const cJSON *p, char *err, size_t errlen) {
     if (tx && !cJSON_IsObject(tx)) return fail(err, errlen, "tx : objet attendu", id);
     if (radio && !only_keys(radio, USER_RADIO_KEYS, COUNT_OF(USER_RADIO_KEYS), &bad)) return fail(err, errlen, "radio : seules la porteuse et la modulation d'une copie se changent", bad);
     if (tx && !only_keys(tx, USER_TX_KEYS, COUNT_OF(USER_TX_KEYS), &bad)) return fail(err, errlen, "tx : champ inconnu", bad);
-    const int before = s_n_profiles;
-    if (read_profile(p, NULL, err, errlen) != 0) return -1;   /* sans protocole : il herite le sien */
-    catalog_profile_t *out = &s_profiles[before];
-    out->user = true;
-    const catalog_type_t *t = catalog_type(out->type);
-    if (!t) { s_n_profiles = before; return fail(err, errlen, "type inconnu", out->type); }
-    if (!type_fits(t, out->encoder)) { s_n_profiles = before; return fail(err, errlen, "ce type ne s'emet pas par le protocole de la base", out->type); }
+    const int before = s_n_profiles, buttons_before = s_n_buttons;
+    /* Sans protocole : il herite le sien. Ses boutons et son type sont controles par read_profile, comme ceux d'un profil
+     * livre. Refuse : les boutons qu'il avait ranges sont rendus a la reserve. */
+    if (read_profile(p, NULL, err, errlen) != 0) { s_n_buttons = buttons_before; return -1; }
+    s_profiles[before].user = true;
     return 0;
 }
 
@@ -446,6 +559,8 @@ static int load_user(const char *json, bool strict, const char *focus, char *err
     if (err && errlen) err[0] = 0;
     s_n_profiles = s_n_builtin;
     memset(&s_profiles[s_n_builtin], 0, sizeof s_profiles[0] * (CATALOG_PROFILES_MAX - s_n_builtin));
+    s_n_buttons = s_n_builtin_buttons;
+    memset(&s_buttons[s_n_builtin_buttons], 0, sizeof s_buttons[0] * (CATALOG_BUTTON_POOL - s_n_builtin_buttons));
     if (!json || !json[0]) return 0;
     cJSON *root = cJSON_Parse(json);
     if (!cJSON_IsArray(root)) { cJSON_Delete(root); return fail(err, errlen, "profils utilisateur : liste JSON attendue", NULL); }
@@ -458,7 +573,7 @@ static int load_user(const char *json, bool strict, const char *focus, char *err
         const bool focused = focus && id && !strcmp(id, focus);
         if ((!refused || focused) && err && errlen) snprintf(err, errlen, "%s", why);   /* la premiere, ou celle du profil vise */
         refused++;
-        if (strict) { s_n_profiles = s_n_builtin; break; }
+        if (strict) { s_n_profiles = s_n_builtin; s_n_buttons = s_n_builtin_buttons; break; }
     }
     cJSON_Delete(root);
     return strict && refused ? -1 : refused;

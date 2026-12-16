@@ -103,3 +103,18 @@ test('profils sans base : ecartes du catalogue, avec ceux qui en derivent, dans 
   assert.doesNotThrow(() => detect.resolveProfiles(r.catalog));
   assert.throws(() => detect.resolveProfiles({ ...doc, profiles: [...builtin, orphan] }));
 });
+
+/* Les boutons d'une telecommande copiee (docs/PROFILES.md, section 5.1) : remplaces en entier, ou herites. */
+const REMOTE_BASE = 'remote-copy-433';
+test('boutons : une telecommande derivee qui ne les touche pas les herite ; changes, ils partent en entier', () => {
+  const remote = resolved.find(p => p.id === REMOTE_BASE);
+  assert.ok(remote?.buttons);
+  const b = baseValues(remote);
+  assert.equal(toProfile(toDraft(b, undefined, USER_ID), b).buttons, undefined);
+  const [first, ...rest] = remote.buttons;
+  const renamed = { ...toDraft(b, undefined, USER_ID), buttons: [{ ...first, label: 'Lumière' }, ...rest] satisfies Draft['buttons'] };
+  const p = toProfile(renamed, b);
+  assert.equal(p.buttons?.length, remote.buttons.length);
+  assert.equal(p.buttons?.[0]?.label, 'Lumière');
+  assert.deepEqual(toDraft(b, p).buttons, p.buttons);
+});

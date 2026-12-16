@@ -8,9 +8,12 @@ type ValueOf<T> = T[keyof T];
 
 /* Commandes d'un appareil (corps de /api/shutter, /api/pfx/cmd, captures). */
 /* step : un appui du bouton pas a pas d'un portail (le boitier suit son cycle ; #134, etape 5). */
-export const COMMAND = { up: 'up', stop: 'stop', down: 'down', position: 'pos', prog: 'prog', step: 'step' } as const;
+export const COMMAND = { up: 'up', stop: 'stop', down: 'down', position: 'pos', prog: 'prog', step: 'step', press: 'press' } as const;
 export type Command = ValueOf<typeof COMMAND>;
 /* Les trois commandes d'un pave, dans l'ordre d'affichage. */
+/* Ce qui designe un bouton du pave pendant son emission : son id pour un appui (une telecommande en a plusieurs),
+   sa commande sinon. */
+export const padKey = (cmd: Command, button?: string): string => (cmd === COMMAND.press && button ? button : cmd);
 export const MOVE_COMMANDS = [COMMAND.up, COMMAND.stop, COMMAND.down] as const;
 export type MoveCommand = (typeof MOVE_COMMANDS)[number];
 const COMMAND_VALUES: readonly string[] = Object.values(COMMAND);
@@ -24,7 +27,7 @@ export const NO_SERIAL = '0x0000000';
 export const NEW_DEVICE = '__new';
 
 /* Types d'appareil : cles du catalogue « types ». Leur numero dans la fiche (mode legacy) est dans le catalogue. */
-export const DEVICE_TYPE = { shutter: 'volet', gate: 'portail' } as const;
+export const DEVICE_TYPE = { shutter: 'volet', gate: 'portail', remote: 'telecommande' } as const;
 export type DeviceType = ValueOf<typeof DEVICE_TYPE>;
 /* Encodeurs du firmware (catalogue, protocols[].encoder) : du code, que l'interface nomme pour choisir un parcours. */
 export const ENCODER = { keeloq: 'keeloq', somfyRts: 'somfy-rts', rawReplay: 'raw-replay', fixedCode: 'fixed-code' } as const satisfies Record<string, Encoder>;

@@ -4,10 +4,10 @@
 // volets, sans position propre.
 import { computed } from 'vue';
 import { state, sendCommand, remoteName } from '../../store';
-import { typeOf } from '../../profiles';
+import { deviceIcon, typeOf } from '../../profiles';
 import type { Device } from '../../api/types';
 import { COMMAND, TONE, type Command } from '../../domain';
-import { ICON, type IconName } from '../../icons';
+import type { IconName } from '../../icons';
 import OpIcon from '#isno-ui/components/OpIcon.vue';
 import OpBadge from '#isno-ui/components/OpBadge.vue';
 import DevicePad from './DevicePad.vue';
@@ -31,11 +31,15 @@ const isZone = computed(() => !isCentral.value && !!props.device.zone);
 /* Le role prime sur le type, comme pour l'icone (deviceIcon) : une centrale ou une zone diffuse ▲ ■ ▼ a ses membres,
    meme si sa fiche a garde le type d'un portail dont elle a repris le nom. Un appui pas a pas n'y serait transmis a personne. */
 const isGate = computed(() => !isCentral.value && !isZone.value && type.value.stepLabel !== null);
-const icon = computed<IconName>(() => (isCentral.value ? ICON.central : isZone.value ? ICON.zone : isGate.value ? ICON.gate : ICON.shutter));
+/* Une telecommande copiee : des appuis, sans mouvement ni position. */
+const isRemote = computed(() => !isCentral.value && !isZone.value && type.value.remote);
+const replayed = computed(() => isGate.value || isRemote.value);
+/* L'icone que le catalogue declare pour son type ou son role (la meme que partout ailleurs). */
+const icon = computed<IconName>(() => deviceIcon(props.device));
 /* Position affichee seulement avec l'ecoute permanente : sans elle, un appui sur la vraie telecommande
    desynchronise l'estimation, et un pourcentage faux est pire qu'aucun. */
 const positional = computed(() => !!status.value?.listening && !!type.value.positional && !isCentral.value && !isZone.value);
-const sending = computed<Command | ''>(() => (state.sending && state.sending.id === props.device.id ? state.sending.cmd : ''));
+const sending = computed(() => (state.sending && state.sending.id === props.device.id ? state.sending.key : ''));
 const busy = computed(() => state.radioBusy || !!props.arranging);
 const listOf = (members: string | undefined): string => (members ? members.split(',').join(', ') : 'aucun');
 const capturedCount = computed(() => Object.keys(props.device.rejeu_cmds ?? {}).length);
@@ -43,8 +47,8 @@ const signal = computed(() => {
   for (const f of status.value?.rf ?? []) if (props.device.serials.includes(f.serial)) return f.rssi;
   return null;
 });
-const send = (cmd: Command, value?: number): Promise<boolean> =>
-  sendCommand(value == null ? { id: props.device.id, cmd } : { id: props.device.id, cmd, value });
+const send = (cmd: Command, value?: number, button?: string): Promise<boolean> =>
+  sendCommand(value == null ? { id: props.device.id, cmd, button } : { id: props.device.id, cmd, value });
 </script>
 
 <template>
@@ -56,7 +60,7 @@ const send = (cmd: Command, value?: number): Promise<boolean> =>
         <span class="text">{{ device.id }}</span>
         <OpBadge v-if="isCentral" :tone="TONE.accent">centrale</OpBadge>
         <OpBadge v-else-if="isZone" :tone="TONE.accent">zone</OpBadge>
-        <OpBadge v-else-if="isGate">{{ device.marque || 'portail' }}</OpBadge>
+        <OpBadge v-else-if="replayed">{{ device.marque || type.label.toLowerCase() }}</OpBadge>
       </span>
       <span v-if="arranging" class="arrows">
         <button type="button" :disabled="first" aria-label="Monter" title="Monter" @click="$emit('move', -1)">▲</button>
@@ -64,13 +68,13 @@ const send = (cmd: Command, value?: number): Promise<boolean> =>
       </span>
     </header>
 
-    <DevicePad :type="type" :directional="isCentral || isZone" :sending="sending" :disabled="busy" @command="cmd => send(cmd)" />
+    <DevicePad :type="type" :directional="isCentral || isZone" :sending="sending" :disabled="busy" @command="(cmd, button) => send(cmd, undefined, button)" />
 
     <PositionBar v-if="positional" :position="device.position" :disabled="busy" @choose="p => send(COMMAND.position, p)" />
 
     <footer class="details">
       <template v-if="isCentral">volets : {{ listOf(device.members) }}</template>
-      <template v-else-if="isGate">rejeu de la télécommande d'origine · {{ capturedCount }} commande{{ capturedCount > 1 ? 's' : '' }} captée{{ capturedCount > 1 ? 's' : '' }}</template>
+      <template v-else-if="replayed">rejeu de la télécommande d'origine · {{ capturedCount }} {{ isRemote ? 'bouton' : 'commande' }}{{ capturedCount > 1 ? 's' : '' }} capté{{ isRemote ? '' : 'e' }}{{ capturedCount > 1 ? 's' : '' }}</template>
       <template v-else>
         <span v-if="device.virt">identité <code>{{ remoteName(device.virt_serial ?? '') }}</code><template v-if="device.serials.length"> · télécommandes :</template></span>
         <span v-for="s in device.serials" :key="s" class="remote"><code>{{ remoteName(s) }}</code><BatteryBadge :battery="status?.remote_battery?.[s] ?? null" /></span>

@@ -643,7 +643,8 @@ static bool emit_press(const volet_t *v, const char *bits) {
 /* Trames par appui et silence inter-trame : catalogue, protocole de l'encodeur de rejeu (press.frames,
  * press.gap_us ; 12 ms couvrent le CAME, ~11,5 ms). */
 
-/* Rejoue la commande `cmd` ("up"/"stop"/"down") d'un appareil copie. true si emis. L'encodeur est celui de son profil
+/* Rejoue la trame rangee sous la cle `cmd` (la cle de capture d'un bouton, catalog_button_t.capture) d'un appareil
+ * copie. true si emis. L'encodeur est celui de son profil
  * (cfg_device_encoder) : le rejeu brut reemet la capture telle quelle ; le code fixe la decode et reemet une trame
  * PROPRE, construite par la forme que son protocole declare (fixed_code.h). */
 static bool rejeu_emit(volet_t *v, const char *cmd) {
@@ -653,9 +654,9 @@ static bool rejeu_emit(volet_t *v, const char *cmd) {
     /* Frequence d'emission : la fiche (editable dans Modifier, par appareil) prime sur la frequence
      * captee. Permet de faire cohabiter CAME, Profalux et Eveno sur des frequences differentes. */
     uint32_t freq = v->freq_khz ? v->freq_khz : (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItem(j, REPLAY_KEY_FREQ));
-    /* `cmd` est le creneau du bouton qui porte la commande (cfg_device_slot) : un portail a bouton unique
-     * rejoue sa trame unique pour Ouvrir, Stop et Fermer parce que son type le declare (cycle du bouton
-     * pas a pas), plus par un repli sur la premiere trame venue. Creneau sans capture : rien emis. */
+    /* `cmd` est la cle du bouton qui porte la commande (cfg_device_button) : un portail a bouton unique
+     * rejoue sa trame unique pour Ouvrir, Stop et Fermer parce que son pave le declare (cycle du bouton
+     * pas a pas), plus par un repli sur la premiere trame venue. Bouton sans capture : rien emis. */
     const char *csv = cJSON_GetStringValue(cJSON_GetObjectItem(j, cmd));
     bool ok = false;
     /* La modulation est celle de la capture : la forme rangee n'a de sens que dans celle ou elle a ete demodulee. */
@@ -935,19 +936,21 @@ static void zone_follow(volet_t *z, int dir);   /* (defini plus bas) : les suive
  * qu'une fois la rafale partie : ecrite avant, une commande qui echoue (code roulant non enregistre)
  * changeait la cible d'un mouvement EN COURS, que la boucle de tick croyait alors atteinte, et le
  * suivi s'arretait pendant que le moteur continuait (revue de la PR #131). */
-/* Emet la commande `cmd` par le bouton de son type qui la porte (cfg_device_slot). false si aucun bouton
+/* Emet la commande `cmd` par le bouton de son pave qui la porte (cfg_device_button). false si aucun bouton
  * ne la porte, ou si sa trame manque (clone sans cette trame, rejeu sans cette capture) : la commande est
  * refusee, jamais acquittee sans emission (docs/PROFILES.md, section 7). */
 static bool emit_cmd(volet_t *v, catalog_cmd_t cmd) {
-    const int slot = cfg_device_slot(v, cmd);
-    if (slot == CATALOG_NO_SLOT) {
-        ESP_LOGW(TAG, "'%s' : aucun bouton du type '%s' ne porte la commande %s, refusee", v->id, v->type, catalog_cmd_name(cmd));
+    const catalog_button_t *b = cfg_device_button(v, cmd);
+    if (!b) {
+        ESP_LOGW(TAG, "'%s' : aucun bouton du pave de '%s' ne porte la commande %s, refusee", v->id, v->type, catalog_cmd_name(cmd));
         return false;
     }
-    if (v->virt)  return emit_virt(v, (catalog_cmd_t)slot);
-    if (cfg_device_is_replay(v)) return rejeu_emit(v, catalog_cmd_name((catalog_cmd_t)slot));   /* rejeu brut par commande (refuse sans capture relue) */
+    if (cfg_device_is_replay(v)) return rejeu_emit(v, catalog_button_capture(b));   /* rejeu brut par bouton (refuse sans capture relue) */
+    /* Un encodeur a codes n'a que des boutons de commande (catalog.c, pad_fits_encoder) : celle du bouton */
+    if (b->command < 0 || b->command >= CAT_CMD_COUNT) return false;
+    if (v->virt)  return emit_virt(v, (catalog_cmd_t)b->command);
     /* vraie telecommande capturee, par appareil ; sans la trame de ce bouton, rien */
-    const char *bits = slot == CAT_CMD_UP ? v->up : slot == CAT_CMD_STOP ? v->stop : slot == CAT_CMD_DOWN ? v->down : NULL;
+    const char *bits = b->command == CAT_CMD_UP ? v->up : b->command == CAT_CMD_STOP ? v->stop : b->command == CAT_CMD_DOWN ? v->down : NULL;
     return emit_press(v, bits);
 }
 static bool start_move(volet_t *v, int dir, int target) {
@@ -1018,8 +1021,8 @@ static bool integrate_move(volet_t *v, int64_t now) {
  * refermeture automatique : l'une ou l'autre le decale jusqu'a la prochaine fin de course qu'il croit atteindre. */
 static const catalog_cycle_t *step_cycle_of(const volet_t *v) {
     if (v->central) return NULL;
-    const catalog_type_t *t = catalog_type(v->type);
-    return (t && t->step.len) ? &t->step : NULL;
+    const catalog_pad_t *pad = cfg_device_pad(v);
+    return (pad && pad->step.len) ? &pad->step : NULL;
 }
 static step_state_t step_state(const volet_t *v) {
     return (step_state_t){ .dir = v->dir, .at_open = v->dir == 0 && v->position <= 1, .at_closed = v->dir == 0 && v->position >= 99 };
@@ -1204,7 +1207,14 @@ static void publish_volet_state(volet_t *v) {
     /* attrs : type, positionnel, reglages (~120 o) + le nom echappe (SH_ID_LEN octets, au pire x6 en
      * \\u00XX) + pour une centrale ou une zone, ses membres (slugs entre guillemets). STATIQUES : trop gros
      * pour la pile de la tache appelante, et on est sous LOCK (un seul appelant a la fois). */
-    static char attrs[160 + 7 * SH_ID_LEN + SH_MAX_VOLETS * (SH_ID_LEN + 3)], member_slugs[SH_MEMBERS_LEN];
+    /* Les membres (centrale, zone) et les boutons press (appareil simple) ne partent jamais ensemble : la place
+     * est celle du plus long. Un bouton : {"id":..,"label":..} avec l'id et le libelle echappes (2 octets par octet
+     * au pire, le catalogue refuse les caracteres de controle). */
+    #define ATTRS_MEMBERS_LEN (SH_MAX_VOLETS * (SH_ID_LEN + 3))
+    #define ATTRS_BUTTONS_LEN (CATALOG_BUTTONS_MAX * (24 + 2 * CATALOG_BUTTON_ID_MAX + 2 * CATALOG_BUTTON_LABEL_MAX))
+    static char attrs[160 + 7 * SH_ID_LEN + (ATTRS_BUTTONS_LEN > ATTRS_MEMBERS_LEN ? ATTRS_BUTTONS_LEN : ATTRS_MEMBERS_LEN)],
+                member_slugs[SH_MEMBERS_LEN];
+    static cover_button_t press[CATALOG_BUTTONS_MAX];
     char topic[96], pl[16], st[10], slug[SH_ID_LEN];
     slugify(slug, sizeof(slug), v->id);   /* topics slugifies (coherents avec la decouverte) */
     /* membres d'une centrale ou d'une zone, en SLUGS : l'identifiant de l'appareil dans le portail */
@@ -1222,9 +1232,16 @@ static void publish_volet_state(volet_t *v) {
     /* identifiant stable : un volet cree a l'instant, pas encore enregistre, le recoit ici */
     if (!v->uid[0]) cfg_model_ensure_uids(&s_model);
     /* positionnel = position publiee (meme regle que ci-dessous et que la decouverte HA) */
+    /* ses boutons press : le portail cloud en fait des boutons (parite avec Home Assistant) */
+    int n_press = 0;
+    const catalog_pad_t *pad = cfg_device_pad(v);
+    for (int i = 0; pad && i < pad->count && n_press < CATALOG_BUTTONS_MAX; i++) {
+        const catalog_button_t *b = catalog_pad_button(pad, i);
+        if (b && b->command == CATALOG_BTN_PRESS) press[n_press++] = (cover_button_t){ .id = b->id, .label = b->label };
+    }
     const cover_attrs_t ca = { .type = v->type, .positional = volet_positional(v), .name = v->id, .up_ms = v->travel_up_ms,
                                .down_ms = v->travel_down_ms, .rank = volet_rank(v), .orientation = v->orientation,
-                               .role = role, .members = member_slugs, .uid = v->uid };
+                               .role = role, .members = member_slugs, .uid = v->uid, .buttons = press, .n_buttons = n_press };
     if (cover_attrs_json(&ca, attrs, sizeof(attrs)) > 0) {
         snprintf(topic, sizeof(topic), "openprofalux/cover/%s/attrs", slug);
         pub_defer(topic, attrs, 1, 1);
@@ -1305,6 +1322,43 @@ static void announce_batt(remote_t *r) {
     publish_batt_state(r);
 }
 
+/* Les boutons press d'un appareil (docs/PROFILES.md, section 5.1) : une entite button de Home Assistant par bouton,
+ * nommee « <appareil> <libelle> ». Un appui publie l'id du bouton sur openprofalux/cover/<slug>/press, que
+ * shutters_mqtt_on_message rend a shutters_press. pl : un tampon de travail de cap octets. Sous LOCK. */
+#define TOPIC_PRESS "press"
+static void announce_buttons(const volet_t *v, const char *slug, const char *devname, char *pl, size_t cap) {
+    const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
+    char topic[160];
+    for (int i = 0; pad && i < pad->count; i++) {
+        const catalog_button_t *b = catalog_pad_button(pad, i);
+        if (b->command != CATALOG_BTN_PRESS) continue;
+        cJSON *o = cJSON_CreateObject();   /* cJSON : un libelle avec guillemets ne casse pas le JSON */
+        if (!o) return;
+        char name[SH_ID_LEN + CATALOG_BUTTON_LABEL_MAX + 1], uid[64], cmd_topic[96];
+        snprintf(name, sizeof name, "%s %s", v->id, b->label);
+        snprintf(uid, sizeof uid, "openprofalux_%s_%s", slug, b->id);
+        snprintf(cmd_topic, sizeof cmd_topic, "openprofalux/cover/%s/" TOPIC_PRESS, slug);
+        cJSON_AddStringToObject(o, "name", name);
+        cJSON_AddStringToObject(o, "unique_id", uid);
+        cJSON_AddStringToObject(o, "object_id", uid);
+        cJSON_AddStringToObject(o, "command_topic", cmd_topic);
+        cJSON_AddStringToObject(o, "payload_press", b->id);
+        char avail[64]; snprintf(avail, sizeof avail, "openprofalux/%s/status", s_device);
+        cJSON_AddStringToObject(o, "availability_topic", avail);
+        cJSON_AddStringToObject(o, "payload_available", "online");
+        cJSON_AddStringToObject(o, "payload_not_available", "offline");
+        cJSON *d = cJSON_AddObjectToObject(o, "device");
+        cJSON *ids = d ? cJSON_AddArrayToObject(d, "identifiers") : NULL;
+        if (ids) cJSON_AddItemToArray(ids, cJSON_CreateString("openprofalux"));
+        if (d) { cJSON_AddStringToObject(d, "name", devname); cJSON_AddStringToObject(d, "manufacturer", "isno.fr"); cJSON_AddStringToObject(d, "model", "OpenProfalux"); }
+        const bool ok = cJSON_PrintPreallocated(o, pl, (int)cap, false);
+        cJSON_Delete(o);
+        if (!ok) { ESP_LOGW(TAG, "%s : bouton %s, annonce trop longue", v->id, b->id); continue; }
+        snprintf(topic, sizeof topic, "homeassistant/%s/%s/config", catalog_component_name(CAT_COMPONENT_BUTTON), uid);
+        pub_defer(topic, pl, 1, 1);
+    }
+}
+
 static void announce_one(volet_t *v) {
     if (!s_mqtt_ready) return;
     char topic[160], *pl = malloc(1536);
@@ -1339,6 +1393,10 @@ static void announce_one(volet_t *v) {
      * device_class. Un type que le catalogue ne declare pas n'est pas annonce : il n'a ni boutons ni entite. */
     const catalog_type_t *type = catalog_type(v->type);
     if (!type) { ESP_LOGW(TAG, "%s : type %s inconnu du catalogue, pas annonce a Home Assistant", v->id, v->type); free(pl); return; }
+    /* Ses boutons press : une entite button chacun, sous le meme appareil */
+    announce_buttons(v, slug, devname, pl, 1536);
+    /* La famille button n'a pas d'entite a elle : seulement ses boutons */
+    if (type->component == CAT_COMPONENT_BUTTON) { free(pl); return; }
     snprintf(topic, sizeof(topic), "homeassistant/%s/openprofalux_%s/config", catalog_component_name(type->component), slug);
     /* Cles en TOUTES LETTRES (alignees sur OpenXtraflame) ; device PARTAGE (un seul appareil
      * "OpenProfalux" regroupe tous les volets) ; topics command/state SLUGIFIES.
@@ -1408,6 +1466,15 @@ static void clear_one(volet_t *v) {
     for (int c = 0; c < CAT_COMPONENT_COUNT; c++) {   /* sous chaque famille : le type a pu changer depuis l'annonce */
         snprintf(topic, sizeof(topic), "homeassistant/%s/openprofalux_%s/config", catalog_component_name((catalog_component_t)c), slug);
         pub_defer(topic, "", 0, 1);   /* vide + retenu -> HA retire l'entite */
+    }
+    /* Ses boutons press, ceux de son pave actuel (announce_buttons) */
+    const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
+    for (int i = 0; pad && i < pad->count; i++) {
+        const catalog_button_t *b = catalog_pad_button(pad, i);
+        if (b->command != CATALOG_BTN_PRESS) continue;
+        char btopic[160];
+        snprintf(btopic, sizeof btopic, "homeassistant/%s/openprofalux_%s_%s/config", catalog_component_name(CAT_COMPONENT_BUTTON), slug, b->id);
+        pub_defer(btopic, "", 0, 1);
     }
     snprintf(topic, sizeof(topic), "openprofalux/cover/%s/state", slug);
     pub_defer(topic, "", 0, 1);
@@ -1547,6 +1614,28 @@ int shutters_cmd_synced(const char *id, const char *cmd, int value) {
         s_busy_until[idx] = 0; s_self_emit[idx] = false;
     }
     memprobe("volet-apres-sync");
+    return rc;
+}
+
+/* Un appui sur un bouton « press » d'un appareil copie : sa trame, rejouee une fois, sans suivi de position (un tel
+ * bouton n'a pas d'etat). Seul un encodeur de capture en a (catalog.c, pad_fits_encoder) : pas de compteur roulant a
+ * synchroniser entre cartes. 0 si emis ; -1 appareil introuvable ; SH_CMD_REFUSED si le bouton n'est pas un bouton
+ * press de son pave, ou si sa trame manque. */
+int shutters_press(const char *id, const char *button) {
+    LOCK();
+    volet_t *v = find_volet(id);
+    if (!v) { UNLOCK(); return -1; }
+    const catalog_pad_t *pad = v->central ? NULL : cfg_device_pad(v);
+    const catalog_button_t *b = catalog_pad_button(pad, catalog_pad_find(pad, button));
+    int rc = SH_CMD_REFUSED;
+    if (!b || b->command != CATALOG_BTN_PRESS) ESP_LOGW(TAG, "'%s' : %s n'est pas un bouton press de son pave, refuse", v->id, button ? button : "(null)");
+    else if (!cfg_device_is_replay(v)) ESP_LOGW(TAG, "'%s' : bouton %s sans capture, refuse", v->id, b->id);
+    else {
+        radio_pause_rx(true);
+        rc = rejeu_emit(v, catalog_button_capture(b)) ? 0 : SH_CMD_REFUSED;
+        radio_pause_rx(false);
+    }
+    UNLOCK();
     return rc;
 }
 
@@ -1859,6 +1948,16 @@ int shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t 
     if (dev && profile && *profile && strcmp(dev->profile, profile)) {
         assign_profile(dev, profile);
         if (!strcmp(dev->profile, profile)) { save_cfg(); announce_one(dev); }
+    }
+    /* La cle doit etre celle d'un bouton de son pave : une autre ne serait jamais emise, et une cle reservee (la
+     * porteuse, la modulation) ecraserait ce que le document de capture dit de lui-meme. */
+    const catalog_pad_t *pad = dev ? cfg_device_pad(dev) : NULL;
+    bool known = false;
+    for (int i = 0; pad && i < pad->count && !known; i++) known = !strcmp(catalog_button_capture(catalog_pad_button(pad, i)), cmd);
+    if (!known) {
+        UNLOCK();
+        ESP_LOGW(TAG, "rejeu capture '%s' : %s n'est la cle d'aucun bouton de son pave, refusee", id, cmd);
+        return -1;
     }
     const catalog_profile_t *prof = dev ? catalog_profile(dev->profile) : NULL;
     if (prof) modem = prof->modem;
@@ -3498,6 +3597,14 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
     volet_t *v = find_volet_by_slug(slug);
     if (!v) { ESP_LOGW(TAG, "MQTT cmd : volet slug '%s' inconnu", slug); return; }
     char id[SH_ID_LEN]; strlcpy(id, v->id, sizeof(id));
+    /* Un appui sur un bouton press (entite button de HA) : le message est l'id du bouton */
+    if (!strcmp(sub, TOPIC_PRESS)) {
+        char button[CATALOG_BUTTON_ID_MAX];
+        if (len <= 0 || len >= (int)sizeof button) { ESP_LOGW(TAG, "press '%s' : bouton de taille %d refuse", id, len); return; }
+        memcpy(button, data, (size_t)len); button[len] = 0;
+        if (shutters_press(id, button) != 0) ESP_LOGW(TAG, "press '%s' : bouton %s refuse", id, button);
+        return;
+    }
     /* Reglages d'un appareil (portail cloud, docs/CLOUD.md) : {"travel_up_ms":N,"travel_down_ms":N,
      * "orientation":N,"rank":N,"members":["slug",...]}, chaque champ facultatif (les temps de course vont par deux). Tout
      * champ present est verifie contre ses bornes : un seul faux, et rien n'est applique. Puis

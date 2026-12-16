@@ -71,9 +71,14 @@ test("forme : un cycle ne passe que par up, stop et down", () => {
   refuses(doc, /forme : .*cycle/);
 });
 
-test('forme : un type expose toujours up, stop et down', () => {
+test('type : un ouvrant expose toujours up, stop et down', () => {
   const doc = real(); delete doc.types.portail.commands.down;
-  refuses(doc, /forme : .*must have required property 'down'/);
+  refuses(doc, /type portail : un ouvrant exige la commande down/);
+});
+
+test('type : une commande exigee qu\'aucun bouton du pave ne porte est refusee', () => {
+  const doc = real(); doc.types.volet.buttons = doc.types.volet.buttons.filter((b: Json) => b.command !== 'down');
+  refuses(doc, /type volet : la commande down n'est portee par aucun bouton/);
 });
 
 test("type et role : une icone hors de la planche est refusee", () => {
@@ -104,7 +109,7 @@ test("profil : une methode d'ajout sans procedure dans le protocole est refusee"
 
 test('profil : un protocole a codes ne porte pas un bouton dont il ne connait pas la commande', () => {
   const doc = real(); profile(doc, PROFILE.somfy).types = ['portail'];
-  refuses(doc, /profil somfy-rts-enrol : le protocole rts n'a pas de code pour la commande step du type portail/);
+  refuses(doc, /profil somfy-rts-enrol : le protocole rts n'a pas de code pour le bouton main \(step\)/);
 });
 
 test('profil : un protocole a boutons libres ne porte pas un bouton que la capture ne sait pas ranger', () => {
@@ -331,7 +336,9 @@ test('firmware : deux boutons pas a pas sur un type sont refuses', () => {
 const ENTITY = { cover: 'cover', gate: 'gate', garage: 'garage', unknownClass: 'lumiere', unknownComponent: 'light' } as const;
 /* Le schema tel qu'on le lit, a modifier dans un essai. */
 const schemaCopy = (): Json => JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
-const entityOf = (sc: Json): Json => sc.$defs.DeviceType.properties.entity.properties;
+/* Les variantes de l'entite (oneOf) : celle d'un cover, qui porte les classes, puis celle de la famille button. */
+const variantsOf = (sc: Json): Json[] => sc.$defs.DeviceType.properties.entity.oneOf;
+const entityOf = (sc: Json): Json => variantsOf(sc)[0]?.properties;
 
 test("entite : le schema enumere exactement les familles et les classes que le firmware connait", () => {
   assert.deepEqual(checkSchemaFirmware(schemaCopy(), limits), []);
@@ -349,7 +356,7 @@ test("entite : une classe que le firmware connait et que le schema oublie est re
 });
 
 test("entite : une famille que le firmware n'annonce pas est refusee", () => {
-  const sc = schemaCopy(); entityOf(sc).component.enum.push(ENTITY.unknownComponent);
+  const sc = schemaCopy(); variantsOf(sc).push({ type: 'object', properties: { component: { const: ENTITY.unknownComponent } } });
   assert.match(checkSchemaFirmware(sc, limits).join('\n'), /entity\.component/);
 });
 

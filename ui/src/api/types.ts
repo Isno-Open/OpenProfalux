@@ -35,7 +35,7 @@ export interface Device {
   virt_serial?: string;
   proto?: string;
   rejeu?: boolean;
-  rejeu_cmds?: Partial<Record<Command, boolean>>;
+  rejeu_cmds?: Record<string, boolean>;   // les cles captees (catalog_button_capture : la commande, ou l'id d'un bouton press)
   serials: string[];
   cmd: Partial<Record<Command, LearnedCommand>>;
   travel_up_ms?: number;
@@ -89,7 +89,8 @@ export interface SchedStatus extends SchedUpdate {
 }
 
 /* Corps de /api/shutter. */
-export interface ShutterOrder { id: string; cmd: Command; value?: number }
+/* button : l'id du bouton d'un appui (cmd press), docs/PROFILES.md, section 5.1. */
+export interface ShutterOrder { id: string; cmd: Command; value?: number; button?: string }
 /* Pilotage. refused : rien emis, aucun bouton du type ne porte la commande ou sa trame manque. */
 export interface ShutterReply extends OkReply { busy?: boolean; refused?: boolean }
 

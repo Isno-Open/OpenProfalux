@@ -6,6 +6,8 @@ import type { Catalog, Profile } from '../api/catalog.generated';
 type Tx = NonNullable<Profile['tx']>;
 type Radio = NonNullable<Profile['radio']>;
 type Gestures = NonNullable<Profile['instructions']>['gestures'];
+/* Le pave d'un profil : ses boutons, un au moins (docs/PROFILES.md, section 5.1). */
+export type Buttons = NonNullable<Profile['buttons']>;
 
 /* Statut de test d'un profil (catalogue, test.status). */
 export const TEST_STATUS = { tested: 'tested', untested: 'untested' } as const satisfies Record<string, NonNullable<Profile['test']>['status']>;
@@ -27,6 +29,7 @@ export interface Draft {
   frame_bits?: Tx['frame_bits'];
   before?: string;
   gestures?: Gestures;
+  buttons?: Buttons;
   tested: boolean;
 }
 /* Les champs du brouillon qui s'heritent (tous sauf l'identite du profil et son statut). */
@@ -48,12 +51,13 @@ export interface BaseValues {
   frame_bits?: Tx['frame_bits'];
   before?: string;
   gestures?: Gestures;
+  buttons?: Buttons;
 }
 export const baseValues = (p: Profile): BaseValues => ({
   id: p.id, name: p.name, description: p.description, brand: p.brand, type: p.types?.[0] ?? '', freq_khz: p.radio?.freq_khz ?? 0,
   modulation: p.radio?.modulation, deviation_khz: p.radio?.deviation_khz,
   te_us: p.tx?.te_us, repeat_bit: p.tx?.repeat_bit, rmt: p.tx?.rmt, frame_bits: p.tx?.frame_bits,
-  before: p.instructions?.before, gestures: p.instructions?.gestures,
+  before: p.instructions?.before, gestures: p.instructions?.gestures, buttons: p.buttons,
 });
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -89,6 +93,8 @@ export function toProfile(draft: Draft, base: BaseValues): Profile {
   if (before !== undefined) instructions.before = before;
   if (gestures !== undefined) instructions.gestures = gestures;
   if (Object.keys(instructions).length) profile.instructions = instructions;
+  const buttons = keep('buttons');
+  if (buttons !== undefined) profile.buttons = buttons;
   profile.test = { status: draft.tested ? TEST_STATUS.tested : TEST_STATUS.untested };
   return profile;
 }
@@ -101,7 +107,7 @@ export function toDraft(base: BaseValues, saved?: Profile, id = ''): Draft {
     description: saved.description, brand: saved.brand, type: saved.types?.[0], freq_khz: saved.radio?.freq_khz,
     modulation: saved.radio?.modulation, deviation_khz: saved.radio?.deviation_khz,
     te_us: saved.tx?.te_us, repeat_bit: saved.tx?.repeat_bit, rmt: saved.tx?.rmt, frame_bits: saved.tx?.frame_bits,
-    before: saved.instructions?.before, gestures: saved.instructions?.gestures,
+    before: saved.instructions?.before, gestures: saved.instructions?.gestures, buttons: saved.buttons,
     tested: saved.test?.status === TEST_STATUS.tested,
   };
 }

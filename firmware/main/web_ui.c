@@ -358,7 +358,10 @@ static esp_err_t h_shutter(httpd_req_t *r) {
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
     const char *id = jstr(j, "id"), *cmd = jstr(j, "cmd");
     cJSON *val = cJSON_GetObjectItem(j, "value");
-    int rc = (id && cmd) ? shutters_cmd_synced(id, cmd, val ? (int)val->valuedouble : 0) : -1;
+    /* Un bouton press est designe par son id (« button ») : il n'est pas une commande de l'appareil */
+    int rc = !id || !cmd ? -1
+           : !strcmp(cmd, CMD_PRESS) ? shutters_press(id, jstr(j, "button"))
+           : shutters_cmd_synced(id, cmd, val ? (int)val->valuedouble : 0);
     cJSON_Delete(j);
     char resp[72];
     snprintf(resp, sizeof(resp), "{\"ok\":%d,\"busy\":%d,\"refused\":%d,\"tx_marc\":%d}",

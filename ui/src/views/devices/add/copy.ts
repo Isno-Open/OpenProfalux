@@ -11,6 +11,6 @@ import CopyCapture from './CopyCapture.vue';
 
 export const copyDriver: AddDriver = {
   steps: { [STEP_KIND.capture]: CopyCapture },
-  command: async (cmd: Command) => { await sendCommand({ id: device.value, cmd }); },
-  sending: computed(() => (state.sending && state.sending.id === device.value ? state.sending.cmd : '')),
+  command: async (cmd: Command, button?: string) => { await sendCommand({ id: device.value, cmd, button }); },
+  sending: computed(() => (state.sending && state.sending.id === device.value ? state.sending.key : '')),
 };

@@ -44,7 +44,7 @@ const id = computed(() => (choiceId.value === NEW_DEVICE ? name.value.trim() : c
 const device = computed(() => devices.value.find(d => d.id === id.value) ?? null);
 const options = computed(() => compatible.value.map(d => ({ value: d.id, label: d.id, icon: deviceIcon(d) })));
 const typeKeyOf = computed(() => (profile.value ? profile.value.type : device.value ? typeKey(device.value) : DEVICE_TYPE.shutter));
-const newLabel = computed(() => `+ Nouveau ${typeView(typeKeyOf.value).label.toLowerCase()}`);
+const newLabel = computed(() => `+ Nouvel appareil : ${typeView(typeKeyOf.value).label.toLowerCase()}`);
 
 const replay = computed(() => (profile.value ? profile.value.flow === FLOW.replay : !!device.value?.rejeu));
 const virtual = computed(() => !!device.value?.virt);
@@ -53,22 +53,22 @@ const somfy = computed(() => virtual.value && isSomfy(device.value));
 const effectiveProfile = computed(() => profile.value ?? (device.value ? profileOf(device.value) : null));
 const actions = computed<CaptureAction[]>(() => {
   if (somfy.value) return [];
-  return typeView(typeKeyOf.value).capture;
+  return typeView(typeKeyOf.value, effectiveProfile.value?.id).capture;
 });
 
-const learned = computed<Partial<Record<Command, string | true>>>(() => {
-  const d = device.value, out: Partial<Record<Command, string | true>> = {};
+const learned = computed<Record<string, string | true>>(() => {
+  const d = device.value, out: Record<string, string | true> = {};
   if (!d) return out;
   for (const a of actions.value) {
-    if (replay.value) { if (d.rejeu_cmds?.[a.cmd]) out[a.cmd] = true; }
+    if (replay.value) { if (d.rejeu_cmds?.[a.key]) out[a.key] = true; }
     else {
       const c = d.cmd[a.cmd];
-      if (c) out[a.cmd] = `0x${Number(c.b).toString(16).toUpperCase()} · ${c.s}`;
+      if (c) out[a.key] = `0x${Number(c.b).toString(16).toUpperCase()} · ${c.s}`;
     }
   }
   return out;
 });
-const complete = computed(() => actions.value.length > 0 && actions.value.every(a => learned.value[a.cmd]));
+const complete = computed(() => actions.value.length > 0 && actions.value.every(a => learned.value[a.key]));
 /* L'appareil compte aussi : passer d'un appareil complet a un autre complet change celui que l'on teste. */
 watch([complete, id], ([c, d]) => { if (c) emit('complete', d); else emit('incomplete'); }, { immediate: true });
 
@@ -89,7 +89,7 @@ async function renameRemote(): Promise<void> {
   refresh();
 }
 
-const busy = ref<Command | ''>('');
+const busy = ref('');   // la cle du bouton en cours de capture
 const failed = ref('');
 const nameError = ref('');
 const panel = ref<InstanceType<typeof TxParamsPanel> | null>(null);
@@ -108,7 +108,7 @@ const enrolment = computed(() => {
   return profiles().find(x => x.brand === p.brand && x.flow === FLOW.enrolPfx) ?? null;
 });
 
-async function capture(cmd: Command): Promise<void> {
+async function capture(action: CaptureAction): Promise<void> {
   nameError.value = ''; failed.value = '';
   if (!id.value) { nameError.value = profile.value ? 'Donne d\'abord un nom à l\'appareil.' : 'Choisis d\'abord un appareil.'; return; }
   if (choiceId.value === NEW_DEVICE) {
@@ -116,7 +116,7 @@ async function capture(cmd: Command): Promise<void> {
     if (nameTooLong(id.value)) { nameError.value = nameTooLongText(); return; }
     if (device.value && !compatible.value.includes(device.value)) { nameError.value = 'Ce nom est déjà pris par un autre appareil.'; return; }
   }
-  const label = actions.value.find(a => a.cmd === cmd)?.label ?? cmd;
+  const label = action.label;
   /* Tout ce que la capture utilise est fige ICI, avant la premiere attente : choisir un autre appareil, toucher aux
      reglages ou quitter l'onglet pendant l'attente ne doit rien changer a celle-ci ni a ce qu'elle enregistre. */
   const fromPyramid = !!profile.value, p = effectiveProfile.value, current = device.value;
@@ -124,11 +124,11 @@ async function capture(cmd: Command): Promise<void> {
   const target = id.value, isNew = choiceId.value === NEW_DEVICE;
   const targetSerial = current?.serials[0] ?? '';
   const request: Omit<CaptureRequest, 'radio'> = {
-    id: target, action: cmd, replay: replay.value, type: typeKeyOf.value, brand: p?.brand, profile: fromPyramid ? p?.id : undefined,
+    id: target, action: action.cmd, key: action.key, replay: replay.value, type: typeKeyOf.value, brand: p?.brand, profile: fromPyramid ? p?.id : undefined,
     freq_khz: frequency.value, rx: p?.rx, exists: !!current, remoteName: remoteSerial.value ? '' : fitName(remoteNameDraft.value),
     knownSerials: current?.serials ?? [], virtual: virtual.value,
   };
-  busy.value = cmd;
+  busy.value = action.key;
   try {
     const r = await withRadio(async () => api.capture({ ...request, radio: await radioFor(p?.band) }));
     /* Les reglages avances (ajout depuis la pyramide) passent a l'appareil, comme la capture les a utilises. */
@@ -160,7 +160,7 @@ async function moveCapture(from: Command, to: Command): Promise<void> {
 }
 
 const instruction = computed(() => {
-  if (!id.value) return 'Choisis un volet ci-dessus (ou crée-en un) pour activer la capture.';
+  if (!id.value) return 'Choisis un appareil ci-dessus (ou crée-en un) pour activer la capture.';
   if (somfy.value) return `Volet Somfy « ${id.value} » : rien à capturer, il se pilote depuis l'onglet Volets.`;
   if (virtual.value) return `Volet enrôlé « ${id.value} » : pour suivre la position, clique Capturer puis appuie sur sa télécommande d'origine en tenant le bouton une seconde (moins d'un mètre du boîtier). Facultatif.`;
   return 'Clique Capturer, puis appuie sur le bouton de ta télécommande en le tenant une seconde (moins d\'un mètre du boîtier).';
@@ -201,7 +201,7 @@ const serialsLine = computed<{ tone: Tone; text: string } | null>(() => {
     <TxParamsPanel v-if="profile" ref="panel" :profile="profile" tune />
 
     <template v-if="actions.length">
-      <h3 class="section-title">Capturer les commandes</h3>
+      <h3 class="section-title">Capturer les boutons</h3>
       <p class="hint">{{ instruction }}</p>
       <CaptureSlots :actions="actions" :learned="learned" :busy="busy" :replay="replay" :disabled="state.radioBusy || !id"
                     @capture="capture" @move="moveCapture" />

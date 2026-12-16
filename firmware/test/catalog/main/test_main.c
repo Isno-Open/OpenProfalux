@@ -36,6 +36,9 @@
 #define REPLAY_PROFILE "came-replay"
 #define GATE_KEY       "portail"
 #define SHUTTER_KEY    "volet"
+#define REMOTE_KEY     "telecommande"
+#define REMOTE_PROFILE "remote-copy-433"
+#define BUTTON_COMPONENT "button"
 
 static int s_fail;
 #define CHECK(cond, what) do { if (cond) printf("  ok   %s\n", what); else { printf("  ECHEC %s\n", what); s_fail = 1; } } while (0)
@@ -114,17 +117,20 @@ int main(int argc, char **argv) {
           "C16 mode legacy : 0 et 1 designent un type positionnel et un type sans position");
     CHECK(catalog_type_of_legacy(7) == NULL && catalog_type("inconnu") == NULL, "C17 numero ou cle inconnus : NULL");
     const catalog_type_t *st = catalog_type(shutter), *gt = catalog_type(gate);
-    CHECK(st && st->slot[CAT_CMD_UP] == CAT_CMD_UP && st->slot[CAT_CMD_STOP] == CAT_CMD_STOP
-          && st->slot[CAT_CMD_DOWN] == CAT_CMD_DOWN && st->slot[CAT_CMD_PROG] == CATALOG_NO_SLOT,
-          "C24 volet : chaque commande a son bouton ; prog n'est porte par aucun bouton");
-    CHECK(gt && gt->slot[CAT_CMD_UP] == CAT_CMD_UP && gt->slot[CAT_CMD_STOP] == CAT_CMD_UP
-          && gt->slot[CAT_CMD_DOWN] == CAT_CMD_UP && gt->slot[CAT_CMD_PROG] == CATALOG_NO_SLOT,
-          "C25 portail : son bouton pas a pas porte les commandes de son cycle, sur une seule trame");
+    /* La cle de capture du bouton qui porte une commande, NULL si aucun : ce que l'emission rejoue */
+    #define KEY_OF(pad, cmd) catalog_button_capture(catalog_pad_button((pad), (pad)->slot[(cmd)]))
+    #define KEY_IS(pad, cmd, want) (KEY_OF(pad, cmd) && !strcmp(KEY_OF(pad, cmd), (want)))
+    CHECK(st && KEY_IS(&st->pad, CAT_CMD_UP, "up") && KEY_IS(&st->pad, CAT_CMD_STOP, "stop")
+          && KEY_IS(&st->pad, CAT_CMD_DOWN, "down") && st->pad.slot[CAT_CMD_PROG] == CATALOG_NO_SLOT,
+          "C24 volet : chaque commande a son bouton, sa trame sous son nom ; prog n'est porte par aucun bouton");
+    CHECK(gt && KEY_IS(&gt->pad, CAT_CMD_UP, "up") && KEY_IS(&gt->pad, CAT_CMD_STOP, "up")
+          && KEY_IS(&gt->pad, CAT_CMD_DOWN, "up") && gt->pad.slot[CAT_CMD_PROG] == CATALOG_NO_SLOT,
+          "C25 portail : son bouton pas a pas porte les commandes de son cycle, sur une seule trame rangee sous up (captures d'avant)");
     bool names = catalog_cmd_name(CAT_CMD_COUNT) == NULL;
     for (int c = 0; c < CAT_CMD_COUNT; c++) names = names && catalog_cmd_of(catalog_cmd_name((catalog_cmd_t)c)) == c;
     CHECK(names, "C26 nom d'une commande : celui que catalog_cmd_of relit");
-    CHECK(gt && gt->step.len == 4 && gt->step.act[0] == CAT_CMD_UP && gt->step.act[2] == CAT_CMD_DOWN && gt->step.press_gap_ms > 0
-          && st && st->step.len == 0, "C27 le portail a un cycle pas a pas et son delai ; le volet n'en a pas");
+    CHECK(gt && gt->pad.step.len == 4 && gt->pad.step.act[0] == CAT_CMD_UP && gt->pad.step.act[2] == CAT_CMD_DOWN && gt->pad.step.press_gap_ms > 0
+          && st && st->pad.step.len == 0, "C27 le portail a un cycle pas a pas et son delai ; le volet n'en a pas");
     CHECK(st && gt && st->component == CAT_COMPONENT_COVER && !strcmp(st->device_class, SHUTTER_CLASS)
           && gt->component == CAT_COMPONENT_COVER && !strcmp(gt->device_class, GATE_CLASS)
           && !strcmp(catalog_component_name(CAT_COMPONENT_COVER), COVER_COMPONENT) && catalog_component_name(CAT_COMPONENT_COUNT) == NULL,
@@ -382,6 +388,86 @@ int main(int argc, char **argv) {
         CHECK(catalog_load_user("[{\"id\":\"mon-portail\",\"inherits\":\"came-top432-copy\",\"name\":\"n\",\"types\":[\"" SHUTTER_KEY "\"]}]", true, err, sizeof err) == 0,
               "F14 un profil a code fixe peut servir un volet (boutons libres, captures)");
         catalog_load_user("[]", true, err, sizeof err);
+    }
+
+    printf("Boutons du profil (docs/PROFILES.md, section 5.1) :\n");
+    {
+        CHECK(catalog_load(real, err, sizeof err) == 0, "B0 relu entier");
+        const catalog_type_t *rt = catalog_type(REMOTE_KEY);
+        CHECK(rt && rt->component == CAT_COMPONENT_BUTTON && !rt->device_class[0] && !rt->positional && rt->pad.count == 0 && rt->required == 0
+              && !strcmp(catalog_component_name(CAT_COMPONENT_BUTTON), BUTTON_COMPONENT),
+              "B1 le type telecommande : famille button, sans classe ni position, sans bouton par defaut ni commande exigee");
+        const catalog_profile_t *rc = catalog_profile(REMOTE_PROFILE);
+        const catalog_button_t *b0 = rc ? catalog_pad_button(&rc->pad, 0) : NULL;
+        CHECK(rc && rc->own_buttons && rc->pad.count == 4 && b0 && b0->command == CATALOG_BTN_PRESS && b0->label[0]
+              && !strcmp(catalog_button_capture(b0), b0->id) && catalog_pad_find(&rc->pad, "d") == 3,
+              "B2 une telecommande de base declare ses boutons press, chacun range sa trame sous son id");
+        const catalog_profile_t *came = catalog_profile(REPLAY_PROFILE);
+        const catalog_type_t *gt2 = catalog_type(GATE_KEY);
+        CHECK(came && gt2 && !came->own_buttons && came->pad.count == gt2->pad.count && came->pad.first == gt2->pad.first,
+              "B3 un profil qui ne declare pas de boutons prend ceux de son type");
+        /* Dix boutons, derives de la base : ce que la #134 demande */
+        char doc[2048];
+        int w = snprintf(doc, sizeof doc, "[{\"id\":\"ma-telecommande\",\"inherits\":\"" REMOTE_PROFILE "\",\"name\":\"n\",\"buttons\":[");
+        for (int i = 0; i < 10; i++)
+            w += snprintf(doc + w, sizeof doc - w, "%s{\"id\":\"b%d\",\"command\":\"press\",\"label\":\"Bouton %d\",\"position\":{\"row\":%d,\"col\":%d}}",
+                          i ? "," : "", i, i + 1, i / 2, i % 2);
+        snprintf(doc + w, sizeof doc - w, "]}]");
+        CHECK(catalog_load_user(doc, true, err, sizeof err) == 0, "B4 un profil derive declare dix boutons");
+        const catalog_profile_t *mine = catalog_profile("ma-telecommande");
+        CHECK(mine && mine->own_buttons && mine->pad.count == 10 && catalog_pad_find(&mine->pad, "b9") == 9
+              && !strcmp(catalog_pad_button(&mine->pad, 9)->label, "Bouton 10"), "B5 ses dix boutons, leurs ids et leurs libelles");
+        CHECK(catalog_load_user(doc, true, err, sizeof err) == 0 && catalog_load_user(doc, true, err, sizeof err) == 0
+              && catalog_profile("ma-telecommande")->pad.count == 10, "B6 recharger la couche rend ses boutons a la reserve (pas de fuite)");
+        /* Un enfant qui ne declare rien herite les boutons de sa base */
+        CHECK(catalog_load_user("[{\"id\":\"base-t\",\"inherits\":\"" REMOTE_PROFILE "\",\"name\":\"n\",\"buttons\":[{\"id\":\"x\",\"command\":\"press\",\"label\":\"X\",\"position\":{\"row\":0,\"col\":0}}]},"
+                                "{\"id\":\"enfant-t\",\"inherits\":\"base-t\",\"name\":\"n2\"}]", true, err, sizeof err) == 0
+              && catalog_profile("enfant-t")->own_buttons && catalog_profile("enfant-t")->pad.count == 1, "B7 un derive herite les boutons de sa base");
+        #define USER_BTN(extra) "[{\"id\":\"t\",\"inherits\":\"" REMOTE_PROFILE "\",\"name\":\"n\",\"buttons\":[" extra "]}]"
+        #define PRESS(id, label) "{\"id\":\"" id "\",\"command\":\"press\",\"label\":\"" label "\",\"position\":{\"row\":0,\"col\":0}}"
+        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"press\",\"position\":{\"row\":0,\"col\":0}}"), "libelle", "B8 un bouton press sans libelle");
+        user_refused(USER_BTN(PRESS("a", "A") "," PRESS("a", "B")), "bouton en double", "B9 deux boutons du meme id");
+        user_refused(USER_BTN(PRESS(CATALOG_REPLAY_KEY_FREQ, "F")), "reserve", "B10 un bouton qui prendrait la cle de la porteuse");
+        user_refused(USER_BTN(PRESS("Aa", "A")), "hors [a-z]", "B11 un id hors du motif");
+        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"press\",\"label\":\"A\",\"capture\":\"up\",\"position\":{\"row\":0,\"col\":0}}"),
+                     "capture", "B12 un bouton de profil ne choisit pas sa cle de capture");
+        user_refused(USER_BTN("{\"id\":\"a\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}}"), "famille button", "B13 la famille button n'a que des boutons press");
+        user_refused(USER_BTN(PRESS("a", "0123456789012345678901234")), "libelle de bouton trop long", "B14 un libelle plus long que le lecteur");
+        user_refused(USER_BTN(PRESS("a", "A\\tB")), "caractere de controle", "B14b un libelle avec un caractere de controle");
+        {
+            char many[2048];
+            int k = snprintf(many, sizeof many, "[{\"id\":\"t\",\"inherits\":\"" REMOTE_PROFILE "\",\"name\":\"n\",\"buttons\":[");
+            for (int i = 0; i <= CATALOG_BUTTONS_MAX; i++) k += snprintf(many + k, sizeof many - k, "%s" PRESS("b%d", "B"), i ? "," : "", i);
+            snprintf(many + k, sizeof many - k, "]}]");
+            user_refused(many, "plus de boutons", "B15 plus de boutons qu'un pave n'en prend");
+        }
+        user_refused("[{\"id\":\"t\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"buttons\":["
+                     "{\"id\":\"up\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}},{\"id\":\"stop\",\"command\":\"stop\",\"position\":{\"row\":1,\"col\":0}},"
+                     "{\"id\":\"down\",\"command\":\"down\",\"position\":{\"row\":2,\"col\":0}}," PRESS("a", "A") "]}]",
+                     "ne s'emet pas", "B16 un protocole a codes n'a pas de bouton press");
+        user_refused("[{\"id\":\"t\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"buttons\":["
+                     "{\"id\":\"up\",\"command\":\"up\",\"position\":{\"row\":0,\"col\":0}},{\"id\":\"stop\",\"command\":\"stop\",\"position\":{\"row\":1,\"col\":0}}]}]",
+                     "une commande du type", "B17 un volet dont le pave ne porte pas la descente");
+        CHECK(catalog_load_user("[{\"id\":\"t\",\"inherits\":\"" PROFALUX_ENROL_PROFILE "\",\"name\":\"n\",\"buttons\":["
+                                "{\"id\":\"down\",\"command\":\"down\",\"label\":\"Fermer\",\"position\":{\"row\":0,\"col\":0}},"
+                                "{\"id\":\"up\",\"command\":\"up\",\"label\":\"Ouvrir\",\"position\":{\"row\":0,\"col\":1}},"
+                                "{\"id\":\"stop\",\"command\":\"stop\",\"position\":{\"row\":0,\"col\":2}}]}]", true, err, sizeof err) == 0,
+              "B18 un protocole a codes : le profil choisit l'ordre et les libelles de ses commandes");
+        CHECK(catalog_load_user("[{\"id\":\"t\",\"inherits\":\"" REPLAY_PROFILE "\",\"name\":\"n\",\"buttons\":["
+                                "{\"id\":\"main\",\"command\":\"step\",\"cycle\":[\"up\",\"stop\",\"down\",\"stop\"],\"press_gap_ms\":3000,\"position\":{\"row\":0,\"col\":0}},"
+                                PRESS("pieton", "Portillon") "]}]", true, err, sizeof err) == 0
+              && catalog_pad_find(&catalog_profile("t")->pad, "pieton") == 1,
+              "B19 un portail avec un bouton de portillon en plus (press)");
+        catalog_load_user("[]", true, err, sizeof err);
+        refused("{\"protocols\":{},\"types\":{\"a\":{\"entity\":{\"component\":\"" BUTTON_COMPONENT "\",\"device_class\":\"gate\"}}}}",
+                "la famille button n'en a pas", "B20 une classe sur la famille button");
+        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"commands\":{\"up\":{},\"stop\":{},\"down\":{}},\"buttons\":[{\"id\":\"up\",\"command\":\"up\"}]}}}",
+                "une commande du type", "B21 un type dont les boutons ne portent pas ce qu'il exige");
+        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"up\",\"command\":\"up\"},{\"id\":\"haut\",\"command\":\"up\"}]}}}",
+                "deux boutons pour la meme commande", "B22 deux boutons pour une commande");
+        refused("{\"protocols\":{},\"types\":{\"a\":{" ENT ",\"buttons\":[{\"id\":\"up\",\"command\":\"up\"},{\"id\":\"x\",\"command\":\"down\",\"capture\":\"up\"}]}}}",
+                "meme cle", "B23 deux boutons qui rangeraient leur trame sous la meme cle");
+        CHECK(catalog_load(real, err, sizeof err) == 0, "B24 relu entier apres les refus");
     }
 
     free(real);

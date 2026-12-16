@@ -1,7 +1,7 @@
 {
   "_contract": "Catalogue d'OpenProfalux, modele de docs/PROFILES.md (issue #134) : encodeur (du code), puis protocole, type, profil et appareil (des donnees). Valide par profiles.schema.json et par ui/scripts/gen-catalog.ts, qui engendre aussi les types TypeScript. Fichier public, servi sur /profiles.json : jamais de cle ni d'identite. 'description', 'text' et 'label' sont montres a l'utilisateur ; 'note' est une note de developpeur, jamais montree.",
   "_legacy": "Mode legacy : les fiches ecrites jusqu'a la v0.2.16 designent leur type par un numero et n'ont pas de profil. 'legacy' sur un type donne ce numero ; il sert a lire ces fiches et a les migrer, et il est ecrit dans la fiche a cote du profil : une version publiee relue apres un retour (OTA, repli, sauvegarde) ne lit que lui, et sans lui un portail y redevenait un volet. Un type sans numero ecrit sa cle sous type_key.",
-  "_buttons": "Les boutons sont portes par le type, et seulement par lui. Un appareil qui a besoin d'une autre disposition prend un autre type. 'commands' : ce que le type expose a Home Assistant et au cloud ; 'buttons' : le pave de l'interface. Le protocole dit seulement comment emettre : 'fixed', chaque commande a son code ; 'free', chaque bouton emet la trame capturee pour lui.",
+  "_buttons": "Boutons (docs/PROFILES.md, section 5.1 ; issue #134, section 4). Le TYPE dit ce qu'il exige ('commands', exposees a Home Assistant et au cloud) et ses boutons par defaut ('buttons'). Le PROFIL peut declarer les siens ('buttons'), qui remplacent ceux du type : un type ne connait pas les boutons de chaque marque. Le protocole dit comment ils s'emettent : 'fixed', chaque commande a son code et le profil ne fait que choisir lesquelles montrer et ou ; 'free', chaque bouton emet la trame capturee pour lui. Un bouton 'press' est un appui sans etat : une entite button de Home Assistant.",
   "devices_max": 24,
   "name_max": 23,
   "roles": {
@@ -136,10 +136,19 @@
       "_secure": "Commandes qui DONNENT ACCES aux lieux : le portail cloud exige un code avant de les envoyer pour un tiers (Google Home). Les trois, parce qu'un portail a bouton unique rejoue la meme trame pour Ouvrir, Stop et Fermer (shutters.c, rejeu_emit) : « fermer » un portail ferme l'ouvre.",
       "buttons": [
         { "id": "main", "command": "step", "label": "Bouton du portail", "en": "Gate button", "position": { "row": 0, "col": 0 },
-          "cycle": ["up", "stop", "down", "stop"], "press_gap_ms": 3000 }
+          "capture": "up", "cycle": ["up", "stop", "down", "stop"], "press_gap_ms": 3000 }
       ],
       "legacy": { "code": 1 },
-      "note": "Portail a bouton unique, pas a pas : chaque appui fait avancer le moteur dans son cycle. press_gap_ms 3000 : un appui a 2 s ne passait pas chez Pascal. Un portail a trois boutons sera un autre type."
+      "note": "Portail a bouton unique, pas a pas : chaque appui fait avancer le moteur dans son cycle. press_gap_ms 3000 : un appui a 2 s ne passait pas chez Pascal. capture up : la trame unique se range sous up depuis les premieres versions, les captures existantes ne bougent pas. Un portail a trois boutons, ou avec un portillon, declare ses boutons dans son profil."
+    },
+    "telecommande": {
+      "label": "Télécommande", "en": { "label": "Remote" },
+      "icon": "remote",
+      "entity": { "component": "button" },
+      "positional": false,
+      "commands": {},
+      "buttons": [],
+      "note": "Une telecommande a boutons sans etat (eclairage, sonnette, prises, portail a plusieurs canaux) : chaque bouton est une entite button de Home Assistant. Pas de boutons par defaut, chaque profil declare les siens."
     }
   },
   "profiles": [
@@ -249,6 +258,38 @@
       "tx": { "frame_bits": 56 },
       "test": { "status": "tested" },
       "note": "433,42, distincte du CAME 433,92 (meme bande, porteuse differente). frame_bits 56 ou 80 par appareil (le 80 ajoute une extension)."
+    },
+    {
+      "id": "remote-copy-433",
+      "name": "Télécommande à boutons (433 MHz)",
+      "description": "Le boîtier enregistre chaque bouton de ta télécommande et le rejoue à l'identique. Dérive ce profil pour donner leurs noms et leur nombre aux boutons de la tienne.",
+      "types": ["telecommande"],
+      "protocol": "came", "add": "copy",
+      "radio": { "band": "433", "freq_khz": 433920, "modulation": "OOK" },
+      "buttons": [
+        { "id": "a", "command": "press", "label": "A", "position": { "row": 0, "col": 0 } },
+        { "id": "b", "command": "press", "label": "B", "position": { "row": 0, "col": 1 } },
+        { "id": "c", "command": "press", "label": "C", "position": { "row": 1, "col": 0 } },
+        { "id": "d", "command": "press", "label": "D", "position": { "row": 1, "col": 1 } }
+      ],
+      "test": { "status": "untested" },
+      "note": "Base des telecommandes a code fixe que le catalogue ne decrit pas : quatre boutons, la forme la plus courante. Rejeu brut (protocole came, le seul de l'encodeur raw-replay)."
+    },
+    {
+      "id": "remote-copy-868",
+      "name": "Télécommande à boutons (868 MHz)",
+      "description": "Le boîtier enregistre chaque bouton de ta télécommande et le rejoue à l'identique. Dérive ce profil pour donner leurs noms et leur nombre aux boutons de la tienne.",
+      "types": ["telecommande"],
+      "protocol": "came", "add": "copy",
+      "radio": { "band": "868", "freq_khz": 868350, "modulation": "OOK" },
+      "buttons": [
+        { "id": "a", "command": "press", "label": "A", "position": { "row": 0, "col": 0 } },
+        { "id": "b", "command": "press", "label": "B", "position": { "row": 0, "col": 1 } },
+        { "id": "c", "command": "press", "label": "C", "position": { "row": 1, "col": 0 } },
+        { "id": "d", "command": "press", "label": "D", "position": { "row": 1, "col": 1 } }
+      ],
+      "test": { "status": "untested" },
+      "note": "La meme base en 868 MHz : une bande ne se change pas en derivant, d'ou une base par bande."
     }
   ]
 }

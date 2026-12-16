@@ -601,9 +601,15 @@ char *cfg_read_file(const char *path, size_t cap, size_t *n) {
 /* ── Encodeur et profil d'un appareil ── */
 char *cfg_replay_empty(void) { return strdup("{}"); }
 
-int cfg_device_slot(const volet_t *v, catalog_cmd_t cmd) {
+const catalog_pad_t *cfg_device_pad(const volet_t *v) {
+    const catalog_profile_t *p = v->profile[0] ? catalog_profile(v->profile) : NULL;
+    if (p && !strcmp(p->type, v->type)) return &p->pad;
     const catalog_type_t *t = catalog_type(v->type);
-    return (t && (unsigned)cmd < CAT_CMD_COUNT) ? t->slot[cmd] : CATALOG_NO_SLOT;
+    return t ? &t->pad : NULL;
+}
+const catalog_button_t *cfg_device_button(const volet_t *v, catalog_cmd_t cmd) {
+    const catalog_pad_t *pad = cfg_device_pad(v);
+    return (pad && (unsigned)cmd < CAT_CMD_COUNT) ? catalog_pad_button(pad, pad->slot[cmd]) : NULL;
 }
 
 bool cfg_device_is_replay(const volet_t *v) {

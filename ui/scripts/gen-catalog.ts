@@ -47,11 +47,13 @@ const entries = (x: unknown): [string, Json][] => Object.entries(obj(x)).filter(
 /* Valeurs du catalogue que les regles nomment (les memes que le schema enumere). */
 const BUTTONS = { fixed: 'fixed', free: 'free' } as const;
 const STEP_COMMAND = COMMAND.step;
+const PRESS_COMMAND = COMMAND.press;
+/* La famille d'entites d'un type sans entite a lui : chacun de ses boutons press en est une (catalog.h). */
+const COMPONENT_BUTTON = 'button';
 const STEP_INSTRUCTION = 'instruction';
-/* Ce qu'une capture sait ranger pour un protocole a boutons libres (rejeu brut) : une trame par commande up, stop et
-   down (rejeu_cmds du firmware), le bouton pas a pas sous up. Un autre bouton serait propose a la capture sans pouvoir
-   y etre enregistre ni emis (revue de la PR #156). */
-export const CAPTURED_COMMANDS: readonly string[] = [...MOVE_COMMANDS, STEP_COMMAND];
+/* Ce qu'un protocole a boutons libres (capture) sait emettre : une trame par bouton, rangee sous sa cle de capture, que
+   le bouton porte une commande, un cycle pas a pas ou un appui sans etat (press). Pas la commande d'apprentissage. */
+export const CAPTURED_COMMANDS: readonly string[] = [...MOVE_COMMANDS, STEP_COMMAND, PRESS_COMMAND];
 
 /** Bande autorisee d'une radio, telle qu'une carte la declare (boards/<carte>.json). */
 export interface BandAllowed { radio: string; low: number; high: number }
@@ -106,6 +108,9 @@ export interface FirmwareLimits {
   teMinUs: number; teMaxUs: number;
   /** les familles d'entites Home Assistant que le firmware sait annoncer, et les classes d'un cover */
   components: string[]; coverClasses: string[];
+  /** les boutons : par pave, dans tout le catalogue, longueur d'un id et d'un libelle (zero final compris), et les cles
+   *  du document de capture qu'un bouton ne peut pas porter */
+  buttons: number; buttonPool: number; buttonIdMax: number; buttonLabelMax: number; replayKeys: string[];
   /** ce qu'un profil derive peut porter (catalog_load_user) : ses champs, ceux de radio, ceux de tx */
   derivedKeys: string[]; derivedRadioKeys: string[]; derivedTxKeys: string[];
   /** les modulations (modulation.h), celles qui ont une deviation et ses bornes, et les encodeurs ou le profil choisit */
@@ -130,6 +135,9 @@ export function firmwareLimits(path = CATALOG_H, tePath = TX_TE_H, modPath = MOD
     id: value('CATALOG_ID_MAX'), name: value('CATALOG_NAME_MAX'), cycle: value('CATALOG_CYCLE_MAX'), pressGapMs: value('CATALOG_PRESS_GAP_MAX_MS'),
     code: value('CATALOG_CODE_MAX'), frames: value('CATALOG_FRAMES_MAX'), frameGapUs: value('CATALOG_FRAME_GAP_MAX_US'), burstGapMs: value('CATALOG_BURST_GAP_MAX_MS'),
     profileTypes: value('CATALOG_PROFILE_TYPES_MAX'), gapRequired: names('CATALOG_GAP_REQUIRED_ENCODERS'),
+    buttons: value('CATALOG_BUTTONS_MAX'), buttonPool: value('CATALOG_BUTTON_POOL'), buttonIdMax: value('CATALOG_BUTTON_ID_MAX'),
+    buttonLabelMax: value('CATALOG_BUTTON_LABEL_MAX'),
+    replayKeys: ['CATALOG_REPLAY_KEY_FREQ', 'CATALOG_REPLAY_KEY_MOD', 'CATALOG_REPLAY_KEY_DEVIATION'].flatMap(names),
     teMinUs: value('TX_TE_MIN_US'), teMaxUs: value('TX_TE_MAX_US'),
     derivedKeys: names('CATALOG_DERIVED_KEYS'), derivedRadioKeys: names('CATALOG_DERIVED_RADIO_KEYS'), derivedTxKeys: names('CATALOG_DERIVED_TX_KEYS'),
     modulations: names('MODULATION_NAMES'), withDeviation: names('MODULATION_WITH_DEVIATION'),
@@ -192,6 +200,15 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
     if (list(p.types).length > limits.profileTypes) errors.push(`firmware : profil ${String(p.id)}, ${list(p.types).length} types, la fiche n'en retient que ${limits.profileTypes}`);
   }
   for (const [key] of types) tooLong('cle de type', key, limits.id);
+  // les boutons : par pave, leurs libelles, et la reserve du lecteur (types, puis profils qui declarent les leurs)
+  const pads: [string, unknown[]][] = [...types.map(([k, t]): [string, unknown[]] => [`type ${k}`, list(t.buttons)]),
+    ...profiles.filter(p => Array.isArray(p.buttons)).map((p): [string, unknown[]] => [`profil ${String(p.id)}`, list(p.buttons)])];
+  for (const [where, pad] of pads) {
+    if (pad.length > limits.buttons) errors.push(`firmware : ${where}, ${pad.length} boutons, le lecteur en prend ${limits.buttons}`);
+    for (const b of pad.map(obj)) if (typeof b.label === 'string') tooLong(`libelle de bouton (${where})`, b.label, limits.buttonLabelMax);
+  }
+  const pool = pads.reduce((n, [, pad]) => n + pad.length, 0);
+  if (pool > limits.buttonPool) errors.push(`firmware : ${pool} boutons dans le catalogue, le lecteur en range ${limits.buttonPool}`);
   // un bouton pas a pas au plus par type, dont le cycle et le delai tiennent dans le lecteur (catalog.c, read_type)
   for (const [key, t] of types) {
     const steps = list(t.buttons).map(obj).filter(b => Array.isArray(b.cycle));
@@ -266,15 +283,27 @@ export function checkFirmware(doc: unknown, limits: FirmwareLimits): string[] {
  *  schema accepterait et pas le lecteur ferait refuser tout le catalogue au demarrage ; l'inverse cacherait aux
  *  auteurs de types une classe que le boitier connait. */
 export function checkSchemaFirmware(schema: unknown, limits: FirmwareLimits): string[] {
-  const entity = obj(obj(obj(obj(obj(schema).$defs).DeviceType).properties).entity);
-  const enumOf = (key: string): string[] => list(obj(obj(entity.properties)[key]).enum).map(String);
+  // l'entite : une variante par famille (oneOf), chacune la designe par sa constante ; la classe est celle d'un cover
+  const variants = list(obj(obj(obj(obj(obj(schema).$defs).DeviceType).properties).entity).oneOf).map(v => obj(obj(v).properties));
+  const components = variants.map(v => String(obj(v.component).const));
+  const classes = variants.flatMap(v => list(obj(v.device_class).enum).map(String));
   const same = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && [...a].sort().every((x, i) => x === [...b].sort()[i]);
   const errors: string[] = [];
-  if (!same(enumOf('component'), limits.components))
-    errors.push(`schema : entity.component enumere ${enumOf('component').join(', ')}, le firmware annonce ${limits.components.join(', ')}`);
-  if (!same(enumOf('device_class'), limits.coverClasses))
-    errors.push(`schema : entity.device_class enumere ${enumOf('device_class').join(', ')}, le firmware connait ${limits.coverClasses.join(', ')}`);
+  if (!same(components, limits.components))
+    errors.push(`schema : entity.component enumere ${components.join(', ')}, le firmware annonce ${limits.components.join(', ')}`);
+  if (!same(classes, limits.coverClasses))
+    errors.push(`schema : entity.device_class enumere ${classes.join(', ')}, le firmware connait ${limits.coverClasses.join(', ')}`);
   const defs = obj(obj(schema).$defs);
+  // un bouton : son id tient dans le lecteur et ne prend pas une cle du document de capture ; un pave, son nombre
+  const buttonId = obj(obj(obj(defs.Button).properties).id);
+  if (buttonId.maxLength !== limits.buttonIdMax - 1)
+    errors.push(`schema : Button.id.maxLength ${String(buttonId.maxLength)}, le lecteur prend ${limits.buttonIdMax - 1} caracteres`);
+  const reserved = list(obj(buttonId.not).enum).map(String);
+  if (!same(reserved, limits.replayKeys))
+    errors.push(`schema : Button.id refuse ${reserved.join(', ')}, les cles du document de capture sont ${limits.replayKeys.join(', ')}`);
+  const profileButtons = obj(obj(obj(defs.Profile).properties).buttons);
+  if (profileButtons.maxItems !== limits.buttons)
+    errors.push(`schema : Profile.buttons.maxItems ${String(profileButtons.maxItems)}, le lecteur prend ${limits.buttons} boutons`);
   const modulations = list(obj(defs.Modulation).enum).map(String);
   if (!same(modulations, limits.modulations))
     errors.push(`schema : Modulation enumere ${modulations.join(', ')}, le firmware connait ${limits.modulations.join(', ')}`);
@@ -320,28 +349,51 @@ export function checkCatalog(doc: unknown, bands: readonly BandAllowed[], icons:
   const protocols = new Map(entries(root.protocols));
   const types = new Map(entries(root.types));
 
-  // types : chaque commande exposee est portee par un bouton ; un bouton pas a pas a un cycle et un delai.
-  // (secure et cycle ne citent que up, stop et down, que tout type expose : le schema suffit)
-  const legacyCodes = new Map<number, string>();
-  for (const [key, type] of types) {
+  // Un pave (les boutons d'un type, ou ceux qu'un profil declare a sa place) : ids et cles de capture uniques, un bouton
+  // pas a pas au plus avec son cycle et son delai, un libelle pour chaque bouton press (le nom de son entite), chaque
+  // commande que le type exige portee par un bouton ; la famille button n'a que des boutons press. `defaults` : le pave
+  // d'un type, seul a pouvoir ranger une trame sous une autre cle que l'id (capture).
+  const checkPad = (where: string, buttons: Json[], type: Json, defaults: boolean): void => {
     const commands = Object.keys(obj(type.commands));
     const carried = new Set<string>();
-    const ids = new Set<string>();
-    for (const b of list(type.buttons).map(obj)) {
+    const ids = new Set<string>(), captures = new Set<string>();
+    const remote = obj(type.entity).component === COMPONENT_BUTTON;
+    for (const b of buttons) {
       const id = String(b.id), command = String(b.command);
-      if (ids.has(id)) fail(`type ${key} : bouton ${id} en double`);
+      const capture = typeof b.capture === 'string' ? b.capture : id;
+      if (ids.has(id)) fail(`${where} : bouton ${id} en double`);
       ids.add(id);
+      if (b.capture !== undefined && !defaults) fail(`${where} : capture est reserve aux boutons par defaut d'un type (${id})`);
+      if (captures.has(capture)) fail(`${where} : deux boutons rangent leur trame sous ${capture}`);
+      captures.add(capture);
+      if (remote && command !== PRESS_COMMAND) fail(`${where} : un type de la famille button n'a que des boutons press (${id})`);
       if (command === STEP_COMMAND) {
-        if (!Array.isArray(b.cycle) || typeof b.press_gap_ms !== 'number') fail(`type ${key} : le bouton pas a pas ${id} doit declarer cycle et press_gap_ms`);
+        if (!Array.isArray(b.cycle) || typeof b.press_gap_ms !== 'number') fail(`${where} : le bouton pas a pas ${id} doit declarer cycle et press_gap_ms`);
         // le schema limite le cycle aux commandes que tout type expose (up, stop, down)
         for (const c of list(b.cycle)) carried.add(String(c));
-      } else {
-        if (b.cycle !== undefined || b.press_gap_ms !== undefined) fail(`type ${key} : cycle et press_gap_ms sont reserves a un bouton pas a pas (${id})`);
-        if (!commands.includes(command) && b.label === undefined) fail(`type ${key} : le bouton ${id} emet ${command}, sans libelle ni commande du type qui en donne un`);
-        carried.add(command);
+        continue;
       }
+      if (b.cycle !== undefined || b.press_gap_ms !== undefined) fail(`${where} : cycle et press_gap_ms sont reserves a un bouton pas a pas (${id})`);
+      if (command === PRESS_COMMAND) {
+        if (b.label === undefined) fail(`${where} : le bouton press ${id} n'a pas de libelle (le nom de son entite Home Assistant)`);
+        continue;
+      }
+      if (!commands.includes(command) && b.label === undefined) fail(`${where} : le bouton ${id} emet ${command}, sans libelle ni commande du type qui en donne un`);
+      carried.add(command);
     }
-    for (const c of commands) if (!carried.has(c)) fail(`type ${key} : la commande ${c} n'est portee par aucun bouton`);
+    if (buttons.filter(b => b.command === STEP_COMMAND).length > 1) fail(`${where} : deux boutons pas a pas`);
+    for (const c of commands) if (!carried.has(c)) fail(`${where} : la commande ${c} n'est portee par aucun bouton`);
+  };
+
+  // types : leur pave par defaut ; la famille button n'exige aucune commande
+  const legacyCodes = new Map<number, string>();
+  for (const [key, type] of types) {
+    if (obj(type.entity).component === COMPONENT_BUTTON && Object.keys(obj(type.commands)).length) fail(`type ${key} : la famille button n'exige pas de commande`);
+    if (obj(type.entity).component === COMPONENT_BUTTON && type.positional === true) fail(`type ${key} : la famille button n'a pas de position`);
+    // un ouvrant s'annonce a Home Assistant avec ouvrir, fermer et stop : il les exige toutes
+    if (obj(type.entity).component !== COMPONENT_BUTTON)
+      for (const c of MOVE_COMMANDS) if (obj(type.commands)[c] === undefined) fail(`type ${key} : un ouvrant exige la commande ${c}`);
+    checkPad(`type ${key}`, list(type.buttons).map(obj), type, true);
     const travel = obj(type.travel_s);
     if (type.travel_s !== undefined && !(Number(travel.min) < Number(travel.max))) fail(`type ${key} : travel_s demande min < max`);
     const legacy = obj(type.legacy);
@@ -394,15 +446,20 @@ export function checkCatalog(doc: unknown, bands: readonly BandAllowed[], icons:
       if (obj(p.instructions)[step.from] === undefined) fail(`profil ${id} : la procedure ${String(p.add)} montre instructions.${step.from}, que le profil n'a pas`);
     }
 
-    // boutons des types : un protocole a codes ne sait emettre que ses commandes
+    // ses boutons : les siens (declares, ou herites d'une base qui les declare), sinon ceux de son type ; un protocole a
+    // codes ne sait emettre que ses commandes, sans pas a pas ni press ; un protocole libre, chaque bouton par sa capture
     const codes = Object.keys(obj(protocol.commands));
     for (const t of list(p.types)) {
       const type = types.get(String(t));
       if (!type) { fail(`profil ${id} : type ${String(t)} inconnu`); continue; }
-      for (const b of list(type.buttons).map(obj)) {
+      const own = Array.isArray(p.buttons);
+      const pad = (own ? list(p.buttons) : list(type.buttons)).map(obj);
+      if (own) checkPad(`profil ${id}`, pad, type, false);
+      else if (!pad.length) fail(`profil ${id} : son type ${String(t)} n'a pas de boutons par defaut, le profil doit declarer les siens`);
+      for (const b of pad) {
         const c = String(b.command);
-        if (protocol.buttons === BUTTONS.fixed && !codes.includes(c)) fail(`profil ${id} : le protocole ${String(p.protocol)} n'a pas de code pour la commande ${c} du type ${String(t)}`);
-        if (protocol.buttons === BUTTONS.free && !CAPTURED_COMMANDS.includes(c)) fail(`profil ${id} : la commande ${c} du type ${String(t)} ne se capture pas (boutons libres : ${CAPTURED_COMMANDS.join(', ')})`);
+        if (protocol.buttons === BUTTONS.fixed && !codes.includes(c)) fail(`profil ${id} : le protocole ${String(p.protocol)} n'a pas de code pour le bouton ${String(b.id)} (${c})`);
+        if (protocol.buttons === BUTTONS.free && !CAPTURED_COMMANDS.includes(c)) fail(`profil ${id} : le bouton ${String(b.id)} (${c}) ne se capture pas (boutons libres : ${CAPTURED_COMMANDS.join(', ')})`);
       }
     }
     if (protocol.buttons === BUTTONS.fixed && codes.length === 0) fail(`protocole ${String(p.protocol)} : boutons imposes sans commandes`);
@@ -446,8 +503,13 @@ function withoutNotes(schema: JSONSchema): JSONSchema {
 /** Les types TypeScript du catalogue, engendres depuis son schema. */
 export async function typesOf(schema: JSONSchema): Promise<string> {
   const banner = '// ENGENDRE par scripts/gen-catalog.ts depuis firmware/main/web/profiles.schema.json : ne pas editer.\n';
-  return compile(withoutNotes(schema), 'Catalog', { bannerComment: banner, unreachableDefinitions: true, additionalProperties: false, style: { singleQuote: true } });
+  return compile(withoutNotes(schema), 'Catalog', { bannerComment: banner, unreachableDefinitions: true, additionalProperties: false, maxItems: -1, style: { singleQuote: true } });
 }
+
+/** Les bornes d'un pave telles que le lecteur du firmware les prend (catalog.h) : l'editeur de profil les lit ici. */
+export const padLimitsOf = (limits: FirmwareLimits): string =>
+  `\n/** Bornes d'un pave, lues dans firmware/main/catalog.h : boutons par pave, octets d'un libelle (sans le zero final). */\n`
+  + `export const PAD_LIMITS = { buttons: ${limits.buttons}, labelBytes: ${limits.buttonLabelMax - 1} } as const;\n`;
 
 async function main(): Promise<void> {
   const [catalogPath = CATALOG_PATH, outPath = OUT_PATH, schemaPath = SCHEMA_PATH, contribDir = CONTRIB_DIR] = process.argv.slice(2);
@@ -466,7 +528,7 @@ async function main(): Promise<void> {
     for (const e of errors) console.error(`${catalogPath} : ${e}`);
     process.exit(1);
   }
-  writeFileSync(outPath, await typesOf(schema));
+  writeFileSync(outPath, await typesOf(schema) + padLimitsOf(limits));
   console.log(`${catalogPath} : conforme, types engendres dans ${outPath}`);
 }
 

@@ -24,8 +24,8 @@ export interface AddDriver {
      permise, et l'emission. Une methode sans emission n'en a pas. */
   emit?: { seconds: number; allowed: ComputedRef<boolean>; run: () => Promise<Outcome> };
   /* Piloter le nouvel appareil (etape « tester ») ; `sending` : la commande en cours d'emission. */
-  command: (cmd: Command) => Promise<void>;
-  sending: ComputedRef<Command | ''>;
+  command: (cmd: Command, button?: string) => Promise<void>;
+  sending: ComputedRef<string>;   // padKey du bouton en cours, '' sinon
 }
 
 /* Le pilote de chaque methode : un Record sur Flow, une methode ajoutee sans pilote ne compile pas. */
