@@ -474,14 +474,23 @@ jobs:
 
       # UndefinedBehaviorSanitizer avec float-cast-overflow (que -fsanitize=undefined n'active pas avec
       # gcc) : un nombre du JSON converti en entier AVANT d'etre borne n'est vu que par lui.
-      - name: sched (gcc + AddressSanitizer + UndefinedBehaviorSanitizer)
+      - name: sched (gcc + AddressSanitizer + UndefinedBehaviorSanitizer), et son temoin de mutation
         working-directory: firmware/test/sched
         run: |
-          cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
-             -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all \
-             -I main -I ../../main main/test_main.c ../../main/sched.c ../../main/sched_text.c ../../main/json_out.c ../../main/mqtt_rx.c \
-             -o sched_host_test
+          build() {
+            cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
+               -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all \
+               -I main -I "$1" main/test_main.c "$1/sched.c" "$1/sched_text.c" "$1/json_out.c" "$1/mqtt_rx.c" \
+               -o "$2"
+          }
+          build ../../main sched_host_test
           ./sched_host_test
+          # Graine de la simulation de presence (T20) : la retirer du hachage doit faire echouer le banc
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/uint64_t h = sched_siphash24(seed, msg, sizeof(msg));/uint64_t h = sched_siphash24(\&(const sched_seed_t){ 0 }, msg, sizeof(msg));/' "$mut/sched.c"
+          if cmp -s ../../main/sched.c "$mut/sched.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          build "$mut" sched_mut
+          if ./sched_mut; then echo "le banc n'a pas vu la graine retiree du hachage"; exit 1; fi
 
       # Le banc prouve les decisions, ce controle prouve qu'elles sont APPELEES (tache, enregistrement,
       # sauvegarde, demarrage, routes).
@@ -533,6 +542,20 @@ jobs:
           sed -i 's/^            mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);.*$/            (void)0;/' "$mut9/shutters.c"
           if cmp -s ../../main/shutters.c "$mut9/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut9"; then echo "le controle n'a pas vu les annonces en rafale"; exit 1; fi
+          # Graine de la simulation de presence : la tache sans la graine du boitier, la liste qui ne la recoit pas, puis
+          # le tirage hors de la source d'entropie du demarrage, doivent faire echouer le controle
+          mut10=$(mktemp -d); cp -r ../../main/. "$mut10"
+          sed -i 's/\&s_opts, \&s_seed, s_last\[i\])/\&s_opts, \&(const sched_seed_t){ 0 }, s_last[i])/' "$mut10/sched_task.c"
+          if cmp -s ../../main/sched_task.c "$mut10/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut10"; then echo "le controle n'a pas vu la tache sans la graine du boitier"; exit 1; fi
+          mut11=$(mktemp -d); cp -r ../../main/. "$mut11"
+          sed -i 's/ s\.seed = s_seed;//' "$mut11/sched_task.c"
+          if cmp -s ../../main/sched_task.c "$mut11/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut11"; then echo "le controle n'a pas vu la liste sans la graine du boitier"; exit 1; fi
+          mut12=$(mktemp -d); cp -r ../../main/. "$mut12"
+          sed -i 's/^    bootloader_random_enable();$/    (void)0;/' "$mut12/sched_task.c"
+          if cmp -s ../../main/sched_task.c "$mut12/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut12"; then echo "le controle n'a pas vu la graine tiree hors de la source d'entropie"; exit 1; fi
 
   # La reconnexion MQTT sans creux de memoire (mesure du 2026-12-03 sur l'ATOM) : abonnements regroupes en quelques
   # paquets (mqtt_subs.c, pur, gcc suffit), annonces et republications un lot a la fois, liste des horaires publiee
@@ -634,6 +657,8 @@ jobs:
           gen_mut sched_task.c 's/^        if (gen != s_gen) {$/        if (0) {/' "generation recue non comparee"
           gen_mut sched_task.c 's/^    s_gen++;.*$/    (void)0;/' "generation qui n'avance pas"
           gen_mut sched_task.c 's/^    json_out_int(\&j, SCHED_JSON_GENERATION, s->generation);$/    (void)0;/' "liste publiee sans generation"
+          # Graine de la simulation de presence : l'heure du jour ecrite sans la graine de la liste doit faire echouer le banc
+          gen_mut sched_task.c 's/\&s->opts, \&s->seed), h);/\&s->opts, \&(const sched_seed_t){ 0 }), h);/' "heure du jour sans la graine"
 
   # Le nom mDNS du boitier (mdns_name.c) : nettoyage du nom choisi, nom par defaut a suffixe
   # pour un boitier neuf. Voir firmware/test/mdns-name.

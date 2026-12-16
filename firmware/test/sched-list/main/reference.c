@@ -48,12 +48,12 @@ char *ref_status_json(const sched_status_t *s) {
         sched_target_kind_t kind = s->kinds[i];
         ok = e && cJSON_AddNumberToObject(e, "cible_type", kind);
         if (ok && synced && (cp[i].days & (1u << wday))) {
-            char h[6]; sched_hhmm(sched_minute_for(&cp[i], i, day, &o), h);
+            char h[6]; sched_hhmm(sched_minute_for(&cp[i], i, day, &o, &s->seed), h);
             ok = cJSON_AddStringToObject(e, "aujourdhui", h) && cJSON_AddBoolToObject(e, "fait", s->last[i] == day);
         }
     }
     int d = 0, at = 0;
-    int i = ok && synced ? sched_next(cp, n, day, wday, minute, &o, s->last, &d, &at) : -1;
+    int i = ok && synced ? sched_next(cp, n, day, wday, minute, &o, &s->seed, s->last, &d, &at) : -1;
     if (i >= 0) {
         char h[6]; sched_hhmm(at, h);
         cJSON *next = cJSON_AddObjectToObject(root, "prochain");

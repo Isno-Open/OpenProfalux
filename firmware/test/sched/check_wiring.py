@@ -25,7 +25,10 @@ laissait le banc vert. Ce controle lit le code et refuse :
     sched_retry_failed, ou la boucle des volets ne consulte pas l'echeance (sched_retry_poll), ou l'echeance ne
     redemande pas la publication ;
   - des textes des horaires (liste, etat, annonces HA) fabriques par un arbre cJSON au lieu des redacteurs au fil
-    de l'eau (sched_status_write, sched_state_write, sched_ha_switch_write) : environ 14 Ko d'un coup pour la liste.
+    de l'eau (sched_status_write, sched_state_write, sched_ha_switch_write) : environ 14 Ko d'un coup pour la liste ;
+  - une graine de la simulation de presence pas chargee avant la tache, tiree hors de la source d'entropie du
+    demarrage, oubliee par un calcul de l'heure du jour (tache, enregistrement, liste), lue ou ecrite hors de
+    load_seed, ou qui sort dans un texte, un journal ou un autre fichier ; un sched_start apres wifi_bridge_init.
 
   python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
 """
@@ -46,6 +49,11 @@ def body(src: str, signature: str) -> str:
         if depth == 0:
             return src[i:j + 1]
     return ""
+
+
+def code(src: str) -> str:
+    """Le source sans ses commentaires : un appel mis en commentaire ne compte pas."""
+    return re.sub(r"//[^\n]*", "", re.sub(r"/\*.*?\*/", "", src, flags=re.S))
 
 
 errors = []
@@ -256,6 +264,50 @@ if loop_at < 0 or "mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);" not in pub[loop_at:]:
     errors.append("les annonces HA des horaires partent en rafale, sans attendre que la precedente soit partie")
 if "if (discovery) mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);" not in pub:
     errors.append("publish_sched commence sans attendre que les annonces d'avant soient parties")
+
+# Graine de la simulation de presence (issue #176, regle testee dans sched.c, T20) : chargee avant tout calcul de
+# l'heure du jour, tiree a la source d'entropie du demarrage (les horaires demarrent avant le Wi-Fi), passee a chaque
+# calcul de l'heure du jour, et jamais ecrite ailleurs qu'en NVS (ni API, ni MQTT, ni sauvegarde, ni journal).
+task_code = code(task_src)
+seed_fn = body(task_code, "static void load_seed(void)")
+start_fn = body(task_code, "void sched_start(void)")
+if not seed_fn or not (0 <= start_fn.find("load_seed();") < start_fn.find("xTaskCreate(")):
+    errors.append("sched_start ne charge pas la graine (load_seed) avant de lancer la tache")
+enable, fill, disable = (seed_fn.find("bootloader_random_enable();"), seed_fn.find("esp_fill_random(s_seed.bytes"),
+                         seed_fn.find("bootloader_random_disable();"))
+if not (0 <= enable < fill < disable):
+    errors.append("la graine n'est pas tiree pendant que la source d'entropie du demarrage est allumee "
+                  "(bootloader_random_enable, esp_fill_random, bootloader_random_disable) : avant le Wi-Fi, "
+                  "le generateur n'est que pseudo-aleatoire")
+if "nvs_get_blob(h, NVS_KEY_SEED" not in seed_fn or "nvs_set_blob(h, NVS_KEY_SEED" not in seed_fn:
+    errors.append("la graine n'est pas relue puis gardee en NVS (load_seed)")
+rest = task_code.replace(seed_fn, "")
+if rest.count("NVS_KEY_SEED") != 1 or re.search(r"\bs_seed\s*=|s_seed\.bytes", rest):
+    errors.append("la graine est lue ou ecrite hors de load_seed (cle NVS_KEY_SEED, s_seed)")
+for sig, call, what in (("static void task(void *arg)", r"sched_due\([^;]*&s_seed\b", "la tache (sched_due)"),
+                        ("static void task(void *arg)", r"sched_minute_for\([^;]*&s_seed\b", "la tache (heure du journal)"),
+                        ("static void apply(", r"sched_carry_last\([^;]*&s_seed\b", "l'enregistrement (sched_carry_last)"),
+                        ("size_t sched_status_write(", r"sched_minute_for\([^;]*&s->seed\b", "la liste (heure du jour)"),
+                        ("size_t sched_status_write(", r"sched_next\([^;]*&s->seed\b", "la liste (prochain)")):
+    if not re.search(call, body(task_code, sig)):
+        errors.append(f"{what} ne calcule pas l'heure avec la graine du boitier")
+status_fn = body(task_code, "char *sched_status_json(void)")
+locked, copied, unlocked = (status_fn.find("xSemaphoreTake(s_mtx"), status_fn.find("s.seed = s_seed;"),
+                            status_fn.find("xSemaphoreGive(s_mtx)"))
+if not (0 <= locked < copied < unlocked):
+    errors.append("la liste (sched_status_json) ne recoit pas la graine du boitier")
+seed_word = re.compile(r"\bs_seed\b|[.>]seed\b")
+for line in task_src.splitlines():
+    if seed_word.search(line) and re.search(r"json_out_|cJSON_|ESP_LOG|printf\(", line):
+        errors.append(f"la graine sort dans un texte ou un journal : {line.strip()}")
+for name in ("sched_text.c", "shutters.c", "web_ui.c", "mqtt_bridge.c"):
+    if seed_word.search((main / name).read_text(encoding="utf-8")):
+        errors.append(f"la graine est lue dans {name} : elle ne doit pas sortir de sched_task.c")
+app_code = body(code(boot), "void app_main(void)")
+start_at, wifi_at = app_code.find("sched_start();"), app_code.find("wifi_bridge_init();")
+if not (0 <= start_at < wifi_at):
+    errors.append("sched_start ne vient pas avant wifi_bridge_init : la source d'entropie du demarrage doit etre "
+                  "coupee avant la radio")
 
 for e in errors:
     print("FAIL", e)

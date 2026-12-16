@@ -12,38 +12,79 @@ uint32_t sched_day(int year, int month, int mday) {
     return (uint32_t)(era * 146097 + doe - 719468);
 }
 
-int sched_offset(uint32_t day, int idx, int jitter) {
-    if (jitter <= 0) return 0;
-    uint32_t h = day * 0x9E3779B1u ^ (uint32_t)(idx + 1) * 0x85EBCA77u;
-    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
-    return (int)(h % (uint32_t)(2 * jitter + 1)) - jitter;
+/* ── SipHash-2-4 : 2 tours par bloc de 8 octets, 4 tours de fin. Lectures et ecritures poids faible d'abord,
+ * octet par octet : le resultat ne depend ni du processeur ni de l'alignement. ── */
+static const uint64_t SIP_INIT[4] = {   /* constantes d'initialisation de l'algorithme */
+    0x736f6d6570736575ull, 0x646f72616e646f6dull, 0x6c7967656e657261ull, 0x7465646279746573ull };
+#define SIP_FINAL_XOR 0xffu   /* marque du debut des tours de fin */
+static uint64_t rotl64(uint64_t x, int b) { return (x << b) | (x >> (64 - b)); }
+static uint64_t load_le64(const uint8_t *p) {
+    uint64_t v = 0;
+    for (int i = 7; i >= 0; i--) v = (v << 8) | p[i];
+    return v;
+}
+static void store_le32(uint8_t *p, uint32_t v) {
+    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+static void sip_round(uint64_t v[4]) {
+    v[0] += v[1]; v[1] = rotl64(v[1], 13); v[1] ^= v[0]; v[0] = rotl64(v[0], 32);
+    v[2] += v[3]; v[3] = rotl64(v[3], 16); v[3] ^= v[2];
+    v[0] += v[3]; v[3] = rotl64(v[3], 21); v[3] ^= v[0];
+    v[2] += v[1]; v[1] = rotl64(v[1], 17); v[1] ^= v[2]; v[2] = rotl64(v[2], 32);
 }
 
-int sched_minute_for(const sched_prog_t *p, int idx, uint32_t day, const sched_opts_t *o) {
+uint64_t sched_siphash24(const sched_seed_t *key, const uint8_t *msg, size_t len) {
+    uint64_t k0 = load_le64(key->bytes), k1 = load_le64(key->bytes + 8);
+    uint64_t v[4] = { SIP_INIT[0] ^ k0, SIP_INIT[1] ^ k1, SIP_INIT[2] ^ k0, SIP_INIT[3] ^ k1 };
+    size_t full = len - len % 8;
+    for (size_t i = 0; i < full; i += 8) {
+        uint64_t m = load_le64(msg + i);
+        v[3] ^= m; sip_round(v); sip_round(v); v[0] ^= m;
+    }
+    uint64_t last = (uint64_t)len << 56;   /* dernier bloc : les octets restants, la longueur dans l'octet de poids fort */
+    for (size_t i = 0; i < len % 8; i++) last |= (uint64_t)msg[full + i] << (8 * i);
+    v[3] ^= last; sip_round(v); sip_round(v); v[0] ^= last;
+    v[2] ^= SIP_FINAL_XOR;
+    for (int i = 0; i < 4; i++) sip_round(v);
+    return v[0] ^ v[1] ^ v[2] ^ v[3];
+}
+
+int sched_offset(const sched_seed_t *seed, uint32_t day, int idx, int jitter) {
+    if (jitter <= 0) return 0;
+    uint8_t msg[8];   /* le jour, puis le numero du programme : 4 octets chacun, poids faible d'abord */
+    store_le32(msg, day);
+    store_le32(msg + 4, (uint32_t)idx);
+    uint64_t h = sched_siphash24(seed, msg, sizeof(msg));
+    /* 2^64 n'est pas un multiple de 2 * jitter + 1 : une valeur sort au plus 2^-57 fois plus souvent qu'une autre,
+     * sans effet. */
+    return (int)(h % (uint64_t)(2 * jitter + 1)) - jitter;
+}
+
+int sched_minute_for(const sched_prog_t *p, int idx, uint32_t day, const sched_opts_t *o, const sched_seed_t *seed) {
     int m = p->minute;
-    if (o && o->presence && p->vary) m += sched_offset(day, idx, o->jitter);
+    if (o && o->presence && p->vary) m += sched_offset(seed, day, idx, o->jitter);
     if (m < 0) m = 0;
     if (m > SCHED_DAY_MINUTES - 1) m = SCHED_DAY_MINUTES - 1;
     return m;
 }
 
 bool sched_due(const sched_prog_t *p, int idx, uint32_t day, int wday, int minute,
-               const sched_opts_t *o, uint32_t last_day) {
+               const sched_opts_t *o, const sched_seed_t *seed, uint32_t last_day) {
     if (!p->on || wday < 0 || wday > 6 || !(p->days & (1u << wday))) return false;
     if (last_day == day) return false;   /* une seule fois par jour (heure repetee a l'automne) */
-    int at = sched_minute_for(p, idx, day, o);
+    int at = sched_minute_for(p, idx, day, o, seed);
     return minute >= at && minute <= at + SCHED_CATCHUP;
 }
 
 int sched_next(const sched_prog_t *progs, int n, uint32_t day, int wday, int minute,
-               const sched_opts_t *o, const uint32_t *last_day, int *in_days, int *at) {
+               const sched_opts_t *o, const sched_seed_t *seed, const uint32_t *last_day, int *in_days, int *at) {
     for (int d = 0; d <= 7; d++) {
         int best = -1, best_at = 0;
         int wd = (wday + d) % 7;
         for (int i = 0; i < n; i++) {
             const sched_prog_t *p = &progs[i];
             if (!p->on || !(p->days & (1u << wd))) continue;
-            int m = sched_minute_for(p, i, day + (uint32_t)d, o);
+            int m = sched_minute_for(p, i, day + (uint32_t)d, o, seed);
             if (d == 0 && (m < minute || (last_day && last_day[i] == day))) continue;
             if (best < 0 || m < best_at) { best = i; best_at = m; }
         }
@@ -126,7 +167,8 @@ bool sched_same_program(const sched_prog_t *a, const sched_prog_t *b) {
 }
 
 void sched_carry_last(const sched_prog_t *progs, int n, const sched_prog_t *old, const uint32_t *old_last, int n_old,
-                      bool synced, uint32_t day, int minute, const sched_opts_t *o, uint32_t *last) {
+                      bool synced, uint32_t day, int minute, const sched_opts_t *o, const sched_seed_t *seed,
+                      uint32_t *last) {
     bool used[SCHED_MAX] = { false }, set[SCHED_MAX] = { false };
     if (n > SCHED_MAX) n = SCHED_MAX;
     if (n_old > SCHED_MAX) n_old = SCHED_MAX;
@@ -135,7 +177,7 @@ void sched_carry_last(const sched_prog_t *progs, int n, const sched_prog_t *old,
     for (int i = 0; i < n; i++) {              /* puis a la premiere place libre */
         for (int j = 0; !set[i] && j < n_old; j++)
             if (!used[j] && sched_same_program(&progs[i], &old[j])) { last[i] = old_last[j]; used[j] = set[i] = true; }
-        if (!set[i]) last[i] = synced && sched_minute_for(&progs[i], i, day, o) < minute ? day : SCHED_NEVER;
+        if (!set[i]) last[i] = synced && sched_minute_for(&progs[i], i, day, o, seed) < minute ? day : SCHED_NEVER;
     }
 }
 
