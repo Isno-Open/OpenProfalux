@@ -107,6 +107,7 @@ Le même boîtier sait émettre deux autres protocoles, encore **en test**, à c
 - **Suivi de la vraie télécommande** : ▲/▼ lance le moteur, ■ fige (modèle appui + stop).
 - **Multi-télécommandes** par volet.
 - **Sauvegarde / restauration** de la config (noms + trames de référence + calibration).
+- **Plusieurs boîtiers** sur les mêmes volets, pour la portée : compteur roulant partagé et verrou d'émission par MQTT ([docs/PLUSIEURS-BOITIERS.md](docs/PLUSIEURS-BOITIERS.md)).
 - **OTA** : upload web, pull MQTT, **vérification de la dernière version sur GitHub**, et **retour automatique** si une image ne démarre pas (2 partitions).
 - **Capture de trames** optionnelle vers MQTT (dédup par serial).
 - **Volets et portails** : le type se règle par appareil (un volet monte/descend, un portail ouvre/ferme).
