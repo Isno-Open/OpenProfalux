@@ -102,6 +102,12 @@ static void turn_give(bool *held) { if (*held) { *held = false; tls_turn_give();
  * pire cas sur l'ATOM Lite le 2026-11-14 : 2948 o jamais touches sur les 6144 par defaut,
  * poignee de main TLS mutuelle et commandes comprises. 5120 en gardent ~1,9 Ko. */
 #define MQTT_TASK_STACK 5120
+/* Keepalive du client CLOUD. Le broker declare un client mort apres 1,5 keepalive sans paquet : a 120 s
+ * (defaut d'esp-mqtt), une liaison coupee sans fermeture (Wi-Fi faible, box qui oublie la connexion)
+ * laissait le boitier « en ligne » pendant 3 minutes, et les ordres envoyes entre-temps partaient dans
+ * le vide (vu le 2026-12-18 : ordres perdus, reconnexion 7 minutes plus tard sans deconnexion vue par
+ * le broker). A 30 s, il est vu hors ligne en 45 s au plus ; le cout est un PINGREQ toutes les 30 s. */
+#define CLOUD_KEEPALIVE_S 30
 #define OUTBOX_PRIO       5   /* celle des taches esp-mqtt */
 typedef struct { char *topic; char *payload; int qos; int retain; } outmsg_t;
 typedef struct {
@@ -1095,6 +1101,7 @@ int mqtt_cloud_start(const char *cloud_uri, const char *device_id) {
         .outbox.limit = OUTBOX_BUDGET,   /* file interne d'esp-mqtt (QoS 1 en attente d'accuse) bornee aussi */
         .broker.address.uri = s_curi,
         .credentials.client_id = s_cloud_id,
+        .session.keepalive = CLOUD_KEEPALIVE_S,
         .session.last_will.topic = s_cloud_avail,
         .session.last_will.msg = PRESENCE_OFFLINE,
         .session.last_will.msg_len = sizeof(PRESENCE_OFFLINE) - 1,
