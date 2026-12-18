@@ -34,6 +34,7 @@ typedef struct {
 
 esp_err_t ota_init(void);
 void      ota_get_status(ota_status_t *out);
+/* ESP_ERR_INVALID_STATE : une autre mise a jour est en cours (une seule a la fois, envoi ou telechargement). */
 esp_err_t ota_upload_begin(size_t total_bytes);
 esp_err_t ota_upload_data(const void *data, size_t len);
 esp_err_t ota_upload_end(void);
@@ -43,9 +44,12 @@ esp_err_t ota_upload_abort(void);
 typedef void (*ota_progress_cb_t)(ota_state_t state, uint32_t written, uint32_t total);
 void ota_set_progress_cb(ota_progress_cb_t cb);
 bool ota_busy(void);   /* une image est en cours de reception, de verification ou d'application */
-/* Telechargement + installation dans une tache dediee (a appeler depuis un message MQTT ou le serveur web). */
+/* Telechargement + installation dans une tache dediee (a appeler depuis un message MQTT ou le serveur web).
+ * false : non lance, parce qu'une mise a jour est deja en cours (ota_busy()) ou faute de memoire. */
 bool ota_pull_async(const char *url);
-esp_err_t ota_pull_from_url(const char *url);   /* telecharge + flashe une image HTTPS (release GitHub) */
+/* Telecharge + flashe une image HTTPS (release GitHub), dans la tache appelante ; ESP_ERR_INVALID_STATE si
+ * une mise a jour est deja en cours. */
+esp_err_t ota_pull_from_url(const char *url);
 
 /* Interroge GitHub (releases/latest) -> derniere version + URL d'asset de la variante.
  * Renseigne ota_latest_version()/ota_latest_url(). Reseau bloquant (~s), a appeler hors tick. */

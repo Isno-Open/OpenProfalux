@@ -60,6 +60,38 @@ static void previous_load(void)
 
 static void previous_erased(void) { s_rb_possible = false; s_previous[0] = 0; }
 
+/* Une mise a jour en cours : une image est recue, verifiee, appliquee, ou le boitier redemarre. */
+static bool state_busy(ota_state_t s)
+{
+    return s == OTA_STATE_RECEIVING || s == OTA_STATE_VERIFYING || s == OTA_STATE_APPLYING || s == OTA_STATE_REBOOTING;
+}
+
+/* Une mise a jour a la fois. L'envoi par fichier (sa tache, voir web_ui.c) et le telechargement depuis
+ * une URL (tache ota_pull) ecrivent la meme partition : le premier la reserve, les autres sont refuses.
+ * Tant que l'envoi tenait l'unique tache du serveur web, celle-ci les mettait en file ; ce n'est plus le
+ * cas. Le test et le passage a RECEIVING se font sous le meme verrou : deux demandes simultanees ne
+ * peuvent pas reserver toutes les deux. */
+static bool ota_claim(void)
+{
+    xSemaphoreTake(ota_mutex, portMAX_DELAY);
+    bool claimed = !state_busy(status.state);
+    if (claimed) {
+        status.state = OTA_STATE_RECEIVING; status.total_bytes = 0; status.written_bytes = 0;
+        strncpy(status.message, "starting", sizeof(status.message) - 1);
+    }
+    xSemaphoreGive(ota_mutex);
+    return claimed;
+}
+
+/* Rend la reservation d'une mise a jour qui n'a pas pu demarrer (rien n'a ete ecrit). */
+static void ota_release(const char *why)
+{
+    xSemaphoreTake(ota_mutex, portMAX_DELAY);
+    status.state = OTA_STATE_IDLE;
+    strncpy(status.message, why, sizeof(status.message) - 1);
+    xSemaphoreGive(ota_mutex);
+}
+
 static bool running_state(uint32_t *st)
 {
     esp_ota_img_states_t s;
@@ -147,17 +179,23 @@ void ota_get_status(ota_status_t *out)
 
 esp_err_t ota_upload_begin(size_t total_bytes)
 {
+    if (!ota_claim()) return ESP_ERR_INVALID_STATE;   /* une autre mise a jour est en cours */
     /* En essai, esp_ota_begin refuse toute ecriture (ESP_ERR_OTA_ROLLBACK_INVALID_STATE) :
      * qui envoie une mise a jour a montre que la version actuelle tourne, on la valide. */
     validate_if_on_trial("nouvelle mise a jour");
     mqtt_cloud_pause();   /* ~25 Ko rendus : sinon l'envoi s'interrompait (voir mqtt_bridge.c) */
     previous_erased();   /* esp_ota_begin efface l'autre partition */
     update_partition = esp_ota_get_next_update_partition(NULL);
-    if (!update_partition) { mqtt_cloud_resume(); return ESP_FAIL; }
+    if (!update_partition) { mqtt_cloud_resume(); ota_release("no partition"); return ESP_FAIL; }
     esp_err_t err = esp_ota_begin(update_partition, total_bytes, &update_handle);
-    if (err != ESP_OK) { ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); mqtt_cloud_resume(); return err; }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); mqtt_cloud_resume(); ota_release("begin failed");
+        /* ESP_ERR_INVALID_STATE est reserve au refus d'ota_claim (« une mise a jour est deja en cours ») :
+         * un echec d'esp_ota_begin qui le rendrait ne doit pas se faire passer pour lui. */
+        return err == ESP_ERR_INVALID_STATE ? ESP_FAIL : err;
+    }
     xSemaphoreTake(ota_mutex, portMAX_DELAY);
-    status.state = OTA_STATE_RECEIVING; status.total_bytes = total_bytes; status.written_bytes = 0;
+    status.total_bytes = total_bytes; status.written_bytes = 0;   /* RECEIVING depuis ota_claim */
     strncpy(status.message, "receiving", sizeof(status.message) - 1);
     xSemaphoreGive(ota_mutex);
     return ESP_OK;
@@ -222,8 +260,7 @@ static void progress(void) {
 }
 bool ota_busy(void) {
     ota_status_t st = {0}; ota_get_status(&st);
-    return st.state == OTA_STATE_RECEIVING || st.state == OTA_STATE_VERIFYING
-        || st.state == OTA_STATE_APPLYING || st.state == OTA_STATE_REBOOTING;
+    return state_busy(st.state);
 }
 
 /* Telechargement dans sa PROPRE tache : appele depuis un message MQTT, il tournait dans la tache du
@@ -231,17 +268,26 @@ bool ota_busy(void) {
  * bloque (l'arret attend la fin de cette tache). */
 #define OTA_PULL_STACK 8192
 #define OTA_PULL_PRIO  5
+static esp_err_t pull_claimed(const char *url);
 static void ota_pull_task(void *arg) {
     char *url = (char *)arg;
-    esp_err_t err = ota_pull_from_url(url);
+    esp_err_t err = pull_claimed(url);   /* reservee par ota_pull_async */
     if (err != ESP_OK) ESP_LOGE(TAG, "ota_pull_from_url(%s) KO: %s", url, esp_err_to_name(err));
     free(url);
     vTaskDelete(NULL);
 }
 bool ota_pull_async(const char *url) {
-    char *dup = url ? strdup(url) : NULL;
+    /* Reservee ici, avant la tache : l'appelant (serveur web, MQTT, entite de HA) sait tout de suite si le
+     * telechargement part, et rien ne peut s'intercaler entre sa reponse et le debut de la tache. */
+    if (!url || !ota_claim()) {
+        if (url) ESP_LOGW(TAG, "telechargement refuse : une mise a jour est deja en cours");
+        return false;
+    }
+    char *dup = strdup(url);
     if (dup && xTaskCreate(ota_pull_task, "ota_pull", OTA_PULL_STACK, dup, OTA_PULL_PRIO, NULL) == pdPASS) return true;
     free(dup);
+    ESP_LOGE(TAG, "telechargement non lance : memoire");
+    ota_release("no task");
     return false;
 }
 
@@ -251,6 +297,14 @@ bool ota_pull_async(const char *url) {
 #define OTA_RANGE_BYTES 4096
 
 esp_err_t ota_pull_from_url(const char *url)
+{
+    if (!ota_claim()) return ESP_ERR_INVALID_STATE;   /* une autre mise a jour est en cours */
+    return pull_claimed(url);
+}
+
+/* Le telechargement lui-meme, la mise a jour deja reservee (ota_claim) : chaque sortie en echec passe a
+ * OTA_STATE_FAILED, ce qui rend la reservation. */
+static esp_err_t pull_claimed(const char *url)
 {
     /* buffer_size par defaut (512) trop petit pour les en-tetes GitHub (302) + CDN
      * -> "HTTP_CLIENT: Out of buffer". On agrandit le buffer RX d'en-tetes. */

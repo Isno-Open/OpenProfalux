@@ -35,6 +35,15 @@ async function jsonWithin<T>(url: string): Promise<T | null> {
   finally { clearTimeout(timer); }
 }
 
+/* La raison d'un refus du boitier ({ ok: 0, err }), sinon le code HTTP. */
+function refusalReason(x: XMLHttpRequest): string {
+  try {
+    const d: unknown = JSON.parse(x.responseText);
+    if (typeof d === 'object' && d !== null && 'err' in d && typeof d.err === 'string' && d.err) return d.err;
+  } catch { /* corps vide ou texte : le code HTTP suffit */ }
+  return `HTTP ${x.status}`;
+}
+
 export default {
   downloadLinks: downloadLinks(),
 
@@ -106,10 +115,11 @@ export default {
   /* Le boitier telecharge et flashe ; on suit /api/ota/status. Injoignable trois fois de suite, ou etat
      OTA_STATE.rebooting : il redemarre. Etat OTA_STATE.failed : echec. */
   async otaInstall(onProgress: Progress, url: string): Promise<OtaInstallReply> {
-    /* Refus ({"ok":0} : adresse non HTTPS, ou tache de telechargement impossible a lancer, faute de memoire) : rien ne
-       demarre, le suivi attendrait sans fin. Sans reponse, on suit l'etat comme avant. */
+    /* Refus ({"ok":0} : adresse non HTTPS, tache de telechargement impossible a lancer faute de memoire, ou une mise a
+       jour deja en cours, dont la raison vient dans err) : rien ne demarre, le suivi attendrait sans fin. Sans
+       reponse, on suit l'etat comme avant. */
     const r = await post('/api/ota/pull', { url }).catch(() => null);
-    if (r && r.ok === 0) return Promise.reject('le boîtier n\'a pas pu lancer le téléchargement');
+    if (r && r.ok === 0) return Promise.reject(r.err || 'le boîtier n\'a pas pu lancer le téléchargement');
     let missed = 0;
     for (;;) {
       await wait(800);
@@ -122,12 +132,13 @@ export default {
       if (s.state === OTA_STATE.rebooting) return { rebooting: true };
     }
   },
-  /* Le serveur du boitier ne repond pas pendant l'envoi : l'avancement vient du navigateur (XHR). */
+  /* L'avancement de l'envoi vient du navigateur (XHR). Un refus du boitier (une mise a jour deja en cours) porte sa
+     raison dans err. */
   otaUpload: (file: File, onProgress: Progress) => new Promise<OkReply>((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('POST', '/api/ota/upload');
     x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total, `envoi ${Math.round(e.loaded / 1024)} / ${Math.round(e.total / 1024)} Ko`); };
-    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve({ ok: 1 }) : reject(`HTTP ${x.status}`));
+    x.onload = () => (x.status >= 200 && x.status < 300 ? resolve({ ok: 1 }) : reject(refusalReason(x)));
     x.onerror = () => reject('lien coupé ?');
     file.arrayBuffer().then(b => x.send(b));
   }),
