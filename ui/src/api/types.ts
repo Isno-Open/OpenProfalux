@@ -4,7 +4,8 @@
 import type { Command, Flag, IoFieldName, MoveCommand, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
-export interface OkReply { ok?: number; err?: string }
+import type { OkReply } from '#isno-ui/lib/http';
+export type { OkReply };
 
 export interface Session { protected: boolean; authed: boolean }
 
@@ -279,7 +280,7 @@ export interface OtaStatus {
   state: number;
   written: number;
   total: number;
-  msg: string;
+  msg: string;   // echec (OTA_STATE.failed) : sa raison, ou vide ; sinon un mot interne du firmware, jamais affiche
 }
 export interface OtaInstallReply { rebooting: boolean }
 

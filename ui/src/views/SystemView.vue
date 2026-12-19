@@ -2,7 +2,7 @@
 // Onglet Systeme : ses six sections, choisies dans l'adresse (#sys/device, #sys/health...).
 import { route } from '../router';
 import { SECTION } from '../domain';
-import OpCard from '../components/base/OpCard.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
 import DeviceSection from './system/DeviceSection.vue';
 import HealthSection from './system/HealthSection.vue';
 import RadioSection from './system/RadioSection.vue';

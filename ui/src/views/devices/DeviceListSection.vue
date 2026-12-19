@@ -6,9 +6,9 @@ import { state } from '../../store';
 import { types, typeKey, typeIcon } from '../../profiles';
 import { navigate } from '../../router';
 import { SECTION, TAB, TONE } from '../../domain';
-import OpCard from '../../components/base/OpCard.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
 import ChipPicker, { type ChipOption } from '../../components/domain/ChipPicker.vue';
-import OpBadge from '../../components/base/OpBadge.vue';
+import OpBadge from '#isno-ui/components/OpBadge.vue';
 import DeviceRow from '../../components/domain/DeviceRow.vue';
 import DeviceEdit from '../../components/domain/DeviceEdit.vue';
 

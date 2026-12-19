@@ -5,8 +5,8 @@
 import { ref } from 'vue';
 import api from '../../api/index';
 import { BUTTON, IO_BANNER, SECTION, TAB, TONE, type Tone } from '../../domain';
-import OpButton from '../base/OpButton.vue';
-import OpStatline from '../base/OpStatline.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 
 const listening = ref(false);
 const confirmErase = ref(false);

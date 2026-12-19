@@ -40,16 +40,21 @@ if not re.search(r"ota_set_progress_cb\(on_ota_progress\);", body(sh, "void shut
 if "publish_update_state()" not in body(sh, "static void on_ota_progress("):
     errors.append("le suiveur de telechargement ne publie rien vers HA")
 
-pull = body(ota, "esp_err_t ota_pull_from_url(")
+# Le telechargement lui-meme est pull_claimed (la mise a jour deja reservee) : ota_pull_from_url et la tache
+# d'ota_pull_async passent par lui. Sa definition, pas sa declaration anticipee : l'en-tete suivi de l'accolade.
+pull = body(ota, "static esp_err_t pull_claimed(const char *url)\n{")
+for entry, signature in (("ota_pull_from_url", "esp_err_t ota_pull_from_url("), ("la tache d'ota_pull_async", "static void ota_pull_task(")):
+    if not re.search(r"\bpull_claimed\(url\)", body(ota, signature)):
+        errors.append(f"{entry} ne passe pas par pull_claimed")
 if not re.search(r"while \(\(err = esp_https_ota_perform\(handle\)\) == ESP_ERR_HTTPS_OTA_IN_PROGRESS\) \{[^}]*progress\(\);", pull):
-    errors.append("ota_pull_from_url ne signale pas ses morceaux")
+    errors.append("le telechargement (pull_claimed) ne signale pas ses morceaux")
 fails = len(re.findall(r"status\.state = OTA_STATE_FAILED;", pull))
 signalled = len(re.findall(r"status\.state = OTA_STATE_FAILED; progress\(\);", pull))
 if fails == 0 or fails != signalled:
-    errors.append(f"ota_pull_from_url : {fails - signalled} echec(s) sur {fails} non signale(s) a HA")
+    errors.append(f"le telechargement (pull_claimed) : {fails - signalled} echec(s) sur {fails} non signale(s) a HA")
 
 if not re.search(r"status\.state = OTA_STATE_REBOOTING;\s*progress\(\);", pull):
-    errors.append("ota_pull_from_url ne signale pas la fin avant de redemarrer")
+    errors.append("le telechargement (pull_claimed) ne signale pas la fin avant de redemarrer")
 if not re.search(r"state == OTA_STATE_REBOOTING\)\s*\{[^}]*s_upd_pct = HA_UPDATE_IDLE;", body(sh, "static void on_ota_progress(")):
     errors.append("le suiveur laisse HA « en cours » au redemarrage")
 

@@ -7,10 +7,10 @@ import { reactive, ref, useId, watch } from 'vue';
 import type { Device } from '../../api/types';
 import { BUTTON, IO_FIELD, TONE, type IoFieldName, type Tone } from '../../domain';
 import { ICON } from '../../icons';
-import OpDetails from '../base/OpDetails.vue';
-import OpField from '../base/OpField.vue';
-import OpButton from '../base/OpButton.vue';
-import OpStatline from '../base/OpStatline.vue';
+import OpDetails from '#isno-ui/components/OpDetails.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 
 const props = defineProps<{ device: Device; onSave: (values: Record<IoFieldName, string> & { freq_khz: number }) => Promise<unknown> }>();
 

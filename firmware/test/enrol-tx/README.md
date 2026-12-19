@@ -26,10 +26,19 @@ cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fsanitize=address -g \
 | T5 | Identité désélectionnée ou enregistrée | Tout hérite |
 | T6 | TE affiché au journal | Celui de la session, sinon celui de la radio |
 | T7 | TE hors de la plage de la radio | Écarté de la session et du journal, le reste de la requête gardé |
+| T8 | Porteuse d'écoute de la capture | Celle de la session (calée sur la télécommande), sinon celle de la radio |
 
 Le banc détecte chaque règle cassée exprès : apprentissage qui ignore ses réglages (T2),
 apprentissage sans réglages qui écrase la session (T3), fin de session qui garde la porteuse (T5),
 journal qui relit la radio (T6).
+
+## L'appel dans la capture
+
+`check_wiring.py` lit `web_ui.c` et refuse une capture qui n'écoute pas à la porteuse de la session :
+`h_pfx_capture` doit la retenir (`enrol_tx_listen_khz`), `pfx_capture_task` doit écouter à cette porteuse
+(`radio_listen_confirmed_on_freq`). La CI retire chaque appel et exige l'échec. Cas réel du 2026-12-19 :
+télécommande à 868,359 MHz trouvée par « Caler sur ma télécommande », capture à la porteuse du boîtier
+(868,425, filtre de ~100 kHz), rien reçu.
 
 ## Ce que le banc ne couvre pas
 

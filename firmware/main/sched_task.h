@@ -22,6 +22,7 @@ typedef struct {
     const sched_prog_t        *progs;    /* n programmes */
     int                        n;
     sched_opts_t               opts;
+    sched_seed_t               seed;     /* graine du boitier : calcule l'heure decalee du jour, n'est jamais ecrite */
     const uint32_t            *last;     /* jour de derniere execution, par programme */
     const sched_target_kind_t *kinds;    /* nature de chaque cible (shutters_target_kind) */
     bool                       synced;   /* heure synchronisee : day, wday et minute valent quelque chose */

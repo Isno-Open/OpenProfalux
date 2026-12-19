@@ -46,3 +46,10 @@ static inline void vTaskDelay(uint32_t ticks) { (void)ticks; }
 /* Le tirage du demarrage (generation des horaires) : tout pres du haut, pour que le banc voie le passage a zero. */
 #define STUB_RANDOM 0xFFFFFFFEu
 static inline uint32_t esp_random(void) { return STUB_RANDOM; }
+/* La graine de la simulation de presence (load_seed, sched_task.c) : la source d'entropie du demarrage n'a rien a
+ * allumer ici, et le tirage rend des octets fixes. Le banc donne lui-meme une graine a chaque liste. */
+static inline void bootloader_random_enable(void) {}
+static inline void bootloader_random_disable(void) {}
+static inline void esp_fill_random(void *buf, size_t len) {
+    for (size_t i = 0; i < len; i++) ((uint8_t *)buf)[i] = (uint8_t)(i * 37u + 11u);
+}

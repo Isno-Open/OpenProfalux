@@ -5,9 +5,9 @@ import { ref, useId } from 'vue';
 import { withRadio } from '../../store';
 import api from '../../api/index';
 import { FAILURE } from '../../domain';
-import OpField from '../base/OpField.vue';
-import OpSelect from '../base/OpSelect.vue';
-import OpButton from '../base/OpButton.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
 const gain = defineModel<string | number>({ default: 39 });
 /* save enregistre le gain trouve : une fonction appelee directement, pas un evenement. La calibration dure ~25 s ; si
    l'ecran est quitte entre-temps, Vue ignore l'evenement d'un composant demonte, et le gain, que le firmware n'applique

@@ -7,10 +7,10 @@ import api from '../../api/index';
 import { download } from '../../downloads';
 import type { UndoInfo } from '../../api/types';
 import { BUTTON, DOWNLOAD, TONE, type Tone } from '../../domain';
-import OpCard from '../../components/base/OpCard.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import OpFileInput from '../../components/base/OpFileInput.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpFileInput from '#isno-ui/components/OpFileInput.vue';
 
 /* Raisons de refus du firmware (champ err de /api/restore). */
 const RESTORE_ERRORS: Record<string, string> = {

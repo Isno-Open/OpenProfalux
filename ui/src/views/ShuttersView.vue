@@ -4,7 +4,7 @@
 import { computed, ref } from 'vue';
 import { state, saveOrder } from '../store';
 import ShutterTile from '../components/domain/ShutterTile.vue';
-import OpButton from '../components/base/OpButton.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
 
 const arranging = ref(false);
 /* Ordre choisi par l'utilisateur (champ order du firmware) ; -1 = jamais range, apres les autres. */

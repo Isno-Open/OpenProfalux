@@ -40,7 +40,10 @@ jobs:
     outputs:
       matrice: ${{ steps.lire.outputs.matrice }}
     steps:
+      # Avec ui/shared (isno-ui) : check_web_dialogs.py le lit aussi, et refuse un dossier absent.
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - id: lire
         name: Lire les cartes declarees dans boards/
         run: |
@@ -63,6 +66,14 @@ jobs:
       # Pas de alert/confirm/prompt : bloques en silence par certains navigateurs integres (2026-11-16).
       - name: Aucune boite du navigateur dans l'interface
         run: python3 tools/check_web_dialogs.py
+      # Les composants communs vivent dans isno-ui (ui/shared) : une copie gardee dans ui/src (conflit resolu en la
+      # gardant) compilerait sans erreur, avec deux definitions du meme composant. Aucun import ne doit viser
+      # les anciens chemins.
+      - name: Aucun ancien chemin vers les composants communs
+        run: python3 tools/isno_ui_paths.py --check
+      # Un boitier publie derriere un reverse-proxy sortait dans un moteur de recherche (2026-12-09).
+      - name: Interface hors des moteurs de recherche (web_ui.c)
+        run: python3 tools/check_noindex.py
 
   # L'interface web (ui/, Vue 3, TypeScript et Vite) : types verifies, construite une fois, puis embarquee par
   # chaque carte. Node fige (meme version que l'image de tools/build_ui.sh), paquets figes par
@@ -72,7 +83,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # ui/shared : isno-ui, les composants communs aux interfaces ISNO (sous-module git).
       - uses: actions/checkout@v7
+        with:
+          submodules: true
       - uses: actions/setup-node@v7.1.0
         with:
           node-version: 22.23.3
@@ -88,6 +102,15 @@ jobs:
           name: interface-web
           path: ui/dist
           retention-days: 14
+      # Temoin du controle de build_ui.sh, place apres l'envoi de ui/dist : un ui/shared decale d'un commit doit
+      # etre refuse. Si l'appel du controle disparait, build_ui.sh reconstruit sans rien dire et l'etape echoue.
+      - name: Temoin, un ui/shared qui n'est pas au commit epingle est refuse
+        run: |
+          git -C ui/shared -c user.name=temoin -c user.email=temoin@invalid commit -q --allow-empty -m temoin
+          if tools/build_ui.sh; then
+            echo "::error::build_ui.sh accepte un ui/shared qui n'est pas au commit epingle"
+            exit 1
+          fi
 
   build:
     needs: [cartes, interface]
@@ -335,6 +358,19 @@ jobs:
              -o enrol_tx_host_test
           ./enrol_tx_host_test
 
+      # Le banc ne voit pas web_ui.c : ce controle verifie que la capture ecoute a la porteuse calee, et
+      # chaque temoin retire l'appel pour exiger l'echec.
+      - name: La capture ecoute a la porteuse de la session (cablage + temoins)
+        working-directory: firmware/test/enrol-tx
+        run: |
+          python3 check_wiring.py
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/s_pcap_khz = enrol_tx_listen_khz(&s_enrol_tx);//' "$mut/web_ui.c"
+          if python3 check_wiring.py "$mut"; then echo "le controle n'a pas vu la porteuse oubliee"; exit 1; fi
+          mut2=$(mktemp -d); cp -r ../../main/. "$mut2"
+          sed -i 's/radio_listen_confirmed_on_freq(idx, khz,/radio_listen_confirmed_on_freq(idx, 0,/' "$mut2/web_ui.c"
+          if python3 check_wiring.py "$mut2"; then echo "le controle n'a pas vu l'ecoute a la porteuse du boitier"; exit 1; fi
+
   # L'ecran d'enrolement dans un vrai navigateur, sans boitier (issue #159) : les reglages saisis dans le
   # panneau avance doivent etre ceux que le boitier emet, apres une capture ratee comme apres un changement
   # d'onglet. Le temoin rejoue les memes gestes sur l'interface 0.2.16 et EXIGE l'echec : un banc qui ne
@@ -451,14 +487,23 @@ jobs:
 
       # UndefinedBehaviorSanitizer avec float-cast-overflow (que -fsanitize=undefined n'active pas avec
       # gcc) : un nombre du JSON converti en entier AVANT d'etre borne n'est vu que par lui.
-      - name: sched (gcc + AddressSanitizer + UndefinedBehaviorSanitizer)
+      - name: sched (gcc + AddressSanitizer + UndefinedBehaviorSanitizer), et son temoin de mutation
         working-directory: firmware/test/sched
         run: |
-          cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
-             -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all \
-             -I main -I ../../main main/test_main.c ../../main/sched.c ../../main/sched_text.c ../../main/json_out.c ../../main/mqtt_rx.c \
-             -o sched_host_test
+          build() {
+            cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -g \
+               -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all \
+               -I main -I "$1" main/test_main.c "$1/sched.c" "$1/sched_text.c" "$1/json_out.c" "$1/mqtt_rx.c" \
+               -o "$2"
+          }
+          build ../../main sched_host_test
           ./sched_host_test
+          # Graine de la simulation de presence (T20) : la retirer du hachage doit faire echouer le banc
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/uint64_t h = sched_siphash24(seed, msg, sizeof(msg));/uint64_t h = sched_siphash24(\&(const sched_seed_t){ 0 }, msg, sizeof(msg));/' "$mut/sched.c"
+          if cmp -s ../../main/sched.c "$mut/sched.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          build "$mut" sched_mut
+          if ./sched_mut; then echo "le banc n'a pas vu la graine retiree du hachage"; exit 1; fi
 
       # Le banc prouve les decisions, ce controle prouve qu'elles sont APPELEES (tache, enregistrement,
       # sauvegarde, demarrage, routes).
@@ -510,6 +555,20 @@ jobs:
           sed -i 's/^            mqtt_wait_drained(MQTT_DRAIN_WAIT_MS);.*$/            (void)0;/' "$mut9/shutters.c"
           if cmp -s ../../main/shutters.c "$mut9/shutters.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
           if python3 check_wiring.py "$mut9"; then echo "le controle n'a pas vu les annonces en rafale"; exit 1; fi
+          # Graine de la simulation de presence : la tache sans la graine du boitier, la liste qui ne la recoit pas, puis
+          # le tirage hors de la source d'entropie du demarrage, doivent faire echouer le controle
+          mut10=$(mktemp -d); cp -r ../../main/. "$mut10"
+          sed -i 's/\&s_opts, \&s_seed, s_last\[i\])/\&s_opts, \&(const sched_seed_t){ 0 }, s_last[i])/' "$mut10/sched_task.c"
+          if cmp -s ../../main/sched_task.c "$mut10/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut10"; then echo "le controle n'a pas vu la tache sans la graine du boitier"; exit 1; fi
+          mut11=$(mktemp -d); cp -r ../../main/. "$mut11"
+          sed -i 's/ s\.seed = s_seed;//' "$mut11/sched_task.c"
+          if cmp -s ../../main/sched_task.c "$mut11/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut11"; then echo "le controle n'a pas vu la liste sans la graine du boitier"; exit 1; fi
+          mut12=$(mktemp -d); cp -r ../../main/. "$mut12"
+          sed -i 's/^    bootloader_random_enable();$/    (void)0;/' "$mut12/sched_task.c"
+          if cmp -s ../../main/sched_task.c "$mut12/sched_task.c"; then echo "mutation non appliquee : motif a mettre a jour"; exit 1; fi
+          if python3 check_wiring.py "$mut12"; then echo "le controle n'a pas vu la graine tiree hors de la source d'entropie"; exit 1; fi
 
   # La reconnexion MQTT sans creux de memoire (mesure du 2026-12-03 sur l'ATOM) : abonnements regroupes en quelques
   # paquets (mqtt_subs.c, pur, gcc suffit), annonces et republications un lot a la fois, liste des horaires publiee
@@ -611,6 +670,8 @@ jobs:
           gen_mut sched_task.c 's/^        if (gen != s_gen) {$/        if (0) {/' "generation recue non comparee"
           gen_mut sched_task.c 's/^    s_gen++;.*$/    (void)0;/' "generation qui n'avance pas"
           gen_mut sched_task.c 's/^    json_out_int(\&j, SCHED_JSON_GENERATION, s->generation);$/    (void)0;/' "liste publiee sans generation"
+          # Graine de la simulation de presence : l'heure du jour ecrite sans la graine de la liste doit faire echouer le banc
+          gen_mut sched_task.c 's/\&s->opts, \&s->seed), h);/\&s->opts, \&(const sched_seed_t){ 0 }), h);/' "heure du jour sans la graine"
 
   # Le nom mDNS du boitier (mdns_name.c) : nettoyage du nom choisi, nom par defaut a suffixe
   # pour un boitier neuf. Voir firmware/test/mdns-name.

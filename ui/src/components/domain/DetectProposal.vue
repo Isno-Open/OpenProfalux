@@ -9,8 +9,8 @@ import { bandLabel } from '../../profiles';
 import api from '../../api/index';
 import type { Profile } from '../../api/types';
 import { BAND, TONE } from '../../domain';
-import OpProgress from '../base/OpProgress.vue';
-import OpStatline from '../base/OpStatline.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 import ProfileChoice from './ProfileChoice.vue';
 
 const props = defineProps<{ available: Profile[] }>();

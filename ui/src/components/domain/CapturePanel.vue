@@ -9,9 +9,9 @@ import api from '../../api/index';
 import type { CaptureLast, RadioSummary } from '../../api/types';
 import { BUTTON, FAILURE, TONE, type Tone } from '../../domain';
 import { ICON } from '../../icons';
-import OpButton from '../base/OpButton.vue';
-import OpStatline from '../base/OpStatline.vue';
-import OpProgress from '../base/OpProgress.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 const props = defineProps<{ multi?: boolean; replay?: boolean }>();
 const emit = defineEmits<{ capture: [count: number] }>();
 interface Message { tone: Tone; text: string; running?: boolean }

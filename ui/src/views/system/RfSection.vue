@@ -7,8 +7,8 @@ import api from '../../api/index';
 import { download } from '../../downloads';
 import type { Dataset } from '../../api/types';
 import { BUTTON, DOWNLOAD } from '../../domain';
-import OpCard from '../../components/base/OpCard.vue';
-import OpButton from '../../components/base/OpButton.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
 import LiveFramesTable from '../../components/domain/LiveFramesTable.vue';
 
 const MAX_SHOWN = 300;

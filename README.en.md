@@ -18,7 +18,7 @@ the cloud is **optional** and adds to local control without taking anything away
 
 The project started with Profalux, and that is where it is most proven. **CAME gates** are driven
 by replay. **Somfy RTS** is validated in service at a user's home, on an external venetian blind
-(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. One more protocol, **io-homecontrol** (Velux, Somfy io), is under study. Somfy RTS and io
+(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. One more protocol, **io-homecontrol**, is in progress: a Velux shutter has been driven on a test branch, Somfy io is still under study. Somfy RTS and io
 are still **experimental**: details below.
 
 > The documentation in `docs/` is written in French. Questions and issues in English (or German)
@@ -92,10 +92,15 @@ The same box can transmit two other protocols, still **in testing**, next to the
   (short burst): that is what triggers the full travel, including on venetian blind receivers,
   where a long press tilts the slats instead of running the full travel. Validated on one Soliris
   Mod/Var receiver; other receivers still need confirming.
-- **io-homecontrol** (Velux, Somfy io, [#87](https://github.com/Isno-Open/OpenProfalux/issues/87)):
-  research, **not working yet**. The pairing frame transmitted matches that of a real remote, but
-  no motor has accepted it in the field yet; diagnosis is ongoing (timing relative to the end of
-  programming mode, range).
+- **io-homecontrol** ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)), **not in the
+  published releases yet**:
+  - **Velux**: a solar Velux roller shutter (3UR B01 remote) has been paired and driven (up, down, stop
+    from Home Assistant) by vodhash on a test branch
+    ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118)), original remote still working. It still
+    has to be merged into the main release;
+  - **Somfy io**: research, **not working yet**. The pairing and the commands transmitted have the shape
+    and timing of a commercial bridge's, but the motor does not accept them yet; diagnosis is on range
+    and transmit frequency.
 
 ## What the firmware does (`firmware/`)
 
@@ -206,7 +211,8 @@ an unavoidable copy is checked, it is not maintained by hand.
 - ✅ **Enrollment confirmed by users** (NeoSol S300, MOT-PX3R10 solar motor, FranciaFlex M4G).
 - ✅ **CAME gates (433 MHz)** by replay: validated on a real gate (report from Pascal/lecanard38, [#102](https://github.com/Isno-Open/OpenProfalux/issues/102)).
 - 🧪 **Somfy RTS (433 MHz)** transmitted: PROG pairing, control, short burst (full travel). Validated in service at a user's home, on an external venetian blind (J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
-- 🔬 **io-homecontrol** (Velux, Somfy io) under study, not working yet ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
+- 🧪 **io-homecontrol Velux**: pairing and control validated on a solar shutter, on a test branch, not in the published releases yet ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118)).
+- 🔬 **io-homecontrol Somfy** under study, not working yet ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
 - ⏳ To be validated on real installations: travel-time calibration, antenna range, multiple shutters.
 
 ## Possible extensions

@@ -8,6 +8,7 @@
 #include "sched_text.h"
 #include "json_out.h"
 #include "shutters.h"
+#include "bootloader_random.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_random.h"
@@ -27,6 +28,7 @@ static const char *const ACTION_CMD[SCHED_ACTION_COUNT] = {
  * versions de developpement, relue une fois au demarrage puis effacee. */
 #define NVS_KEY      "sched_bin"
 #define NVS_KEY_JSON "sched"
+#define NVS_KEY_SEED "sched_seed"   /* graine de la simulation de presence (sched_seed_t, blob de SCHED_SEED_LEN o) */
 
 /* Verrou des horaires. Ordre : on ne prend JAMAIS le verrou des volets en le tenant
  * (shutters_target_kind, shutters_cmd_synced hors verrou), car la restauration appelle sched_import
@@ -46,6 +48,9 @@ static sched_opts_t s_opts = { false, SCHED_JITTER_DEF };
 /* Generation de la liste (SCHED_JSON_GENERATION, sched.h) : tiree au demarrage, avancee par apply(), sous s_mtx. Ne
  * change que sous le verrou des ecrivains aussi (apply n'est appele que par eux) : qui le tient la lit stable. */
 static uint32_t s_gen;
+/* Graine de la simulation de presence (sched_seed_t, sched.h) : propre au boitier et secrete. Ecrite une seule fois,
+ * par load_seed() au debut de sched_start(), avant la tache, le serveur web et MQTT ; ensuite seulement lue. */
+static sched_seed_t s_seed;
 
 /* Jour de la derniere execution, par programme. En RTC_NOINIT : survit a un redemarrage voulu
  * comme a un plantage, donc pas de double ordre si le boitier redemarre juste apres un programme
@@ -205,7 +210,7 @@ static void apply(const sched_prog_t *progs, int n, const sched_opts_t *o) {
     uint32_t last[SCHED_MAX];
     for (int i = 0; i < SCHED_MAX; i++) last[i] = SCHED_NEVER;
     xSemaphoreTake(s_mtx, portMAX_DELAY);
-    sched_carry_last(progs, n, s_progs, s_last, s_n, synced, day, minute, o, last);
+    sched_carry_last(progs, n, s_progs, s_last, s_n, synced, day, minute, o, &s_seed, last);
     memcpy(s_progs, progs, (size_t)n * sizeof(*progs));
     memcpy(s_last, last, sizeof(last));
     s_n = n; s_opts = *o;
@@ -221,9 +226,9 @@ static void task(void *arg) {
             for (int i = 0; i < SCHED_MAX; i++) {
                 sched_prog_t p = { 0 }; int at = 0; bool go = false; uint32_t prev = SCHED_NEVER;
                 xSemaphoreTake(s_mtx, portMAX_DELAY);
-                if (i < s_n && sched_due(&s_progs[i], i, day, wday, minute, &s_opts, s_last[i])) {
+                if (i < s_n && sched_due(&s_progs[i], i, day, wday, minute, &s_opts, &s_seed, s_last[i])) {
                     prev = s_last[i];
-                    s_last[i] = day; p = s_progs[i]; at = sched_minute_for(&p, i, day, &s_opts); go = true;
+                    s_last[i] = day; p = s_progs[i]; at = sched_minute_for(&p, i, day, &s_opts, &s_seed); go = true;
                 }
                 xSemaphoreGive(s_mtx);
                 if (!go) continue;
@@ -254,6 +259,35 @@ static void task(void *arg) {
     }
 }
 
+/* Charge la graine de la simulation de presence (s_seed), ou en tire une neuve si elle est absente ou illisible
+ * (taille fausse, lecture en erreur) : jamais une graine nulle ni commune a tous les boitiers. */
+static void load_seed(void) {
+    nvs_handle_t h;
+    size_t sz = sizeof(s_seed.bytes);
+    if (nvs_open("cfg", NVS_READONLY, &h) == ESP_OK) {
+        bool ok = nvs_get_blob(h, NVS_KEY_SEED, s_seed.bytes, &sz) == ESP_OK && sz == sizeof(s_seed.bytes);
+        nvs_close(h);
+        if (ok) return;
+    }
+    /* Les horaires demarrent avant le Wi-Fi (main.c), et sans radio allumee le generateur materiel n'est que
+     * pseudo-aleatoire (doc ESP-IDF, « Random Number Generation ») : sa source d'entropie interne (bruit de la
+     * reference de l'ADC, sans aucune broche) est allumee le temps du tirage, puis coupee avant que le Wi-Fi, l'ADC
+     * ou l'I2S ne servent. */
+    bootloader_random_enable();
+    esp_fill_random(s_seed.bytes, sizeof(s_seed.bytes));
+    bootloader_random_disable();
+    esp_err_t e = nvs_open("cfg", NVS_READWRITE, &h);
+    if (e == ESP_OK) {
+        e = nvs_set_blob(h, NVS_KEY_SEED, s_seed.bytes, sizeof(s_seed.bytes));
+        if (e == ESP_OK) e = nvs_commit(h);
+        nvs_close(h);
+    }
+    /* Non enregistree, elle sert quand meme jusqu'au prochain demarrage, plutot qu'une graine nulle. Sa valeur n'est
+     * jamais journalisee. */
+    if (e != ESP_OK) ESP_LOGE(TAG, "graine de presence non enregistree (%s) : une autre sera tiree au prochain demarrage", esp_err_to_name(e));
+    else ESP_LOGI(TAG, "graine de presence tiree et enregistree");
+}
+
 void sched_start(void) {
     s_mtx = xSemaphoreCreateMutex();
     s_wr = xSemaphoreCreateMutex();
@@ -261,6 +295,7 @@ void sched_start(void) {
      * plantage plus tard sur un verrou nul. Au demarrage, la memoire ne manque pas en temps normal. */
     configASSERT(s_mtx);
     configASSERT(s_wr);
+    load_seed();   /* avant la tache et avant toute heure du jour calculee (API, MQTT) */
     s_gen = esp_random();   /* pas zero : voir SCHED_JSON_GENERATION (sched.h) */
     if (s_last_magic != LAST_MAGIC) {
         for (int i = 0; i < SCHED_MAX; i++) s_last[i] = SCHED_NEVER;
@@ -329,7 +364,7 @@ size_t sched_status_write(const sched_status_t *s, char *buf, size_t cap) {
         json_out_bool(&j, "varier", p->vary);
         json_out_int(&j, "cible_type", s->kinds[i]);
         if (s->synced && (p->days & (1u << s->wday))) {
-            sched_hhmm(sched_minute_for(p, i, s->day, &s->opts), h);
+            sched_hhmm(sched_minute_for(p, i, s->day, &s->opts, &s->seed), h);
             json_out_str(&j, "aujourdhui", h);
             json_out_bool(&j, "fait", s->last[i] == s->day);
         }
@@ -349,7 +384,7 @@ size_t sched_status_write(const sched_status_t *s, char *buf, size_t cap) {
         snprintf(now, sizeof(now), "%s %s", SCHED_DAY_TXT[s->wday], h);
         json_out_str(&j, "maintenant", now);
         int d = 0, at = 0;
-        int i = sched_next(s->progs, s->n, s->day, s->wday, s->minute, &s->opts, s->last, &d, &at);
+        int i = sched_next(s->progs, s->n, s->day, s->wday, s->minute, &s->opts, &s->seed, s->last, &d, &at);
         if (i >= 0) {
             sched_hhmm(at, h);
             json_out_obj_begin(&j, "prochain");
@@ -377,7 +412,8 @@ char *sched_status_json(void) {
     if (!w) return NULL;
     sched_status_t s = { .progs = w->progs, .last = w->last, .kinds = w->kinds };
     xSemaphoreTake(s_mtx, portMAX_DELAY);
-    s.n = s_n; s.opts = s_opts; s.generation = s_gen; memcpy(w->progs, s_progs, sizeof(w->progs)); memcpy(w->last, s_last, sizeof(w->last));
+    s.n = s_n; s.opts = s_opts; s.seed = s_seed; s.generation = s_gen;
+    memcpy(w->progs, s_progs, sizeof(w->progs)); memcpy(w->last, s_last, sizeof(w->last));
     xSemaphoreGive(s_mtx);
     for (int i = 0; i < s.n; i++) w->kinds[i] = shutters_target_kind(w->progs[i].target);   /* hors du verrou des horaires */
     s.synced = now_local(&s.day, &s.wday, &s.minute);

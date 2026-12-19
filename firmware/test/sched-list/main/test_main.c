@@ -32,6 +32,12 @@ static uint32_t rnd(uint32_t below) {   /* xorshift32, assez pour varier les ent
 }
 static const uint32_t GENERATIONS[] = { 0, 1, 20, 4294967295u };   /* bornes, et toute autre tiree au hasard */
 static uint32_t random_generation(void) { return rnd(2) ? GENERATIONS[rnd(sizeof(GENERATIONS) / sizeof(GENERATIONS[0]))] : rnd(0); }
+/* Une graine de la simulation de presence par liste : l'heure decalee du jour doit etre celle de CETTE graine. */
+static sched_seed_t random_seed(void) {
+    sched_seed_t s;
+    for (int i = 0; i < SCHED_SEED_LEN; i++) s.bytes[i] = (uint8_t)rnd(UINT8_MAX + 1);
+    return s;
+}
 /* Un texte de 1 a max octets : souvent lisible, souvent n'importe quel octet non nul (controles, guillemet, barre
  * oblique inverse, octets UTF-8 et invalides) : tout ce que l'echappement doit traiter comme cJSON. */
 static void random_text(char *out, size_t max) {
@@ -55,6 +61,7 @@ static void random_status(status_case_t *c, int n) {
     memset(c, 0, sizeof(*c));
     c->s = (sched_status_t){ .progs = c->progs, .last = c->last, .kinds = c->kinds, .n = n,
         .opts = { rnd(2), (uint8_t)(SCHED_JITTER_MIN + rnd(SCHED_JITTER_MAX - SCHED_JITTER_MIN + 1)) },
+        .seed = random_seed(),
         .synced = rnd(4) != 0, .day = DAY_FIRST + rnd(DAY_SPAN), .wday = (int)rnd(7), .minute = (int)rnd(SCHED_DAY_MINUTES),
         .generation = random_generation() };
     for (int i = 0; i < n; i++) {

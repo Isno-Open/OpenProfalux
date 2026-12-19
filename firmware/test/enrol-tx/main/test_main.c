@@ -70,6 +70,14 @@ int main(void) {
     tx_params_t out = { .freq_khz = 0, .te_us = TX_TE_MAX_US + 1, .rpt = -1, .rmt = -1 };
     check(enrol_tx_emitted_te(&out, PROFILE_TE_US) == PROFILE_TE_US, "T7 journal : un TE hors plage n'est pas annonce");
 
+    /* T8 : la capture ecoute a la porteuse de la session (calee sur la telecommande), sinon a celle de
+     * la radio. Le cas reel : telecommande a 868,359 MHz, boitier a 868,425, filtre de ~100 kHz. */
+    enrol_tx_clear(&s);
+    check(enrol_tx_listen_khz(&s) == 0, "T8 sans session : ecoute a la porteuse de la radio");
+    enrol_tx_capture(&s, &(enrol_tx_t){ .freq_khz = MEASURED_KHZ, .te_us = 0, .rpt = TXOVR_INHERIT, .rmt = TXOVR_INHERIT });
+    check(enrol_tx_listen_khz(&s) == MEASURED_KHZ, "T8 capture calee : ecoute a la porteuse trouvee");
+    check(enrol_tx_listen_khz(NULL) == 0, "T8 sans session du tout : porteuse de la radio");
+
     printf(g_fail ? "ECHEC : %d test(s)\n" : "Tout passe\n", g_fail);
     return g_fail ? 1 : 0;
 }

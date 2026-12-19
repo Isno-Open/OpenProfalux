@@ -53,8 +53,14 @@ export default defineConfig(({ mode }) => {
     /* Fausses donnees ou vraies routes, fixe a la construction : la branche ecartee (et les fausses donnees avec
        elle) disparait de app.js. Voir src/api/index.ts. */
     define: { __MOCK_DATA__: JSON.stringify(mock) },
-    /* La detection de profil reste ou son banc node la teste (firmware/main/web), declaree dans src/lib. */
-    resolve: { alias: { 'pyramid-detect': `${WEB_DIR}pyramid-detect.js` } },
+    /* La detection de profil reste ou son banc node la teste (firmware/main/web), declaree dans src/lib. Les
+       composants communs aux interfaces ISNO viennent d'isno-ui, sous-module git en ui/shared, par les imports
+       #isno-ui de package.json (lus aussi par TypeScript et Node) : une seule Vue, celle de ui/node_modules, meme si
+       ui/shared a ses propres paquets installes. */
+    resolve: {
+      alias: { 'pyramid-detect': `${WEB_DIR}pyramid-detect.js` },
+      dedupe: ['vue'],
+    },
     server: {
       host: '0.0.0.0',
       fs: { allow: ['..'] },   // profiles.json est lu dans firmware/main/web

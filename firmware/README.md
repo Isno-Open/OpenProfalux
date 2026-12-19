@@ -110,6 +110,9 @@ Onglet **Programmations** : le boîtier ouvre et ferme tout seul, sans Home Assi
 - **Simulation de présence** : quand tu pars, l'heure des programmes à « heure variable » change chaque jour
   au hasard dans l'écart choisi (±20 min par défaut). Les autres gardent leur heure exacte ; la case est
   grisée tant que la simulation est coupée. L'onglet affiche l'heure réelle du jour.
+  Le hasard est propre à chaque boîtier : une graine secrète, tirée au premier démarrage, qui ne sort jamais du
+  boîtier (ni API, ni MQTT, ni sauvegarde). Connaître le firmware et l'heure réglée ne suffit donc pas à prévoir
+  l'heure d'un jour. À la mise à jour qui l'apporte, les heures variables changent une fois.
 - Chaque ordre passe par le même chemin que les boutons : la position et Home Assistant restent à jour. Si la
   radio du volet est occupée, l'ordre est retenté pendant le rattrapage.
 - Rien ne part tant que l'heure n'est pas synchronisée (Internet). Un programme manqué de plus de 2 min
