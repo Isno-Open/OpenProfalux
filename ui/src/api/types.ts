@@ -266,7 +266,7 @@ export interface OtaStatus {
   state: number;
   written: number;
   total: number;
-  msg: string;
+  msg: string;   // echec (OTA_STATE.failed) : sa raison, ou vide ; sinon un mot interne du firmware, jamais affiche
 }
 export interface OtaInstallReply { rebooting: boolean }
 

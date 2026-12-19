@@ -70,25 +70,27 @@ static bool state_busy(ota_state_t s)
  * une URL (tache ota_pull) ecrivent la meme partition : le premier la reserve, les autres sont refuses.
  * Tant que l'envoi tenait l'unique tache du serveur web, celle-ci les mettait en file ; ce n'est plus le
  * cas. Le test et le passage a RECEIVING se font sous le meme verrou : deux demandes simultanees ne
- * peuvent pas reserver toutes les deux. */
+ * peuvent pas reserver toutes les deux.
+ * Le message est vide : l'interface affiche celui d'un echec comme sa raison (« Echec : ... »), celui
+ * d'une mise a jour precedente ou un mot d'attente y passerait pour elle. */
 static bool ota_claim(void)
 {
     xSemaphoreTake(ota_mutex, portMAX_DELAY);
     bool claimed = !state_busy(status.state);
     if (claimed) {
         status.state = OTA_STATE_RECEIVING; status.total_bytes = 0; status.written_bytes = 0;
-        strncpy(status.message, "starting", sizeof(status.message) - 1);
+        status.message[0] = 0;
     }
     xSemaphoreGive(ota_mutex);
     return claimed;
 }
 
-/* Rend la reservation d'une mise a jour qui n'a pas pu demarrer (rien n'a ete ecrit). */
-static void ota_release(const char *why)
+/* Rend la reservation d'une mise a jour qui n'a pas pu demarrer (rien n'a ete ecrit) ; la raison est au
+ * journal, ecrite par l'appelant. */
+static void ota_release(void)
 {
     xSemaphoreTake(ota_mutex, portMAX_DELAY);
     status.state = OTA_STATE_IDLE;
-    strncpy(status.message, why, sizeof(status.message) - 1);
     xSemaphoreGive(ota_mutex);
 }
 
@@ -186,10 +188,10 @@ esp_err_t ota_upload_begin(size_t total_bytes)
     mqtt_cloud_pause();   /* ~25 Ko rendus : sinon l'envoi s'interrompait (voir mqtt_bridge.c) */
     previous_erased();   /* esp_ota_begin efface l'autre partition */
     update_partition = esp_ota_get_next_update_partition(NULL);
-    if (!update_partition) { mqtt_cloud_resume(); ota_release("no partition"); return ESP_FAIL; }
+    if (!update_partition) { ESP_LOGE(TAG, "aucune partition de mise a jour"); mqtt_cloud_resume(); ota_release(); return ESP_FAIL; }
     esp_err_t err = esp_ota_begin(update_partition, total_bytes, &update_handle);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); mqtt_cloud_resume(); ota_release("begin failed");
+        ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); mqtt_cloud_resume(); ota_release();
         /* ESP_ERR_INVALID_STATE est reserve au refus d'ota_claim (« une mise a jour est deja en cours ») :
          * un echec d'esp_ota_begin qui le rendrait ne doit pas se faire passer pour lui. */
         return err == ESP_ERR_INVALID_STATE ? ESP_FAIL : err;
@@ -287,7 +289,7 @@ bool ota_pull_async(const char *url) {
     if (dup && xTaskCreate(ota_pull_task, "ota_pull", OTA_PULL_STACK, dup, OTA_PULL_PRIO, NULL) == pdPASS) return true;
     free(dup);
     ESP_LOGE(TAG, "telechargement non lance : memoire");
-    ota_release("no task");
+    ota_release();
     return false;
 }
 
