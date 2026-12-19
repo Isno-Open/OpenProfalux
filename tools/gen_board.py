@@ -146,7 +146,9 @@ LED_RGB_KIND_DISCRETE = "discrete"
 LED_RGB_KIND_C = {LED_RGB_KIND_DISCRETE: "STATUS_LED_KIND_RGB_DISCRETE"}
 LED_RGB_KIND_NONE_C = "STATUS_LED_KIND_NONE"
 # Les canaux, dans l'ordre des macros engendrees. Chaque canal a SA broche et SA luminosite.
-LED_RGB_CHANNELS = ("red", "green", "blue")
+# Les canaux d'une LED RGB, cles de `led_rgb` dans la declaration de la carte.
+LED_CHANNEL_RED, LED_CHANNEL_GREEN, LED_CHANNEL_BLUE = "red", "green", "blue"
+LED_RGB_CHANNELS = (LED_CHANNEL_RED, LED_CHANNEL_GREEN, LED_CHANNEL_BLUE)
 LED_BRIGHTNESS_MAX_PCT = 100
 
 
@@ -264,6 +266,9 @@ def header(d):
         "#define LED_PIN              %d" % ui.get("led", -1),
         "#define LED_ACTIVE_HIGH      %d" % (1 if ui.get("led_active_high", True) else 0),
         "#define LED_IS_WS2812        %d" % ws2812,
+        "/* Carte ISNO : elle declare `registry_model`, sa cle dans le catalogue ISNO, que seules les cartes",
+        " * de la gamme portent. Condition (avec la partition lchr_boot) du retour au launcher. */",
+        "#define BOARD_IS_ISNO        %d" % (1 if d.get("registry_model") else 0),
         "/* Le bouton de la carte (ui.button), -1 si elle n'en a pas : appui long = retour au launcher. */",
         "#define BTN_PIN              %d" % button_pin(d),
         "#define BTN_PIN_DEBUG_UP     -1",

@@ -146,6 +146,8 @@ export default {
     file.arrayBuffer().then(b => x.send(b));
   }),
   otaRollback: () => post('/api/ota/rollback'),
+  /* Efface la note du launcher, puis le boitier redemarre sur le launcher ISNO (500 ms apres la reponse). */
+  launcherReturn: () => post('/api/launcher/return'),
   /* Attendre la fin d'un redemarrage (45 s au plus) : le boitier repond de nouveau, au repos, et il a redemarre,
      ce que dit son uptime (bootInstant : son instant de demarrage a avance depuis bootBefore, lu avant
      l'installation). Une requete en echec ne suffit pas a le savoir : le navigateur relance de lui-meme une

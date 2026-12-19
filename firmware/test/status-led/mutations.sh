@@ -24,9 +24,10 @@ open(p, "w", encoding="utf-8").write(s.replace(old, new))
 PY
 }
 
-fresh() {   # une copie neuve de firmware/main et de tools/gen_board.py
-  rm -rf "$work/main" "$work/gen_board.py"
+fresh() {   # une copie neuve de firmware/main, de la vue OTA et de tools/gen_board.py
+  rm -rf "$work/main" "$work/ui" "$work/gen_board.py"
   cp -r "$root/firmware/main" "$work/main"
+  mkdir -p "$work/ui/src/views" && cp "$root/ui/src/views/OtaView.vue" "$work/ui/src/views/"
   cp "$root/tools/gen_board.py" "$work/gen_board.py"
 }
 
@@ -35,7 +36,7 @@ bench() {   # le banc sur l'hote, compile sur la copie
   cc -std=gnu11 -Wall -Wextra -I "$work/main" -I "$work" \
      "$here/main/test_main.c" "$work/main/status_led.c" "$work/main/button_hold.c" -o "$work/bench" && "$work/bench" >/dev/null
 }
-wiring() { python3 "$here/check_wiring.py" "$work/main" >/dev/null; }
+wiring() { python3 "$here/check_wiring.py" "$work/main" "$work/ui" >/dev/null; }
 header() { python3 "$here/check_board_header.py" "$work/gen_board.py" >/dev/null; }
 
 # expect_fail <description> <controle> : le controle doit echouer sur la copie mutee.
@@ -67,7 +68,7 @@ fresh; mutate "$work/main/main.c" "    status_led_init();
 expect_fail "LED prise tard (le rouge de R92 reste au demarrage)" wiring
 
 # Broche oubliee, dans la generation puis dans le pilote.
-fresh; mutate "$work/gen_board.py" '% (c.upper(), pins[c]) for c in LED_RGB_CHANNELS]' '% (c.upper(), pins[c] if c != "green" else -1) for c in LED_RGB_CHANNELS]'
+fresh; mutate "$work/gen_board.py" '% (c.upper(), pins[c]) for c in LED_RGB_CHANNELS]' '% (c.upper(), pins[c] if c != LED_CHANNEL_GREEN else -1) for c in LED_RGB_CHANNELS]'
 expect_fail "canal vert engendre sans sa broche" header
 fresh; mutate "$work/gen_board.py" '    if len(set(pins.values())) != len(LED_RGB_CHANNELS):' '    if False:'
 expect_fail "deux canaux sur la meme broche acceptes" header
@@ -92,8 +93,12 @@ fresh; mutate "$work/main/main.c" "    launcher_return_start();" "    (void)0;"
 expect_fail "bouton jamais ecoute" wiring
 fresh; mutate "$work/main/launcher_return.c" "    esp_err_t err = esp_partition_erase_range(note, 0, note->size);" "    esp_err_t err = ESP_OK;"
 expect_fail "redemarrage sans effacer la note du launcher" wiring
-fresh; mutate "$work/main/launcher_return.c" "    if (note == NULL) {" "    if (false) {"
+fresh; mutate "$work/main/launcher_return.c" "    if (!launcher_return_available()) {" "    if (false) {"
 expect_fail "ecoute du bouton sans launcher" wiring
+fresh; mutate "$work/main/launcher_return.c" "    if (note == NULL) {" "    if (false) {"
+expect_fail "effacement tente sans note du launcher" wiring
+fresh; mutate "$work/main/launcher_return.c" "#if BOARD_IS_ISNO" "#if 1"
+expect_fail "launcher cherche sur une carte qui ne se declare pas ISNO" wiring
 fresh; mutate "$work/main/launcher_return.c" "        status_led_set_return(led_for(st));" "        (void)0;"
 expect_fail "appui long non montre par la tache du bouton" wiring
 fresh; mutate "$work/main/status_led.c" "    if (ret == STATUS_RETURN_ACCEPTED) {" "    if (false) {"
@@ -117,5 +122,28 @@ fresh; mutate "$work/main/launcher_return.c" "        } else if (st == BUTTON_HO
 expect_fail "tache : redemarrage des la fin des 3 s" wiring
 fresh; mutate "$work/main/launcher_return.c" "(esp_partition_subtype_t)LAUNCHER_BOOT_NOTE_SUBTYPE, NULL);" "ESP_PARTITION_SUBTYPE_ANY, NULL);"
 expect_fail "note cherchee sans son sous-type (premiere partition de donnees venue)" wiring
+
+# Le retour au launcher par la page web.
+fresh; mutate "$work/main/web_ui.c" "    if (s_launcher)
+        reg(s, \"/api/launcher/return\", HTTP_POST, h_launcher_return);" "    reg(s, \"/api/launcher/return\", HTTP_POST, h_launcher_return);"
+expect_fail "page : route ouverte sans lchr_boot" wiring
+fresh; mutate "$work/main/web_ui.c" "rb.previous, s_launcher ? 1 : 0);" "rb.previous, 1);"
+expect_fail "page : launcher annonce a l'interface sans lchr_boot" wiring
+fresh; mutate "$work/ui/src/views/OtaView.vue" "isFlagOn(status.value?.launcher, false)" "isFlagOn(status.value?.launcher, true)"
+expect_fail "page : bouton montre quand le statut ne dit rien du launcher" wiring
+fresh; mutate "$work/ui/src/views/OtaView.vue" '<template v-if="hasLauncher">' '<template v-if="true">'
+expect_fail "page : bouton montre sans lchr_boot" wiring
+fresh; mutate "$work/main/web_ui.c" "    if (!launcher_return_erase()) {" "    if (false) {"
+expect_fail "page : appel de la fonction commune retire (redemarrage sans effacement)" wiring
+fresh; mutate "$work/main/web_ui.c" "    if (!launcher_return_erase()) {" "    if (esp_partition_erase_range(esp_partition_find_first(ESP_PARTITION_TYPE_DATA, LAUNCHER_BOOT_NOTE_SUBTYPE, NULL), 0, 4096) != ESP_OK) {"
+expect_fail "page : effacement recopie au lieu de la fonction commune" wiring
+fresh; mutate "$work/main/web_ui.c" "    httpd_resp_sendstr(r, \"{\\\"ok\\\":1}\");
+    vTaskDelay(pdMS_TO_TICKS(LAUNCHER_RETURN_RESTART_MS));
+    esp_restart();" "    esp_restart();
+    httpd_resp_sendstr(r, \"{\\\"ok\\\":1}\");"
+expect_fail "page : redemarrage avant la reponse" wiring
+fresh; mutate "$work/main/web_ui.c" "    vTaskDelay(pdMS_TO_TICKS(LAUNCHER_RETURN_RESTART_MS));
+    esp_restart();" "    esp_restart();"
+expect_fail "page : redemarrage sans laisser partir la reponse" wiring
 
 exit $fail

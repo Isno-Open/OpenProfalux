@@ -72,6 +72,9 @@ const rollbackInfo = computed<Message | null>(() => {
 });
 const cancelled = computed(() => (status.value?.annulee && status.value.annulee_auto ? status.value.annulee : ''));
 const canRollback = computed(() => !status.value || isFlagOn(status.value.rb_possible, true));
+/* Retour au launcher ISNO : seulement sur une carte ISNO avec son launcher, ce que le boitier dit lui-meme. Absent
+   (firmware d'avant, ou statut pas encore lu) = pas de bouton. */
+const hasLauncher = computed(() => isFlagOn(status.value?.launcher, false));
 
 async function checkLatest(): Promise<void> {
   checking.value = true;
@@ -133,6 +136,16 @@ async function rollback(): Promise<void> {
   try { await waitAndReload(`Retour à la version ${status.value?.precedente || 'précédente'} : redémarrage, reconnexion…`, bootBefore); }
   catch (e) { outcome.value = { tone: TONE.danger, text: `Échec : ${e}.` }; }
 }
+/* Le boitier repond, puis redemarre sur le launcher : cette page ne reviendra pas, celle du launcher la remplace. */
+async function returnToLauncher(): Promise<void> {
+  confirm.value = OTA_CONFIRM.none;
+  try {
+    await api.launcherReturn();
+    outcome.value = { tone: TONE.ok, text: 'Le boîtier redémarre sur le launcher ISNO. Cette page ne répondra plus : ouvre celle du launcher.' };
+  } catch (e) {
+    outcome.value = { tone: TONE.danger, text: `Échec${typeof e === 'string' ? ` : ${e}` : ''}. Le boîtier reste sur OpenProfalux.` };
+  }
+}
 async function toggleAuto(on: boolean): Promise<void> {
   const r = await api.saveConfig({ update_auto: on }).catch(() => null);
   if (r && r.ok) toast(on ? 'Vérification automatique activée' : 'Vérification automatique désactivée');
@@ -177,6 +190,17 @@ function onFileChosen(f: File | null): void { file.value = f; confirm.value = OT
       <OpStatline v-if="confirm === OTA_CONFIRM.rollback" :tone="TONE.warning">{{ status?.precedente ? `Revenir à la version ${status.precedente} et redémarrer ?` : 'Revenir à la version précédente et redémarrer ?' }}
         <OpButton small :variant="BUTTON.danger" @click="rollback">Revenir</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">Annuler</OpButton></OpStatline>
       <p v-if="!canRollback" class="hint">Pas de version précédente valide sur ce boîtier : rien vers quoi revenir (première installation, ou mise à jour annulée).</p>
+
+      <template v-if="hasLauncher">
+        <h3 class="section-title">Launcher ISNO</h3>
+        <div class="row">
+          <OpButton class="launcher-return" :disabled="!!progress" @click="confirm = OTA_CONFIRM.launcher">Revenir au launcher</OpButton>
+        </div>
+        <OpStatline v-if="confirm === OTA_CONFIRM.launcher" class="launcher-confirm" :tone="TONE.warning">Le boîtier va <b>redémarrer sur le launcher ISNO</b>.
+          OpenProfalux reste installé, avec tous ses réglages : tu pourras le relancer depuis la page du launcher.
+          <OpButton small :variant="BUTTON.primary" class="launcher-confirm-go" @click="returnToLauncher">Confirmer</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">Annuler</OpButton></OpStatline>
+        <p class="hint">Même geste que 3 s d'appui sur le bouton de la carte.</p>
+      </template>
 
       <div v-if="progress" class="progress"><OpProgress :value="progress.value" label="Mise à jour" /><span class="hint">{{ progress.text }}</span></div>
       <OpStatline v-if="outcome" :tone="outcome.tone">{{ outcome.text }}</OpStatline>

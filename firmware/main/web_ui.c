@@ -47,6 +47,7 @@
 #include "esp_mac.h"         /* chip-id (MAC eFuse) : cle stable qui survit au flash */
 #include "cfg_store.h"       /* place des volets en NVS */
 #include "req_guard.h"       /* envois venus d'un autre site (CSRF) */
+#include "launcher_return.h" /* retour au launcher ISNO (carte ISNO avec lchr_boot seulement) */
 #include <inttypes.h>
 
 #ifndef MIN
@@ -1019,6 +1020,11 @@ static esp_err_t h_ota_check(httpd_req_t *r) {
     char out[48]; snprintf(out, sizeof(out), "{\"ok\":1,\"checks\":%u}", (unsigned)ota_check_count());
     return httpd_resp_sendstr(r, out);
 }
+/* ── Retour au launcher ISNO depuis la page ──
+ * Lu UNE fois au demarrage du serveur (launcher_return_available : carte ISNO ET partition
+ * lchr_boot) : la meme valeur decide si la route existe et ce que /api/ota/status annonce a
+ * l'interface. Sans launcher, ni bouton dans la page ni route (404). */
+static bool s_launcher;
 static esp_err_t h_ota_status(httpd_req_t *r) {
     ota_status_t st; ota_get_status(&st);
     ota_rb_info_t rb; ota_rb_info(&rb);
@@ -1030,12 +1036,12 @@ static esp_err_t h_ota_status(httpd_req_t *r) {
     snprintf(out, sizeof(out), "{\"state\":%d,\"total\":%u,\"written\":%u,\"msg\":\"%s\",\"version\":\"%s\",\"target\":\"" TARGET_NAME "\","
              "\"latest\":\"%s\",\"latest_url\":\"%s\",\"checks\":%u,\"checking\":%d,\"check_waiting\":%d,"
              "\"img\":\"%s\",\"rb_auto\":%d,\"annulee\":\"%s\",\"annulee_auto\":%d,"
-             "\"rb_possible\":%d,\"precedente\":\"%s\"}",
+             "\"rb_possible\":%d,\"precedente\":\"%s\",\"launcher\":%d}",
              st.state, (unsigned)st.total_bytes, (unsigned)st.written_bytes, st.message, st.active_version,
              ota_latest_version(), ota_latest_url(), (unsigned)ota_check_count(),
              shutters_update_checking() ? 1 : 0, shutters_update_waiting() ? 1 : 0,
              rb.on_trial ? "essai" : "validee", rb.rb_auto, rb.discarded, rb.discarded_auto ? 1 : 0,
-             rb.rb_possible ? 1 : 0, rb.previous);
+             rb.rb_possible ? 1 : 0, rb.previous, s_launcher ? 1 : 0);
     httpd_resp_set_type(r, "application/json");
     httpd_resp_sendstr(r, out);
     return ESP_OK;
@@ -1160,6 +1166,30 @@ static esp_err_t h_ota_rollback(httpd_req_t *r) {
     httpd_resp_sendstr(r, "{\"ok\":1}");
     vTaskDelay(pdMS_TO_TICKS(300));
     ota_rollback();   /* esp_ota_mark_app_invalid_rollback_and_reboot : reboote, ou echoue si pas d'image precedente valide */
+    return ESP_OK;
+}
+
+/* ── Retour au launcher ISNO depuis la page : voir s_launcher, plus haut. ── */
+/* Delai entre la reponse et le redemarrage : la reponse doit partir avant que le Wi-Fi tombe. */
+#define LAUNCHER_RETURN_RESTART_MS 500
+
+/* POST /api/launcher/return : efface la note (launcher_return_erase, la meme fonction que l'appui
+ * long sur le bouton), repond, puis redemarre. Le firmware, son emplacement et ses reglages ne
+ * bougent pas : le client le relance depuis la page du launcher. */
+static esp_err_t h_launcher_return(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    /* Une mise a jour en cours se finirait coupee : on la laisse finir. */
+    if (ota_busy()) {
+        httpd_resp_set_status(r, "409 Conflict");
+        return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"Une mise à jour est en cours : réessaie quand elle est finie.\"}");
+    }
+    if (!launcher_return_erase()) {
+        httpd_resp_set_status(r, "500 Internal Server Error");
+        return httpd_resp_sendstr(r, "{\"ok\":0,\"err\":\"Note du launcher non effacée : le boîtier reste sur OpenProfalux.\"}");
+    }
+    httpd_resp_sendstr(r, "{\"ok\":1}");
+    vTaskDelay(pdMS_TO_TICKS(LAUNCHER_RETURN_RESTART_MS));
+    esp_restart();
     return ESP_OK;
 }
 
@@ -2238,6 +2268,9 @@ void web_ui_start(void) {
     reg(s, "/api/ota/check",    HTTP_POST, h_ota_check);
     reg(s, "/api/ota/upload",   HTTP_POST, h_ota_upload);
     reg(s, "/api/ota/rollback", HTTP_POST, h_ota_rollback);
+    s_launcher = launcher_return_available();
+    if (s_launcher)
+        reg(s, "/api/launcher/return", HTTP_POST, h_launcher_return);
     reg(s, "/api/sched",        HTTP_GET,  h_sched_get);
     reg(s, "/api/sched",        HTTP_POST, h_sched_post);
     reg(s, "/api/ota/pull",     HTTP_POST, h_ota_pull);

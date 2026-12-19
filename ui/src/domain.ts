@@ -144,7 +144,7 @@ export type CheckPhase = ValueOf<typeof CHECK_PHASE>;
 /* Sources d'une mise a jour, et confirmations de l'ecran OTA. */
 export const OTA_SOURCE = { github: 'github', file: 'file' } as const;
 export type OtaSource = ValueOf<typeof OTA_SOURCE>;
-export const OTA_CONFIRM = { none: '', github: 'github', file: 'file', rollback: 'rollback' } as const;
+export const OTA_CONFIRM = { none: '', github: 'github', file: 'file', rollback: 'rollback', launcher: 'launcher' } as const;
 export type OtaConfirm = ValueOf<typeof OTA_CONFIRM>;
 
 /* Cle du theme choisi dans le navigateur (THEME, attribut data-theme ; lue aussi par index.html). */

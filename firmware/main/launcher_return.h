@@ -24,6 +24,20 @@
  * qu'il tire la broche a la masse (isno-launcher, board_button.h). */
 #define BUTTON_PRESSED_LEVEL 0
 
+#include <stdbool.h>
+
+/* La carte est-elle une carte ISNO avec son launcher ? Les deux, a l'execution : la carte se
+ * declare ISNO (`registry_model`, BOARD_IS_ISNO engendre) ET la partition `lchr_boot` existe.
+ * Seul critere du retour au launcher, par le bouton comme par la page web : ailleurs (ATOM Lite,
+ * carte flashee par USB), ni geste, ni bouton dans la page, ni route. */
+bool launcher_return_available(void);
+
+/* Efface la note du launcher : au prochain demarrage, le chargeur lance le launcher. La SEULE
+ * fonction qui le fait, pour le bouton comme pour la page. Rend faux si la carte n'a pas de
+ * launcher ou si l'effacement a echoue (note intacte : redemarrer relancerait OpenProfalux). Ne
+ * redemarre pas : c'est a l'appelant de le faire, au bon moment (bouton relache, reponse partie). */
+bool launcher_return_erase(void);
+
 /* Ecoute le bouton declare, si la carte en a un ET si le launcher est la. A appeler apres
  * status_led_start : l'appui long se voit sur la LED. */
 void launcher_return_start(void);
