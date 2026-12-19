@@ -224,6 +224,7 @@ static volatile bool  s_lactive;
 /* ── Capture télécommande pour enrôlement PFX (appui télécommande -> serial -> identité) ── */
 static volatile bool     s_pcap_active, s_pcap_done;
 static volatile int      s_pcap_rc, s_pcap_new, s_pcap_model;
+static volatile uint32_t s_pcap_khz;   /* porteuse d'ecoute de la capture (enrol_tx_listen_khz), 0 = celle de la radio */
 static volatile uint32_t s_pcap_remote;
 
 static uint32_t bits_lsb(const char *b, int from, int len) {
@@ -1454,8 +1455,13 @@ static enrol_gate_t s_egate;
 static void pfx_capture_task(void *arg) {
     (void)arg;
     char bits[SH_BITS_LEN];
-    ESP_LOGW(TAG, "PFX CAPTURE: ecoute RX 15s (appuie sur la telecommande)...");
-    int n = radio_listen_confirmed(15000, bits, SH_BITS_LEN, false);   /* 15 s pour appuyer ; seul le serial sert */
+    ESP_LOGW(TAG, "PFX CAPTURE: ecoute RX 15s a %u kHz (0 = porteuse de la radio), appuie sur la telecommande...", (unsigned)s_pcap_khz);
+    /* Ecoute a la porteuse de la session (calee sur la telecommande), sur la radio dont la bande la
+     * contient ; sans porteuse de session, sur celle du boitier, comme avant. */
+    uint32_t khz = s_pcap_khz;
+    int idx = khz ? cc1101_radio_for_khz(khz) : -1;
+    int n = idx >= 0 ? radio_listen_confirmed_on_freq(idx, khz, 15000, bits, SH_BITS_LEN, false)
+                     : radio_listen_confirmed(15000, bits, SH_BITS_LEN, false);   /* 15 s pour appuyer ; seul le serial sert */
     ESP_LOGW(TAG, "PFX CAPTURE: radio_listen_confirmed -> n=%d bits", n);
     if (n >= 64) {
         uint32_t rem = bits_lsb(bits, 32, 28);                 /* serial de la télécommande */
@@ -1511,6 +1517,7 @@ static esp_err_t h_pfx_capture(httpd_req_t *r) {
     /* Reglages du profil (facultatifs) : memorises pour la fiche, et poses pour l'apprentissage. */
     enrol_tx_t request = enrol_tx_request(j);
     enrol_tx_capture(&s_enrol_tx, &request);
+    s_pcap_khz = enrol_tx_listen_khz(&s_enrol_tx);
     strlcpy(s_enrol_marque, jstr(j, "marque") ?: "", SH_ID_LEN);
     enrol_tx_apply();
     cJSON_Delete(j);

@@ -23,3 +23,6 @@ tx_params_t enrol_tx_params(const enrol_tx_t *s) {
 uint32_t enrol_tx_emitted_te(const tx_params_t *p, uint32_t radio_te) {
     return p && tx_te_accepted(p->te_us) ? p->te_us : radio_te;
 }
+uint32_t enrol_tx_listen_khz(const enrol_tx_t *s) {
+    return s ? s->freq_khz : 0;
+}

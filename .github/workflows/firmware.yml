@@ -358,6 +358,19 @@ jobs:
              -o enrol_tx_host_test
           ./enrol_tx_host_test
 
+      # Le banc ne voit pas web_ui.c : ce controle verifie que la capture ecoute a la porteuse calee, et
+      # chaque temoin retire l'appel pour exiger l'echec.
+      - name: La capture ecoute a la porteuse de la session (cablage + temoins)
+        working-directory: firmware/test/enrol-tx
+        run: |
+          python3 check_wiring.py
+          mut=$(mktemp -d); cp -r ../../main/. "$mut"
+          sed -i 's/s_pcap_khz = enrol_tx_listen_khz(&s_enrol_tx);//' "$mut/web_ui.c"
+          if python3 check_wiring.py "$mut"; then echo "le controle n'a pas vu la porteuse oubliee"; exit 1; fi
+          mut2=$(mktemp -d); cp -r ../../main/. "$mut2"
+          sed -i 's/radio_listen_confirmed_on_freq(idx, khz,/radio_listen_confirmed_on_freq(idx, 0,/' "$mut2/web_ui.c"
+          if python3 check_wiring.py "$mut2"; then echo "le controle n'a pas vu l'ecoute a la porteuse du boitier"; exit 1; fi
+
   # L'ecran d'enrolement dans un vrai navigateur, sans boitier (issue #159) : les reglages saisis dans le
   # panneau avance doivent etre ceux que le boitier emet, apres une capture ratee comme apres un changement
   # d'onglet. Le temoin rejoue les memes gestes sur l'interface 0.2.16 et EXIGE l'echec : un banc qui ne
