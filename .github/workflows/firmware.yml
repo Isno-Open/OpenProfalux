@@ -74,6 +74,26 @@ jobs:
       # Un boitier publie derriere un reverse-proxy sortait dans un moteur de recherche (2026-12-09).
       - name: Interface hors des moteurs de recherche (web_ui.c)
         run: python3 tools/check_noindex.py
+      # La declaration de la Super appartient a isno-launcher, prive : boards/isno-super.json en est une
+      # COPIE, qui ne doit pas diverger (la 0.2.21 pilotait sa LED a l'envers et croyait GPIO47/48 libres).
+      # Chaque temoin injecte une divergence dans une copie temporaire et EXIGE le refus.
+      - name: Copie de la declaration de la Super conforme au launcher, et ses temoins
+        run: |
+          python3 tools/check_board_copy.py
+          temoin() {
+            t=$(mktemp -d); mkdir -p "$t/boards" "$t/tools"
+            cp boards/isno-super.json "$t/boards/"; cp tools/board_copies.json "$t/tools/"
+            python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); exec(sys.argv[2]); json.dump(d,open(p,'w'),indent=2)" "$t/boards/isno-super.json" "$2"
+            if python3 tools/check_board_copy.py --root "$t"; then echo "::error::divergence non vue : $1"; exit 1; fi
+          }
+          temoin "LED pilotee a l'envers"          "d['ui']['led_active_high'] = True"
+          temoin "canal vert de la LED retire"      "del d['ui']['led_rgb']['green']"
+          temoin "luminosite du bleu changee"       "d['ui']['led_brightness_pct']['blue'] = 8"
+          temoin "GPIO47 redeclaree libre"          "d['spare']['b'] = 47"
+          temoin "puissance 433 relevee a 10 dBm"   "d['bands_allowed_khz'][0]['max_dbm'] = 10"
+          temoin "cle en plus"                      "d['ap_slug'] = 'Super'"
+          temoin "commentaire de la LED change"     "d['_ui'][0] = 'autre'"
+          temoin "element securise retire"         "del d['secure_element']"
 
   # L'interface web (ui/, Vue 3, TypeScript et Vite) : types verifies, construite une fois, puis embarquee par
   # chaque carte. Node fige (meme version que l'image de tools/build_ui.sh), paquets figes par
