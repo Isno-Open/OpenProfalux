@@ -33,3 +33,7 @@ tx_params_t enrol_tx_params(const enrol_tx_t *s);
 /* TE reellement emis avec ces reglages, pour le journal : celui de la session, sinon celui de la radio.
  * radio_tx_device restaure le TE de la radio apres l'emission, le relire affichait toujours le defaut. */
 uint32_t enrol_tx_emitted_te(const tx_params_t *p, uint32_t radio_te);
+/* La porteuse ou la CAPTURE ecoute : celle de la session (calee par « Caler sur ma telecommande » ou
+ * saisie), sinon 0 = la porteuse de la radio. Le filtre de reception fait ~100 kHz : une telecommande a
+ * 868,359 MHz n'est pas entendue par un boitier qui ecoute a 868,425, alors que le calage l'a trouvee. */
+uint32_t enrol_tx_listen_khz(const enrol_tx_t *s);
