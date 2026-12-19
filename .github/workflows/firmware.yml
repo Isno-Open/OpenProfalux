@@ -74,6 +74,26 @@ jobs:
       # Un boitier publie derriere un reverse-proxy sortait dans un moteur de recherche (2026-12-09).
       - name: Interface hors des moteurs de recherche (web_ui.c)
         run: python3 tools/check_noindex.py
+      # La declaration de la Super appartient a isno-launcher, prive : boards/isno-super.json en est une
+      # COPIE, qui ne doit pas diverger (la 0.2.21 pilotait sa LED a l'envers et croyait GPIO47/48 libres).
+      # Chaque temoin injecte une divergence dans une copie temporaire et EXIGE le refus.
+      - name: Copie de la declaration de la Super conforme au launcher, et ses temoins
+        run: |
+          python3 tools/check_board_copy.py
+          expect_refused() {
+            t=$(mktemp -d); mkdir -p "$t/boards" "$t/tools"
+            cp boards/isno-super.json "$t/boards/"; cp tools/board_copies.json "$t/tools/"
+            python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); exec(sys.argv[2]); json.dump(d,open(p,'w'),indent=2)" "$t/boards/isno-super.json" "$2"
+            if python3 tools/check_board_copy.py --root "$t"; then echo "::error::divergence non vue : $1"; exit 1; fi
+          }
+          expect_refused "LED pilotee a l'envers"          "d['ui']['led_active_high'] = True"
+          expect_refused "canal vert de la LED retire"      "del d['ui']['led_rgb']['green']"
+          expect_refused "luminosite du bleu changee"       "d['ui']['led_brightness_pct']['blue'] = 8"
+          expect_refused "GPIO47 redeclaree libre"          "d['spare']['b'] = 47"
+          expect_refused "puissance 433 relevee a 10 dBm"   "d['bands_allowed_khz'][0]['max_dbm'] = 10"
+          expect_refused "cle en plus"                      "d['ap_slug'] = 'Super'"
+          expect_refused "commentaire de la LED change"     "d['_ui'][0] = 'autre'"
+          expect_refused "element securise retire"         "del d['secure_element']"
 
   # L'interface web (ui/, Vue 3, TypeScript et Vite) : types verifies, construite une fois, puis embarquee par
   # chaque carte. Node fige (meme version que l'image de tools/build_ui.sh), paquets figes par
@@ -237,6 +257,35 @@ jobs:
               idf.py build
               ./build/launcher_wifi_host_test.elf
             "
+
+  # La LED d'etat (status_led.c) : la couleur suit le lien reseau, avec la polarite et la luminosite
+  # declarees par la carte. Le banc lit board_pins.h engendre depuis la Super (anode commune). Les
+  # deux controles prouvent que le generateur rend la declaration et que le Wi-Fi APPELLE le pilote ;
+  # mutations.sh injecte polarite inversee, etat fige et broche oubliee, et exige chaque echec.
+  banc-status-led:
+    name: Banc de test de la LED d'etat
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: status_led (gcc + AddressSanitizer + UndefinedBehaviorSanitizer)
+        working-directory: firmware/test/status-led
+        run: |
+          python3 ../../../tools/gen_board.py ../../../boards/isno-super.json board_pins.h
+          cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g \
+             -I ../../main -I . main/test_main.c ../../main/status_led.c \
+             -o status_led_host_test
+          ./status_led_host_test
+
+      - name: LED engendree depuis chaque carte, et cablage au Wi-Fi
+        working-directory: firmware/test/status-led
+        run: |
+          python3 check_board_header.py
+          python3 check_wiring.py
+
+      - name: Temoins de mutation (polarite, etat fige, broche oubliee, bouton, appel retire)
+        run: firmware/test/status-led/mutations.sh
 
   # L'alerte pile des telecommandes (remote_battery.c) : decision a partir du bit VLOW.
   # Pure, un simple gcc suffit.

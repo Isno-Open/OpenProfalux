@@ -76,6 +76,8 @@ idf_component_register(
         "remote_battery.c"
         "cfg_store.c"
         "launcher_wifi.c"
+        "status_led.c"
+        "status_led_target.c"
         "cfg_model.c"
         "keeloq.c"
         "keeloq_decode.c"
@@ -133,6 +135,7 @@ idf_component_register(
         esp_driver_spi
         esp_driver_gpio
         esp_driver_rmt
+        esp_driver_ledc   # LED d'etat RGB (status_led_target.c)
         esp_http_server
         app_update
         esp_https_ota

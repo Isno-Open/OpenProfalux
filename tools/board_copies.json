@@ -1,0 +1,47 @@
+{
+  "_comment": [
+    "Les copies de declarations de cartes dont la source de verite vit dans un depot prive, avec",
+    "l'empreinte de leur reference. Lu par tools/check_board_copy.py, ecrit par son --update :",
+    "ne pas retoucher a la main (le mode --online le verrait)."
+  ],
+  "copies": [
+    {
+      "copy": "boards/isno-super.json",
+      "source": {
+        "repo": "Isno-Open/isno-launcher",
+        "path": "boards/isno-super.json",
+        "commit": "1683796ed9f9254f88789c1954ff7c881297498b",
+        "sha256": "aaee385a50f3cf64bb31e201213af3a6418fff552956a0e9722e964568cb5c7f"
+      },
+      "local_keys": [
+        "_comment"
+      ],
+      "keys": {
+        "id": "58e2371d9af07f64fd2c6ae2a1d6a667b59297bc4d9b03fcf2a17d202e93658f",
+        "name": "35a30e4c70e631ed0338e13933f46fb087cba913aa9ab87aeb9df39dffc08c04",
+        "registry_model": "58e2371d9af07f64fd2c6ae2a1d6a667b59297bc4d9b03fcf2a17d202e93658f",
+        "internal_dir": "c1913761ff381cd32b75803c94f8277ec4b6c1a8b7dc162231fb5604c13415c9",
+        "mcu": "2cf2ef4576cd9f1b057865d62804e656eba5f63f64835db85370b08c48c1d236",
+        "pio_board": "5b4514b88a3aeef05eb6ca048bb260528c8c7c8d9914033c95fbec9f8b046135",
+        "module": "1f30b37dd9d220e861d40640441952a0a460c0b3701a8b64b1930b0f05e1741b",
+        "flash_mb": "2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3",
+        "psram": "fcbcf165908dd18a9e49f7ff27810176db8e9f63b4352213741664245224f8aa",
+        "partitions": "b639191f4842438d27e60010a39e06a9b35a5a2943adb2965fe66739e696217a",
+        "partitions_large": "512f13328f42ecf5d3351c95a765dde3263423fd139fc8d8af95e22ec48f897f",
+        "radios": "f7785bd3e50ac42a97091048d8d7ec6e81c29ba5ebdd0334e8c89911477ac243",
+        "secure_element": "42e3149d5463b4dbab622d8a9d8d7df1ef6b294a4b2d581414f181cc2ab6f646",
+        "i2c": "bb2d753df1541b689b393a8ca82946de1379380453a930226c0e0bb8530deb9e",
+        "uart": "830136160cc6bdb1984a33232977232091458ac646c10c94c926add37325b782",
+        "usb": "bf32ff413166ee25ed0a5e158a3d11c0f1372504b9575a1fbc0fc0c19d697d7f",
+        "mikrobus": "e7def35c74989dd0064fe08559250466f87ff8462206a7746cd9879ea55dc223",
+        "_ui": "4a16a247dbcb63e97938e2846c87b72772be3c6e4494435e9b4f86e54df5b752",
+        "ui": "b953273b4bd21552cc34f682497bc19acae25329c718743a5b04cdec189dd116",
+        "_spare": "c68cea5377e6986b1271d7f9995766092ffe392a99f7613be10b75efd967dfc1",
+        "spare": "2d1a05e024cb89c26070dfe17f9f3e2fadd111a68b920eace0b7198a9976dbdc",
+        "_region": "145f197d8416d15e79161993a36d695967149dc32523814c7fe7063f6d35f93d",
+        "region": "4443ec7de0711b82ed59c1d949433aaed9c646c47974d8920690b0b4976b5d2a",
+        "bands_allowed_khz": "c1d94717bbeb72bb233b138db1c161bd67063fd9b026a99ab31c045e757fda2b"
+      }
+    }
+  ]
+}

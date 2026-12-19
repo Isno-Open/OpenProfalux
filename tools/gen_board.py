@@ -137,6 +137,70 @@ def radio_table_lines(d, primary, bands):
     return L
 
 
+# ── LED d'etat RGB (ui.led_rgb), meme declaration que isno-launcher ──
+# `led_rgb_kind` dit comment elle se pilote. Seule la sorte « discrete » (trois broches, une par
+# couleur) est connue : une autre (WS2812 adressable) demanderait un autre pilote, refusee ici
+# plutot que pilotee de travers. Les noms sont des valeurs de la declaration, pas des identifiants.
+LED_RGB_KIND_DISCRETE = "discrete"
+# Le nom C de chaque sorte, tel que status_led.h l'enumere.
+LED_RGB_KIND_C = {LED_RGB_KIND_DISCRETE: "STATUS_LED_KIND_RGB_DISCRETE"}
+LED_RGB_KIND_NONE_C = "STATUS_LED_KIND_NONE"
+# Les canaux, dans l'ordre des macros engendrees. Chaque canal a SA broche et SA luminosite.
+# Les canaux d'une LED RGB, cles de `led_rgb` dans la declaration de la carte.
+LED_CHANNEL_RED, LED_CHANNEL_GREEN, LED_CHANNEL_BLUE = "red", "green", "blue"
+LED_RGB_CHANNELS = (LED_CHANNEL_RED, LED_CHANNEL_GREEN, LED_CHANNEL_BLUE)
+LED_BRIGHTNESS_MAX_PCT = 100
+
+
+def led_rgb_lines(d):
+    """La LED RGB d'etat, si la carte en declare une (ui.led_rgb). Sans elle, la sorte vaut
+    STATUS_LED_KIND_NONE et les broches -1 : le firmware ne pilote aucune LED d'etat, comme
+    avant. Une declaration incomplete est REFUSEE : une broche oubliee laisserait une couleur
+    eteinte sans le dire, une luminosite absente n'a pas de valeur par defaut honnete."""
+    ui = d.get("ui", {})
+    rgb = ui.get("led_rgb")
+    if rgb is None:
+        for k in ("led_rgb_kind", "led_brightness_pct"):
+            if k in ui:
+                raise SystemExit("ui.%s declare sans ui.led_rgb dans %s" % (k, d["id"]))
+        L = ["", "/* Pas de LED RGB d'etat declaree (ui.led_rgb) : aucune n'est pilotee. */",
+             "#define LED_RGB_KIND         %s" % LED_RGB_KIND_NONE_C]
+        L += ["#define LED_PIN_%-13s -1" % c.upper() for c in LED_RGB_CHANNELS]
+        L += ["#define LED_BRIGHTNESS_%-6s 0" % ("%s_PCT" % c.upper()) for c in LED_RGB_CHANNELS]
+        return L
+    kind = ui.get("led_rgb_kind")
+    if kind not in LED_RGB_KIND_C:
+        raise SystemExit("ui.led_rgb_kind %r inconnu dans %s (attendu %s)"
+                         % (kind, d["id"], "|".join(LED_RGB_KIND_C)))
+    pct = ui.get("led_brightness_pct")
+    if not isinstance(pct, dict):
+        raise SystemExit("ui.led_brightness_pct absent dans %s : la luminosite de chaque canal se declare" % d["id"])
+    if set(rgb) != set(LED_RGB_CHANNELS) or set(pct) != set(LED_RGB_CHANNELS):
+        raise SystemExit("ui.led_rgb et ui.led_brightness_pct de %s doivent porter exactement %s"
+                         % (d["id"], ", ".join(LED_RGB_CHANNELS)))
+    pins = {}
+    for c in LED_RGB_CHANNELS:
+        p, b = rgb[c], pct[c]
+        if not isinstance(p, int) or isinstance(p, bool) or p < 0:
+            raise SystemExit("ui.led_rgb.%s invalide dans %s : %r" % (c, d["id"], p))
+        if not isinstance(b, int) or isinstance(b, bool) or not 0 <= b <= LED_BRIGHTNESS_MAX_PCT:
+            raise SystemExit("ui.led_brightness_pct.%s hors de 0..%d dans %s : %r"
+                             % (c, LED_BRIGHTNESS_MAX_PCT, d["id"], b))
+        pins[c] = p
+    if len(set(pins.values())) != len(LED_RGB_CHANNELS):
+        raise SystemExit("ui.led_rgb de %s : deux canaux sur la meme broche" % d["id"])
+    if ui.get("led", -1) not in pins.values():
+        raise SystemExit("ui.led de %s doit etre l'un des canaux de ui.led_rgb" % d["id"])
+    if not isinstance(ui.get("led_active_high"), bool):
+        raise SystemExit("ui.led_active_high non declare dans %s : la polarite d'une LED RGB se declare" % d["id"])
+    L = ["",
+         "/* LED RGB d'etat (ui.led_rgb, sorte %s), pilotee par status_led_target.c seul. */" % kind,
+         "#define LED_RGB_KIND         %s" % LED_RGB_KIND_C[kind]]
+    L += ["#define LED_PIN_%-13s %d" % (c.upper(), pins[c]) for c in LED_RGB_CHANNELS]
+    L += ["#define LED_BRIGHTNESS_%-6s %d" % ("%s_PCT" % c.upper(), pct[c]) for c in LED_RGB_CHANNELS]
+    return L
+
+
 # Frequence du bus SPI du CC1101. Mesure du 2026-11-29 (docs/MESURES-RF.md) : a 6 MHz demandes
 # (5,71 MHz reels sur l'ESP32), une ecriture EN RAFALE (file d'emission, PATABLE) sort avec environ
 # deux octets sur trois decales d'un bit, sur un montage a fils comme sur le circuit de la Super ;
@@ -194,6 +258,7 @@ def header(d):
         "#define BTN_PIN_DEBUG_STOP   -1",
         "#define BTN_PIN_DEBUG_DOWN   -1",
     ]
+    L += led_rgb_lines(d)
     L += ethernet_lines(d)
     L += init_gpio_lines(d)
     L += ["", "#endif"]

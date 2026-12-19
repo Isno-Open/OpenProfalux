@@ -22,6 +22,7 @@
 #include "radio_profile.h"
 #include "wifi_bridge.h"
 #include "launcher_wifi.h"
+#include "status_led_target.h"
 #include "mqtt_bridge.h"
 #include "mqtt_tls_policy.h"   /* mqtt_uri_is_tls */
 #include "tls_pool.h"
@@ -228,6 +229,10 @@ static void on_wifi_back(void) {   /* appele depuis la tache d'evenements : on n
 /* ────── App entry ────── */
 
 void app_main(void) {
+    /* LED d'etat : prise des la premiere ligne, eteinte. Avant, seul le materiel parle (sur la
+     * Super, R92 allume le rouge, qui veut dire « aucun logiciel ») : chaque instant de plus le
+     * laisse dire faux. Rien sur une carte qui ne declare pas de LED RGB. */
+    status_led_init();
     log_ring_init();   /* journal de l'interface web : avant le premier message */
     memprobe("boot-debut");
 #if CONFIG_HEAP_TASK_TRACKING
@@ -303,6 +308,11 @@ void app_main(void) {
     if (launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)) {
         ESP_LOGI(TAG, "reseau repris du launcher ISNO");
     }
+    /* La LED parle des que le reseau est connu, APRES la reprise du launcher : un reseau repris
+     * se montre « connexion en cours », pas « non configure ». Le Wi-Fi demarre plus bas, apres la
+     * radio ; wifi_bridge.c prend ensuite la main sur chaque changement du lien. */
+    status_led_set_wifi(s_wifi_ssid[0] ? STATUS_LINK_CONNECTING : STATUS_LINK_UNCONFIGURED);
+    status_led_start();
     ESP_LOGI(TAG, "device=%s wifi_ssid=%s mqtt=%s",
              s_device_name, s_wifi_ssid, s_mqtt_uri);
 
