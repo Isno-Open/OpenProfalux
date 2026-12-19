@@ -143,7 +143,7 @@ def radio_table_lines(d, primary, bands):
 # plutot que pilotee de travers. Les noms sont des valeurs de la declaration, pas des identifiants.
 LED_RGB_KIND_DISCRETE = "discrete"
 # Le nom C de chaque sorte, tel que status_led.h l'enumere.
-_LED_RGB_KIND_C = {LED_RGB_KIND_DISCRETE: "STATUS_LED_KIND_RGB_DISCRETE"}
+LED_RGB_KIND_C = {LED_RGB_KIND_DISCRETE: "STATUS_LED_KIND_RGB_DISCRETE"}
 LED_RGB_KIND_NONE_C = "STATUS_LED_KIND_NONE"
 # Les canaux, dans l'ordre des macros engendrees. Chaque canal a SA broche et SA luminosite.
 LED_RGB_CHANNELS = ("red", "green", "blue")
@@ -167,9 +167,9 @@ def led_rgb_lines(d):
         L += ["#define LED_BRIGHTNESS_%-6s 0" % ("%s_PCT" % c.upper()) for c in LED_RGB_CHANNELS]
         return L
     kind = ui.get("led_rgb_kind")
-    if kind not in _LED_RGB_KIND_C:
+    if kind not in LED_RGB_KIND_C:
         raise SystemExit("ui.led_rgb_kind %r inconnu dans %s (attendu %s)"
-                         % (kind, d["id"], "|".join(_LED_RGB_KIND_C)))
+                         % (kind, d["id"], "|".join(LED_RGB_KIND_C)))
     pct = ui.get("led_brightness_pct")
     if not isinstance(pct, dict):
         raise SystemExit("ui.led_brightness_pct absent dans %s : la luminosite de chaque canal se declare" % d["id"])
@@ -193,7 +193,7 @@ def led_rgb_lines(d):
         raise SystemExit("ui.led_active_high non declare dans %s : la polarite d'une LED RGB se declare" % d["id"])
     L = ["",
          "/* LED RGB d'etat (ui.led_rgb, sorte %s), pilotee par status_led_target.c seul. */" % kind,
-         "#define LED_RGB_KIND         %s" % _LED_RGB_KIND_C[kind]]
+         "#define LED_RGB_KIND         %s" % LED_RGB_KIND_C[kind]]
     L += ["#define LED_PIN_%-13s %d" % (c.upper(), pins[c]) for c in LED_RGB_CHANNELS]
     L += ["#define LED_BRIGHTNESS_%-6s %d" % ("%s_PCT" % c.upper(), pct[c]) for c in LED_RGB_CHANNELS]
     return L

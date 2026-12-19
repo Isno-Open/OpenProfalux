@@ -35,8 +35,9 @@ for path in boards:
     name = path.name
     if "led_rgb" in ui:
         rgb_boards += 1
-        if m.get("LED_RGB_KIND") != "STATUS_LED_KIND_RGB_DISCRETE":
-            errors.append(f"{name} : LED_RGB_KIND {m.get('LED_RGB_KIND')!r}, attendu la sorte discrete declaree")
+        want_kind = gen.LED_RGB_KIND_C[ui["led_rgb_kind"]]   # la sorte declaree, nommee par le generateur
+        if m.get("LED_RGB_KIND") != want_kind:
+            errors.append(f"{name} : LED_RGB_KIND {m.get('LED_RGB_KIND')!r}, attendu {want_kind!r}")
         for c in CHANNELS:
             if m.get(f"LED_PIN_{c.upper()}") != str(ui["led_rgb"][c]):
                 errors.append(f"{name} : LED_PIN_{c.upper()} = {m.get(f'LED_PIN_{c.upper()}')}, declaree {ui['led_rgb'][c]}")
@@ -45,7 +46,7 @@ for path in boards:
         if m.get("LED_ACTIVE_HIGH") != ("1" if ui["led_active_high"] else "0"):
             errors.append(f"{name} : polarite engendree LED_ACTIVE_HIGH={m.get('LED_ACTIVE_HIGH')}, declaree {ui['led_active_high']}")
     else:
-        if m.get("LED_RGB_KIND") != "STATUS_LED_KIND_NONE":
+        if m.get("LED_RGB_KIND") != gen.LED_RGB_KIND_NONE_C:
             errors.append(f"{name} : aucune LED RGB declaree, mais LED_RGB_KIND = {m.get('LED_RGB_KIND')!r}")
         for c in CHANNELS:
             if m.get(f"LED_PIN_{c.upper()}") != "-1":
@@ -71,7 +72,7 @@ refused("une LED RGB sans canal vert", lambda u: u["led_rgb"].pop("green"))
 refused("une luminosite absente pour un canal", lambda u: u["led_brightness_pct"].pop("blue"))
 refused("une LED RGB sans luminosite", lambda u: u.pop("led_brightness_pct"))
 refused("une luminosite hors de 0..100", lambda u: u["led_brightness_pct"].update(red=101))
-refused("une sorte de LED inconnue", lambda u: u.update(led_rgb_kind="ws2812"))
+refused("une sorte de LED inconnue", lambda u: u.update(led_rgb_kind=u["led_rgb_kind"] + "_inconnue"))
 refused("deux canaux sur la meme broche", lambda u: u["led_rgb"].update(green=u["led_rgb"]["red"]))
 refused("une LED simple qui n'est aucun des canaux", lambda u: u.update(led=14))
 refused("une LED RGB sans polarite declaree", lambda u: u.pop("led_active_high"))

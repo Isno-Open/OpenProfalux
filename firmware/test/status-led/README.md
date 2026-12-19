@@ -67,7 +67,7 @@ python3 check_wiring.py
 | `main/test_main.c` (T8 à T13) | un appui long invisible ou confondu avec un état du Wi-Fi, un retour avant ou bien après 3 s, un retour demandé deux fois, un relâchement qui n'annule pas, un bouton bloqué ou un rebond pris pour un appui, un compteur qui déborde |
 | `check_board_header.py` | une broche, une luminosité ou une polarité engendrée qui n'est pas celle déclarée, une LED donnée à une carte qui n'en déclare pas, une déclaration incomplète acceptée |
 | `check_wiring.py` | un Wi-Fi qui ne dit pas à la LED chacun de ses changements, une LED prise tard au démarrage, un pilote sans ses trois canaux, une broche de la LED touchée hors du pilote ; un bouton jamais écouté ou écouté sans launcher, une note cherchée autrement que par son sous-type, un redémarrage sans effacement, un appui non montré sur la LED, un redémarrage ailleurs que dans la branche « relâché » |
-| `mutations.sh` | trente défauts injectés dans une copie du code ; chacun doit faire échouer le contrôle qui le garde |
+| `mutations.sh` | vingt-neuf défauts injectés dans une copie du code ; chacun doit faire échouer le contrôle qui le garde |
 
 Ce que le banc ne prouve pas : la couleur réellement vue sur la carte, ni le retour effectif
 au launcher. Les deux se vérifient sur une Super v1.1.
