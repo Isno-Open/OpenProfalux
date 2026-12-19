@@ -15,6 +15,8 @@ COPY ui/shared/src/assets/icons.svg.txt ./ui/shared/src/assets/icons.svg.txt
 COPY ui/src/assets/icons.svg.txt ./ui/src/assets/icons.svg.txt
 # les horaires : ce que le firmware declare (nombre de programmes, bornes, ordres, sujets), lu par scripts/gen-sched.ts
 COPY firmware/main/sched.h firmware/main/sched_text.h firmware/main/sched_text.c firmware/main/sched_task.c firmware/main/cover_attrs.c ./firmware/main/
+# la version du firmware de ce depot (PROJECT_VER), lue par test/features.test.ts
+COPY firmware/CMakeLists.txt ./firmware/CMakeLists.txt
 COPY cloud-plugin/package.json cloud-plugin/package-lock.json ./cloud-plugin/
 RUN cd cloud-plugin && npm ci --no-audit --no-fund
 COPY cloud-plugin ./cloud-plugin
