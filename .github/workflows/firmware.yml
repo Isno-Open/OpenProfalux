@@ -259,7 +259,7 @@ jobs:
             "
 
   # La LED d'etat (status_led.c) : la couleur suit le lien reseau, avec la polarite et la luminosite
-  # declarees par la carte. Et l'appui long sur le bouton qui ramene au launcher (button_hold.c). Le banc lit board_pins.h engendre depuis la Super (anode commune). Les
+  # declarees par la carte. Le banc lit board_pins.h engendre depuis la Super (anode commune). Les
   # deux controles prouvent que le generateur rend la declaration et que le Wi-Fi APPELLE le pilote ;
   # mutations.sh injecte polarite inversee, etat fige et broche oubliee, et exige chaque echec.
   banc-status-led:
@@ -274,7 +274,7 @@ jobs:
         run: |
           python3 ../../../tools/gen_board.py ../../../boards/isno-super.json board_pins.h
           cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g \
-             -I ../../main -I . main/test_main.c ../../main/status_led.c ../../main/button_hold.c \
+             -I ../../main -I . main/test_main.c ../../main/status_led.c \
              -o status_led_host_test
           ./status_led_host_test
 

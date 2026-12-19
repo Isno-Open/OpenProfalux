@@ -78,8 +78,6 @@ idf_component_register(
         "launcher_wifi.c"
         "status_led.c"
         "status_led_target.c"
-        "button_hold.c"
-        "launcher_return.c"
         "cfg_model.c"
         "keeloq.c"
         "keeloq_decode.c"
@@ -138,7 +136,6 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_rmt
         esp_driver_ledc   # LED d'etat RGB (status_led_target.c)
-        esp_partition     # note du launcher, lchr_boot (launcher_return.c)
         esp_http_server
         app_update
         esp_https_ota

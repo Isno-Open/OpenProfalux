@@ -25,7 +25,4 @@ void status_led_start(void);
 /* Le lien reseau a change (wifi_bridge.c, et main.c avant le demarrage du Wi-Fi). */
 void status_led_set_wifi(status_led_link_t link);
 
-/* Ou en est le geste de retour au launcher : launcher_return.c. */
-void status_led_set_return(status_led_return_t ret);
-
 #endif /* STATUS_LED_TARGET_H */

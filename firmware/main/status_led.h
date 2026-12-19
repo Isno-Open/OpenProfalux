@@ -8,11 +8,7 @@
  *                       OpenProfalux : le launcher configure par Bluetooth, pas par point d'acces) ;
  *   bleu clignotant     connexion Wi-Fi en cours, ou lien perdu qui se retente (mode secours
  *                       compris : le reseau est configure, le boitier le cherche) ;
- *   bleu fixe           connecte ;
- *   magenta tres rapide appui long en cours sur le bouton (button_hold.h) : relacher annule,
- *                       tenir 3 s ramene au launcher. Prioritaire sur le Wi-Fi ;
- *   magenta fixe        apres les 3 s : retour accepte, note effacee, « relache le bouton ». Le
- *                       redemarrage attend le relachement (GPIO0 est la broche d'amorcage).
+ *   bleu fixe           connecte.
  * Le rouge est celui du MATERIEL (R92 sur la Super) quand la carte n'a aucun logiciel : un
  * firmware ne le montre jamais, et l'eteint des qu'il prend les broches.
  *
@@ -20,17 +16,7 @@
  * faut me donner un reseau ») que le magenta fixe, d'ou la meme couleur ; le clignotement dit
  * qu'une action est attendue MAINTENANT et possible (le reseau OpenProfalux_XXXX est visible),
  * exactement comme le bleu clignotant dit « je travaille, attends ». Aucune nouvelle couleur a
- * apprendre, et le vert, que le launcher n'allume jamais, reste libre.
- *
- * Pourquoi magenta FIXE apres les 3 s : l'arret net du clignotement rapide dit « c'est pris »,
- * sans nouvelle couleur ; c'est aussi le magenta fixe d'une carte sans reseau, mais il ne dure que
- * le temps de lever le doigt, juste apres le clignotement rapide qui l'annonce.
- *
- * Pourquoi magenta TRES RAPIDE (100 ms) pendant l'appui long : le magenta est la couleur par
- * laquelle le launcher accueille le client, celle qu'il va retrouver ; le rythme rapide ne se
- * confond avec aucun etat (tous a 500 ms) et dit « quelque chose se prepare, maintenant ». Le
- * rouge est au materiel, et le vert est declare a 0 % sur la Super (`led_brightness_pct`) : il
- * ne se verrait pas.
+ * apprendre.
  *
  * Tout ce qui DECIDE est ici, sans la puce : l'etat se deduit du lien Wi-Fi, la couleur se lit
  * dans UNE table, et le rapport cyclique tient compte de la polarite et de la luminosite
@@ -80,28 +66,18 @@ typedef enum {
     STATUS_LINK_COUNT,
 } status_led_link_t;
 
-/* Ou en est le geste de retour au launcher (button_hold.h). */
-typedef enum {
-    STATUS_RETURN_NONE = 0,   /* pas d'appui long */
-    STATUS_RETURN_HOLDING,    /* appui en cours, moins de 3 s */
-    STATUS_RETURN_ACCEPTED,   /* note effacee : relacher pour redemarrer */
-} status_led_return_t;
-
 /* Ce que la LED annonce. Un seul etat a la fois, deduit par status_led_derive. */
 typedef enum {
     STATUS_WIFI_UNCONFIGURED = 0,
     STATUS_WIFI_SETUP_AP,
     STATUS_WIFI_CONNECTING,
     STATUS_WIFI_CONNECTED,
-    STATUS_BUTTON_HOLD,       /* appui long en cours vers le launcher */
-    STATUS_BUTTON_RELEASE,    /* retour accepte, attendre le relachement */
     STATUS_COUNT,
 } status_led_status_t;
 
 typedef enum {
     STATUS_LED_STEADY = 0,
     STATUS_LED_BLINK,
-    STATUS_LED_BLINK_FAST,
 } status_led_rhythm_t;
 
 typedef struct {
@@ -112,11 +88,9 @@ typedef struct {
 /* Demi-periode du clignotement : allumee 500 ms, eteinte 500 ms, comme le launcher. Un choix
  * d'interface, pas une propriete de la carte. */
 #define STATUS_LED_BLINK_HALF_MS 500u
-/* Le clignotement rapide de l'appui long : 100 ms, cinq fois plus vite, sans doute possible. */
-#define STATUS_LED_BLINK_FAST_HALF_MS 100u
 
-/* L'etat a montrer : le geste de retour s'il est en cours (`ret`), le lien reseau sinon. */
-status_led_status_t status_led_derive(status_led_link_t link, status_led_return_t ret);
+/* L'etat a montrer, deduit du lien reseau. */
+status_led_status_t status_led_derive(status_led_link_t link);
 
 /* LA table etat vers couleur et rythme. Un etat hors table rend OFF fixe. */
 status_led_look_t status_led_look(status_led_status_t status);

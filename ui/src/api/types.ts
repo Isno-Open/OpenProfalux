@@ -256,9 +256,6 @@ export interface OtaStatus {
   img?: string;
   rb_possible?: Flag;
   precedente?: string;
-  /* Carte ISNO avec son launcher (registry_model + partition lchr_boot) : 1, et seulement alors la page
-     propose d'y revenir. Absent (firmware d'avant) ou 0 : ni bouton, ni route. */
-  launcher?: Flag;
   annulee?: string;
   annulee_auto?: number;
   latest: string;

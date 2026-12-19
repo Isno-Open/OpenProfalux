@@ -201,18 +201,6 @@ def led_rgb_lines(d):
     return L
 
 
-def button_pin(d):
-    """Le bouton declare (ui.button), -1 sans bouton. Il ne doit porter ni la LED ni une radio :
-    lu en entree, il volerait la broche a son autre usage."""
-    ui = d.get("ui", {})
-    pin = ui.get("button", -1)
-    if not isinstance(pin, int) or isinstance(pin, bool) or pin < -1:
-        raise SystemExit("ui.button invalide dans %s : %r" % (d["id"], pin))
-    if pin >= 0 and pin in set((ui.get("led_rgb") or {}).values()) | {ui.get("led", -1)}:
-        raise SystemExit("ui.button de %s est une broche de LED" % d["id"])
-    return pin
-
-
 # Frequence du bus SPI du CC1101. Mesure du 2026-11-29 (docs/MESURES-RF.md) : a 6 MHz demandes
 # (5,71 MHz reels sur l'ESP32), une ecriture EN RAFALE (file d'emission, PATABLE) sort avec environ
 # deux octets sur trois decales d'un bit, sur un montage a fils comme sur le circuit de la Super ;
@@ -266,11 +254,6 @@ def header(d):
         "#define LED_PIN              %d" % ui.get("led", -1),
         "#define LED_ACTIVE_HIGH      %d" % (1 if ui.get("led_active_high", True) else 0),
         "#define LED_IS_WS2812        %d" % ws2812,
-        "/* Carte ISNO : elle declare `registry_model`, sa cle dans le catalogue ISNO, que seules les cartes",
-        " * de la gamme portent. Condition (avec la partition lchr_boot) du retour au launcher. */",
-        "#define BOARD_IS_ISNO        %d" % (1 if d.get("registry_model") else 0),
-        "/* Le bouton de la carte (ui.button), -1 si elle n'en a pas : appui long = retour au launcher. */",
-        "#define BTN_PIN              %d" % button_pin(d),
         "#define BTN_PIN_DEBUG_UP     -1",
         "#define BTN_PIN_DEBUG_STOP   -1",
         "#define BTN_PIN_DEBUG_DOWN   -1",

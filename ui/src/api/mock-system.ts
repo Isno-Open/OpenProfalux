@@ -27,7 +27,7 @@ const radios: RadioDetail[] = [
 /* Frequence de chaque profil de reception (celle du firmware), et marqueur d'image refusee (nom « refus »). */
 const PROFILE_FREQ_KHZ: Record<string, number> = { [RADIO_PROFILE.profalux]: 868425, [RADIO_PROFILE.eveno]: 868330 };
 const ota: OtaStatus = {
-  version: '0.2.15', part: 'ota_0', rb_auto: 1, img: 'valide', rb_possible: FLAG.on, precedente: '0.2.14', launcher: FLAG.on,
+  version: '0.2.15', part: 'ota_0', rb_auto: 1, img: 'valide', rb_possible: FLAG.on, precedente: '0.2.14',
   latest: '', latest_url: '', checks: 0, state: 0, written: 0, total: 0, msg: '',
 };
 let rejectNextImage = false;
@@ -209,7 +209,6 @@ export default {
     for (let p = 0; p <= 100; p += 4) { onProgress(p / 100, `envoi ${Math.round((file.size / 1024) * p / 100)} / ${Math.round(file.size / 1024)} Ko`); await wait(120); }
     return ok();
   },
-  async launcherReturn() { await wait(400); return ok(); },
   async otaRollback() {
     await wait(600);
     const previous = ota.precedente ?? ota.version;
