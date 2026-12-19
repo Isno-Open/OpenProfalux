@@ -7,11 +7,11 @@ import { toast, sessionClosed, protectionRemoved } from '../../store';
 import api from '../../api/index';
 import type { RadioDetail } from '../../api/types';
 import { BUTTON, IO_OFFSET_KHZ, TONE, isFlagOn } from '../../domain';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpSwitch from '../../components/base/OpSwitch.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 import RadioList from '../../components/domain/RadioList.vue';
 import RadioCard from '../../components/domain/RadioCard.vue';
 

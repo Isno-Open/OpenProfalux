@@ -1,0 +1,50 @@
+# Plusieurs boîtiers sur les mêmes volets
+
+Un seul boîtier ne couvre pas toujours toute la maison : murs épais, étages, volets aux deux
+bouts. On peut alors poser plusieurs boîtiers OpenProfalux, chacun près d'un groupe de volets,
+et les faire travailler ensemble sur les mêmes appareils.
+
+## Ce qui n'a rien à synchroniser : le rejeu
+
+Un volet piloté par **rejeu** (trames captées d'une vraie télécommande Profalux) n'a pas de
+compteur à tenir : le moteur Profalux n'applique pas l'anti-rejeu. Chaque boîtier qui a capté
+les trames peut les réémettre.
+
+## Ce qui se synchronise : les volets virtuels
+
+Un volet **enrôlé** (Profalux par enrôlement, Somfy RTS) porte une télécommande virtuelle :
+une adresse et un **compteur roulant** qui avance à chaque commande. Le moteur refuse un
+compteur déjà passé. Deux boîtiers qui portent la même télécommande virtuelle doivent donc
+avancer le même compteur, et ne jamais émettre en même temps.
+
+C'est ce que fait le firmware, par le broker MQTT :
+
+| Topic | Contenu | Rôle |
+|---|---|---|
+| `openprofalux/counter/<serial>` | le compteur, message conservé (*retained*) | après chaque émission, le boîtier publie son compteur ; à la réception, chacun garde **le plus grand**. Un boîtier qui redémarre reprend le niveau. |
+| `openprofalux/busy/<serial>` | `1` puis `0` | verrou posé **avant** d'émettre et levé après. Un boîtier qui le reçoit refuse d'émettre ce volet pendant ce temps. Le verrou expire seul au bout de 3 s si le boîtier émetteur plante : rien ne reste bloqué. |
+
+Ça vaut quelle que soit l'origine de l'ordre : Home Assistant, Domoticz, Jeedom, ou la page web
+d'un des boîtiers.
+
+## Mise en place
+
+1. Configurer les volets sur **un** boîtier (enrôlement, calibration), et vérifier qu'ils
+   répondent.
+2. **Système > Sauvegarde** : télécharger le fichier de sauvegarde. Il contient les volets avec
+   leur télécommande virtuelle (adresse et compteur) et la table d'enrôlement.
+3. Sur chaque autre boîtier : **Système > Sauvegarde**, restaurer ce fichier.
+   ⚠️ La restauration **remplace** la configuration du boîtier : à faire sur un boîtier neuf.
+4. Régler **le même broker MQTT** sur tous les boîtiers. C'est la seule condition de la
+   synchronisation.
+
+Les boîtiers annoncent alors les mêmes volets, sous les mêmes identifiants : Home Assistant ou
+Domoticz n'en voient qu'un exemplaire.
+
+## Limites
+
+- Sans broker commun, il n'y a pas de synchronisation : deux boîtiers qui portent la même
+  télécommande virtuelle finiraient avec des compteurs décalés, et le moteur ignorerait celui qui
+  est en retard.
+- Un volet ajouté **après** la restauration n'existe que sur le boîtier où il a été créé.
+  Pour l'avoir partout, refaire la sauvegarde et la restauration.

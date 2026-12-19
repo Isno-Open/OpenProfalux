@@ -8,10 +8,10 @@ import api from '../../api/index';
 import type { Device } from '../../api/types';
 import { BUTTON, ROLE, type Role } from '../../domain';
 import { ICON } from '../../icons';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpIcon from '../../components/base/OpIcon.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpIcon from '#isno-ui/components/OpIcon.vue';
 import ChipPicker from '../../components/domain/ChipPicker.vue';
 
 const devices = computed(() => state.status?.volets ?? []);

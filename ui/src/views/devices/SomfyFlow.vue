@@ -25,11 +25,11 @@ import { hasComma, nameMax, nameTooLong, nameTooLongText } from '../../profiles'
 import api from '../../api/index';
 import { BUTTON, COMMAND, DEVICE_TYPE, DEVICE_TYPE_CODE, SECTION, TAB, TONE, type Command } from '../../domain';
 import { ICON } from '../../icons';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import OpSteps from '../../components/base/OpSteps.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpSteps from '#isno-ui/components/OpSteps.vue';
 import ShutterControl from '../../components/domain/ShutterControl.vue';
 
 const NAME_EXISTS = 'exists';   // refus du firmware : un appareil porte deja ce nom

@@ -45,3 +45,9 @@ firmware/main/io/io_compat_pool_test.inc
 # Banc radio-modem : liste des profils engendree et binaire du test
 firmware/test/radio-modem/main/profiles.gen.h
 firmware/test/radio-modem/radio_modem_host_test
+
+# Executables des bancs d essai sur PC (firmware/test/*), produits par la CI ou en local : jamais commites.
+firmware/test/sched/sched_host_test
+firmware/test/sched-list/sched_list_*
+!firmware/test/sched-list/sched_list_*.c
+!firmware/test/sched-list/sched_list_*.h

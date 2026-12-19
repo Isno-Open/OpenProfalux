@@ -1,7 +1,7 @@
 // Les routes du firmware (web_ui.c) pour la session, le pilotage et les appareils. Memes appels et memes
 // corps que l'interface d'avant (app.js) : le firmware n'a rien a changer.
 import { FAILURE, HTTP_UNAUTHORIZED, SCAN_STATE, type Command, type IoSniffKind } from '../domain';
-import { json, post, postWithReason, requireOk, poll } from './http';
+import { json, post, postWithReason, requireOk, poll } from '#isno-ui/lib/http';
 import type {
   CaptureLast, DeviceFromRemoteReply, IoEraseReply, IoListenReply, IoPairReply, IoPairRequest, IoSniffReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxState, Profiles, RadioSummary,
   ReplayCaptureReply, SchedStatus, SchedUpdate, Session, ShutterOrder, ShutterReply, Status, Sweep,

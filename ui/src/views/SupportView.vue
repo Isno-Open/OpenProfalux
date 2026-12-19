@@ -6,11 +6,11 @@ import api from '../api/index';
 import type { ReportBody } from '../api/types';
 import { BUTTON, REPORT_PURPOSE, TONE, type Tone } from '../domain';
 import { ICON } from '../icons';
-import OpCard from '../components/base/OpCard.vue';
-import OpField from '../components/base/OpField.vue';
-import OpSelect from '../components/base/OpSelect.vue';
-import OpButton from '../components/base/OpButton.vue';
-import OpStatline from '../components/base/OpStatline.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpSelect from '#isno-ui/components/OpSelect.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
 import CapturePanel from '../components/domain/CapturePanel.vue';
 
 const form = ref<ReportBody>({ email: '', brand: '', model: '', purpose: REPORT_PURPOSE.debug, note: '' });

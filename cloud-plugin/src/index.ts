@@ -9,7 +9,7 @@
 //   cover/<id>/position       0..100, % d'OUVERTURE pour HA (retenu)            -> position, en % de FERMETURE
 //   remote/<tel>/battery      ON si la pile est faible (retenu)               -> alerte
 //   system/status             {"fw":"0.2.16","target":"m5-atom-lite","ssid":"...","ip":"...",
-//                              "mqtt":"hote:1883","reset":"software",...}      -> version, carte declaree, reseau, redemarrage
+//                              "mqtt":"hote:1883","reset":"software",...}      -> version, fonctions gerees (features.ts), carte declaree, reseau, redemarrage
 //   system/ota                {"trial":false,"previous":"0.2.16","rollback":true} (retenu) -> essai, retour arriere
 //   <nom>/state               battement ~60 s {"rssi":-67,"free_heap":...,"min_heap":...,"up_s":...} -> sante
 //   update/state              {"installed_version","latest_version",           -> mise a jour, installation en cours
@@ -32,6 +32,7 @@ import { KINDS } from "./kinds.generated.js";
 import { CONTROL_ID, SETTING_ID, roleKindId } from "./ids.js";
 import { REMOTE_KINDS, REMOTE_NAME, readRemote, remoteCommand, remoteConfigure } from "./remotes.js";
 import { SCHED_KINDS, readSchedule, scheduleCommand } from "./schedules.js";
+import { FEATURES, featuresOf } from "./features.js";
 import { SCHED_LIST, noteScheduleDevice, noteScheduleState, readScheduleList, readScheduleRefusal, writeScheduleList } from "./schedule-list.js";
 
 /** Actions de la carte -> charge que le firmware attend sur cover/<id>/set. */
@@ -152,7 +153,8 @@ export function read({ box, path, payload, retained }: FamilyMessage): Fact[] {
     if (!s || typeof s.fw !== "string") return [];
     const reset = str(s.reset) ? RESET_TEXT[s.reset] ?? RESET_TEXT.unknown : undefined;
     // target : la carte pour laquelle le firmware a ete construit (boards/<id>.json), declaree par lui
-    return [{ fact: FACT.box, firmware: s.fw, ...(str(s.target) ? { board: s.target } : {}),
+    // features : ce que sa version gere (features.ts) ; une liste qui en exige une est alors montree ou non
+    return [{ fact: FACT.box, firmware: s.fw, features: featuresOf(s.fw), ...(str(s.target) ? { board: s.target } : {}),
       ...(reset ? { health: { lastReset: reset } } : {}),
       network: { ...(str(s.ssid) ? { ssid: s.ssid } : {}), ...(str(s.ip) ? { ip: s.ip } : {}), ...(str(s.mqtt) ? { broker: s.mqtt } : {}) } }];
   }
@@ -243,7 +245,7 @@ export const family: FamilyDecl = {
   topicRoot: "openprofalux",
   kinds: [...KINDS, ...REMOTE_KINDS, ...SCHED_KINDS],
   boxControls: [
-    { id: UPDATE_INSTALL.control, label: { fr: "Installer la dernière version", en: "Install the latest version" },
+    { id: UPDATE_INSTALL.control, label: { fr: "Installer la dernière version", en: "Install the latest version" }, update: true,
       confirm: { fr: "Le boîtier va télécharger la nouvelle version et redémarrer (environ une minute). En cas de problème, il revient seul à la version actuelle.",
         en: "The box will download the new version and restart (about a minute). If anything goes wrong, it returns to the current version on its own." } },
     { id: ROLLBACK.control, label: { fr: "Revenir à la version précédente", en: "Go back to the previous version" },
@@ -253,6 +255,7 @@ export const family: FamilyDecl = {
       confirm: { fr: "Sans écoute, le boîtier ne suit plus les volets commandés par leur télécommande : leur position affichée peut devenir fausse.",
         en: "Without listening, the box no longer follows shutters driven by their remote: their displayed position may become wrong." } },
   ],
+  features: FEATURES,
   boxLists: [SCHED_LIST],
   writeList: writeScheduleList,
   boxFiles: [{ id: BACKUP.file, label: { fr: "Télécharger la sauvegarde", en: "Download the backup" }, type: BOX_FILE_TYPE.json }],

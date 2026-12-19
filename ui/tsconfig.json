@@ -23,6 +23,10 @@
     "noEmit": true,
     "jsx": "preserve"
   },
+  "vueCompilerOptions": {
+    "strictTemplates": true,
+    "fallthroughAttributes": true
+  },
   "include": [
     "src/**/*.ts",
     "src/**/*.vue"

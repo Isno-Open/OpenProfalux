@@ -9,12 +9,12 @@ import api from '../../api/index';
 import type { CloudStatus } from '../../api/types';
 import { BUTTON, CLOUD_ALREADY_PAIRED, GRANT_STATE, PAIR_ERROR, TONE, type Tone } from '../../domain';
 import { ICON } from '../../icons';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import OpDetails from '../../components/base/OpDetails.vue';
-import OpIcon from '../../components/base/OpIcon.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpDetails from '#isno-ui/components/OpDetails.vue';
+import OpIcon from '#isno-ui/components/OpIcon.vue';
 
 const RELOAD_MS = 4000;     // appaire mais pas encore connecte : on relit l'etat tant que l'ecran est ouvert
 const POLL_MS = 3000;       // suivi de la confirmation sur le telephone

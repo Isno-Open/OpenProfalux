@@ -13,8 +13,11 @@ import { SETTING_KIND } from "../opencloudapp/server/src/plugin-contract.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 const SRC = process.argv[2] ?? join(here, "../../firmware/main/web/profiles.json");
 const OUT = process.argv[3] ?? join(here, "../src/kinds.generated.ts");
-/** La planche d'icones du projet : celle que l'interface du boitier affiche. */
-const SPRITE = join(here, "../../ui/src/assets/icons.svg.txt");
+/** La planche d'icones du boitier, telle que la pose IconSprite : les icones communes aux interfaces ISNO (isno-ui,
+ *  sous-module ui/shared), puis celles du projet. Chemins depuis la racine du depot ; le Dockerfile copie ces
+ *  fichiers, et ses essais echouent s'il en manque un. */
+export const SPRITE_FILES = ["ui/shared/src/assets/icons.svg.txt", "ui/src/assets/icons.svg.txt"] as const;
+export const readSprite = (repoRoot: string): string => SPRITE_FILES.map((f) => readFileSync(join(repoRoot, f), "utf8")).join("");
 /** Icone des telecommandes (elles ne sont pas un type de profiles.json : c'est le plugin qui les declare). */
 const REMOTE_ICON = "remote";
 /** Icone des horaires (programmes et simulation de presence) : celle de l'onglet Horaires du boitier. */
@@ -130,7 +133,7 @@ function roleKindsOf(profiles: Record<string, unknown>, simple: readonly Simple[
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const profiles: unknown = JSON.parse(readFileSync(SRC, "utf8"));
-  const sprite = readFileSync(SPRITE, "utf8");
+  const sprite = readSprite(join(here, "../.."));
   const kinds = kindsOf(profiles, sprite);
   writeFileSync(OUT, `// ENGENDRE par scripts/gen-kinds.ts depuis firmware/main/web/profiles.json et la planche d'icones : ne pas editer.
 import type { KindDecl } from "../opencloudapp/server/src/family-contract.js";

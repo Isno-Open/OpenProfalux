@@ -2,7 +2,7 @@
 // A propos : le projet, ses liens, la version, et les licences de l'interface.
 import { onMounted, ref } from 'vue';
 import api from '../api/index';
-import OpCard from '../components/base/OpCard.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
 import AppLogo from '../components/domain/AppLogo.vue';
 const version = ref('');
 onMounted(async () => { const s = await api.otaStatus().catch(() => null); version.value = s ? s.version : ''; });

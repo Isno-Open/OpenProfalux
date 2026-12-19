@@ -14,12 +14,12 @@ import api from '../../api/index';
 import type { Profile } from '../../api/types';
 import { BUTTON, DEVICE_TYPE, DEVICE_TYPE_CODE, FAILURE, FLOW, IO_SNIFF, SECTION, TAB, TONE, type Command, type Tone } from '../../domain';
 import { ICON } from '../../icons';
-import OpCard from '../../components/base/OpCard.vue';
-import OpField from '../../components/base/OpField.vue';
-import OpButton from '../../components/base/OpButton.vue';
-import OpStatline from '../../components/base/OpStatline.vue';
-import OpSteps from '../../components/base/OpSteps.vue';
-import OpProgress from '../../components/base/OpProgress.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpField from '#isno-ui/components/OpField.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpSteps from '#isno-ui/components/OpSteps.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
 import ShutterControl from '../../components/domain/ShutterControl.vue';
 
 interface Message { tone: Tone; text: string; running?: boolean }

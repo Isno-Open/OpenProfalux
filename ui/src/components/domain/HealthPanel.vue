@@ -4,7 +4,7 @@
 import { computed } from 'vue';
 import { state } from '../../store';
 import type { Health } from '../../api/types';
-import SignalBars from './SignalBars.vue';
+import SignalBars from '#isno-ui/components/SignalBars.vue';
 const props = withDefaults(defineProps<{ health?: Health | null }>(), { health: null });
 
 const WATCHDOG = 'chien de garde (blocage)';

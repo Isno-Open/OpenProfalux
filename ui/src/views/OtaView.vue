@@ -28,12 +28,12 @@ import {
   type OtaConfirm, type OtaSource,
 } from '../domain';
 import { ICON } from '../icons';
-import OpCard from '../components/base/OpCard.vue';
-import OpButton from '../components/base/OpButton.vue';
-import OpStatline from '../components/base/OpStatline.vue';
-import OpSwitch from '../components/base/OpSwitch.vue';
-import OpProgress from '../components/base/OpProgress.vue';
-import OpFileInput from '../components/base/OpFileInput.vue';
+import OpCard from '#isno-ui/components/OpCard.vue';
+import OpButton from '#isno-ui/components/OpButton.vue';
+import OpStatline from '#isno-ui/components/OpStatline.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
+import OpProgress from '#isno-ui/components/OpProgress.vue';
+import OpFileInput from '#isno-ui/components/OpFileInput.vue';
 
 const TRIAL_RECHECK_MS = 65000;   // apres la minute de validation d'une version en essai
 const ROLLBACK_AUTO_ON = 1, ROLLBACK_AUTO_OFF = 0;
