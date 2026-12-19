@@ -27,6 +27,7 @@ les tailles voisines de celles mesurées.
 
 | Test | Scénario | Attendu |
 |---|---|---|
+| T0q | Fiches de ce firmware (portails et volets, avec ou sans profil, type égal ou non à celui du profil) relues par le lecteur des versions publiées (v0.2.21), recopié | Chaque portail relu en portail (`type` en nombre, jamais une clé en texte qui y devient NAN puis 0, donc volet) ; ce firmware relit le même type et le même profil |
 | T0 | Export → import → export ; ancien export sans rang d'affichage ; volet en double ; zone et ses suiveurs | Config identique champ par champ ; `order` absent → -1 ; doublon ignoré ; suiveurs relus, `members` absent des volets qui n'en ont pas |
 | T1 | Ancien format (une chaîne unique), dataset qui grossit | Le bug d'origine est reproduit : les sauvegardes échouent |
 | T2 | Premier démarrage du nouveau firmware sur cette NVS | Migration réussie, chaque champ identique, anciennes clés effacées |
@@ -40,6 +41,10 @@ les tailles voisines de celles mesurées.
 | T10 | Même retour, mais l'ancien firmware n'a pu écrire qu'une config vide | Les volets des clés par volet sont conservés |
 | T11 | Le fichier du dataset ne peut pas être écrit ; puis coupure de courant pendant son écriture | Config intacte, dataset gardé en NVS, jamais de fichier incomplet pris pour le dataset ; tout se termine au démarrage suivant |
 | T12 | Centrale de 23 membres aux identifiants les plus longs ; limite de la liste ; parcours de listes piégées ; suppressions d'un volet placé avant une centrale et d'une centrale suivie d'une autre ; pire cas qu'une NVS de 16 Ko enregistre (17 volets enrôlés et leur centrale) ; même config dans l'ancien format | Tous les membres gardés, en mémoire, après export → import et après redémarrage ; 576 caractères acceptés, 577 refusés ; mêmes volets désignés que l'ancien parcours ; aucune liste perdue ni partagée ; l'ancien format ne pouvait pas l'enregistrer |
+| T15 | Appareils à capture de rejeu (~2,3 Ko chacune) ajoutés sur la NVS d'un boîtier de terrain, captures en NVS puis en fichier ; 100 mouvements ; capture changée ; appareil supprimé ; coupure pendant l'écriture d'une capture ; capture relue ; fichier de capture illisible au démarrage ; dossier impossible à écrire | En fichier, beaucoup plus d'appareils tiennent (12 contre 1) ; le document NVS ne porte que le nom du fichier, l'export garde la capture en clair ; aucun mouvement ne réécrit de fichier, une capture changée réécrit le sien seulement ; le fichier d'un appareil supprimé part ; l'état d'avant se relit, capture comprise ; une capture relue ne tient en RAM que sa taille ; une capture illisible garde son fichier et son nom, et revient au démarrage suivant ; sans dossier, la capture reste en NVS et se relit |
+| T16 | Longueur de l'export calculée appareil par appareil ; portails captés (300 impulsions) jusqu'au refus, avec la place de la table d'enrôlement | La longueur calculée est celle de l'export ; le boîtier refuse la capture qui ferait dépasser CFG_BACKUP_MAX (« sauvegarde pleine »), la capture refusée ne change rien, et aucune sauvegarde ne dépasse ce que la restauration accepte |
+| T17 | Créneau d'émission de chaque commande pour un volet, un portail et un type inconnu | Volet : chaque commande par son bouton, `prog` refusée ; portail : ouvrir, stop et fermer par son bouton pas à pas ; type inconnu de ce catalogue : tout est refusé |
+| T18 | Cycle pas à pas du portail lu dans le catalogue : appuis depuis le repos, en ouverture, en butée, arrêté en chemin ; cycle ouvre-ferme ; position du cycle enregistrée | Ouvre, stop, ferme, stop ; fermé, un appui ouvre ; en ouverture, fermer = 2 appuis ; en butée la carte saute le stop ; un ordre que le cycle ne permet pas est refusé ; la position du cycle se relit |
 
 ## Comment la coupure est simulée
 
@@ -74,6 +79,7 @@ détectées :
 | Dataset effacé après la migration au lieu d'avant | T2 |
 | Clés par volet toujours prioritaires sur l'ancienne clé | T9 |
 | Ancienne clé toujours prioritaire | T10 |
+| Type écrit en texte, ou omis pour un portail : volet après un retour OTA (vérifié le 2026-12-14 : 4 portails sur 4 relus en volet) | T0p, T0q |
 | Sérialisation : un champ n'est plus écrit | T0, T4, T8 |
 | Lecture : un champ lu au mauvais endroit | T0, T4, T8, T9 |
 | Dataset déclaré rangé alors que le fichier n'a pas pu être écrit | T11 |

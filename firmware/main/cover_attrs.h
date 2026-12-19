@@ -6,9 +6,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Nom d'un dev_type_t tel que profiles.json le declare (cle de "types"), NULL si inconnu. */
-const char *dev_type_name(uint8_t type);
-
 /* Bornes d'un temps de course (montee ou descente), en millisecondes. MIROIR de profiles.json
  * types.volet.travel_s (min, max en secondes), d'ou le portail tire les bornes de son formulaire :
  * le banc test/cover-attrs refuse toute divergence. */
@@ -47,11 +44,15 @@ typedef enum { COVER_ROLE_SIMPLE = 0, COVER_ROLE_CENTRAL, COVER_ROLE_ZONE, COVER
 /* Nom d'un role tel que profiles.json le declare, NULL pour un appareil simple ou un role inconnu. */
 const char *cover_role_name(cover_role_t role);
 
+/* Un bouton d'appui (pulse) d'un appareil : son identifiant stable et son libelle, tels que son profil les declare
+ * (docs/PROFILES.md, section 5.1). Le portail en fait un bouton ; un appui revient sur cover/<slug>/pulse. */
+typedef struct { const char *id, *label; } cover_button_t;
+
 /* Description d'un appareil pour le portail. name NULL ou vide : pas de champ name ; temps de course
  * publies seulement si les deux sont dans les bornes (etalonne) ; rank publie si >= 1 ; orientation
  * publiee si 0..359. */
 typedef struct {
-    uint8_t     type;
+    const char *type;          /* la cle du type (catalogue), telle que la fiche la porte */
     bool        positional;
     const char *name;
     uint32_t    up_ms, down_ms;
@@ -60,10 +61,13 @@ typedef struct {
     cover_role_t role;
     const char  *members;      /* centrale ou zone : SLUGS de ses membres separes par des virgules (NULL = aucun) */
     const char  *uid;          /* identifiant stable (cover_uid_ok), NULL ou invalide = non publie */
+    const cover_button_t *buttons;   /* ses boutons pulse, publies pour un appareil simple seulement */
+    int          n_buttons;
 } cover_attrs_t;
 
 /* Ecrit {"type":"<nom>","positional":true|false,"uid":"...","name":"...","travel_up_s":N,"travel_down_s":N,
- * "rank":N,"orientation":N,"role":"central|zone","members":["slug",...]} dans out (role et members
+ * "rank":N,"orientation":N,"role":"central|zone","members":["slug",...],"buttons":[{"id":"..","label":".."},...]} dans out
+ * (buttons seulement pour un appareil simple qui en a) (role et members
  * seulement pour une centrale ou une zone, members toujours present alors, meme vide) (champs facultatifs selon cover_attrs_t). Le nom est celui que
  * l'utilisateur a donne (accents compris, en UTF-8), echappe pour JSON. Rend la longueur, ou -1 si le
  * type est inconnu ou si le tampon est trop petit (rien n'est alors ecrit). */

@@ -88,10 +88,14 @@ for sig, label in (("static sched_set_rc_t commit(", "l'enregistrement"), ("esp_
     elif not re.search(r"if \(saved == ESP_OK\) \{? ?apply\(", b) and not re.search(r"if \(save_nvs\([^)]*\) != ESP_OK\) \{[^}]*return SCHED_SET_NOT_SAVED;\s*\}\s*apply\(", b):
         errors.append(f"{label} applique les horaires meme quand l'ecriture en NVS echoue")
 
-export = body(shutters, "char *shutters_export_json(void)")
+# La sauvegarde se fait sous le verrou des volets (export_locked) : shutters_export_json, et la copie de « Revenir »
+# avant une restauration. Les horaires y sont, sous leur cle BACKUP_KEY_SCHED.
+export = body(shutters, "static char *export_locked(void)")
+if "export_locked()" not in body(shutters, "char *shutters_export_json(void)"):
+    errors.append("la sauvegarde ne passe pas par export_locked (horaires compris)")
 if not re.search(r"if \(sched_export\(&h\) != 0\) return NULL;", export):
     errors.append("la sauvegarde n'exporte pas les horaires, ou part sans eux quand la memoire manque pour les ecrire")
-if not re.search(r"if \(h && !cJSON_AddItemToObject\(root, \"horaires\", h\)\)", export):
+if not re.search(r"if \(h && !cJSON_AddItemToObject\(root, BACKUP_KEY_SCHED, h\)\)", export):
     errors.append("la sauvegarde ne verifie pas l'ajout des horaires au document")
 imp = body(shutters, "int shutters_import_json(")
 check, reset, sched_imp = imp.find("sched_backup_check("), imp.find("reset_state();"), imp.find("sched_import(")

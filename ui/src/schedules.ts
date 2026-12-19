@@ -1,9 +1,10 @@
 // Programmations : la nature d'une cible, comme sched_target_kind (firmware/main/sched.c). L'onglet et les fausses
 // donnees partagent cette seule regle cote interface.
 import type { Device } from './api/types';
-import { DEVICE_TYPE_CODE, TARGET_KIND, type TargetKind } from './domain';
+import { DEVICE_TYPE, TARGET_KIND, type TargetKind } from './domain';
 
-const isShutter = (d: Device): boolean => (d.type ?? DEVICE_TYPE_CODE.shutter) === DEVICE_TYPE_CODE.shutter;
+/* Le type est la cle du catalogue (#134) ; une fiche sans type est un volet, comme cote firmware. */
+const isShutter = (d: Device): boolean => (d.type ?? DEVICE_TYPE.shutter) === DEVICE_TYPE.shutter;
 /* Meme decoupage que cfg_members_next (cfg_model.c) : virgules, espaces de tete. */
 const memberIds = (csv: string | undefined): string[] => (csv ?? '').split(',').map(m => m.replace(/^ +/, '')).filter(Boolean);
 const isZone = (d: Device): boolean => !d.central && !!d.members;

@@ -39,7 +39,7 @@ bool radio_profile_resolve(int profile, uint32_t custom_khz, uint32_t lo_khz, ui
     return true;
 }
 
-uint32_t radio_cc1101_freq_word(uint32_t khz) {
-    /* f_hz * 2^16 / 26e6 = khz * 65536 / 26000, en 64 bits, arrondi au plus proche. */
-    return (uint32_t)(((uint64_t)khz * 65536u + 13000u) / 26000u);
+uint32_t radio_cc1101_freq_word(uint32_t khz, uint32_t xosc_khz) {
+    /* f * 2^16 / f_xosc, en 64 bits, arrondi au plus proche. */
+    return (uint32_t)(((uint64_t)khz * 65536u + xosc_khz / 2) / xosc_khz);
 }

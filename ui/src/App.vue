@@ -62,6 +62,7 @@ onMounted(start);
   </OpLogin>
   <div v-else class="page">
     <AppHeader :theme="theme" @toggle-theme="chooseTheme(theme === THEME.dark ? THEME.light : THEME.dark)" />
+    <OpNotice v-if="state.status?.unsaved">Configuration non enregistrée : la mémoire du boîtier est pleine. Les derniers changements seront perdus au redémarrage. La place restante est dans Système, État.</OpNotice>
     <OpNotice v-if="state.offline">Boîtier injoignable : nouvelle tentative toutes les 3 s.<template v-if="lastOkTime"> Affiché : l'état de {{ lastOkTime }}.</template></OpNotice>
     <OpNotice v-for="r in state.missingRadios" :key="r.idx">
       Radio {{ r.band }} MHz non détectée : le module ne répond pas, vérifie son câblage. Rien ne peut être capté ni émis sur cette bande.

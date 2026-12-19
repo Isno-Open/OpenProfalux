@@ -40,6 +40,6 @@ bool radio_freq_in_band(uint32_t khz, uint32_t lo_khz, uint32_t hi_khz);
 bool radio_profile_resolve(int profile, uint32_t custom_khz, uint32_t lo_khz, uint32_t hi_khz,
                            uint32_t *khz);
 
-/* Mot de frequence du CC1101 (FREQ2:FREQ1:FREQ0, 24 bits) pour un quartz de 26 MHz :
- * f * 2^16 / 26 MHz, arrondi au plus proche. 868330 kHz -> 0x2165B6. */
-uint32_t radio_cc1101_freq_word(uint32_t khz);
+/* Mot de frequence du CC1101 (FREQ2:FREQ1:FREQ0, 24 bits) pour le quartz xosc_khz (CC1101_XOSC_KHZ, declare dans
+ * boards/chips/cc1101.json) : f * 2^16 / f_xosc, arrondi au plus proche. 868330 kHz -> 0x2165B6 avec 26 MHz. */
+uint32_t radio_cc1101_freq_word(uint32_t khz, uint32_t xosc_khz);

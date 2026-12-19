@@ -33,7 +33,8 @@ watch(() => state.status?.volets, shutters => {
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue';   // watch et state : importes par le bloc du module
-import { refresh, toast, typeOf } from '../../store';
+import { refresh, toast } from '../../store';
+import { typeOf } from '../../profiles';
 import { navigate } from '../../router';
 import api from '../../api/index';
 import type { Device } from '../../api/types';

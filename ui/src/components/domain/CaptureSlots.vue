@@ -1,21 +1,22 @@
 <script setup lang="ts">
-// Les commandes a capturer d'un appareil, une ligne chacune : etat, bouton Capturer / Recapturer, et pour un
-// clone, « deplacer » une trame rangee sur la mauvaise commande. Les commandes viennent du type (profiles.json
-// types[].capture) : trois pour un volet, une pour un portail.
+// Les boutons a capturer d'un appareil, une ligne chacun : etat, bouton Capturer / Recapturer, et pour un clone,
+// « deplacer » une trame rangee sur la mauvaise commande. Les boutons viennent du pave de son profil ou de son type
+// (profiles.json, buttons) : trois pour un volet, un pour un portail, ceux qu'une telecommande copiee declare.
 import OpButton from '#isno-ui/components/OpButton.vue';
 import OpSelect, { type SelectOption } from '#isno-ui/components/OpSelect.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
 import { BUTTON, COMMAND, isCommand, type Command } from '../../domain';
 
-export interface CaptureAction { cmd: Command; label: string }
+/* key : la cle de sa trame (rejeu) ; cmd : la commande qu'il porte (un clone range sa trame sous elle). */
+export interface CaptureAction { key: string; cmd: Command; label: string }
 const props = withDefaults(defineProps<{
   actions: CaptureAction[];
-  learned?: Partial<Record<Command, string | true>>;   // commande -> detail de la trame (ou true)
-  busy?: Command | '';
+  learned?: Record<string, string | true>;   // cle -> detail de la trame (ou true)
+  busy?: string;
   replay?: boolean;
   disabled?: boolean;
 }>(), { learned: () => ({}), busy: '' });
-const emit = defineEmits<{ capture: [cmd: Command]; move: [from: Command, to: Command] }>();
+const emit = defineEmits<{ capture: [action: CaptureAction]; move: [from: Command, to: Command] }>();
 const SYMBOL: Partial<Record<Command, string>> = { [COMMAND.up]: '▲', [COMMAND.stop]: '■', [COMMAND.down]: '▼' };
 const moveTargets = (cmd: Command): SelectOption[] =>
   [{ value: '', label: 'Déplacer vers…' }, ...props.actions.filter(x => x.cmd !== cmd).map(x => ({ value: x.cmd, label: `→ ${x.label}` }))];
@@ -27,20 +28,20 @@ function onMove(from: Command, value: string | number): void {
 
 <template>
   <div class="slots">
-    <div v-for="a in actions" :key="a.cmd" class="slot" :class="{ done: learned[a.cmd], current: busy === a.cmd }">
+    <div v-for="a in actions" :key="a.key" class="slot" :class="{ done: learned[a.key], current: busy === a.key }">
       <span class="sym" aria-hidden="true">{{ SYMBOL[a.cmd] || '●' }}</span>
       <div class="text">
         <b>{{ a.label }}</b>
-        <span v-if="busy === a.cmd" class="state">Appuie maintenant sur « {{ a.label }} » de ta télécommande, à moins d'un mètre…</span>
-        <span v-else-if="learned[a.cmd]" class="state ok">✓ {{ replay ? 'captée' : 'apprise' }}<template v-if="learned[a.cmd] !== true"> · <code>{{ learned[a.cmd] }}</code></template></span>
+        <span v-if="busy === a.key" class="state">Appuie maintenant sur « {{ a.label }} » de ta télécommande, à moins d'un mètre…</span>
+        <span v-else-if="learned[a.key]" class="state ok">✓ {{ replay ? 'captée' : 'apprise' }}<template v-if="learned[a.key] !== true"> · <code>{{ learned[a.key] }}</code></template></span>
         <span v-else class="state">à capturer</span>
-        <OpProgress v-if="busy === a.cmd" label="Capture en cours" />
+        <OpProgress v-if="busy === a.key" label="Capture en cours" />
       </div>
       <div class="actions">
-        <OpSelect v-if="!replay && learned[a.cmd] && actions.length > 1" :model-value="''" :options="moveTargets(a.cmd)" class="move"
+        <OpSelect v-if="!replay && learned[a.key] && actions.length > 1" :model-value="''" :options="moveTargets(a.cmd)" class="move"
                   :disabled="disabled" :aria-label="`Déplacer la trame de ${a.label}`" @update:model-value="value => onMove(a.cmd, value)" />
-        <OpButton :variant="learned[a.cmd] ? BUTTON.normal : BUTTON.primary" small :disabled="disabled" @click="emit('capture', a.cmd)">
-          {{ learned[a.cmd] ? 'Recapturer' : 'Capturer' }}</OpButton>
+        <OpButton :variant="learned[a.key] ? BUTTON.normal : BUTTON.primary" small :disabled="disabled" @click="emit('capture', a)">
+          {{ learned[a.key] ? 'Recapturer' : 'Capturer' }}</OpButton>
       </div>
     </div>
   </div>

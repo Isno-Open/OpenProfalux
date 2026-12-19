@@ -249,7 +249,11 @@ test("generateur : une definition absente du firmware arrete la construction", (
   assert.throws(() => schedOf(without("sched_text.h", /^#define SCHED_TOPIC_REFUSED .*$/m)), /SCHED_TOPIC_REFUSED/);
   assert.throws(() => schedOf(without("sched_task.c", /\[SCHED_POS\] = "pos"/)), /SCHED_POS/);
   assert.throws(() => schedOf(without("sched.h", /^#define SCHED_JSON_GENERATION .*$/m)), /SCHED_JSON_GENERATION/);
-  assert.throws(() => schedOf(without("cover_attrs.c", /\[TYPE_VOLET\]\s*= "volet",/)), /TYPE_VOLET/);
+  assert.throws(() => schedOf(without("catalog.h", /^#define CATALOG_LEGACY_SHUTTER .*$/m)), /CATALOG_LEGACY_SHUTTER/);
+  // le type du volet perd son numero legacy (un autre a sa place) : plus aucun type a viser
+  const noShutter: SchedSources = { ...real, "web/profiles.json": real["web/profiles.json"].replace(/"legacy": \{ "code": 0 \}/, '"legacy": { "code": 9 }') };
+  assert.notEqual(noShutter["web/profiles.json"], real["web/profiles.json"]);
+  assert.throws(() => schedOf(noShutter), /numero legacy 0/);
 });
 
 test("faits : la liste et le refus portent l'identifiant declare", () => {

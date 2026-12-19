@@ -36,11 +36,11 @@ static int split(const char *prefix, const char *const *t, int n, int cap) {
 
 int main(void) {
     /* Les abonnements reels d'une connexion cloud (le prefixe le plus long : 28 o), ceux du local. */
-    static const char *const cloud[] = { "status", "cover/+/set", "cover/+/set_position", "cover/+/config", "listen/#",
+    static const char *const cloud[] = { "status", "cover/+/set", "cover/+/set_position", "cover/+/pulse", "cover/+/config", "listen/#",
         "ota/pull", "update/install", "ota/rollback", "remote/+/set", "remote/+/config", "ignored/+/set", "sched/set",
         "sched/presence/set", "sched/program/+/set", "backup/get", "cloud/forget", "cloud/name" };
     const int nc = (int)(sizeof(cloud) / sizeof(cloud[0]));
-    /* T1 : tout est abonne, en peu de paquets (17 sujets : 17 paquets avant) */
+    /* T1 : tout est abonne, en peu de paquets (18 sujets : 18 paquets avant) */
     int p = split("openprofalux/opf-760b8bb67e/", cloud, nc, MQTT_SUB_PACKET_MAX);
     CHECK(p >= 2 && p <= 4, "cloud : %d paquets", p);
     p = split("openprofalux/", cloud, nc, MQTT_SUB_PACKET_MAX);

@@ -24,6 +24,7 @@ Les noms de macros sont ceux QUE LE CODE d'OpenProfalux lit deja
 garde son vocabulaire, seul le format de la declaration est partage.
 """
 import json
+import os
 import sys
 
 
@@ -146,11 +147,36 @@ def radio_table_lines(d, primary, bands):
 # plus (spi_freq_hz dans son fichier) le fait sur sa propre mesure, a noter dans son _comment.
 SPI_FREQ_DEFAULT_HZ = 1_000_000
 
+# Ce que la puce radio sait emettre (boards/chips/cc1101.json). Une carte de region "chip" n'ecrit pas ses bornes :
+# elle prend celles de la puce (OpenProfalux ne regle pas ce que la loi de chaque pays permet). Les autres declarent
+# les leurs, jamais au-dela de la puce (ui/scripts/gen-catalog.ts le refuse).
+REGION_CHIP = "chip"
+CHIP_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "boards", "chips", "cc1101.json")
+
+def chip():
+    with open(CHIP_FILE) as f:
+        return json.load(f)
+
+def allowed_bands(d):
+    bands = {}
+    chip_bands = None
+    for b in d.get("bands_allowed_khz", []):
+        b = dict(b)
+        if d.get("region") == REGION_CHIP:
+            if chip_bands is None:
+                chip_bands = chip()["bands_khz"]
+            r = chip_bands.get(str(b["radio"]))
+            if r is None:
+                raise SystemExit("radio %s inconnue de la puce (%s)" % (b["radio"], CHIP_FILE))
+            b["low"], b["high"] = r["low"], r["high"]
+        bands[str(b["radio"])] = b
+    return bands
+
 def header(d):
     ui = d.get("ui", {})
     radio = pick_radio(d)
     pins = radio["pins"]
-    bands = {str(b["radio"]): b for b in d.get("bands_allowed_khz", [])}
+    bands = allowed_bands(d)
     band = str(radio.get("band"))
     if band not in bands:
         raise SystemExit("radio %s sans plage declaree dans %s" % (band, d["id"]))
@@ -176,6 +202,8 @@ def header(d):
         "#define CC1101_PIN_GDO0      %d" % pins["gdo0"],
         "#define CC1101_PIN_GDO2      %d" % pins["gdo2"],
         "#define CC1101_SPI_FREQ_HZ   %d" % freq,
+        "/* Quartz de la puce (boards/chips/cc1101.json) : frequence, deviation et debit se calculent depuis lui. */",
+        "#define CC1101_XOSC_KHZ      %d" % chip()["xosc_khz"],
         "",
         "/* Plage autorisee de la radio PRIMAIRE (868), bornes incluses (kHz). */",
         "#define CC1101_BAND_LOW_KHZ  %d" % b["low"],

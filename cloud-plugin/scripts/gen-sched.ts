@@ -12,7 +12,7 @@ const MAIN = process.argv[2] ?? join(here, "../../firmware/main");
 const OUT = process.argv[3] ?? join(here, "../src/sched.generated.ts");
 
 /** Les fichiers lus, par nom : ce sont eux, et eux seuls, que le Dockerfile copie dans l'image de construction. */
-export const SCHED_SOURCES = ["sched.h", "sched_text.h", "sched_text.c", "sched_task.c", "cover_attrs.c"] as const;
+export const SCHED_SOURCES = ["sched.h", "sched_text.h", "sched_text.c", "sched_task.c", "cover_attrs.c", "catalog.h", "web/profiles.json"] as const;
 export type SchedSources = Readonly<Record<(typeof SCHED_SOURCES)[number], string>>;
 
 /** Valeur brute d'un `#define NOM valeur` (commentaire de fin retire). */
@@ -65,6 +65,18 @@ function enumMembers(src: string, file: string, name: string): [string, number][
     return [x[1]!, v];
   });
 }
+/** La cle du type de profiles.json qui porte ce numero legacy (types.<cle>.legacy.code), undefined si aucun. */
+function legacyTypeKey(json: string, file: string, code: number): string | undefined {
+  let doc: unknown;
+  try { doc = JSON.parse(json); } catch { throw new Error(`${file} : JSON illisible`); }
+  const types = typeof doc === "object" && doc !== null && "types" in doc ? doc.types : undefined;
+  if (typeof types !== "object" || types === null) throw new Error(`${file} : pas de types`);
+  for (const [key, t] of Object.entries(types)) {
+    const legacy: unknown = typeof t === "object" && t !== null && "legacy" in t ? t.legacy : undefined;
+    if (typeof legacy === "object" && legacy !== null && "code" in legacy && legacy.code === code) return key;
+  }
+  return undefined;
+}
 /** SCHED_TARGET_CENTRAL_MIXED -> centralMixed (prefixe retire). */
 const camel = (cName: string, prefix: string): string =>
   cName.slice(prefix.length).toLowerCase().replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
@@ -76,15 +88,16 @@ export const C_NAME = {
   /** prefixes retires pour nommer un ordre ou une nature de cible (SCHED_POS -> pos, SCHED_TARGET_ZONE -> zone) */
   actionPrefix: "SCHED_",
   targetKindPrefix: "SCHED_TARGET_",
-  /** le type qu'une horaire peut viser : shutters.c compare le type d'une cible a TYPE_VOLET */
-  shutterType: "TYPE_VOLET",
+  /** le type qu'une horaire peut viser : shutters.c compare le type d'une cible a celui de ce numero legacy (catalog.h),
+   *  que profiles.json donne a un type (types.<cle>.legacy.code) */
+  shutterLegacy: "CATALOG_LEGACY_SHUTTER",
   centralRole: "COVER_ROLE_CENTRAL",
   zoneRole: "COVER_ROLE_ZONE",
 } as const;
 
 /** Ce que le plugin lit du firmware, verifie : chaque ordre a son mot et son libelle, chaque sujet existe. */
 export function schedOf(s: SchedSources) {
-  const H = "sched.h", TH = "sched_text.h", TC = "sched_text.c", TK = "sched_task.c", CA = "cover_attrs.c";
+  const H = "sched.h", TH = "sched_text.h", TC = "sched_text.c", TK = "sched_task.c", CA = "cover_attrs.c", CH = "catalog.h", PJ = "web/profiles.json";
   const actions = enumMembers(s[H], H, "sched_action_t").filter(([n]) => n !== C_NAME.actionCount);
   const words = designated(s[TK], TK, "ACTION_CMD"), texts = designated(s[TC], TC, "SCHED_ACTION_TXT");
   const action: Record<string, string> = {}, actionText: Record<string, string> = {};
@@ -95,11 +108,14 @@ export function schedOf(s: SchedSources) {
     actionText[camel(n, C_NAME.actionPrefix)] = t;
   }
   const targetKind = Object.fromEntries(enumMembers(s[H], H, "sched_target_kind_t").map(([n, v]) => [camel(n, C_NAME.targetKindPrefix), v]));
-  const types = designated(s[CA], CA, "DEV_TYPE_NAMES"), roles = designated(s[CA], CA, "COVER_ROLE_NAMES");
-  // la regle du firmware : une cible est un volet si son type est TYPE_VOLET (shutters.c, shutters_target_kind)
-  const shutterType = types.get(C_NAME.shutterType);
+  const roles = designated(s[CA], CA, "COVER_ROLE_NAMES");
+  // la regle du firmware : une cible est un volet si son type est celui du numero legacy CATALOG_LEGACY_SHUTTER
+  // (shutters.c, shutters_target_kind), c'est-a-dire la cle du type de profiles.json qui porte ce numero
+  const shutterCode = intDefine(s[CH], CH, C_NAME.shutterLegacy);
+  const shutterType = legacyTypeKey(s[PJ], PJ, shutterCode);
   const central = roles.get(C_NAME.centralRole), zone = roles.get(C_NAME.zoneRole);
-  if (!shutterType || !central || !zone) throw new Error(`${CA} : nom du type ${C_NAME.shutterType} ou des roles centrale et zone absent`);
+  if (!shutterType) throw new Error(`${PJ} : aucun type ne porte le numero legacy ${shutterCode} (${CH} ${C_NAME.shutterLegacy})`);
+  if (!central || !zone) throw new Error(`${CA} : nom des roles centrale et zone absent`);
   return {
     max: intDefine(s[H], H, "SCHED_MAX"),
     positionMax: intDefine(s[H], H, "SCHED_POS_MAX"),
@@ -125,7 +141,10 @@ export function schedOf(s: SchedSources) {
 
 export function readSchedSources(dir: string): SchedSources {
   const r = (f: (typeof SCHED_SOURCES)[number]): string => readFileSync(join(dir, f), "utf8");
-  return { "sched.h": r("sched.h"), "sched_text.h": r("sched_text.h"), "sched_text.c": r("sched_text.c"), "sched_task.c": r("sched_task.c"), "cover_attrs.c": r("cover_attrs.c") };
+  return {
+    "sched.h": r("sched.h"), "sched_text.h": r("sched_text.h"), "sched_text.c": r("sched_text.c"), "sched_task.c": r("sched_task.c"),
+    "cover_attrs.c": r("cover_attrs.c"), "catalog.h": r("catalog.h"), "web/profiles.json": r("web/profiles.json"),
+  };
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
@@ -152,7 +171,7 @@ export const SCHED_TARGET_KIND = ${c(d.targetKind)};
 export const SCHED_TOPIC = ${c(d.topic)};
 /** Charges d'un interrupteur (sched_text.h SCHED_SWITCH_ON, SCHED_SWITCH_OFF). */
 export const SCHED_SWITCH = ${c(d.switchWord)};
-/** Le type d'appareil qu'une horaire peut viser (cover_attrs.c DEV_TYPE_NAMES[TYPE_VOLET]). */
+/** Le type d'appareil qu'une horaire peut viser (profiles.json, le type au numero legacy catalog.h CATALOG_LEGACY_SHUTTER). */
 export const SHUTTER_TYPE = ${JSON.stringify(d.shutterType)};
 /** Roles publies dans la description d'un appareil (cover_attrs.c COVER_ROLE_NAMES). */
 export const DEVICE_ROLE = ${c(d.role)};

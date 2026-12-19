@@ -378,6 +378,7 @@ void mqtt_pub_presence(void) {
  * ces suffixes. Envoyes regroupes, en deux ou trois paquets SUBSCRIBE (mqtt_subs.h). ── */
 static const char *const SUBS_COMMON[] = {
     "cover/+/set", "cover/+/set_position",
+    "cover/+/pulse",                                    /* un bouton pulse (entite button de HA) */
     "cover/+/config",                                   /* reglages (etalonnage, portail) */
     "listen/#",                                         /* ecoute permanente : commande et restauration au boot */
     "ota/pull", "update/install",                       /* entite update HA, portail */

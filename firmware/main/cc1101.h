@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "modulation.h"
 
 typedef void (*cc1101_rx_cb_t)(const uint8_t *frame, size_t bits, int8_t rssi_dbm);
 
@@ -50,9 +51,10 @@ int  cc1101_capture_init(void);
 int  cc1101_tx_and_capture_bits(const uint8_t *frame, size_t bits, char *out_bits, int max_bits);
 /* Ecoute en RX pendant timeout_ms, decode la 1re trame recue. Retourne nbits (<0=rien). */
 int  cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits);
-/* Capture OOK BRUTE (issue #95) : rend les impulsions brutes (levels[]/us[]) sans decoder,
- * pour rejouer les telecommandes a code fixe (CAME, capteurs) hors protocole Profalux/Somfy. */
-int  cc1101_rx_capture_pulses(uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out);
+/* Capture BRUTE (issue #95) : rend les impulsions brutes (levels[]/us[]) sans decoder, pour rejouer les
+ * telecommandes a code fixe (CAME, capteurs) hors protocole Profalux/Somfy. modem : la modulation du profil de copie
+ * (OOK, 2-FSK, GFSK), posee le temps de la capture puis retiree. */
+int  cc1101_rx_capture_pulses(uint32_t timeout_ms, modem_t modem, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out);
 /* Profil RX des captures brutes (PERSISTANT jusqu'au prochain appel) : debit (baud) et bande
  * passante (kHz) de demodulation, mappes en MDMCFG4/MDMCFG3 a chaque capture puis restaures.
  * 0/0 = config courante (agnostique). Les valeurs viennent du profil (profiles.json), pas du
@@ -61,11 +63,11 @@ void cc1101_set_capture_rx(uint32_t drate_baud, uint32_t bw_khz);
 /* Rejoue (TX) une trame brute (chaine '0'/'1' en ordre du fil) en OOK HCS30x. */
 int  cc1101_tx_raw_bits(const char *bits, int n, int repeats);
 
-/* Emet un train d'impulsions OOK brut : chaque impulsion est un niveau (0/1) tenu us[i]
- * microsecondes, en bit-bang sur GDO0, dans UNE session TX. Primitive GENERIQUE, sans
- * protocole : l'appelant fournit la forme d'onde complete (et a deja retune la porteuse
- * si besoin). Rend 0 si emis, -1 sur argument invalide. */
-int  cc1101_tx_ook_pulses(const uint8_t *levels, const uint32_t *us, int n);
+/* Emet un train d'impulsions brut : chaque impulsion est un niveau (0/1) tenu us[i] microsecondes, en bit-bang sur
+ * GDO0, dans UNE session TX, dans la modulation modem (en OOK le niveau allume la porteuse, en FSK il choisit la
+ * frequence haute ou basse). Primitive GENERIQUE, sans protocole : l'appelant fournit la forme d'onde complete (et a
+ * deja retune la porteuse si besoin). Rend 0 si emis, -1 sur argument invalide. */
+int  cc1101_tx_pulses(modem_t modem, const uint8_t *levels, const uint32_t *us, int n);
 
 /* Utils */
 extern int g_tx_marc;   /* MARCSTATE lu apres le dernier STX (0x13=TX). Diagnostic. */
