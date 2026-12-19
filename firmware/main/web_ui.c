@@ -1039,21 +1039,35 @@ static esp_err_t h_ota_status(httpd_req_t *r) {
     httpd_resp_sendstr(r, out);
     return ESP_OK;
 }
-static esp_err_t h_ota_upload(httpd_req_t *r) {
+/* ── /api/ota/upload : mise a jour par fichier, recue dans sa propre tache ──
+ * Recu dans l'unique tache du serveur web, l'envoi la tenait jusqu'au bout : personne d'autre n'etait
+ * servi. Les pages ouvertes (l'interface abandonne une requete au bout de 4 s et en rouvre une)
+ * accumulaient des connexions jamais lues, jusqu'a etrangler l'envoi : mesure du 2026-12-18 sur l'ATOM,
+ * l'envoi d'une image de 1,3 Mo reussit en 9 s avec une page ouverte, et cale a 92 % avec deux ; il
+ * reussit avec deux clients qui attendent leur reponse au lieu d'abandonner. Confiee a une tache
+ * (requete asynchrone d'ESP-IDF), la connexion de l'envoi est mise a part (ni surveillee ni purgee par
+ * le serveur) et le serveur continue de repondre aux autres. Seul le debut (ota_upload_begin, qui efface
+ * l'autre partition : ~2 s) reste dans la tache du serveur. */
+#define OTA_UPLOAD_STACK 6144   /* esp_ota_end() consomme la pile en fin d'envoi */
+#define OTA_UPLOAD_PRIO  5
+#define OTA_UPLOAD_CHUNK 1460
+#define OTA_UPLOAD_IDLE_MAX 3   /* delais de reception (5 s chacun) sans un octet avant d'abandonner */
+/* Refus d'une mise a jour quand une autre est en cours (ota_claim) : la raison s'affiche apres « Echec : ». */
+static const char OTA_BUSY_REPLY[] = "{\"ok\":0,\"err\":\"une mise à jour est déjà en cours\"}";
+
+static void ota_upload_task(void *arg) {
+    httpd_req_t *r = arg;
     int total = r->content_len;
-    if (total <= 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "empty");
-    if (ota_upload_begin(total) != ESP_OK) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "ota begin");
     wifi_ps_type_t ps = WIFI_PS_MIN_MODEM; esp_wifi_get_ps(&ps); esp_wifi_set_ps(WIFI_PS_NONE);
-    char *buf = malloc(1460);
-    if (!buf) { esp_wifi_set_ps(ps); ota_upload_abort(); return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "malloc"); }
+    char *buf = malloc(OTA_UPLOAD_CHUNK);
     /* Un client qui disparait sans fermer la connexion (portable en veille, telephone hors de
-     * portee) bloquait ici pour toujours l'unique tache du serveur web : interface morte pour
-     * tous jusqu'a une coupure de courant. 3 delais de reception (5 s chacun) sans un octet ->
-     * on abandonne ; chaque octet recu remet le compte a zero (envoi lent mais vivant). */
-    int rem = total, cc = 0, idle = 0, k = 0; esp_err_t res = ESP_OK;
-    while (rem > 0) {
-        k = httpd_req_recv(r, buf, MIN(rem, 1460));
-        if (k == HTTPD_SOCK_ERR_TIMEOUT && ++idle < 3) continue;
+     * portee) ne doit pas garder la mise a jour reservee pour toujours. OTA_UPLOAD_IDLE_MAX delais de
+     * reception (5 s chacun) sans un octet -> on abandonne ; chaque octet recu remet le compte a zero
+     * (envoi lent mais vivant). */
+    int rem = total, cc = 0, idle = 0, k = 0; esp_err_t res = buf ? ESP_OK : ESP_ERR_NO_MEM;
+    while (buf && rem > 0) {
+        k = httpd_req_recv(r, buf, MIN(rem, OTA_UPLOAD_CHUNK));
+        if (k == HTTPD_SOCK_ERR_TIMEOUT && ++idle < OTA_UPLOAD_IDLE_MAX) continue;
         if (k <= 0 || ota_upload_data(buf, k) != ESP_OK) { res = ESP_FAIL; break; }
         idle = 0; rem -= k;
         if ((++cc & 0x0F) == 0) vTaskDelay(1);
@@ -1061,16 +1075,49 @@ static esp_err_t h_ota_upload(httpd_req_t *r) {
     esp_wifi_set_ps(ps); free(buf);
     if (res != ESP_OK) {
         ESP_LOGW(TAG, "mise a jour interrompue a %d o sur %d : %s", total - rem, total,
-                 k == HTTPD_SOCK_ERR_TIMEOUT ? "rien recu depuis 15 s" : k <= 0 ? "connexion fermee" : "image refusee");
+                 res == ESP_ERR_NO_MEM ? "memoire" : k == HTTPD_SOCK_ERR_TIMEOUT ? "rien recu depuis 15 s"
+                 : k <= 0 ? "connexion fermee" : "image refusee");
         ota_upload_abort();
-        /* ESP_FAIL : le serveur ferme la connexion tout de suite (avec ESP_OK, il tenterait de
-         * lire le reste de l'envoi et attendrait encore un delai). */
-        if (k == HTTPD_SOCK_ERR_TIMEOUT) { httpd_resp_send_err(r, HTTPD_408_REQ_TIMEOUT, NULL); return ESP_FAIL; }
-        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "upload");
+        if (k == HTTPD_SOCK_ERR_TIMEOUT) httpd_resp_send_err(r, HTTPD_408_REQ_TIMEOUT, NULL);
+        else httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, res == ESP_ERR_NO_MEM ? "malloc" : "upload");
+        /* Comme le retour ESP_FAIL d'un gestionnaire ordinaire : la connexion est fermee, le reste de
+         * l'envoi n'est pas lu. La fermeture est demandee AVANT de rendre la requete : le serveur la
+         * fait dans sa tache, sur CETTE session ; demandee apres, la socket aurait pu etre deja
+         * fermee et son numero repris par un autre client. */
+        httpd_sess_trigger_close(r->handle, httpd_req_to_sockfd(r));
+        httpd_req_async_handler_complete(r);
+        vTaskDelete(NULL);
     }
     httpd_resp_sendstr(r, "{\"ok\":1}");
-    ota_upload_end();   /* vérifie + reboot */
-    return ESP_OK;
+    httpd_req_async_handler_complete(r);
+    ota_upload_end();   /* verifie + reboot ; un echec (image refusee) passe l'etat a FAILED, lu par /api/ota/status */
+    vTaskDelete(NULL);
+}
+
+static esp_err_t h_ota_upload(httpd_req_t *r) {
+    int total = r->content_len;
+    if (total <= 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "empty");
+    esp_err_t err = ota_upload_begin(total);
+    if (err == ESP_ERR_INVALID_STATE) {   /* une autre mise a jour est en cours */
+        httpd_resp_set_status(r, "409 Conflict");
+        httpd_resp_set_type(r, "application/json");
+        httpd_resp_sendstr(r, OTA_BUSY_REPLY);
+        return ESP_FAIL;   /* le corps de l'envoi refuse n'est pas lu : connexion fermee */
+    }
+    if (err != ESP_OK) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "ota begin");
+    httpd_req_t *copy = NULL;
+    if (httpd_req_async_handler_begin(r, &copy) != ESP_OK) {
+        ota_upload_abort();
+        httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "async");
+        return ESP_FAIL;   /* le corps de l'envoi n'est pas lu : connexion fermee */
+    }
+    if (xTaskCreate(ota_upload_task, "ota_upload", OTA_UPLOAD_STACK, copy, OTA_UPLOAD_PRIO, NULL) != pdPASS) {
+        ota_upload_abort();
+        httpd_resp_send_err(copy, HTTPD_500_INTERNAL_SERVER_ERROR, "task");
+        httpd_req_async_handler_complete(copy);
+        return ESP_FAIL;   /* le corps de l'envoi n'est pas lu : connexion fermee */
+    }
+    return ESP_OK;   /* la tache repond et termine la requete */
 }
 /* ── /api/sched : programmation horaire (sched_task.c) ── */
 static esp_err_t h_sched_get(httpd_req_t *r) {
@@ -1120,9 +1167,12 @@ static esp_err_t h_ota_pull(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
     const char *url = j ? cJSON_GetStringValue(cJSON_GetObjectItem(j, "url")) : NULL;
-    bool ok = url && !strncmp(url, "https://", 8) && ota_pull_async(url);   /* HTTPS uniquement */
+    bool https = url && !strncmp(url, "https://", 8);   /* HTTPS uniquement */
+    bool ok = https && ota_pull_async(url);
     if (j) cJSON_Delete(j);
     httpd_resp_set_type(r, "application/json");
+    /* Refuse parce qu'une mise a jour est deja en cours (ota_claim) : on le dit. */
+    if (!ok && https && ota_busy()) return httpd_resp_sendstr(r, OTA_BUSY_REPLY);
     return httpd_resp_sendstr(r, ok ? "{\"ok\":1}" : "{\"ok\":0}");
 }
 
@@ -2106,7 +2156,7 @@ void web_ui_start(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_uri_handlers = MAX_ROUTES + MAX_OPEN_ROUTES;   /* voir MAX_ROUTES : trop bas, les dernieres
                                     routes ne s'enregistrent pas (404) ; reg() et reg_open() le journalisent. */
-    cfg.stack_size = 6144;   /* esp_ota_end() consomme la pile en fin d'upload */
+    cfg.stack_size = 6144;   /* marge des gestionnaires ; l'envoi d'une mise a jour (esp_ota_end, gros consommateur) a sa tache, voir ota_upload_task */
     /* ROOT CAUSE "web UI morte au bout d'un moment" : sans lru_purge, une fois les
      * max_open_sockets pris (SPA qui poll en keep-alive), le httpd REFUSE toute nouvelle
      * connexion au lieu de recycler -> port 80 en connection-refused (MQTT non touche).

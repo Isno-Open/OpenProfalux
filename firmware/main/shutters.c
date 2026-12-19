@@ -2471,7 +2471,7 @@ static void update_install(void) {
         LOCK(); publish_update_state(); UNLOCK();
         pub_flush();
         if (!ota_pull_async(ota_latest_url())) {
-            ESP_LOGE(TAG, "HA -> installation non lancee (memoire)");
+            ESP_LOGE(TAG, "HA -> installation non lancee (%s)", ota_busy() ? "une mise a jour est deja en cours" : "memoire");
             s_upd_pct = HA_UPDATE_IDLE;
             LOCK(); publish_update_state(); UNLOCK();
             pub_flush();
