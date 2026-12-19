@@ -258,6 +258,34 @@ jobs:
               ./build/launcher_wifi_host_test.elf
             "
 
+  # La LED d'etat (status_led.c) : la couleur suit le lien reseau, avec la polarite et la luminosite
+  # declarees par la carte. Le banc lit board_pins.h engendre depuis la Super (anode commune). Les
+  # deux controles prouvent que le generateur rend la declaration et que le Wi-Fi APPELLE le pilote ;
+  # mutations.sh injecte polarite inversee, etat fige et broche oubliee, et exige chaque echec.
+  banc-status-led:
+    name: Banc de test de la LED d'etat
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: status_led (gcc + AddressSanitizer + UndefinedBehaviorSanitizer)
+        working-directory: firmware/test/status-led
+        run: |
+          python3 ../../../tools/gen_board.py ../../../boards/isno-super.json board_pins.h
+          cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g \
+             -I ../../main -I . main/test_main.c ../../main/status_led.c -o status_led_host_test
+          ./status_led_host_test
+
+      - name: LED engendree depuis chaque carte, et cablage au Wi-Fi
+        working-directory: firmware/test/status-led
+        run: |
+          python3 check_board_header.py
+          python3 check_wiring.py
+
+      - name: Temoins de mutation (polarite, etat fige, broche oubliee, appel retire)
+        run: firmware/test/status-led/mutations.sh
+
   # L'alerte pile des telecommandes (remote_battery.c) : decision a partir du bit VLOW.
   # Pure, un simple gcc suffit.
   banc-remote-battery:

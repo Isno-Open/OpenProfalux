@@ -43,3 +43,6 @@ firmware/test/sched/sched_host_test
 firmware/test/sched-list/sched_list_*
 !firmware/test/sched-list/sched_list_*.c
 !firmware/test/sched-list/sched_list_*.h
+# Banc de la LED d etat : en-tete engendre depuis boards/isno-super.json, et l executable.
+firmware/test/status-led/board_pins.h
+firmware/test/status-led/status_led_host_test
