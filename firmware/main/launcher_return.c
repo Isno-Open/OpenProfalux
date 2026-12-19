@@ -24,19 +24,31 @@ static const esp_partition_t *boot_note(void)
                                     (esp_partition_subtype_t)LAUNCHER_BOOT_NOTE_SUBTYPE, NULL);
 }
 
-/* Efface la note : illisible, elle vaut NONE, et le chargeur demarre le launcher. */
-static void return_now(const esp_partition_t *note)
+/* Efface la note : illisible, elle vaut NONE, et le chargeur demarrera le launcher. Rend faux si
+ * l'effacement a echoue : la note est intacte, redemarrer relancerait OpenProfalux. */
+static bool erase_note(const esp_partition_t *note)
 {
     esp_err_t err = esp_partition_erase_range(note, 0, note->size);
     if (err != ESP_OK) {
-        /* Note intacte : redemarrer relancerait OpenProfalux, le geste n'aurait servi a rien. */
         ESP_LOGE(TAG, "note du launcher non effacee (%s) : on reste", esp_err_to_name(err));
-        status_led_set_return_hold(false);
-        return;
+        return false;
     }
-    ESP_LOGW(TAG, "appui long : retour au launcher ISNO");
-    vTaskDelay(pdMS_TO_TICKS(100));   /* le journal part sur la liaison serie */
-    esp_restart();
+    ESP_LOGW(TAG, "appui long : note effacee, relacher le bouton pour revenir au launcher ISNO");
+    return true;
+}
+
+/* La LED pour chaque moment du geste. */
+static status_led_return_t led_for(button_hold_state_t st)
+{
+    switch (st) {
+    case BUTTON_HOLD_HOLDING:      return STATUS_RETURN_HOLDING;
+    case BUTTON_HOLD_RETURN:
+    case BUTTON_HOLD_WAIT_RELEASE:
+    case BUTTON_HOLD_STUCK:
+    case BUTTON_HOLD_RESTART:      return STATUS_RETURN_ACCEPTED;
+    case BUTTON_HOLD_IDLE:
+    default:                       return STATUS_RETURN_NONE;
+    }
 }
 
 static void button_task(void *arg)
@@ -47,9 +59,18 @@ static void button_task(void *arg)
     for (;;) {
         bool low = gpio_get_level((gpio_num_t)BTN_PIN) == BUTTON_PRESSED_LEVEL;
         button_hold_state_t st = button_hold_step(&hold, low, (uint32_t)(esp_timer_get_time() / 1000));
-        status_led_set_return_hold(st == BUTTON_HOLD_HOLDING);
-        if (st == BUTTON_HOLD_RETURN) {
-            return_now(note);
+        status_led_set_return(led_for(st));
+        if (st == BUTTON_HOLD_RETURN && !erase_note(note)) {
+            button_hold_abort(&hold);
+            status_led_set_return(STATUS_RETURN_NONE);
+        } else if (st == BUTTON_HOLD_STUCK) {
+            ESP_LOGE(TAG, "bouton toujours tenu %u s apres l'effacement : bloque ? On redemarrera au relachement "
+                          "(doigt pose, la carte partirait en mode telechargement)",
+                     (unsigned)(BUTTON_HOLD_STUCK_MS / 1000));
+        } else if (st == BUTTON_HOLD_RESTART) {
+            /* Seul chemin vers le redemarrage : la decision a vu la broche relachee, stable. */
+            ESP_LOGW(TAG, "bouton relache : retour au launcher ISNO");
+            esp_restart();
         }
         vTaskDelay(pdMS_TO_TICKS(BUTTON_HOLD_SAMPLE_MS));
     }

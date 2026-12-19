@@ -45,13 +45,13 @@ int main(void)
 
     /* T1 : chaque lien donne son etat, et quatre liens donnent quatre etats (pas d'etat fige). */
     CHECK("T1 lien non configure -> magenta fixe",
-          status_led_derive(STATUS_LINK_UNCONFIGURED, false) == STATUS_WIFI_UNCONFIGURED);
+          status_led_derive(STATUS_LINK_UNCONFIGURED, STATUS_RETURN_NONE) == STATUS_WIFI_UNCONFIGURED);
     CHECK("T1 point d'acces leve -> etat point d'acces",
-          status_led_derive(STATUS_LINK_SETUP_AP, false) == STATUS_WIFI_SETUP_AP);
+          status_led_derive(STATUS_LINK_SETUP_AP, STATUS_RETURN_NONE) == STATUS_WIFI_SETUP_AP);
     CHECK("T1 connexion en cours -> etat connexion",
-          status_led_derive(STATUS_LINK_CONNECTING, false) == STATUS_WIFI_CONNECTING);
+          status_led_derive(STATUS_LINK_CONNECTING, STATUS_RETURN_NONE) == STATUS_WIFI_CONNECTING);
     CHECK("T1 connecte -> etat connecte",
-          status_led_derive(STATUS_LINK_CONNECTED, false) == STATUS_WIFI_CONNECTED);
+          status_led_derive(STATUS_LINK_CONNECTED, STATUS_RETURN_NONE) == STATUS_WIFI_CONNECTED);
 
     /* T2 : LA table, conforme au code couleur du launcher, plus le point d'acces. */
     status_led_look_t u = status_led_look(STATUS_WIFI_UNCONFIGURED);
@@ -72,8 +72,8 @@ int main(void)
                                       STATUS_LINK_CONNECTING, STATUS_LINK_CONNECTED };
         for (unsigned i = 0; i < 4; i++)
             for (unsigned j = i + 1; j < 4; j++) {
-                status_led_look_t li = status_led_look(status_led_derive(links[i], false));
-                status_led_look_t lj = status_led_look(status_led_derive(links[j], false));
+                status_led_look_t li = status_led_look(status_led_derive(links[i], STATUS_RETURN_NONE));
+                status_led_look_t lj = status_led_look(status_led_derive(links[j], STATUS_RETURN_NONE));
                 if (li.color == lj.color && li.rhythm == lj.rhythm) distinct = 0;
             }
         CHECK("T3 quatre liens, quatre apparences", distinct);
@@ -145,9 +145,9 @@ int main(void)
         status_led_link_t links[] = { STATUS_LINK_UNCONFIGURED, STATUS_LINK_SETUP_AP,
                                       STATUS_LINK_CONNECTING, STATUS_LINK_CONNECTED };
         for (unsigned i = 0; i < 4; i++)
-            if (status_led_derive(links[i], true) != STATUS_RETURN_HOLD) prio = 0;
+            if (status_led_derive(links[i], STATUS_RETURN_HOLDING) != STATUS_BUTTON_HOLD) prio = 0;
         CHECK("T8 appui long prioritaire sur chaque lien", prio);
-        status_led_look_t h = status_led_look(STATUS_RETURN_HOLD);
+        status_led_look_t h = status_led_look(STATUS_BUTTON_HOLD);
         CHECK("T8 appui long : magenta tres rapide", h.color == STATUS_LED_COLOR_MAGENTA && h.rhythm == STATUS_LED_BLINK_FAST);
         CHECK("T8 tres rapide : 100 ms allume, 100 ms eteint",
               status_led_color_at(h, 0) == STATUS_LED_COLOR_MAGENTA
@@ -155,7 +155,7 @@ int main(void)
               && status_led_color_at(h, 2 * STATUS_LED_BLINK_FAST_HALF_MS) == STATUS_LED_COLOR_MAGENTA);
         int differs = 1;
         for (unsigned i = 0; i < 4; i++) {
-            status_led_look_t l = status_led_look(status_led_derive(links[i], false));
+            status_led_look_t l = status_led_look(status_led_derive(links[i], STATUS_RETURN_NONE));
             if (l.color == h.color && l.rhythm == h.rhythm) differs = 0;
         }
         CHECK("T8 l'appui long ne ressemble a aucun etat du Wi-Fi", differs);
@@ -216,6 +216,73 @@ int main(void)
             if (button_hold_step(&w, true, t0 + k * 10) == BUTTON_HOLD_RETURN) { ret = (int)(k * 10); break; }
         }
         CHECK("T13 compteur qui deborde : retour a 3 s quand meme", ret == (int)BUTTON_HOLD_RETURN_MS);
+    }
+
+    /* T14 a T18 : APRES les 3 s, la note est effacee et l'on attend le relachement. Redemarrer doigt
+     * pose envoie la Super en mode telechargement (GPIO0, broche d'amorcage : carte 2, 2026-12-19). */
+    {
+        /* un appui de 3 s, puis le doigt reste : jamais de redemarrage, bouton bloque signale une fois */
+        button_hold_t b; button_hold_init(&b);
+        uint32_t t = 0, erased = 0; int restart = 0, stuck = 0, stuck_at = -1, wait = 0;
+        button_hold_step(&b, false, t);
+        for (t = 10; !erased && t <= 10000; t += 10) if (button_hold_step(&b, true, t) == BUTTON_HOLD_RETURN) erased = t;
+        for (; t <= erased + 60000; t += 10) {
+            button_hold_state_t st = button_hold_step(&b, true, t);
+            restart |= st == BUTTON_HOLD_RESTART;
+            wait |= st == BUTTON_HOLD_WAIT_RELEASE;
+            if (st == BUTTON_HOLD_STUCK) { stuck++; if (stuck_at < 0) stuck_at = (int)(t - erased); }
+        }
+        CHECK("T14 doigt toujours pose apres l'effacement : on attend, jamais de redemarrage", wait && !restart);
+        CHECK("T14 bouton bloque : signale une fois, a 30 s", stuck == 1 && stuck_at >= (int)BUTTON_HOLD_STUCK_MS
+              && stuck_at <= (int)BUTTON_HOLD_STUCK_MS + 10);
+        /* puis il se releve : redemarrage au relachement suivant */
+        int restart_at = -1;
+        for (uint32_t u = t; u <= t + 1000; u += 10)
+            if (button_hold_step(&b, false, u) == BUTTON_HOLD_RESTART) { restart_at = (int)(u - t); break; }
+        CHECK("T15 bouton bloque puis relache : redemarrage au relachement", restart_at >= 0);
+    }
+    {
+        /* relachement franc : 3 lectures hautes, puis 100 ms, puis le redemarrage, une seule fois */
+        button_hold_t b; button_hold_init(&b);
+        uint32_t t = 0; int got = 0;
+        button_hold_step(&b, false, t);
+        for (t = 10; !got && t <= 10000; t += 10) got = button_hold_step(&b, true, t) == BUTTON_HOLD_RETURN;
+        for (uint32_t k = 0; k < 50; k++, t += 10) button_hold_step(&b, true, t);   /* le doigt reste 0,5 s */
+        uint32_t up = t; int restart_at = -1, again = 0;
+        for (; t <= up + 2000; t += 10) {
+            button_hold_state_t st = button_hold_step(&b, false, t);
+            if (st == BUTTON_HOLD_RESTART) { if (restart_at < 0) restart_at = (int)(t - up); else again = 1; }
+        }
+        CHECK("T16 relache : redemarrage 100 ms apres le relachement, pas avant",
+              restart_at >= (int)BUTTON_HOLD_SETTLE_MS && restart_at <= (int)BUTTON_HOLD_SETTLE_MS + 10);
+        CHECK("T16 un seul redemarrage demande", !again);
+    }
+    {
+        /* rebonds au relachement : 1 ou 2 lectures hautes puis basse, pendant 5 s : rien */
+        button_hold_t b; button_hold_init(&b);
+        uint32_t t = 0; int got = 0, restart = 0;
+        button_hold_step(&b, false, t);
+        for (t = 10; !got && t <= 10000; t += 10) got = button_hold_step(&b, true, t) == BUTTON_HOLD_RETURN;
+        for (uint32_t end = t + 5000; t <= end; t += 10)
+            restart |= button_hold_step(&b, (t / 10) % 3 == 0, t) == BUTTON_HOLD_RESTART;
+        CHECK("T17 rebonds au relachement : pas de redemarrage", !restart);
+        /* une remontee breve puis le doigt revient avant 100 ms : la stabilisation repart de zero */
+        for (uint32_t k = 0; k < 5; k++, t += 10) restart |= button_hold_step(&b, false, t) == BUTTON_HOLD_RESTART;
+        for (uint32_t k = 0; k < 5; k++, t += 10) restart |= button_hold_step(&b, true, t) == BUTTON_HOLD_RESTART;
+        CHECK("T17 remontee de 50 ms puis doigt revenu : pas de redemarrage", !restart);
+    }
+    {
+        /* effacement rate : abandon, plus rien, meme relache */
+        button_hold_t b; button_hold_init(&b);
+        uint32_t t = 0; int got = 0, any = 0;
+        button_hold_step(&b, false, t);
+        for (t = 10; !got && t <= 10000; t += 10) got = button_hold_step(&b, true, t) == BUTTON_HOLD_RETURN;
+        button_hold_abort(&b);
+        for (uint32_t end = t + 5000; t <= end; t += 10) any |= button_hold_step(&b, (t / 1000) % 2, t) != BUTTON_HOLD_IDLE;
+        CHECK("T18 note non effacee : retour abandonne, aucun redemarrage", !any);
+        status_led_look_t acc = status_led_look(status_led_derive(STATUS_LINK_CONNECTED, STATUS_RETURN_ACCEPTED));
+        CHECK("T18 retour accepte : magenta fixe (relache), prioritaire sur le Wi-Fi",
+              acc.color == STATUS_LED_COLOR_MAGENTA && acc.rhythm == STATUS_LED_STEADY);
     }
 
     printf("LED d'etat : %s\n", s_fail ? "en echec" : "ok");

@@ -5,7 +5,10 @@
  * le chargeur de la carte lit, a chaque demarrage, une note dans la partition `lchr_boot`
  * (donnees, sous-type 0x42, un secteur). Une note illisible vaut NONE, et NONE demarre le
  * launcher. Pour y revenir, ce firmware trouve la partition PAR SON SOUS-TYPE (jamais par une
- * adresse : la table est celle du launcher, pas la notre), efface son secteur, et redemarre.
+ * adresse : la table est celle du launcher, pas la notre), efface son secteur, ATTEND QUE LE
+ * BOUTON SOIT RELACHE, puis redemarre (contrat : isno-launcher, docs/RETOUR-AU-LAUNCHER.md). Sur
+ * la Super le bouton est GPIO0, la broche d'amorcage : redemarrer doigt pose envoie la carte en
+ * mode telechargement (button_hold.h).
  * L'image reste dans son emplacement : le client peut la relancer depuis la page du launcher.
  *
  * Sans partition `lchr_boot`, il n'y a pas de launcher sur la carte (flashee par USB) : rien

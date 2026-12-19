@@ -117,15 +117,11 @@ elif start >= 0 and rstart < start:
     errors.append("l'ecoute du bouton demarre avant la LED : l'appui long ne se verrait pas")
 if not re.search(r"esp_partition_find_first\(\s*ESP_PARTITION_TYPE_DATA,\s*\(esp_partition_subtype_t\)LAUNCHER_BOOT_NOTE_SUBTYPE", ret):
     errors.append("launcher_return.c ne cherche pas la note du launcher par son sous-type")
-now = body(ret, "static void return_now(")
-erase = now.find("esp_partition_erase_range(note, 0, note->size)")
-restart = now.find("esp_restart();")
-if erase < 0:
-    errors.append("return_now n'efface pas la note du launcher")
-elif restart < 0 or restart < erase:
-    errors.append("return_now redemarre sans avoir efface la note : OpenProfalux repartirait")
-if not re.search(r"if \(err != ESP_OK\)\s*\{[^}]*return;", now):
-    errors.append("return_now redemarre meme quand l'effacement a echoue")
+erase_fn = body(ret, "static bool erase_note(")
+if "esp_partition_erase_range(note, 0, note->size)" not in erase_fn:
+    errors.append("erase_note n'efface pas le secteur entier de la note du launcher")
+if not re.search(r"if \(err != ESP_OK\)\s*\{[^}]*return false;", erase_fn):
+    errors.append("erase_note annonce un effacement reussi meme quand il a echoue")
 lstart = body(ret, "void launcher_return_start(void)\n{")
 if not re.search(r"if \(note == NULL\)\s*\{[^}]*return;", lstart) or lstart.find("note == NULL") > lstart.find("xTaskCreate("):
     errors.append("launcher_return_start ecoute le bouton sans avoir trouve le launcher")
@@ -134,10 +130,26 @@ if "button_hold_step(&hold, low," not in task:
     errors.append("la tache du bouton ne passe pas par la decision de button_hold.c")
 if not re.search(r"gpio_get_level\(\(gpio_num_t\)BTN_PIN\)\s*==\s*BUTTON_PRESSED_LEVEL", task):
     errors.append("la tache du bouton ne lit pas la broche declaree (BTN_PIN) au niveau de l'appui")
-if "status_led_set_return_hold(st == BUTTON_HOLD_HOLDING);" not in task:
-    errors.append("la tache du bouton ne montre pas l'appui long sur la LED")
-if not re.search(r"if \(st == BUTTON_HOLD_RETURN\)\s*\{\s*return_now\(note\);", task):
-    errors.append("la tache du bouton ne revient pas au launcher a la fin de l'appui long")
+if "status_led_set_return(led_for(st));" not in task:
+    errors.append("la tache du bouton ne montre pas le geste sur la LED")
+led = body(ret, "static status_led_return_t led_for(")
+if not re.search(r"case BUTTON_HOLD_HOLDING:\s*return STATUS_RETURN_HOLDING;", led) or \
+   not re.search(r"case BUTTON_HOLD_WAIT_RELEASE:[\s\S]*?return STATUS_RETURN_ACCEPTED;", led):
+    errors.append("led_for ne montre pas l'appui (clignotement) puis « relache » (fixe)")
+if not re.search(r"if \(st == BUTTON_HOLD_RETURN && !erase_note\(note\)\)\s*\{\s*button_hold_abort\(&hold\);", task):
+    errors.append("la tache n'efface pas la note a la fin de l'appui long, ou ne renonce pas quand l'effacement echoue")
+# Le redemarrage : UN seul, et seulement quand la decision a vu le bouton relache (GPIO0 est la
+# broche d'amorcage : doigt pose, la Super part en mode telechargement, carte 2, 2026-12-19).
+restarts = [m.start() for m in re.finditer(r"esp_restart\(\);", ret)]
+guard = re.search(r"\} else if \(st == BUTTON_HOLD_RESTART\) \{", task)
+if len(restarts) != 1:
+    errors.append(f"launcher_return.c redemarre en {len(restarts)} endroits : un seul, apres le relachement")
+elif not guard:
+    errors.append("le redemarrage n'est pas garde par BUTTON_HOLD_RESTART (relachement vu par la decision)")
+else:
+    after = task[guard.end():]   # la branche s'arrete a sa premiere accolade fermante
+    if "esp_restart();" not in after[:after.find("}")]:
+        errors.append("le redemarrage n'est pas dans la branche BUTTON_HOLD_RESTART : il partirait doigt pose")
 if re.search(r"0x[0-9a-fA-F]{4,}", ret):
     errors.append("launcher_return.c ecrit une adresse en dur : la note se trouve par son sous-type")
 for path in sorted(main.glob("*.c")):

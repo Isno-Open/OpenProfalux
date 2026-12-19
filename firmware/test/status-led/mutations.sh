@@ -81,13 +81,12 @@ expect_fail "une broche de la LED touchee hors du pilote" wiring
 # Retour au launcher par appui long : la decision, puis son cablage.
 fresh; mutate "$work/main/button_hold.c" "    if (!h->armed) {" "    if (false) {"
 expect_fail "bouton bloque a la masse compte comme un appui" bench
-fresh; mutate "$work/main/button_hold.h" "#define BUTTON_HOLD_DEBOUNCE   3u" "#define BUTTON_HOLD_DEBOUNCE   1u"
-expect_fail "rebonds comptes comme un appui" bench
 fresh; mutate "$work/main/button_hold.c" "    if (h->lows == 0) {" "    if (true) {"
 expect_fail "duree de l'appui jamais comptee (retour impossible)" bench
-fresh; mutate "$work/main/button_hold.c" "        h->fired = true;" "        (void)0;"
-expect_fail "retour demande en boucle" bench
-fresh; mutate "$work/main/status_led.c" "    if (return_hold) {" "    if (false) {"
+fresh; mutate "$work/main/button_hold.c" "    h->phase = BUTTON_PHASE_DONE;
+    return BUTTON_HOLD_RESTART;" "    return BUTTON_HOLD_RESTART;"
+expect_fail "redemarrage demande en boucle" bench
+fresh; mutate "$work/main/status_led.c" "    if (ret == STATUS_RETURN_HOLDING) {" "    if (false) {"
 expect_fail "appui long invisible sur la LED (etat fige sur le Wi-Fi)" bench
 fresh; mutate "$work/main/main.c" "    launcher_return_start();" "    (void)0;"
 expect_fail "bouton jamais ecoute" wiring
@@ -95,8 +94,27 @@ fresh; mutate "$work/main/launcher_return.c" "    esp_err_t err = esp_partition_
 expect_fail "redemarrage sans effacer la note du launcher" wiring
 fresh; mutate "$work/main/launcher_return.c" "    if (note == NULL) {" "    if (false) {"
 expect_fail "ecoute du bouton sans launcher" wiring
-fresh; mutate "$work/main/launcher_return.c" "        status_led_set_return_hold(st == BUTTON_HOLD_HOLDING);" "        (void)0;"
+fresh; mutate "$work/main/launcher_return.c" "        status_led_set_return(led_for(st));" "        (void)0;"
 expect_fail "appui long non montre par la tache du bouton" wiring
+fresh; mutate "$work/main/status_led.c" "    if (ret == STATUS_RETURN_ACCEPTED) {" "    if (false) {"
+expect_fail "retour accepte invisible (« relache » jamais montre)" bench
+
+# Redemarrer SANS attendre le relachement : GPIO0 est la broche d'amorcage, doigt pose la Super part
+# en mode telechargement (carte 2, 2026-12-19). Refuse dans la decision comme dans la tache.
+fresh; mutate "$work/main/button_hold.c" "    if (low) {
+        h->highs = 0;" "    if (false) {
+        h->highs = 0;"
+expect_fail "decision : redemarrage doigt pose" bench
+fresh; mutate "$work/main/button_hold.c" "            return BUTTON_HOLD_STUCK;" "            h->phase = BUTTON_PHASE_DONE; return BUTTON_HOLD_RESTART;"
+expect_fail "decision : bouton bloque 30 s, redemarrage doigt pose" bench
+fresh; mutate "$work/main/button_hold.c" "    if ((uint32_t)(now_ms - h->up_ms) < BUTTON_HOLD_SETTLE_MS) {" "    if (false) {"
+expect_fail "decision : redemarrage sans les 100 ms apres le relachement" bench
+fresh; mutate "$work/main/button_hold.h" "#define BUTTON_HOLD_DEBOUNCE     3u" "#define BUTTON_HOLD_DEBOUNCE     1u"
+expect_fail "decision : un rebond pris pour un relachement" bench
+fresh; mutate "$work/main/launcher_return.c" "    ESP_LOGW(TAG, \"appui long : note effacee, relacher le bouton pour revenir au launcher ISNO\");" "    ESP_LOGW(TAG, \"appui long : note effacee\"); esp_restart();"
+expect_fail "tache : redemarrage juste apres l'effacement, sans attendre le relachement" wiring
+fresh; mutate "$work/main/launcher_return.c" "        } else if (st == BUTTON_HOLD_RESTART) {" "        } else if (st == BUTTON_HOLD_RETURN || st == BUTTON_HOLD_RESTART) {"
+expect_fail "tache : redemarrage des la fin des 3 s" wiring
 fresh; mutate "$work/main/launcher_return.c" "(esp_partition_subtype_t)LAUNCHER_BOOT_NOTE_SUBTYPE, NULL);" "ESP_PARTITION_SUBTYPE_ANY, NULL);"
 expect_fail "note cherchee sans son sous-type (premiere partition de donnees venue)" wiring
 

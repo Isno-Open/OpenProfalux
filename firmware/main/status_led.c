@@ -3,10 +3,14 @@
 
 #include <stddef.h>
 
-status_led_status_t status_led_derive(status_led_link_t link, bool return_hold)
+status_led_status_t status_led_derive(status_led_link_t link, status_led_return_t ret)
 {
-    if (return_hold) {
-        return STATUS_RETURN_HOLD;   /* le geste du client passe avant le Wi-Fi */
+    /* Le geste du client passe avant le Wi-Fi. */
+    if (ret == STATUS_RETURN_ACCEPTED) {
+        return STATUS_BUTTON_RELEASE;
+    }
+    if (ret == STATUS_RETURN_HOLDING) {
+        return STATUS_BUTTON_HOLD;
     }
     switch (link) {
     case STATUS_LINK_CONNECTED:  return STATUS_WIFI_CONNECTED;
@@ -23,7 +27,8 @@ static const status_led_look_t STATUS_LOOK[STATUS_COUNT] = {
     [STATUS_WIFI_SETUP_AP]     = { STATUS_LED_COLOR_MAGENTA, STATUS_LED_BLINK },
     [STATUS_WIFI_CONNECTING]   = { STATUS_LED_COLOR_BLUE,    STATUS_LED_BLINK },
     [STATUS_WIFI_CONNECTED]    = { STATUS_LED_COLOR_BLUE,    STATUS_LED_STEADY },
-    [STATUS_RETURN_HOLD]       = { STATUS_LED_COLOR_MAGENTA, STATUS_LED_BLINK_FAST },
+    [STATUS_BUTTON_HOLD]       = { STATUS_LED_COLOR_MAGENTA, STATUS_LED_BLINK_FAST },
+    [STATUS_BUTTON_RELEASE]    = { STATUS_LED_COLOR_MAGENTA, STATUS_LED_STEADY },
 };
 
 /* Et la composition de chaque couleur en canaux. */
@@ -84,7 +89,8 @@ const char *status_led_status_str(status_led_status_t status)
     case STATUS_WIFI_SETUP_AP:     return "point d'acces de configuration (magenta clignotant)";
     case STATUS_WIFI_CONNECTING:   return "connexion Wi-Fi (bleu clignotant)";
     case STATUS_WIFI_CONNECTED:    return "connecte (bleu fixe)";
-    case STATUS_RETURN_HOLD:       return "appui long vers le launcher (magenta tres rapide)";
+    case STATUS_BUTTON_HOLD:       return "appui long vers le launcher (magenta tres rapide)";
+    case STATUS_BUTTON_RELEASE:    return "retour au launcher accepte, relacher le bouton (magenta fixe)";
     default:                       return "inconnu";
     }
 }

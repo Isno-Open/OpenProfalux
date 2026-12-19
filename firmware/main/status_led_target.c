@@ -56,7 +56,7 @@ static const unsigned BRIGHTNESS_PCT[STATUS_LED_CH_COUNT] = {
 #define LED_TICK_MS       20   /* sous la demi-periode du clignotement rapide (100 ms) */
 
 static volatile status_led_link_t s_link = STATUS_LINK_UNCONFIGURED;
-static volatile bool s_return_hold;   /* appui long en cours (launcher_return.c) */
+static volatile status_led_return_t s_return = STATUS_RETURN_NONE;   /* launcher_return.c */
 static bool s_ready;     /* LEDC configure, broches prises */
 static bool s_started;   /* la tache d'etat tourne */
 
@@ -76,7 +76,7 @@ static void led_task(void *arg)
     status_led_status_t last_status = STATUS_COUNT;
     status_led_color_t last_color = STATUS_LED_COLOR_COUNT;
     for (;;) {
-        status_led_status_t status = status_led_derive(s_link, s_return_hold);
+        status_led_status_t status = status_led_derive(s_link, s_return);
         if (status != last_status) {
             ESP_LOGI(TAG, "etat : %s", status_led_status_str(status));
             last_status = status;
@@ -144,9 +144,9 @@ void status_led_set_wifi(status_led_link_t link)
     s_link = link;
 }
 
-void status_led_set_return_hold(bool holding)
+void status_led_set_return(status_led_return_t ret)
 {
-    s_return_hold = holding;
+    s_return = ret;
 }
 
 #else /* pas de LED RGB declaree : rien a piloter, comme avant */
@@ -156,6 +156,6 @@ _Static_assert(LED_RGB_KIND == STATUS_LED_KIND_NONE, "sorte de LED RGB declaree 
 void status_led_init(void) {}
 void status_led_start(void) {}
 void status_led_set_wifi(status_led_link_t link) { (void)link; }
-void status_led_set_return_hold(bool holding) { (void)holding; }
+void status_led_set_return(status_led_return_t ret) { (void)ret; }
 
 #endif
