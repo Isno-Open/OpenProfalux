@@ -9,7 +9,11 @@ la pilotait (Super v1.1 eteinte, essai du 2026-12-19). Ce controle lit le code e
   - un pilote qui ne pose pas les trois canaux declares, ou qui ne lit pas la polarite declaree ;
   - un autre fichier que status_led_target.c qui touche les broches de la LED RGB (deux pilotes
     sur la meme broche : « gpio: conflict found », vu sur le launcher le 2026-12-18) ;
-  - un composant qui ne compile pas status_led.c et status_led_target.c.
+  - un composant qui ne compile pas status_led.c et status_led_target.c ;
+  - un retour au launcher par le bouton qui n'est pas lance au demarrage (apres la LED), qui ne
+    trouve pas la note par son sous-type, qui redemarre sans l'avoir effacee, qui ecoute sans
+    launcher, qui ne passe pas par la decision de button_hold.c, ou qui ne montre pas l'appui ;
+  - une adresse de flash ecrite en dur dans launcher_return.c, ou le bouton lu ailleurs.
 
   python3 check_wiring.py [racine firmware/main]      (par defaut : ../../main)
 """
@@ -104,7 +108,47 @@ for path in sorted(main.glob("*.c")):
         line = src.count("\n", 0, m.start()) + 1
         errors.append(f"{path.name}:{line} touche une broche de la LED RGB hors de status_led_target.c")
 
-for f in ("status_led.c", "status_led_target.c"):
+# Le retour au launcher par un appui long (launcher_return.c, contrat du launcher : lchr_boot).
+ret = (main / "launcher_return.c").read_text(encoding="utf-8")
+rstart = app.find("launcher_return_start();")
+if rstart < 0:
+    errors.append("app_main ne lance pas l'ecoute du bouton (launcher_return_start)")
+elif start >= 0 and rstart < start:
+    errors.append("l'ecoute du bouton demarre avant la LED : l'appui long ne se verrait pas")
+if not re.search(r"esp_partition_find_first\(\s*ESP_PARTITION_TYPE_DATA,\s*\(esp_partition_subtype_t\)LAUNCHER_BOOT_NOTE_SUBTYPE", ret):
+    errors.append("launcher_return.c ne cherche pas la note du launcher par son sous-type")
+now = body(ret, "static void return_now(")
+erase = now.find("esp_partition_erase_range(note, 0, note->size)")
+restart = now.find("esp_restart();")
+if erase < 0:
+    errors.append("return_now n'efface pas la note du launcher")
+elif restart < 0 or restart < erase:
+    errors.append("return_now redemarre sans avoir efface la note : OpenProfalux repartirait")
+if not re.search(r"if \(err != ESP_OK\)\s*\{[^}]*return;", now):
+    errors.append("return_now redemarre meme quand l'effacement a echoue")
+lstart = body(ret, "void launcher_return_start(void)\n{")
+if not re.search(r"if \(note == NULL\)\s*\{[^}]*return;", lstart) or lstart.find("note == NULL") > lstart.find("xTaskCreate("):
+    errors.append("launcher_return_start ecoute le bouton sans avoir trouve le launcher")
+task = body(ret, "static void button_task(")
+if "button_hold_step(&hold, low," not in task:
+    errors.append("la tache du bouton ne passe pas par la decision de button_hold.c")
+if not re.search(r"gpio_get_level\(\(gpio_num_t\)BTN_PIN\)\s*==\s*BUTTON_PRESSED_LEVEL", task):
+    errors.append("la tache du bouton ne lit pas la broche declaree (BTN_PIN) au niveau de l'appui")
+if "status_led_set_return_hold(st == BUTTON_HOLD_HOLDING);" not in task:
+    errors.append("la tache du bouton ne montre pas l'appui long sur la LED")
+if not re.search(r"if \(st == BUTTON_HOLD_RETURN\)\s*\{\s*return_now\(note\);", task):
+    errors.append("la tache du bouton ne revient pas au launcher a la fin de l'appui long")
+if re.search(r"0x[0-9a-fA-F]{4,}", ret):
+    errors.append("launcher_return.c ecrit une adresse en dur : la note se trouve par son sous-type")
+for path in sorted(main.glob("*.c")):
+    if path.name == "launcher_return.c":
+        continue
+    src = path.read_text(encoding="utf-8")
+    for m in re.finditer(r"\bBTN_PIN\b", src):
+        line = src.count("\n", 0, m.start()) + 1
+        errors.append(f"{path.name}:{line} lit le bouton hors de launcher_return.c")
+
+for f in ("status_led.c", "status_led_target.c", "button_hold.c", "launcher_return.c"):
     if f'"{f}"' not in cmake:
         errors.append(f"{f} n'est pas compile (CMakeLists.txt du composant)")
 

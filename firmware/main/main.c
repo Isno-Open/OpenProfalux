@@ -23,6 +23,7 @@
 #include "wifi_bridge.h"
 #include "launcher_wifi.h"
 #include "status_led_target.h"
+#include "launcher_return.h"
 #include "mqtt_bridge.h"
 #include "mqtt_tls_policy.h"   /* mqtt_uri_is_tls */
 #include "tls_pool.h"
@@ -313,6 +314,9 @@ void app_main(void) {
      * radio ; wifi_bridge.c prend ensuite la main sur chaque changement du lien. */
     status_led_set_wifi(s_wifi_ssid[0] ? STATUS_LINK_CONNECTING : STATUS_LINK_UNCONFIGURED);
     status_led_start();
+    /* Appui long sur le bouton de la carte = retour au launcher ISNO (launcher_return.h). Apres
+     * la LED, qui montre l'appui ; rien sans bouton declare ni sans launcher sur la carte. */
+    launcher_return_start();
     ESP_LOGI(TAG, "device=%s wifi_ssid=%s mqtt=%s",
              s_device_name, s_wifi_ssid, s_mqtt_uri);
 

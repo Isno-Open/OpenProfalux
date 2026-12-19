@@ -8,6 +8,7 @@
 #include <stdlib.h>
 
 #include "status_led.h"
+#include "button_hold.h"
 #include "board_pins.h"
 
 static int s_fail;
@@ -44,13 +45,13 @@ int main(void)
 
     /* T1 : chaque lien donne son etat, et quatre liens donnent quatre etats (pas d'etat fige). */
     CHECK("T1 lien non configure -> magenta fixe",
-          status_led_derive(STATUS_LINK_UNCONFIGURED) == STATUS_WIFI_UNCONFIGURED);
+          status_led_derive(STATUS_LINK_UNCONFIGURED, false) == STATUS_WIFI_UNCONFIGURED);
     CHECK("T1 point d'acces leve -> etat point d'acces",
-          status_led_derive(STATUS_LINK_SETUP_AP) == STATUS_WIFI_SETUP_AP);
+          status_led_derive(STATUS_LINK_SETUP_AP, false) == STATUS_WIFI_SETUP_AP);
     CHECK("T1 connexion en cours -> etat connexion",
-          status_led_derive(STATUS_LINK_CONNECTING) == STATUS_WIFI_CONNECTING);
+          status_led_derive(STATUS_LINK_CONNECTING, false) == STATUS_WIFI_CONNECTING);
     CHECK("T1 connecte -> etat connecte",
-          status_led_derive(STATUS_LINK_CONNECTED) == STATUS_WIFI_CONNECTED);
+          status_led_derive(STATUS_LINK_CONNECTED, false) == STATUS_WIFI_CONNECTED);
 
     /* T2 : LA table, conforme au code couleur du launcher, plus le point d'acces. */
     status_led_look_t u = status_led_look(STATUS_WIFI_UNCONFIGURED);
@@ -71,8 +72,8 @@ int main(void)
                                       STATUS_LINK_CONNECTING, STATUS_LINK_CONNECTED };
         for (unsigned i = 0; i < 4; i++)
             for (unsigned j = i + 1; j < 4; j++) {
-                status_led_look_t li = status_led_look(status_led_derive(links[i]));
-                status_led_look_t lj = status_led_look(status_led_derive(links[j]));
+                status_led_look_t li = status_led_look(status_led_derive(links[i], false));
+                status_led_look_t lj = status_led_look(status_led_derive(links[j], false));
                 if (li.color == lj.color && li.rhythm == lj.rhythm) distinct = 0;
             }
         CHECK("T3 quatre liens, quatre apparences", distinct);
@@ -137,6 +138,85 @@ int main(void)
     CHECK("T7 luminosite par canal : le bleu a SA valeur",
           duty(STATUS_LED_COLOR_BLUE, STATUS_LED_CH_BLUE)
           == status_led_duty(true, LED_BRIGHTNESS_BLUE_PCT, LED_ACTIVE_HIGH != 0, FULL));
+
+    /* T8 : l'appui long passe avant le Wi-Fi, en magenta tres rapide, distinct de tout etat. */
+    {
+        int prio = 1;
+        status_led_link_t links[] = { STATUS_LINK_UNCONFIGURED, STATUS_LINK_SETUP_AP,
+                                      STATUS_LINK_CONNECTING, STATUS_LINK_CONNECTED };
+        for (unsigned i = 0; i < 4; i++)
+            if (status_led_derive(links[i], true) != STATUS_RETURN_HOLD) prio = 0;
+        CHECK("T8 appui long prioritaire sur chaque lien", prio);
+        status_led_look_t h = status_led_look(STATUS_RETURN_HOLD);
+        CHECK("T8 appui long : magenta tres rapide", h.color == STATUS_LED_COLOR_MAGENTA && h.rhythm == STATUS_LED_BLINK_FAST);
+        CHECK("T8 tres rapide : 100 ms allume, 100 ms eteint",
+              status_led_color_at(h, 0) == STATUS_LED_COLOR_MAGENTA
+              && status_led_color_at(h, STATUS_LED_BLINK_FAST_HALF_MS) == STATUS_LED_COLOR_OFF
+              && status_led_color_at(h, 2 * STATUS_LED_BLINK_FAST_HALF_MS) == STATUS_LED_COLOR_MAGENTA);
+        int differs = 1;
+        for (unsigned i = 0; i < 4; i++) {
+            status_led_look_t l = status_led_look(status_led_derive(links[i], false));
+            if (l.color == h.color && l.rhythm == h.rhythm) differs = 0;
+        }
+        CHECK("T8 l'appui long ne ressemble a aucun etat du Wi-Fi", differs);
+    }
+
+    /* T9 a T13 : la decision de l'appui long (button_hold.c). Une lecture toutes les 10 ms. */
+    {
+        button_hold_t b; button_hold_init(&b);
+        uint32_t t = 0; button_hold_state_t st = BUTTON_HOLD_IDLE;
+        int returned_at = -1, holding_seen = 0;
+        st = button_hold_step(&b, false, t);                       /* vu relache */
+        for (t = 10; t <= 4000; t += 10) {
+            st = button_hold_step(&b, true, t);
+            if (st == BUTTON_HOLD_HOLDING) holding_seen = 1;
+            if (st == BUTTON_HOLD_RETURN) { returned_at = (int)t; break; }
+        }
+        CHECK("T9 appui tenu : la LED le montre avant le retour", holding_seen);
+        CHECK("T9 appui tenu 3 s : retour au launcher, ni avant ni bien apres",
+              returned_at >= 10 + (int)BUTTON_HOLD_RETURN_MS && returned_at <= 10 + (int)BUTTON_HOLD_RETURN_MS + 10);
+        int again = 0;
+        for (t += 10; t <= 8000; t += 10) if (button_hold_step(&b, true, t) == BUTTON_HOLD_RETURN) again = 1;
+        CHECK("T9 un seul retour demande", !again);
+    }
+    {
+        button_hold_t b; button_hold_init(&b);
+        int ret = 0;
+        button_hold_step(&b, false, 0);
+        for (uint32_t t = 10; t <= 2900; t += 10) ret |= button_hold_step(&b, true, t) == BUTTON_HOLD_RETURN;
+        button_hold_state_t rel = button_hold_step(&b, false, 2910);   /* relache avant 3 s */
+        for (uint32_t t = 2920; t <= 5000; t += 10) ret |= button_hold_step(&b, true, t) == BUTTON_HOLD_RETURN;
+        CHECK("T10 relache avant 3 s : annule, et la duree repart de zero", !ret && rel == BUTTON_HOLD_IDLE);
+    }
+    {
+        button_hold_t b; button_hold_init(&b);
+        int any = 0;
+        for (uint32_t t = 0; t <= 10000; t += 10) any |= button_hold_step(&b, true, t) != BUTTON_HOLD_IDLE;
+        CHECK("T11 bouton bloque a la masse des le demarrage : ignore", !any);
+    }
+    {
+        button_hold_t b; button_hold_init(&b);
+        int any = 0;
+        button_hold_step(&b, false, 0);
+        /* rebonds : jamais 3 lectures basses de suite, pendant 10 s */
+        for (uint32_t t = 10; t <= 10000; t += 10) any |= button_hold_step(&b, (t / 10) % 3 != 0, t) != BUTTON_HOLD_IDLE;
+        CHECK("T12 rebonds et parasites (moins de 3 lectures basses) : rien", !any);
+    }
+    {
+        button_hold_t b; button_hold_init(&b);
+        button_hold_step(&b, false, 0);
+        button_hold_state_t s1 = button_hold_step(&b, true, 10), s2 = button_hold_step(&b, true, 20),
+                            s3 = button_hold_step(&b, true, 30);
+        CHECK("T13 l'appui compte a la 3e lecture basse", s1 == BUTTON_HOLD_IDLE && s2 == BUTTON_HOLD_IDLE && s3 == BUTTON_HOLD_HOLDING);
+        /* compteur de millisecondes qui deborde pendant l'appui : la duree reste juste */
+        button_hold_t w; button_hold_init(&w);
+        uint32_t t0 = UINT32_MAX - 1000; int ret = -1;
+        button_hold_step(&w, false, t0 - 10);
+        for (uint32_t k = 0; k <= 400; k++) {
+            if (button_hold_step(&w, true, t0 + k * 10) == BUTTON_HOLD_RETURN) { ret = (int)(k * 10); break; }
+        }
+        CHECK("T13 compteur qui deborde : retour a 3 s quand meme", ret == (int)BUTTON_HOLD_RETURN_MS);
+    }
 
     printf("LED d'etat : %s\n", s_fail ? "en echec" : "ok");
     return s_fail;

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Temoins de mutation de la LED d'etat : chaque defaut ci-dessous est injecte dans une COPIE du
+# Temoins de mutation de la LED d'etat et du retour au launcher par appui long : chaque defaut ci-dessous est injecte dans une COPIE du
 # code, et le banc ou le controle qui le garde doit ECHOUER. Un controle qui ne sait pas echouer ne
 # prouve rien. Rend 1 si une mutation passe inapercue, ou si un motif n'est plus trouve (le temoin
 # serait alors vide : a mettre a jour avec le code).
@@ -33,7 +33,7 @@ fresh() {   # une copie neuve de firmware/main et de tools/gen_board.py
 bench() {   # le banc sur l'hote, compile sur la copie
   python3 "$root/tools/gen_board.py" "$root/boards/isno-super.json" "$work/board_pins.h"
   cc -std=gnu11 -Wall -Wextra -I "$work/main" -I "$work" \
-     "$here/main/test_main.c" "$work/main/status_led.c" -o "$work/bench" && "$work/bench" >/dev/null
+     "$here/main/test_main.c" "$work/main/status_led.c" "$work/main/button_hold.c" -o "$work/bench" && "$work/bench" >/dev/null
 }
 wiring() { python3 "$here/check_wiring.py" "$work/main" >/dev/null; }
 header() { python3 "$here/check_board_header.py" "$work/gen_board.py" >/dev/null; }
@@ -77,5 +77,27 @@ expect_fail "pilote sans le canal vert" wiring
 # Un second pilote sur les broches de la LED.
 fresh; mutate "$work/main/main.c" "    status_led_start();" "    status_led_start(); gpio_set_level(LED_PIN_RED, 0);"
 expect_fail "une broche de la LED touchee hors du pilote" wiring
+
+# Retour au launcher par appui long : la decision, puis son cablage.
+fresh; mutate "$work/main/button_hold.c" "    if (!h->armed) {" "    if (false) {"
+expect_fail "bouton bloque a la masse compte comme un appui" bench
+fresh; mutate "$work/main/button_hold.h" "#define BUTTON_HOLD_DEBOUNCE   3u" "#define BUTTON_HOLD_DEBOUNCE   1u"
+expect_fail "rebonds comptes comme un appui" bench
+fresh; mutate "$work/main/button_hold.c" "    if (h->lows == 0) {" "    if (true) {"
+expect_fail "duree de l'appui jamais comptee (retour impossible)" bench
+fresh; mutate "$work/main/button_hold.c" "        h->fired = true;" "        (void)0;"
+expect_fail "retour demande en boucle" bench
+fresh; mutate "$work/main/status_led.c" "    if (return_hold) {" "    if (false) {"
+expect_fail "appui long invisible sur la LED (etat fige sur le Wi-Fi)" bench
+fresh; mutate "$work/main/main.c" "    launcher_return_start();" "    (void)0;"
+expect_fail "bouton jamais ecoute" wiring
+fresh; mutate "$work/main/launcher_return.c" "    esp_err_t err = esp_partition_erase_range(note, 0, note->size);" "    esp_err_t err = ESP_OK;"
+expect_fail "redemarrage sans effacer la note du launcher" wiring
+fresh; mutate "$work/main/launcher_return.c" "    if (note == NULL) {" "    if (false) {"
+expect_fail "ecoute du bouton sans launcher" wiring
+fresh; mutate "$work/main/launcher_return.c" "        status_led_set_return_hold(st == BUTTON_HOLD_HOLDING);" "        (void)0;"
+expect_fail "appui long non montre par la tache du bouton" wiring
+fresh; mutate "$work/main/launcher_return.c" "(esp_partition_subtype_t)LAUNCHER_BOOT_NOTE_SUBTYPE, NULL);" "ESP_PARTITION_SUBTYPE_ANY, NULL);"
+expect_fail "note cherchee sans son sous-type (premiere partition de donnees venue)" wiring
 
 exit $fail

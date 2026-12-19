@@ -25,4 +25,7 @@ void status_led_start(void);
 /* Le lien reseau a change (wifi_bridge.c, et main.c avant le demarrage du Wi-Fi). */
 void status_led_set_wifi(status_led_link_t link);
 
+/* Un appui long vers le launcher commence (true) ou s'arrete (false) : launcher_return.c. */
+void status_led_set_return_hold(bool holding);
+
 #endif /* STATUS_LED_TARGET_H */
