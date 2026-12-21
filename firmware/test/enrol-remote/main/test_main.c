@@ -19,6 +19,18 @@ static void check(bool ok, const char *name) {
 
 static bool exclude_own(uint32_t serial, void *ctx) { return serial == *(const uint32_t *)ctx; }
 static const char *csv(uint8_t moves) { static char b[24]; er_moves_csv(moves, b, sizeof(b)); return b; }
+/* Le CSV attendu, construit depuis PFX_MOVES (indices dans l'ordre du pave) : aucune commande ecrite a la main. */
+enum { MOVE_UP = 0, MOVE_STOP = 1, MOVE_DOWN = 2 };
+static const char *expected(int a, int b, int c) {   /* -1 = absente */
+    static char e[24]; e[0] = 0;
+    int idx[3] = { a, b, c };
+    for (int i = 0; i < 3; i++) {
+        if (idx[i] < 0) continue;
+        if (e[0]) strcat(e, ",");
+        strcat(e, PFX_MOVES[idx[i]].action);
+    }
+    return e;
+}
 
 int main(void) {
     enrol_remote_t t; uint32_t serial = 0, own = OWN;
@@ -38,12 +50,12 @@ int main(void) {
     serial = 0;
     check(er_decide(&t, exclude_own, &own, &serial) == ER_FOLLOW_ATTACHED && serial == REMOTE,
           "T1 une seule telecommande : associee");
-    check(!strcmp(csv(t.remotes[0].moves), "up,stop,down"), "T1 les trois commandes vues, dans l'ordre du pave");
+    check(!strcmp(csv(t.remotes[0].moves), expected(MOVE_UP, MOVE_STOP, MOVE_DOWN)), "T1 les trois commandes vues, dans l'ordre du pave");
 
     /* T2 : gestes sans arret (NeoSol : le volet s'arrete seul) : il manque ■, l'ecran le dira. */
     er_open(&t, 0);
     er_heard(&t, REMOTE, PFX_BTN_UP, 1); er_heard(&t, REMOTE, PFX_BTN_DOWN, 2);
-    check(er_decide(&t, NULL, NULL, &serial) == ER_FOLLOW_ATTACHED && !strcmp(csv(t.remotes[0].moves), "up,down"),
+    check(er_decide(&t, NULL, NULL, &serial) == ER_FOLLOW_ATTACHED && !strcmp(csv(t.remotes[0].moves), expected(MOVE_UP, -1, MOVE_DOWN)),
           "T2 arret jamais vu : associee, commandes up,down");
 
     /* T3 : un voisin appuie pendant la session : on ne devine pas. */
@@ -93,9 +105,9 @@ int main(void) {
           && !strcmp(er_follow_name(ER_FOLLOW_FAILED), ER_FOLLOW_NAME_FAILED)
           && strcmp(ER_FOLLOW_NAME_ATTACHED, ER_FOLLOW_NAME_CHOOSE) && strcmp(ER_FOLLOW_NAME_NONE, ER_FOLLOW_NAME_FAILED),
           "T10 noms de la decision, distincts");
-    char small[6];
+    char small[6];   /* place pour la premiere commande, pas pour les deux premieres */
     er_moves_csv(0x7, small, sizeof(small));
-    check(!strcmp(small, "up"), "T10 CSV tronque a une commande entiere");
+    check(!strcmp(small, expected(MOVE_UP, -1, -1)), "T10 CSV tronque a une commande entiere");
 
     printf(g_fail ? "ECHEC : %d test(s)\n" : "Tout passe\n", g_fail);
     return g_fail ? 1 : 0;
