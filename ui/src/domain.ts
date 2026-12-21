@@ -13,6 +13,10 @@ export type MoveCommand = (typeof MOVE_COMMANDS)[number];
 const COMMAND_VALUES: readonly string[] = Object.values(COMMAND);
 /* Une commande lue dans profiles.json (types[].capture) : verifiee avant d'etre envoyee. */
 export const isCommand = (value: string): value is Command => COMMAND_VALUES.includes(value);
+/* Ce que l'enregistrement d'un volet enrole a fait de la telecommande d'origine (reponse de /api/pfx/save_volet,
+   er_follow_name dans firmware/main/enrol_remote.c) : le boitier decide, l'interface affiche. */
+export const FOLLOW = { attached: 'attached', choose: 'choose', none: 'none', failed: 'failed' } as const;
+export type Follow = ValueOf<typeof FOLLOW>;
 /* Serial vide d'une telecommande (aucune trame, aucune identite) dans les reponses du firmware. */
 export const NO_SERIAL = '0x0000000';
 /* Choix « nouvel appareil » d'une liste de puces (valeur interne, jamais un nom d'appareil valide). */

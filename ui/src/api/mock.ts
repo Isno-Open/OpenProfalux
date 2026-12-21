@@ -5,14 +5,14 @@
 // appuyait bien sur la telecommande.
 import profilesTable from '../../../firmware/main/web/profiles.json';   // la vraie table, source unique
 import {
-  ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
+  ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, FOLLOW, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
   TX_FIELD, type Command, type TargetKind,
 } from '../domain';
 import { isIntIn, targetKindOf } from '../schedules';
 import type realApi from './real';
 import type { CaptureRequest, CaptureResult } from './real';
 import type {
-  Device, LearnedCommand, OkReply, PfxState, Profiles, RadioSummary, RfFrame, SchedNext, SchedProgram, SchedStatus, SchedUpdate,
+  Device, LearnedCommand, OkReply, PfxSaveReply, PfxState, Profiles, RadioSummary, RfFrame, SchedNext, SchedProgram, SchedStatus, SchedUpdate,
   Session, ShutterOrder, Status,
 } from './types';
 
@@ -122,6 +122,7 @@ function newDevice(fields: Partial<Device> & { id: string }): Device {
 
 const copy = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const ok = (): OkReply => ({ ok: 1 });
+const MOCK_HEARD_MOVES = `${COMMAND.up},${COMMAND.down}`;   // commandes de la telecommande d'origine entendues a l'enrolement
 const okWith = <T extends object>(extra: T): OkReply & T => ({ ok: 1, ...extra });
 /* La table est verifiee contre le contrat : un champ de profiles.json qui s'en ecarte casse la verification. */
 const PROFILES: Profiles = profilesTable;
@@ -292,7 +293,11 @@ export default {
   },
 
   /* Telecommande virtuelle (enrolement) */
-  async pfxState(): Promise<PfxState> { return { models: PFX_MODELS, active: pfx ? FLAG.on : FLAG.off, learn_ok: pfx ? FLAG.on : FLAG.off, ...(pfx || {}), marque: pfxBrand, tx: pfxTx }; },
+  /* La telecommande captee a ete entendue en montee et en descente (les gestes), pas en arret. */
+  async pfxState(): Promise<PfxState> {
+    return { models: PFX_MODELS, active: pfx ? FLAG.on : FLAG.off, learn_ok: pfx ? FLAG.on : FLAG.off, ...(pfx || {}), marque: pfxBrand, tx: pfxTx,
+      heard: pfx ? [{ serial: pfx.remote, moves: MOCK_HEARD_MOVES, captured: FLAG.on }] : undefined };
+  },
   async pfxCapture(body: Record<string, unknown>) {
     const { model, marque } = body;
     readSessionTx(body);
@@ -310,9 +315,12 @@ export default {
   async pfxSave(id: string) {
     await wait(300);
     if (find(id)) throw 'exists';
-    newDevice({ id, virt: true, proto: PROTOCOL.profalux, virt_serial: pfx?.serial, marque: pfx?.marque || BRAND.profalux });
+    const remote = pfx?.remote;
+    newDevice({ id, virt: true, proto: PROTOCOL.profalux, virt_serial: pfx?.serial, marque: pfx?.marque || BRAND.profalux,
+      serials: remote ? [remote] : [], cmd: remote ? { up: { b: 2, s: remote }, down: { b: 8, s: remote } } : {} });
     pfx = null; clearSessionTx();
-    return ok();
+    const reply: PfxSaveReply = remote ? okWith({ follow: FOLLOW.attached, remote, learned: MOCK_HEARD_MOVES }) : okWith({ follow: FOLLOW.none });
+    return reply;
   },
   async pfxForget() { pfx = null; clearSessionTx(); return ok(); },
 

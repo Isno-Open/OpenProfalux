@@ -1,7 +1,7 @@
 // Les contrats echanges avec le firmware (web_ui.c, shutters.c, ota.c...) : un type par reponse ou par corps
 // envoye. Les noms de champs sont ceux du JSON du firmware (des donnees, pas des identifiants : ils restent tels
 // quels). Les fausses donnees (mock*.ts) sont verifiees contre ces memes types.
-import type { Command, Flag, SchedAction, TargetKind, TxFieldName } from '../domain';
+import type { Command, Flag, Follow, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
 import type { OkReply } from '#isno-ui/lib/http';
@@ -162,6 +162,19 @@ export interface PfxState {
   model?: number;
   marque?: string;                                      // marque de la session (celle de la derniere capture)
   tx?: Partial<Record<TxFieldName, number>>;            // reglages d'emission de la session (0 = heriter du profil)
+  heard?: PfxHeardRemote[];                             // telecommandes entendues depuis la capture (session ouverte)
+}
+/* Une telecommande entendue pendant l'enrolement : les commandes vues ("up,stop,down"), et si c'est celle de la
+   capture. */
+export interface PfxHeardRemote { serial: string; moves: string; captured: Flag }
+/* Enregistrement du volet enrole : ce que le boitier a fait de la telecommande d'origine (follow). attached : remote
+   associee, learned = commandes rangees ; choose : candidates, a l'utilisateur de choisir ; failed : remote, why. */
+export interface PfxSaveReply extends OkReply {
+  follow?: Follow;
+  remote?: string;
+  learned?: string;
+  why?: string;
+  candidates?: PfxHeardRemote[];
 }
 export interface PfxCaptureReply { done: boolean | number; rc: number; new: boolean | number; serial: string; remote: string }
 export interface PfxRenewReply extends OkReply { serial?: string; rc?: number }

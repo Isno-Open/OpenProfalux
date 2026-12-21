@@ -5,7 +5,8 @@ import { computed, reactive, ref, watch } from 'vue';
 import { state, refresh, toast, renameFailureText } from '../../store';
 import { hasComma, isSomfy, nameMax, nameTooLong, nameTooLongText, fitName } from '../../profiles';
 import api from '../../api/index';
-import { BUTTON, COMMAND, TONE, type MoveCommand } from '../../domain';
+import { BUTTON, MOVE_COMMANDS, TONE } from '../../domain';
+import { movesOf, symbols } from '../../lib/moves';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import OpBadge from '#isno-ui/components/OpBadge.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
@@ -35,37 +36,29 @@ const enrolled = computed(() => (status.value?.volets ?? []).filter(d => d.virt 
 const attaching = ref('');   // serial pour lequel on choisit le volet
 const target = ref<string | number>('');
 function openAttachment(serial: string): void { creating.value = ''; attaching.value = serial; target.value = enrolled.value[0]?.value ?? ''; }
-const symbols = (list: MoveCommand[]): string => list.map(a => SYMBOL[a]).join(' ');
-/* Commandes trouvees dans le journal RF et commandes manquantes, dans l'ordre du pave. */
-function movesOf(reply: { learned?: string }): { learned: MoveCommand[]; missing: MoveCommand[] } {
-  const found = (reply.learned || '').split(',').filter(Boolean);
-  return { learned: MOVES.filter(m => found.includes(m)), missing: MOVES.filter(m => !found.includes(m)) };
-}
 /* Volet enrole qui suit deja cette telecommande, mais pas pour toutes ses commandes : le journal RF n'en portait
    qu'une partie a l'association. Le bouton reste alors offert, pour ranger les commandes captees depuis. */
 function incomplete(serial: string): string {
   const d = status.value?.volets.find(x => x.virt && !isSomfy(x) && x.serials.includes(serial));
-  return d && MOVES.some(m => !d.cmd[m]) ? d.id : '';
+  return d && MOVE_COMMANDS.some(m => !d.cmd[m]) ? d.id : '';
 }
 async function attach(serial: string, id: string): Promise<void> {
   if (!id) return;
   try {
-    const { learned, missing } = movesOf(await api.attachRemote(serial, id));
-    toast(`Télécommande associée à « ${id} » : ${symbols(learned)} suivis${missing.length ? ` · ${symbols(missing)} absents du journal, appuie dessus puis recommence` : ''}`);
+    const { found, missing } = movesOf((await api.attachRemote(serial, id)).learned);
+    toast(`Télécommande associée à « ${id} » : ${symbols(found)} suivis${missing.length ? ` · ${symbols(missing)} absents du journal, appuie dessus puis recommence` : ''}`);
     if (attaching.value === serial) attaching.value = '';   // une autre association a pu s'ouvrir pendant l'attente
     refresh();
   } catch (e) { toast(`Refusé : ${e}`); }
 }
-const SYMBOL: Record<MoveCommand, string> = { [COMMAND.up]: '▲', [COMMAND.stop]: '■', [COMMAND.down]: '▼' };
-const MOVES: MoveCommand[] = [COMMAND.up, COMMAND.stop, COMMAND.down];
 async function createDevice(serial: string): Promise<void> {
   const n = deviceName.value.trim();
   if (!n || hasComma(n)) { toast('Donne un nom au volet, sans virgule'); return; }
   if (nameTooLong(n)) { toast(nameTooLongText()); return; }
   try {
     const d = await api.deviceFromRemote(serial, n);   // creating est relu apres l'attente : peut-etre une autre telecommande
-    const { learned, missing } = movesOf(d);
-    toast(`Volet « ${n} » créé : ${symbols(learned)} appris${missing.length ? ` · ${symbols(missing)} à apprendre` : ''}`);
+    const { found, missing } = movesOf(d.learned);
+    toast(`Volet « ${n} » créé : ${symbols(found)} appris${missing.length ? ` · ${symbols(missing)} à apprendre` : ''}`);
     if (creating.value === serial) creating.value = '';
     refresh();
   } catch (e) { toast(`Refusé : ${e}`); }

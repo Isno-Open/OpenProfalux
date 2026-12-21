@@ -1,0 +1,69 @@
+// La telecommande d'origine d'un volet enrole, dans l'ecran d'enrolement : ce que le boitier a entendu pendant la
+// session (/api/pfx, heard), puis ce qu'il en a fait a l'enregistrement (/api/pfx/save_volet, follow). Le boitier
+// decide ; ce module ne fait que le dire, et proposer ce qui reste a faire (completer, choisir).
+import { FLAG, FOLLOW, TONE, type MoveCommand, type Tone } from '../domain';
+import type { PfxHeardRemote, PfxSaveReply } from '../api/types';
+import { movesOf, symbols } from './moves';
+
+export interface FollowView {
+  tone: Tone;
+  text: string;
+  /* Telecommande associee a qui il manque des commandes : « Completer le suivi » les range une fois appuyees. */
+  complete?: { serial: string; missing: MoveCommand[] };
+  /* Plusieurs telecommandes entendues : l'utilisateur choisit celle du volet. */
+  choices?: PfxHeardRemote[];
+}
+
+const LATER = 'Associe-la plus tard dans Télécommandes captées (« Associer à un volet »).';
+
+/* Une telecommande associee au volet `device`, avec les commandes rangees (CSV du boitier). */
+export function attachedView(serial: string, device: string, learned: string | undefined): FollowView {
+  const { found, missing } = movesOf(learned);
+  if (!missing.length) {
+    return { tone: TONE.ok, text: `Télécommande d'origine ${serial} associée à « ${device} » : ${symbols(found)} suivis. Quand tu t'en sers, le boîtier suit la position du volet.` };
+  }
+  return {
+    tone: TONE.warning,
+    text: `Télécommande d'origine ${serial} associée à « ${device} » : ${found.length ? `${symbols(found)} suivis, ` : ''}${symbols(missing)} pas entendu${missing.length > 1 ? 's' : ''} pendant l'enrôlement. Appuie sur ${symbols(missing)} de cette télécommande, puis clique « Compléter le suivi ».`,
+    complete: { serial, missing },
+  };
+}
+
+/* La reponse de l'enregistrement. null : un boitier qui ne rapporte rien de la telecommande (rien a afficher). */
+export function followView(reply: PfxSaveReply, device: string): FollowView | null {
+  switch (reply.follow) {
+    case FOLLOW.attached:
+      return attachedView(reply.remote ?? '', device, reply.learned);
+    case FOLLOW.choose:
+      return { tone: TONE.warning, text: 'Plusieurs télécommandes entendues pendant l\'enrôlement (celle d\'un voisin ?). Choisis celle de ce volet : le boîtier suivra sa position quand tu t\'en sers.', choices: reply.candidates ?? [] };
+    case FOLLOW.failed:
+      return { tone: TONE.danger, text: `Volet enregistré, mais la télécommande ${reply.remote ?? ''} n'a pas pu lui être associée (${reply.why ?? 'refus'}). ${LATER}` };
+    case FOLLOW.none:
+      return { tone: TONE.neutral, text: `Aucune télécommande entendue pendant l'enrôlement : le boîtier ne suivra pas la position quand tu te sers de ta télécommande. ${LATER}` };
+    default:
+      return null;
+  }
+}
+
+/* Libelle d'une telecommande proposee au choix : serial, nom connu, capture, commandes vues. */
+export function choiceLabel(remote: PfxHeardRemote, name: string): string {
+  const seen = symbols(movesOf(remote.moves).found);
+  return `${remote.serial}${name ? ` « ${name} »` : ''}${remote.captured === FLAG.on ? ' · captée' : ''}${seen ? ` · ${seen}` : ''}`;
+}
+
+/* Pendant la session (avant l'enregistrement) : ce qui sera associe, et ce qui manque encore. */
+export function heardView(heard: readonly PfxHeardRemote[] | undefined): FollowView {
+  const list = heard ?? [];
+  const only = list.length === 1 ? list[0] : undefined;
+  if (!list.length) {
+    return { tone: TONE.neutral, text: 'Aucune télécommande entendue pour l\'instant. Le boîtier associera au volet celle que tu manies pendant l\'enrôlement, pour suivre sa position.' };
+  }
+  if (!only) {
+    return { tone: TONE.warning, text: `${list.length} télécommandes entendues (${list.map(r => r.serial).join(', ')}) : tu choisiras la bonne après l'enregistrement.` };
+  }
+  const { found, missing } = movesOf(only.moves);
+  return {
+    tone: missing.length ? TONE.warning : TONE.ok,
+    text: `Télécommande d'origine ${only.serial} entendue (${symbols(found)}) : elle sera associée au volet.${missing.length ? ` Appuie aussi sur ${symbols(missing)} pour que le boîtier suive ${missing.length > 1 ? 'ces commandes' : 'cette commande'}.` : ''}`,
+  };
+}

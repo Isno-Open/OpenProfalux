@@ -95,6 +95,11 @@ int  shutters_set_rank(const char *id, int rank);
 /* Nommage d'une telecommande (serial -> nom). */
 int  shutters_remote_name(const char *serial, const char *name);
 
+/* Observateur des trames confirmees de l'ecoute permanente, appele apres shutters_on_rx depuis la tache
+ * radio (sans le verrou des volets) : il doit etre court. Tant qu'un observateur est pose, l'ecoute
+ * permanente reste allumee, meme option « capture » coupee. NULL le retire et rend l'ecoute a l'option. */
+typedef void (*shutters_air_observer_t)(uint32_t serial, uint8_t button);
+void shutters_observe_air(shutters_air_observer_t observer);
 /* Appele par le sniff RX : met a jour la position si une commande externe bouge un volet. */
 void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rssi, uint32_t hop);
 /* Adopte une trame vue dans le journal RF (identifiee par serial+hop) et l'affecte a une action. */
@@ -178,6 +183,7 @@ bool shutters_prev_cfg_time(time_t *t);
 /* ── Identités virtuelles PFX (anti-conflit + resync compteur pour l'enrôlement) ── */
 bool     shutters_virt_serial_used(uint32_t serial);        /* serial 0x067 déjà pris par un volet ? */
 bool     shutters_heard_serial_used(uint32_t serial);       /* serial déjà entendu sur l'air (télécommande tierce) ? */
+bool     shutters_remote_ignored(uint32_t serial);          /* télécommande ignorée par l'utilisateur ? */
 bool     shutters_virt_name_for_serial(uint32_t serial, char *out, size_t cap); /* volet virtuel de ce serial */
 uint16_t shutters_virt_counter_for_serial(uint32_t serial); /* compteur du volet de ce serial (0 si aucun) */
 /* Nature d'une cible de la programmation horaire (voir sched_target_kind_t).

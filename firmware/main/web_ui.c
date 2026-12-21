@@ -11,6 +11,7 @@
 #include <errno.h>
 #include "enrol_gate.h"
 #include "enrol_tx.h"
+#include "enrol_remote.h"   /* telecommande d'origine entendue pendant l'enrolement */
 #include "radio.h"
 #include "rf_capture.h"   /* capture OOK brute + rejeu (issue #95) */
 #include "ota.h"
@@ -1452,6 +1453,96 @@ static esp_err_t h_diag_tx(httpd_req_t *r) {   /* re-lance le self-test TX a la 
  * Etat initial (zero) = EG_IDLE : au demarrage, une identite restee en NVS n'est pas apprenable. */
 static enrol_gate_t s_egate;
 
+/* La telecommande d'origine entendue pendant la session d'enrolement (enrol_remote.h). Ouverte a chaque
+ * capture, elle retient la trame de la capture puis celles des gestes ; l'enregistrement du volet la lit
+ * et associe la telecommande au volet (follow_original_remote). Ecrite depuis la tache radio (observateur
+ * de l'ecoute), lue depuis le serveur web : sous un verrou court, sans appel dedans. */
+static enrol_remote_t s_eremote;
+static portMUX_TYPE   s_eremote_mux = portMUX_INITIALIZER_UNLOCKED;
+static int64_t eremote_now_ms(void) { return esp_timer_get_time() / 1000; }
+static enrol_remote_t eremote_snapshot(void) {
+    portENTER_CRITICAL(&s_eremote_mux);
+    enrol_remote_t t = s_eremote;
+    portEXIT_CRITICAL(&s_eremote_mux);
+    return t;
+}
+/* Fin de session : l'ecoute revient a l'option « capture ». */
+static void eremote_close(void) {
+    portENTER_CRITICAL(&s_eremote_mux);
+    er_close(&s_eremote);
+    portEXIT_CRITICAL(&s_eremote_mux);
+    shutters_observe_air(NULL);
+}
+/* Observateur de l'ecoute (tache radio), et trame de la capture (tache de capture). Une session laissee
+ * ouverte au-dela de ER_SESSION_MS se ferme a la trame suivante et rend l'ecoute. */
+static void eremote_heard(uint32_t serial, uint8_t button) {
+    int64_t now = eremote_now_ms();
+    portENTER_CRITICAL(&s_eremote_mux);
+    bool expired = s_eremote.open && !er_is_open(&s_eremote, now);
+    if (expired) er_close(&s_eremote);
+    else er_heard(&s_eremote, serial, button, now);
+    portEXIT_CRITICAL(&s_eremote_mux);
+    if (expired) {
+        ESP_LOGW(TAG, "enrolement laisse ouvert : la telecommande d'origine n'est plus suivie");
+        shutters_observe_air(NULL);
+    }
+}
+/* Nouvelle tentative (capture) : ce qui a ete entendu avant ne compte plus, et l'ecoute reste allumee
+ * pour entendre les gestes, meme option « capture » coupee. */
+static void eremote_open(void) {
+    portENTER_CRITICAL(&s_eremote_mux);
+    er_open(&s_eremote, eremote_now_ms());
+    portEXIT_CRITICAL(&s_eremote_mux);
+    shutters_observe_air(eremote_heard);
+}
+/* Ne comptent pas : nos propres identites virtuelles (celle de la session, celles des volets) et les
+ * telecommandes que l'utilisateur a ignorees (celle d'un voisin, le plus souvent). */
+static bool eremote_excluded(uint32_t serial, void *ctx) {
+    const pfx_ident_t *id = ctx;
+    return (id && serial == id->serial) || shutters_virt_serial_used(serial) || shutters_remote_ignored(serial);
+}
+/* Telecommandes entendues : [{serial, moves:"up,stop,down", captured:0|1}], captured = celle de la capture. */
+static void eremote_add_list(cJSON *o, const char *key, const enrol_remote_t *t, const pfx_ident_t *id) {
+    cJSON *arr = cJSON_AddArrayToObject(o, key);
+    for (int i = 0; arr && i < t->n; i++) {
+        const er_remote_t *r = &t->remotes[i];
+        if (eremote_excluded(r->serial, (void *)id)) continue;
+        char hex[SH_SERIAL_LEN], moves[24];
+        snprintf(hex, sizeof(hex), "0x%07X", (unsigned)r->serial);
+        er_moves_csv(r->moves, moves, sizeof(moves));
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "serial", hex);
+        cJSON_AddStringToObject(e, "moves", moves);
+        cJSON_AddNumberToObject(e, "captured", r->serial == s_pcap_remote ? 1 : 0);
+        cJSON_AddItemToArray(arr, e);
+    }
+}
+/* A l'enregistrement du volet enrole `name` : la telecommande entendue pendant la session lui est
+ * associee (shutters_attach_remote, la meme association que « Associer a un volet »), pour que le
+ * boitier suive sa position quand on la manie. Plusieurs entendues : la liste part dans la reponse,
+ * l'utilisateur choisit. La session se ferme ici. */
+static void follow_original_remote(const char *name, const pfx_ident_t *id, cJSON *o) {
+    enrol_remote_t t = eremote_snapshot();
+    eremote_close();
+    uint32_t serial = 0;
+    er_follow_t f = er_decide(&t, eremote_excluded, (void *)id, &serial);
+    if (f == ER_FOLLOW_ATTACHED) {
+        char hex[SH_SERIAL_LEN], learned[24]; const char *why = NULL;
+        snprintf(hex, sizeof(hex), "0x%07X", (unsigned)serial);
+        cJSON_AddStringToObject(o, "remote", hex);
+        if (shutters_attach_remote(name, hex, learned, sizeof(learned), &why) == 0) {
+            cJSON_AddStringToObject(o, "learned", learned);
+        } else {
+            f = ER_FOLLOW_FAILED;
+            cJSON_AddStringToObject(o, "why", why ? why : "refus");
+        }
+    } else if (f == ER_FOLLOW_CHOOSE) {
+        eremote_add_list(o, "candidates", &t, id);
+    }
+    cJSON_AddStringToObject(o, "follow", er_follow_name(f));
+    ESP_LOGW(TAG, "volet enrole '%s' : telecommande d'origine %s (0x%07X)", name, er_follow_name(f), (unsigned)serial);
+}
+
 static void pfx_capture_task(void *arg) {
     (void)arg;
     char bits[SH_BITS_LEN];
@@ -1465,6 +1556,11 @@ static void pfx_capture_task(void *arg) {
     ESP_LOGW(TAG, "PFX CAPTURE: radio_listen_confirmed -> n=%d bits", n);
     if (n >= 64) {
         uint32_t rem = bits_lsb(bits, 32, 28);                 /* serial de la télécommande */
+        uint8_t  btn = (uint8_t)bits_lsb(bits, 60, 4);
+        /* La trame captee entre au journal RF, comme a l'apprentissage d'un clone : l'association au
+         * volet enregistre y relira sa commande. Et elle compte pour la session. */
+        shutters_on_rx(bits, rem, btn, cc1101_get_rssi(), bits_lsb(bits, 0, 32));
+        eremote_heard(rem, btn);
         bool isnew = false;
         s_pcap_rc     = pfx_enrol_capture(rem, s_pcap_model, &isnew);
         s_pcap_remote = rem;
@@ -1527,6 +1623,7 @@ static esp_err_t h_pfx_capture(httpd_req_t *r) {
         /* Nouvelle tentative : l'identite d'avant est deselectionnee TOUT DE SUITE (compteur conserve
          * dans la table). Une capture ratee ne la remet pas : rien ne doit partir avec elle. */
         eg_capture_start(&s_egate);
+        eremote_open();
         pfx_enrol_forget();
         BaseType_t ok = xTaskCreate(pfx_capture_task, "pfxcap", 4096, NULL, 6, NULL);
         if (ok != pdPASS) {
@@ -1587,6 +1684,10 @@ static esp_err_t h_pfx_get(httpd_req_t *r) {
     cJSON_AddNumberToObject(o, "counter", id.counter);
     cJSON_AddStringToObject(o, "remote", remote);
     cJSON_AddStringToObject(o, "marque", s_enrol_marque);
+    /* Telecommandes entendues depuis la capture : l'ecran dit avant l'enregistrement laquelle sera
+     * associee, et quelles commandes manquent encore. */
+    enrol_remote_t heard = eremote_snapshot();
+    if (er_is_open(&heard, eremote_now_ms())) eremote_add_list(o, "heard", &heard, &id);
     cJSON *tx = cJSON_AddObjectToObject(o, "tx");
     cJSON_AddNumberToObject(tx, "freq_khz", s_enrol_tx.freq_khz);
     cJSON_AddNumberToObject(tx, "te_us", s_enrol_tx.te_us);
@@ -1646,6 +1747,7 @@ static esp_err_t h_pfx_cmd(httpd_req_t *r) {
 static esp_err_t h_pfx_forget(httpd_req_t *r) {
     pfx_enrol_forget();
     eg_reset(&s_egate);
+    eremote_close();
     enrol_tx_end();
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, "{\"ok\":1}");
@@ -1823,6 +1925,8 @@ static esp_err_t h_pfx_save_volet(httpd_req_t *r) {
     int rc = -1;
     if (active && name && *name)
         rc = shutters_create_virtual(name, id.serial, id.counter);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "ok", rc == 0 ? 1 : 0);
     if (rc == 0) {
         /* Grave dans la fiche les params d'emission resolus du profil (issue #111) : la porteuse de la
          * marque, le TE, le bit de repetition et le RMT. Les commandes ulterieures de CE volet
@@ -1832,10 +1936,15 @@ static esp_err_t h_pfx_save_volet(httpd_req_t *r) {
                                s_enrol_marque[0] ? s_enrol_marque : NULL);   /* enrolement KeeLoq : pas de frame_bits */
         pfx_enrol_confirm(); pfx_enrol_forget(); eg_reset(&s_egate);   /* moteur valide ; l'identite vit desormais dans le volet */
         enrol_tx_end();
+        follow_original_remote(name, &id, o);   /* la vraie telecommande suit le volet (position, nom, action) */
     }
     cJSON_Delete(j);
+    char *js = cJSON_PrintUnformatted(o); cJSON_Delete(o);
     httpd_resp_set_type(r, "application/json");
-    return httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
+    /* Sans memoire pour la reponse, l'issue reste dite : le volet est la, ou pas. */
+    esp_err_t e = httpd_resp_sendstr(r, js ? js : (rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}"));
+    free(js);
+    return e;
 }
 
 /* ── /api/login + /api/logout + /api/session ────────────────────────────────

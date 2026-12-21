@@ -7,6 +7,7 @@
 // (#remotes/enrol/<index>).
 import { ref } from 'vue';
 import type { Tone, TxFieldName } from '../../domain';
+import type { FollowView } from '../../lib/enrolFollow';
 
 interface Message { tone: Tone; text: string; running?: boolean; more?: string; help?: boolean }
 /* L'avancement vit hors de l'ecran, qui est demonte a chaque changement d'onglet : emission faite, gestes faits et
@@ -20,6 +21,10 @@ const gestures = ref(false);              // emission finie : les gestes sont a 
 const testAllowedAt = ref(0);             // instant ou le test est permis (gestes faits + delai du moteur) ; 0 = gestes pas faits
 const name = ref('');
 const done = ref<Message | null>(null);
+/* La telecommande d'origine apres l'enregistrement : associee, a completer, a choisir, ou absente. Elle aussi survit a
+   un changement d'onglet, avec le volet auquel elle se rapporte. */
+const follow = ref<FollowView | null>(null);
+const followDevice = ref('');
 /* Reglages saisis dans le panneau avance et pas encore envoyes au boitier, par marque : ils survivent eux aussi a un
    aller-retour sur un autre onglet (issue #159, ils revenaient au profil et la capture partait avec ses valeurs). */
 const draft = ref<{ brand: string; values: Partial<Record<TxFieldName, number>> } | null>(null);
@@ -52,6 +57,7 @@ import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpSteps from '#isno-ui/components/OpSteps.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
 import TxParamsPanel from '../../components/domain/TxParamsPanel.vue';
+import { attachedView, choiceLabel, followView, heardView } from '../../lib/enrolFollow';
 import ShutterControl from '../../components/domain/ShutterControl.vue';
 
 /* Gestes PHYSIQUES a faire APRES l'emission, par routine du moteur (pfx_enrol.c, champ routine des modeles). */
@@ -95,6 +101,22 @@ const routine = computed(() => models.value[Number(model.value)]?.routine ?? DEF
 const active = computed(() => !!pfx.value?.active);
 const dpad = computed(() => types()[DEVICE_TYPE.shutter]?.dpad ?? DEFAULT_DPAD);
 const step = computed(() => (done.value?.tone === TONE.ok ? 5 : !active.value ? 0 : !gestures.value ? 1 : countdown.value !== 0 ? 2 : 3));
+/* Pendant la session : la telecommande entendue, qui sera associee au volet, et ce qui en manque. */
+const heard = computed(() => heardView(pfx.value?.heard));
+const completeSerial = computed(() => follow.value?.complete?.serial ?? '');
+const remoteName = (serial: string): string => state.status?.remotes?.[serial] ?? '';
+const attaching = ref('');   // serial en cours d'association
+/* Associe une telecommande au volet tout juste enregistre (la meme association que « Associer a un volet ») : pour
+   completer les commandes manquantes, ou apres le choix parmi plusieurs telecommandes entendues. */
+async function attachOriginal(serial: string): Promise<void> {
+  const device = followDevice.value;
+  if (!device || !serial || attaching.value) return;
+  attaching.value = serial;
+  try {
+    follow.value = attachedView(serial, device, (await api.attachRemote(serial, device)).learned);
+    refresh();
+  } catch (e) { toast(`Refusé : ${e}`); } finally { attaching.value = ''; }
+}
 const identityLine = computed(() => {
   const d = pfx.value;
   if (!d || !d.active) return '';
@@ -187,6 +209,7 @@ async function capture(): Promise<void> {
   if (state.radioBusy) { toast('Radio occupée, réessaie dans un instant'); return; }
   state.radioBusy = true;
   renewable.value = false;
+  follow.value = null;
   restart();
   /* Le boitier deselectionne l'identite au debut de la capture : le cache aussi, pour qu'un ecran rouvert pendant
      l'attente ne la croie pas encore active. */
@@ -251,9 +274,11 @@ async function save(): Promise<void> {
   if (hasComma(n)) { toast('La virgule n\'est pas permise dans un nom de volet'); return; }
   if (nameTooLong(n)) { toast(nameTooLongText()); return; }
   try {
-    await api.pfxSave(n);
+    const reply = await api.pfxSave(n);
     toast('Volet créé : voir l\'onglet Volets');
     done.value = { tone: TONE.ok, text: `Volet « ${n} » enregistré. Il est dans l'onglet Volets et dans Home Assistant.` };
+    follow.value = followView(reply, n);
+    followDevice.value = n;
     name.value = '';
     dropDraft();    // session finie : le prochain enrolement repart du profil
     await read();   // l'identite a migre vers le volet
@@ -263,7 +288,7 @@ async function save(): Promise<void> {
 async function forget(): Promise<void> {
   await api.pfxForget().catch(() => {});
   toast('Identité désélectionnée · compteur conservé');
-  restart(); captureMsg.value = null; done.value = null;
+  restart(); captureMsg.value = null; done.value = null; follow.value = null;
   dropDraft();    // session finie : le prochain enrolement repart du profil
   await read();
 }
@@ -333,6 +358,7 @@ const subtitle = computed(() => (profile.value ? `${profile.value.nom}${profile.
           <section class="step">
             <h3 class="section-title">3. Enregistrer comme volet</h3>
             <p class="hint">Pour le retrouver dans l'onglet <b>Volets</b> et le piloter depuis Home Assistant.</p>
+            <OpStatline :tone="heard.tone">{{ heard.text }}</OpStatline>
             <div class="row line">
               <input v-model="name" class="op-input" placeholder="Nom du volet (ex : Salon)" :maxlength="nameMax()" aria-label="Nom du volet">
               <OpButton :variant="BUTTON.primary" @click="save">💾 Enregistrer</OpButton>
@@ -343,6 +369,15 @@ const subtitle = computed(() => (profile.value ? `${profile.value.nom}${profile.
       </template>
       <OpStatline v-if="done" :tone="done.tone">{{ done.text }}
         <OpButton small :variant="BUTTON.ghost" @click="navigate(TAB.control)">Aller aux Volets</OpButton></OpStatline>
+      <template v-if="follow">
+        <OpStatline :tone="follow.tone">{{ follow.text }}</OpStatline>
+        <div v-if="completeSerial" class="row">
+          <OpButton small :disabled="!!attaching" title="Appuie d'abord sur les boutons manquants de la télécommande" @click="attachOriginal(completeSerial)">Compléter le suivi</OpButton>
+        </div>
+        <div v-if="follow.choices?.length" class="row">
+          <OpButton v-for="c in follow.choices" :key="c.serial" small :disabled="!!attaching" @click="attachOriginal(c.serial)">{{ choiceLabel(c, remoteName(c.serial)) }}</OpButton>
+        </div>
+      </template>
     </div>
   </OpCard>
 </template>
