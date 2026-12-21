@@ -20,14 +20,14 @@
     "freq_khz":            { "statut": "valide" },
     "rx.datarate_baud":    { "statut": "valide" },
     "rx.bandwidth_khz":    { "statut": "valide" },
-    "rx.frame_symbols":    { "statut": "certain" },
+    "rx.frame_symbols":    { "statut": "structure" },
     "tx.repeats":          { "statut": "valide" },
     "tx.gap_us":           { "statut": "valide" },
     "tx.te_us":            { "statut": "valide" },
     "tx.repeat_bit":       { "statut": "valide" },
     "tx.frame_bits":       { "statut": "valide" },
     "tx.rmt":              { "statut": "implementation" },
-    "_note": "Structure PAR TRAIT (alignee sur pyramid-detect.js : params[k].statut, params[k].detecte). La detection ne filtre que statut=='certain'. certain = spec marque (modulation, band, code, mecanisme). valide = empirique grave en defaut profil (CAME 3800/135 n=1). releve = mesure sur trame reelle, vit dans la fiche appareil (ex. freq calee ; freq_khz est 'valide' en defaut ET surcharge 'releve' par appareil). implementation = choix firmware (RMT). intention = DECLARE mais PAS CABLE (le code ne lit rien : rx, encoder, short/long ; cible E4, et E6 pour batir vraiment l'encodeur). detecte = observable d'une capture. A reconcilier avec le params non committe de Max, sa version fait foi."
+    "_note": "Structure PAR TRAIT (alignee sur pyramid-detect.js : params[k].statut, params[k].detecte). La detection ne filtre que statut=='certain'. certain = spec marque (modulation, band, code, mecanisme). valide = empirique grave en defaut profil (CAME 3800/135 n=1). releve = mesure sur trame reelle, vit dans la fiche appareil (ex. freq calee ; freq_khz est 'valide' en defaut ET surcharge 'releve' par appareil). implementation = choix firmware (RMT). structure = forme de trame du protocole, lue par la construction du firmware (rx.frame_symbols, tools/gen_rx_frames.py), jamais un filtre de detection. intention = DECLARE mais PAS CABLE (le code ne lit rien : rx, encoder, short/long ; cible E4, et E6 pour batir vraiment l'encodeur). detecte = observable d'une capture. A reconcilier avec le params non committe de Max, sa version fait foi."
   },
   "types": {
     "volet":   { "label": "Volet",   "code": 0, "icon": "shutter", "positional": true, "dpad": { "up": "Montée", "stop": "Stop", "down": "Descente" },
