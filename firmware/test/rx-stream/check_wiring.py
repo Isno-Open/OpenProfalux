@@ -152,9 +152,10 @@ check(re.search(r"if\s*\(\s*!s_live\s*\|\|\s*!s_live_all\s*\|\|\s*s_live_stale\s
 check("rx_stream_decode_pending(&s_lrs[k]" in frame, "S1g l'ecoute decode le reliquat d'une trame rendue sans attendre (radio secondaire)")
 # S6 : #39 par radio et par protocole, dans radio.c.
 task = body(radio, "static void rx_task(void *arg)")
-check("cc1101_rx_listen_frame(" in task and re.search(r"rx_confirm_push_bits\(\s*c\s*,", task) is not None
-      and "&s_conf[radio][dec]" in task and "d->cmp_bits, d->frame_bits" in task,
-      "S6 l'ecoute permanente confirme par radio ET par protocole (#39 sur chaque radio)")
+check("cc1101_rx_listen_frame(" in task and re.search(r"rx_confirm_push_window\(\s*c\s*,", task) is not None
+      and "&s_conf[radio][dec]" in task and "d->cmp_bits, d->frame_bits" in task
+      and "d->fixed_code ? RXC_WINDOW_US : RXC_WINDOW_MAX_US" in task,
+      "S6 l'ecoute permanente confirme par radio ET par protocole (#39 sur chaque radio), code fixe en fenetre courte")
 
 print("ECHEC : %d controle(s)" % fails if fails else "OK")
 sys.exit(1 if fails else 0)

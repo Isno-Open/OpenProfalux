@@ -46,6 +46,7 @@ typedef struct {
     const char  *name;        /* nom du catalogue (profiles.json, rx.decoder) */
     int          frame_bits;  /* bits d'une trame complete */
     int          cmp_bits;    /* bits que la confirmation compare (#39), et seuil d'une trame rendue */
+    bool         fixed_code;  /* code fixe : rien ne distingue deux appuis, la confirmation prend la fenetre courte */
     rx_decode_fn decode;
 } rx_decoder_desc_t;
 

@@ -200,9 +200,9 @@ int rx_decode_came_top432(const kq_sym_t *raw, size_t n, char *out, int max_bits
 }
 
 static const rx_decoder_desc_t s_decoders[RX_DEC_COUNT] = {
-    [RX_DEC_KEELOQ]      = { RX_DEC_NAME_KEELOQ,      RXC_FULL_BITS,        RXC_CMP_BITS,         rx_decode_keeloq },
-    [RX_DEC_SOMFY_RTS]   = { RX_DEC_NAME_SOMFY_RTS,   SOMFY_RTS_FRAME_BITS, SOMFY_RTS_FRAME_BITS, rx_decode_somfy_rts },
-    [RX_DEC_CAME_TOP432] = { RX_DEC_NAME_CAME_TOP432, CAME_TX_CODE_BITS,    CAME_TX_CODE_BITS,    rx_decode_came_top432 },
+    [RX_DEC_KEELOQ]      = { RX_DEC_NAME_KEELOQ,      RXC_FULL_BITS,        RXC_CMP_BITS,         false, rx_decode_keeloq },
+    [RX_DEC_SOMFY_RTS]   = { RX_DEC_NAME_SOMFY_RTS,   SOMFY_RTS_FRAME_BITS, SOMFY_RTS_FRAME_BITS, false, rx_decode_somfy_rts },
+    [RX_DEC_CAME_TOP432] = { RX_DEC_NAME_CAME_TOP432, CAME_TX_CODE_BITS,    CAME_TX_CODE_BITS,    true,  rx_decode_came_top432 },
 };
 
 const rx_decoder_desc_t *rx_decoder(int d) {

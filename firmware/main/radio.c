@@ -428,7 +428,8 @@ static void rx_task(void *arg) {
          * d'un appui attend la 2e. Les suivantes de la rafale passent toutes (le suivi de position et
          * le journal RF dedupliquent). */
         rx_confirm_t *c = frame ? &s_conf[radio][dec] : NULL;
-        if (frame && rx_confirm_push_bits(c, bits, n, d->cmp_bits, d->frame_bits, esp_timer_get_time())) {
+        if (frame && rx_confirm_push_window(c, bits, n, d->cmp_bits, d->frame_bits,
+                                            d->fixed_code ? RXC_WINDOW_US : RXC_WINDOW_MAX_US, esp_timer_get_time())) {
             if (c->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
             s_rx_radio = radio;
             if (dec == RX_DEC_KEELOQ) {

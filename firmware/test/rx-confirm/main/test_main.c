@@ -94,6 +94,26 @@ int main(void) {
     check(!rx_confirm_push(&c, flip(3), 66, 250000), "T6 autre code tournant : non confirmee");
     check(c.full[0] == 0, "T6 full remis a zero");
 
+    {   /* Code fixe (CAME, 12 bits) : deux appuis a 1 s d'ecart sont deux series avec la fenetre courte,
+         * une seule avec la fenetre des codes tournants (revue Codex de la PR #200). */
+        const char *code = "100111100110";
+        rx_confirm_t a; rx_confirm_reset(&a);
+        rx_confirm_push_window(&a, code, 12, 12, 12, RXC_WINDOW_US, 100000);
+        bool c1 = rx_confirm_push_window(&a, code, 12, 12, 12, RXC_WINDOW_US, 130000);
+        uint32_t s1 = a.series;
+        rx_confirm_push_window(&a, code, 12, 12, 12, RXC_WINDOW_US, 1100000);
+        bool c2 = rx_confirm_push_window(&a, code, 12, 12, 12, RXC_WINDOW_US, 1130000);
+        bool sep = c1 && c2 && a.series == s1 + 1;
+        rx_confirm_t b; rx_confirm_reset(&b);
+        rx_confirm_push_window(&b, code, 12, 12, 12, RXC_WINDOW_MAX_US, 100000);
+        rx_confirm_push_window(&b, code, 12, 12, 12, RXC_WINDOW_MAX_US, 130000);
+        uint32_t t1 = b.series;
+        rx_confirm_push_window(&b, code, 12, 12, 12, RXC_WINDOW_MAX_US, 1100000);
+        bool same = b.series == t1;   /* temoin : la fenetre longue les confond */
+        printf(sep && same ? "  ok   code fixe : deux appuis a 1 s font deux series (fenetre courte), une seule en fenetre longue\n"
+                           : "  FAIL code fixe : appuis a 1 s mal separes\n");
+        if (!(sep && same)) g_fail++;
+    }
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTout passe\n", g_fail);
     return g_fail ? 1 : 0;
 }

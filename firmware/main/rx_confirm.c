@@ -11,12 +11,17 @@ bool rx_confirm_push(rx_confirm_t *c, const char *bits, int n, int64_t now_us) {
 }
 
 bool rx_confirm_push_bits(rx_confirm_t *c, const char *bits, int n, int cmp_bits, int full_bits, int64_t now_us) {
+    return rx_confirm_push_window(c, bits, n, cmp_bits, full_bits, RXC_WINDOW_MAX_US, now_us);
+}
+
+bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bits, int full_bits,
+                            int64_t window_max_us, int64_t now_us) {
     if (!bits || cmp_bits < 1 || full_bits < cmp_bits || full_bits > RXC_FULL_BITS || n < cmp_bits) return false;
     if (n > full_bits) n = full_bits;
     /* Fenetre adaptative : on confirme jusqu'a RXC_WINDOW_MAX_US (reception faible). L'ecart a
      * la trame precedente dit si la confirmation est rapide (normale) ou lente (signal faible). */
     int64_t age = c->last[0] ? now_us - c->last_us : 0;
-    bool same = c->last[0] && age <= RXC_WINDOW_MAX_US
+    bool same = c->last[0] && age <= window_max_us
              && (int)strlen(c->last) >= cmp_bits && memcmp(c->last, bits, (size_t)cmp_bits) == 0;
     /* Trame de 66 bits de la serie : on la garde d'une trame a l'autre tant que la serie dure
      * (la premiere trame peut etre la complete, et la seconde coupee au 64e bit). */
