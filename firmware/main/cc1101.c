@@ -1042,11 +1042,22 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
         s_live = true; d_arms++;
     }
     while (esp_timer_get_time() < t_end) {
+        /* Evenements perdus (file pleine) : parmi eux, peut-etre la FIN de reception, apres laquelle
+         * le RMT est arrete et ne produit plus rien. On ne peut pas le savoir : on re-arme donc le
+         * RMT a chaque perte, et l'anneau repart de zero. Teste a chaque tour, evenement ou non, sans
+         * quoi une fin perdue laisserait l'ecoute muette jusqu'a la prochaine operation radio. */
+        if (s_capq_drops != s_drops_seen) {
+            rx_stream_overrun(&s_rs);
+            rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq);
+            s_drops_seen = s_capq_drops;
+            rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS);
+            if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) { cc1101_rx_listen_stop(); r = -2; break; }
+            d_arms++;
+        }
         bool got = xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) == pdTRUE;
         if (!got) continue;   /* tjrs en RX */
         d_nev++; d_nsym += ev.num_symbols;
         if (!ev.flags.is_last && ev.num_symbols > d_part) d_part = ev.num_symbols;
-        if (s_capq_drops != s_drops_seen) { s_drops_seen = s_capq_drops; rx_stream_overrun(&s_rs); }
         int te = 0;
         int n = rx_stream_event(&s_rs, (const kq_sym_t *)s_capbuf, s_work,
                                 (size_t)(ev.received_symbols - s_capbuf), ev.num_symbols,

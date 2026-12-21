@@ -53,6 +53,15 @@ fresh; mutate "$m/cc1101.c" "    /* Pas de SIDLE : la puce reste en RX, la fenet
     return r;"
 expect_fail "SIDLE en fin de fenetre"
 
+# Une fin de reception perdue (file pleine) doit re-armer le RMT, sinon l'ecoute reste muette.
+fresh; mutate "$m/cc1101.c" "            if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) { cc1101_rx_listen_stop(); r = -2; break; }
+            d_arms++;
+        }
+        bool got" "            d_arms++;
+        }
+        bool got"
+expect_fail "perte d'evenements sans re-armer le RMT"
+
 # Les autres operations doivent arreter l'ecoute continue avant de toucher la puce.
 fresh; mutate "$m/radio.c" "    xSemaphoreTake(s_mtx, portMAX_DELAY);
     cc1101_rx_listen_stop();" "    xSemaphoreTake(s_mtx, portMAX_DELAY);"

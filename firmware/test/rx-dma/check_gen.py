@@ -76,8 +76,8 @@ preamble = define(os.path.join(MAIN, "hardware_config.h"), "PROFALUX_PREAMBLE_EL
 bits = define(os.path.join(MAIN, "rx_confirm.h"), "RXC_FULL_BITS")
 # Alternances H,L,...,H du preambule puis le silence d'entete : une paire haut et bas par symbole.
 keeloq_symbols = (preamble + 1) // 2 + bits
-profils = json.load(open(os.path.join(MAIN, "web/profiles.json"), encoding="utf-8"))["profils"]
-keeloq = [p for p in profils if "te_us" in (p.get("tx") or {})]
+profiles = json.load(open(os.path.join(MAIN, "web/profiles.json"), encoding="utf-8"))["profils"]
+keeloq = [p for p in profiles if "te_us" in (p.get("tx") or {})]
 check(len(keeloq) > 0, "K0 le catalogue a des profils KeeLoq")
 for p in keeloq:
     got = (p.get("rx") or {}).get(KEY)

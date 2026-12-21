@@ -42,11 +42,12 @@ la file déborde au rebouclage, au moins 24.
 `check_wiring.py` contrôle trois points :
 
 - l'écoute ne s'arme que si elle ne tourne pas déjà, passe chaque événement à `rx_stream_event`, et
-  ne fait ni SIDLE ni `rmt_disable` une fois armée ;
+  ne fait ni SIDLE ni `rmt_disable` une fois armée ; seule une perte d'événements (file pleine, peut-être
+  la fin de réception, après laquelle le RMT est arrêté) le réarme, et elle se teste à chaque tour ;
 - dans `radio.c`, toute prise du mutex hors `rx_task` passe par `radio_take`, qui arrête l'écoute ;
 - dans `cc1101.c`, chaque fonction qui pilote la puce commence par `cc1101_rx_listen_stop`.
 
 `mutations.sh` injecte : une trame rendue sans consommer ses symboles, une répétition complète gardée,
 la répétition entamée consommée, le rebouclage de l'anneau ignoré, un réarmement à chaque fenêtre, un
-SIDLE en fin de fenêtre, `radio_take` sans arrêt, une émission qui prend le mutex directement, une
+SIDLE en fin de fenêtre, une perte d'événements sans réarmement du RMT, `radio_take` sans arrêt, une émission qui prend le mutex directement, une
 émission KeeLoq sans arrêt.

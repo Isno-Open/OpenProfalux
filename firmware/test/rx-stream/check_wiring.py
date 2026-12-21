@@ -7,7 +7,8 @@ Le banc (main/test_main.c) prouve le comportement de rx_stream.c ; il ne voit ni
 radio.c. Ce controle lit leurs sources, commentaires retires, et exige :
   S1 dans cc1101_rx_listen_bits, branche DMA (S3) : la reception ne s'arme que si l'ecoute ne
      tourne pas deja (s_live), chaque evenement passe par rx_stream_event, et apres l'armement
-     ni SIDLE ni rmt_disable : la fenetre suivante continue le meme flux ;
+     ni SIDLE ni rmt_disable : la fenetre suivante continue le meme flux ; seule une perte
+     d'evenements (file pleine, peut-etre la fin de reception) re-arme le RMT, testee a chaque tour ;
   S2 radio.c : toute prise du mutex radio passe par radio_take, qui arrete l'ecoute continue,
      sauf celle de rx_task (l'ecoute permanente elle-meme) ;
   S3 cc1101.c : chaque fonction qui pilote la puce commence par cc1101_rx_listen_stop, et un
@@ -66,8 +67,15 @@ check(re.search(r"if\s*\(\s*!s_live\s*\|\|\s*s_live_stale\s*\)", dma) is not Non
 loop = dma[dma.find("while (esp_timer_get_time() < t_end)"):] if "while (esp_timer_get_time() < t_end)" in dma else ""
 check("rx_stream_event(" in loop, "S1b chaque evenement passe par rx_stream_event")
 after = loop[loop.find("rx_diag_window("):] if "rx_diag_window(" in loop else loop
-check(loop != "" and "strobe(CC_SIDLE)" not in after and "rmt_disable(" not in loop,
-      "S1c ni SIDLE ni rmt_disable une fois l'ecoute armee : la fenetre suivante continue")
+# Le bloc de recuperation des pertes (S1d) est le seul endroit ou la boucle re-arme le RMT.
+drop_at = loop.find("if (s_capq_drops != s_drops_seen)")
+drop = body(loop[drop_at:], "if (s_capq_drops != s_drops_seen)") if drop_at >= 0 else ""
+rest = loop.replace(drop, "", 1) if drop else loop
+check(loop != "" and "strobe(CC_SIDLE)" not in after and "rmt_disable(" not in rest,
+      "S1c ni SIDLE ni rmt_disable une fois l'ecoute armee (hors pertes) : la fenetre suivante continue")
+wait_at = loop.find("xQueueReceive(")
+check(drop != "" and 0 <= drop_at < wait_at and "rx_stream_reset(" in drop and "rmt_receive(" in drop,
+      "S1d une perte d'evenements re-arme le RMT, testee a chaque tour avant l'attente (fin de reception perdue)")
 
 # S2
 take = body(radio, "static void radio_take(void)")
