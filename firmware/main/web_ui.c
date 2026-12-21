@@ -1498,7 +1498,12 @@ static void eremote_heard(uint32_t serial, uint8_t button) {
     portEXIT_CRITICAL(&s_eremote_mux);
 }
 /* Nouvelle tentative (capture) : ce qui a ete entendu avant ne compte plus, et l'ecoute reste allumee
- * pour entendre les gestes, meme option « capture » coupee, jusqu'a ER_SESSION_MS. */
+ * pour entendre les gestes, meme option « capture » coupee, jusqu'a ER_SESSION_MS.
+ * Choix : l'ecoute des gestes reste sur la porteuse de la radio, pas sur celle de la session (la capture,
+ * elle, ecoute a celle de la session). C'est la porteuse du suivi de position : ce que la session entend
+ * est exactement ce que le suivi entendra ensuite. Ecouter ailleurs montrerait comme associee une
+ * telecommande dont aucun appui ne mettrait jamais la position a jour. Rien d'entendu : l'ecran renvoie au
+ * reglage de la radio (Systeme > Appareil). */
 static void eremote_open(void) {
     portENTER_CRITICAL(&s_eremote_mux);
     er_open(&s_eremote, eremote_now_ms());

@@ -18,6 +18,8 @@ export interface FollowView {
 }
 
 const LATER = 'Associe-la plus tard dans Télécommandes captées (« Associer à un volet »).';
+/* Le boitier entend les gestes sur la porteuse de sa radio, celle du suivi de position (web_ui.c, eremote_open). */
+const CARRIER = 'Le boîtier écoute sur la porteuse de sa radio, celle du suivi de position : si ta télécommande n\'y est jamais entendue, vérifie le profil radio dans Système › Appareil.';
 
 /* Une telecommande associee au volet `device`, avec les commandes rangees (CSV du boitier). */
 export function attachedView(serial: string, device: string, learned: string | undefined): FollowView {
@@ -43,7 +45,7 @@ export function followView(reply: PfxSaveReply, device: string, listening: boole
     case FOLLOW.failed:
       return { tone: TONE.danger, text: `Volet enregistré, mais la télécommande ${reply.remote ?? ''} n'a pas pu lui être associée (${reply.why ?? 'refus'}). ${LATER}` };
     case FOLLOW.none:
-      return { tone: TONE.neutral, text: `Aucune télécommande entendue pendant l'enrôlement : le boîtier ne suivra pas la position quand tu te sers de ta télécommande. ${LATER}` };
+      return { tone: TONE.neutral, text: `Aucune télécommande entendue pendant l'enrôlement : le boîtier ne suivra pas la position quand tu te sers de ta télécommande. ${LATER} ${CARRIER}` };
     default:
       return null;
   }
@@ -60,7 +62,7 @@ export function heardView(heard: readonly PfxHeardRemote[] | undefined): FollowV
   const list = heard ?? [];
   const only = list.length === 1 ? list[0] : undefined;
   if (!list.length) {
-    return { tone: TONE.neutral, text: 'Aucune télécommande entendue pour l\'instant. Le boîtier associera au volet celle que tu manies pendant l\'enrôlement, pour suivre sa position.' };
+    return { tone: TONE.neutral, text: `Aucune télécommande entendue pour l'instant. Le boîtier associera au volet celle que tu manies pendant l'enrôlement, pour suivre sa position. ${CARRIER}` };
   }
   if (!only) {
     return { tone: TONE.warning, text: `${list.length} télécommandes entendues (${list.map(r => r.serial).join(', ')}) : tu choisiras la bonne après l'enregistrement.` };

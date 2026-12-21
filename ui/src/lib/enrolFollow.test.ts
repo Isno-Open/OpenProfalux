@@ -43,6 +43,7 @@ describe('followView, apres l\'enregistrement', () => {
   it('aucune telecommande : dit ou l\'associer plus tard', () => {
     const v = followView({ ok: 1, follow: FOLLOW.none }, DEVICE, true);
     expect(v?.text).toContain('Associer à un volet');
+    expect(v?.text).toContain('Système › Appareil');
     expect(v?.choices).toBeUndefined();
   });
   it('association refusee : la raison du boitier', () => {
