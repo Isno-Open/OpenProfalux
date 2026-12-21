@@ -147,7 +147,10 @@ check(arm.rfind("listen_arm_chip()") >= 0 and arm.find("s_live = true") > arm.rf
 # S1f : l'ecoute de toutes les radios lit les deux files, chacune avec les decodeurs de sa radio.
 frame = body(cc, "int cc1101_rx_listen_frame(")
 check(re.search(r"if\s*\(\s*!s_live\s*\|\|\s*!s_live_all\s*\|\|\s*s_live_stale\s*\)", frame) is not None
-      and "&s_listen_decs[0]" in frame and "&s_listen_decs[k]" in frame and "s_lring[k]" in frame,
+      and "&s_listen_decs[0]" in frame
+      # L'appel du decodage de la file secondaire lui-meme : le reliquat porte aussi &s_listen_decs[k],
+      # un simple « present dans la fonction » ne verrait pas un flux 433 decode par les decodeurs 868.
+      and re.search(r"rx_stream_decode\(\s*&s_lrs\[k\],\s*s_lring\[k\],\s*s_work,\s*sev\.is_last,\s*&s_listen_decs\[k\],", frame) is not None,
       "S1f l'ecoute de toutes les radios decode chaque file avec les decodeurs de SA radio")
 check("rx_stream_decode_pending(&s_lrs[k]" in frame, "S1g l'ecoute decode le reliquat d'une trame rendue sans attendre (radio secondaire)")
 # S7 : une telecommande 433 associee a un volet le suit, par la fonction de suivi commune, sous le LOCK.

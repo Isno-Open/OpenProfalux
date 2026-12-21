@@ -21,18 +21,29 @@ if s.count(old) != 1:
 open(p, "w", encoding="utf-8").write(s.replace(old, new))
 PY
 }
-fresh() {   # une copie neuve de ce que run.sh lit
-  rm -rf "$work/r"; mkdir -p "$work/r/firmware" "$work/r/tools"
-  cp -r "$root/firmware/main" "$work/r/firmware/main"; cp "$root/tools/gen_rx_frames.py" "$work/r/tools/"; cp -r "$root/boards" "$work/r/boards"
+# Chaque temoin a sa copie et tourne en tache de fond, autant a la fois que de coeurs : en serie,
+# le banc depassait la limite du job de CI. Les verdicts s'affichent ensuite dans l'ordre du fichier.
+n=0
+jobs_max="$(nproc)"
+fresh() {   # une copie neuve de ce que run.sh lit, propre au temoin suivant
+  n=$((n + 1)); r="$work/$n"; m="$r/firmware/main"
+  mkdir -p "$r/firmware" "$r/tools"
+  cp -r "$root/firmware/main" "$m"; cp "$root/tools/gen_rx_frames.py" "$r/tools/"; cp -r "$root/boards" "$r/boards"
 }
-bench() { "$here/run.sh" "$work/r" >/dev/null 2>&1; }
+# Un passage sain dure quelques secondes ; un mutant peut faire tourner la simulation sans fin (une
+# trame rendue sans consommer ses symboles se redecode a l'infini). Au-dela de la limite, le banc a
+# echoue : le defaut est vu. Sans limite, ce mutant tenait le job jusqu'a sa coupure.
+bench_timeout_s=60
+bench() { timeout "$bench_timeout_s" "$here/run.sh" "$1" >/dev/null 2>&1; }
 expect_fail() {
-  if bench; then echo "FAIL temoin : $1, passe inapercu"; fail=1; else echo "ok   temoin : $1, vu"; fi
+  while [ "$(jobs -rp | wc -l)" -ge "$jobs_max" ]; do wait -n || true; done
+  ( t0=$(date +%s)
+    if bench "$r"; then v="FAIL temoin : $1, passe inapercu"; else rc=$?; v="ok   temoin : $1, vu"; [ "$rc" = 124 ] && v="$v (simulation sans fin)"; fi
+    echo "$v [$(( $(date +%s) - t0 )) s]" > "$r.verdict"; rm -rf "$r" ) &
 }
-m="$work/r/firmware/main"
 
 fresh
-if ! bench; then echo "FAIL : le banc echoue deja sur la copie non mutee"; exit 1; fi
+if ! bench "$r"; then echo "FAIL : le banc echoue deja sur la copie non mutee"; exit 1; fi
 
 # Regle #39 : une trame rendue doit consommer ses symboles, sinon une meme emission se confirme seule.
 fresh; mutate "$m/rx_stream.c" "            if (rd >= dec->cmp_bits) { s->consumed = from + keep; s->frames++; *which = d; r = rd; found = true; }" "            if (rd >= dec->cmp_bits) { (void)keep; s->frames++; *which = d; r = rd; found = true; }"
@@ -128,4 +139,10 @@ expect_fail "emission KeeLoq sans arreter l'ecoute"
 fresh; mutate "$m/cc1101.c" "    cc1101_rx_listen_stop();   /* une ecriture change l'etat de la puce : l'ecoute continue s'arrete */" ""
 expect_fail "ecriture de registre publique sans arreter l'ecoute"
 
+wait
+# Un temoin sans verdict (tache morte) compte comme un echec, comme un temoin passe inapercu.
+for i in $(seq 2 "$n"); do
+  if [ -f "$work/$i.verdict" ]; then cat "$work/$i.verdict"; grep -q '^FAIL' "$work/$i.verdict" && fail=1
+  else echo "FAIL temoin $i : pas de verdict"; fail=1; fi
+done
 exit "$fail"
