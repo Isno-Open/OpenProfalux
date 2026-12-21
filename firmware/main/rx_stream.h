@@ -37,6 +37,10 @@
 /* Flux tres frequent (radio secondaire sans DMA, un evenement par demi-bloc RMT) : on ne decode que
  * tous les RX_SEC_DECODE_EVENTS evenements (et a chaque fin de reception), voir rx_stream_note. */
 #define RX_SEC_DECODE_EVENTS 4
+/* Canal d'une radio secondaire : RX_SEC_MEM_BLOCKS blocs de memoire RMT (ping-pong d'un demi), et son
+ * anneau. Partages par cc1101.c et le banc firmware/test/rx-stream : les memes dimensions des deux cotes. */
+#define RX_SEC_MEM_BLOCKS 3
+#define RX_SEC_RING_SYMBOLS KEELOQ_CAP_SYMBOLS
 
 typedef struct {
     size_t   cap;        /* symboles de l'anneau */
@@ -50,8 +54,9 @@ typedef struct {
     uint32_t overruns;   /* evenements perdus : la position n'est plus sure, on repart de head */
     size_t   last_len;   /* symboles decodes au dernier evenement (recopies a plat dans work) */
     bool     continuous; /* l'anneau continue d'une reception a l'autre (rx_stream_set_continuous) */
-    bool     final_pending; /* anneau continu : une fin de reception a rendu une trame, la suite reste a
-                             * decoder comme finale (rx_stream_decode_pending) */
+    bool     final_pending; /* anneau continu : une trame vient d'etre rendue, le reliquat deja recu reste a
+                             * decoder tout de suite (rx_stream_decode_pending) */
+    bool     pending_final; /* ce reliquat est-il definitif (la trame venait d'une fin de reception) */
 } rx_stream_t;
 
 /* Repart d'un anneau vide (armement, ou re-armement apres la fin d'une reception). queue_depth : la
@@ -100,10 +105,11 @@ void rx_stream_note(rx_stream_t *s, size_t off, size_t num);
 int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool is_last,
                      const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te);
 
-/* Anneau continu : apres une fin de reception qui a rendu une trame, decode la suite (deja recue,
- * definitive) sans attendre d'evenement. Une reception peut porter plusieurs trames (Somfy : la trame
- * et sa repetition, 27 ms apres) : sans ceci, seule la premiere serait rendue, et la confirmation #39
- * n'en verrait jamais deux. Rend comme rx_stream_decode ; < 1 quand il n'y a plus rien. */
+/* Anneau continu : apres une trame rendue, decode le reliquat DEJA recu sans attendre d'evenement (ni
+ * le paquet suivant, ni une fin de reception). Un decodage ne rend qu'une trame ; une reception en
+ * porte souvent plusieurs (Somfy : la trame et sa repetition, 27 ms apres). Sans ceci, la suivante
+ * attendait un paquet de plus et pouvait sortir de la zone sure (revue Codex de la PR #200). Rend
+ * comme rx_stream_decode ; < 1 quand il n'y a plus rien. */
 int rx_stream_decode_pending(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work,
                              const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te);
 

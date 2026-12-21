@@ -27,6 +27,11 @@
 
 /* L'ordre fixe les valeurs ENGENDREES dans rx_frames.h (RX_DEC_<NOM>) : le generateur refuse un
  * nom de decodeur que cette liste ne porte pas, et le compilateur un RX_DEC_ inconnu. */
+/* Noms des decodeurs au catalogue (profiles.json, rx.decoder) : declares une fois, ici. */
+#define RX_DEC_NAME_KEELOQ      "keeloq"
+#define RX_DEC_NAME_SOMFY_RTS   "somfy-rts"
+#define RX_DEC_NAME_CAME_TOP432 "came-top432"
+
 typedef enum {
     RX_DEC_KEELOQ = 0,
     RX_DEC_SOMFY_RTS,

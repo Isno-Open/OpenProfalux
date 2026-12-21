@@ -102,6 +102,12 @@ expect_fail "flux 433 decode avec les decodeurs de la radio 868"
 fresh; mutate "$m/rx_stream.h" "#define RX_SEC_DECODE_EVENTS 4" "#define RX_SEC_DECODE_EVENTS 16"
 expect_fail "radio 433 decodee trop rarement (au-dela de la zone sure : trames perdues)"
 
+# Reliquat apres une trame : decode tout de suite (revue Codex de la PR #200).
+fresh; mutate "$m/rx_stream.c" "    if (s->continuous && found) { s->final_pending = true; s->pending_final = is_last; }" ""
+expect_fail "reliquat apres une trame laisse au paquet suivant (repetition perdue)"
+fresh; mutate "$m/cc1101.c" "            int n = rx_stream_decode_pending(&s_lrs[k], s_lring[k], s_work, &s_listen_decs[k], &which, out_bits, max_bits, NULL);" "            int n = -4; (void)which;"
+expect_fail "ecoute qui n'appelle pas le decodage du reliquat"
+
 # Les autres operations doivent arreter l'ecoute continue avant de toucher la puce.
 fresh; mutate "$m/radio.c" "    xSemaphoreTake(s_mtx, portMAX_DELAY);
     cc1101_rx_listen_stop();" "    xSemaphoreTake(s_mtx, portMAX_DELAY);"

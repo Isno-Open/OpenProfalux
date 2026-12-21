@@ -149,6 +149,7 @@ frame = body(cc, "int cc1101_rx_listen_frame(")
 check(re.search(r"if\s*\(\s*!s_live\s*\|\|\s*!s_live_all\s*\|\|\s*s_live_stale\s*\)", frame) is not None
       and "&s_listen_decs[0]" in frame and "&s_listen_decs[k]" in frame and "s_lring[k]" in frame,
       "S1f l'ecoute de toutes les radios decode chaque file avec les decodeurs de SA radio")
+check("rx_stream_decode_pending(&s_lrs[k]" in frame, "S1g l'ecoute decode le reliquat d'une trame rendue sans attendre (radio secondaire)")
 # S6 : #39 par radio et par protocole, dans radio.c.
 task = body(radio, "static void rx_task(void *arg)")
 check("cc1101_rx_listen_frame(" in task and re.search(r"rx_confirm_push_bits\(\s*c\s*,", task) is not None

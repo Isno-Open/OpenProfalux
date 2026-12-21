@@ -42,7 +42,7 @@ int rx_stream_decode_pending(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *wor
     if (!s->final_pending) return -4;
     s->final_pending = false;
     *which = -1;
-    return rx_stream_decode(s, ring, work, true, decs, which, out, max_bits, te);
+    return rx_stream_decode(s, ring, work, s->pending_final, decs, which, out, max_bits, te);
 }
 
 int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool is_last,
@@ -76,8 +76,9 @@ int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool 
     }
     if (is_last) {
         if (!s->continuous) { s->head = 0; s->consumed = 0; }   /* re-armement : l'anneau repart de 0 */
-        else if (found) s->final_pending = true;   /* la suite est a decoder (rx_stream_decode_pending) */
-        else { s->consumed = s->head; s->final_pending = false; }   /* ce qui precede est definitif */
+        else if (!found) { s->consumed = s->head; }   /* ce qui precede est definitif */
     }
+    /* Anneau continu : une trame rendue laisse peut-etre une autre trame complete juste derriere. */
+    if (s->continuous && found) { s->final_pending = true; s->pending_final = is_last; }
     return r;
 }

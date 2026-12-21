@@ -220,9 +220,8 @@ static rx_stream_decoders_t s_listen_decs[CC1101_COUNT];   /* decodeurs actifs p
 static bool s_live_all = false;   /* s_live porte sur TOUTES les radios (cc1101_rx_listen_frame) */
 #if RX_MULTI
 /* Un demi-bloc de memoire RMT : la granularite du ping-pong d'un canal sans DMA d'un bloc. */
-#define RX_SEC_MEM_BLOCKS 3
 #define RX_SEC_CHUNK (RX_SEC_MEM_BLOCKS * SOC_RMT_MEM_WORDS_PER_CHANNEL / 2)
-#define RX_SEC_RING  CAP_SYMBOLS
+#define RX_SEC_RING  RX_SEC_RING_SYMBOLS
 _Static_assert(RX_SEC_RING >= RX_SEC_CHUNK * (RX_EVENT_QUEUE_DEPTH + 1) + 2 * (SOMFY_RTS_MAX_PULSES / 2 + 1),
                "l'anneau d'une radio secondaire ne tient pas la file pleine et deux trames Somfy");
 typedef struct { uint8_t radio; uint8_t is_last; uint16_t off, num; } rx_sec_ev_t;
@@ -1405,8 +1404,8 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
             }
         }
 #if RX_MULTI
-        /* D'abord la suite d'une reception deja finie qui a rendu une trame (la repetition Somfy, dans
-         * la meme reception) : definitive, elle se decode sans attendre d'evenement. */
+        /* D'abord le reliquat deja recu apres une trame rendue (la repetition Somfy, juste derriere) :
+         * il se decode sans attendre d'evenement ni le paquet suivant. */
         for (int k = 1; r < 0 && k < CC1101_COUNT; k++) {
             if (!s_lrs[k].final_pending || !s_listen_decs[k].n) continue;
             int which = -1;

@@ -38,6 +38,7 @@
 #include "cc1101.h"
 #include "radio.h"
 #include "rx_decoders.h"
+#include "esp_random.h"   /* base des appuis CAME (shutters_on_rx_proto) */
 #include "somfy_tx.h"
 #include "hardware_config.h"
 #include "mqtt_bridge.h"
@@ -3114,7 +3115,12 @@ void shutters_on_rx_proto(int radio, int decoder, const char *bits, int8_t rssi,
     uint32_t id = 0, rolling = 0; uint8_t button = 0; bool has_rolling = false;
     const rx_decoder_desc_t *d = rx_decoder(decoder);
     if (!d || !rx_decoder_fields(decoder, bits, &id, &button, &rolling, &has_rolling)) return;
-    const uint32_t hop = has_rolling ? rolling : series;
+    /* Code fixe : le numero de serie de la confirmation repart de 1 a chaque demarrage, et le journal RF
+     * restaure ses anciennes entrees : decale d'une base tiree au demarrage, sans quoi un nouvel appui
+     * passerait pour un doublon d'une entree restauree (revue Codex de la PR #200). */
+    static uint32_t s_series_base = 0;
+    if (!s_series_base) s_series_base = esp_random() | 1u;
+    const uint32_t hop = has_rolling ? rolling : s_series_base + series;
     ESP_LOGI(TAG, "RX %s radio=%d id=0x%07X bouton=0x%X code=0x%08X rssi=%d dBm",
              d->name, radio, (unsigned)id, button, (unsigned)hop, rssi);
     bool do_pub = false; int pub_slot = -1; char pub_lf[160];

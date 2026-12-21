@@ -268,8 +268,8 @@ int main(void) {
       check(ok1 && ok2, "champs du journal : adresse, commande et code tournant Somfy ; code fixe CAME, sans code tournant"); }
 
     /* T : la table des decodeurs, nommee comme le catalogue. */
-    check(rx_decoder(RX_DEC_COUNT) == NULL && !strcmp(rx_decoder(RX_DEC_SOMFY_RTS)->name, "somfy-rts")
-          && !strcmp(rx_decoder(RX_DEC_CAME_TOP432)->name, "came-top432") && !strcmp(rx_decoder(RX_DEC_KEELOQ)->name, "keeloq"),
+    check(rx_decoder(RX_DEC_COUNT) == NULL && !strcmp(rx_decoder(RX_DEC_SOMFY_RTS)->name, RX_DEC_NAME_SOMFY_RTS)
+          && !strcmp(rx_decoder(RX_DEC_CAME_TOP432)->name, RX_DEC_NAME_CAME_TOP432) && !strcmp(rx_decoder(RX_DEC_KEELOQ)->name, RX_DEC_NAME_KEELOQ),
           "table des decodeurs nommee comme le catalogue");
 
     printf(g_fail ? "ECHEC : %d controle(s)\n" : "OK\n", g_fail);

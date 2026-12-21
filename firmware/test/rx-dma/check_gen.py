@@ -65,6 +65,12 @@ with tempfile.TemporaryDirectory() as d:
     check(r.returncode == 0 and "#define RX_FRAME_SYMBOLS_MIN" in open(out).read(), "G6 le vrai catalogue est accepte")
 
 
+# Nom du decodeur KeeLoq au catalogue : sa seule definition est dans rx_decoders.h (RX_DEC_NAME_KEELOQ).
+_m = re.search(r'#define\s+RX_DEC_NAME_KEELOQ\s+"([^"]+)"', open(os.path.join(MAIN, "rx_decoders.h"), encoding="utf-8").read())
+if not _m:
+    sys.exit("RX_DEC_NAME_KEELOQ introuvable dans rx_decoders.h : controle a mettre a jour")
+KEELOQ = _m.group(1)
+
 # Plan de l'ecoute : chaque decodeur sur la radio de sa bande, reglage qui couvre la bande.
 real = json.load(open(os.path.join(MAIN, "web/profiles.json"), encoding="utf-8"))
 super_board = json.load(open(os.path.join(ROOT, "boards/isno-super.json"), encoding="utf-8"))
@@ -92,11 +98,11 @@ def plan_refused(cat, board):
     except ValueError:
         return True
     return False
-check(plan_refused({"profils": [{"nom": "x", "band": "868", "rx": {"decoder": "keeloq", "frame_symbols": 78}}]}, super_board),
+check(plan_refused({"profils": [{"nom": "x", "band": "868", "rx": {"decoder": KEELOQ, "frame_symbols": 78}}]}, super_board),
       "G10 profil recu sans porteuse : refuse")
 check(plan_refused({"profils": [{"nom": "x", "band": "433", "freq_khz": 433920, "rx": {"decoder": "came-top432"}}]}, super_board),
       "G11 radio 0 sans forme de trame (decoupage DMA) : refuse")
-check(plan_refused({"profils": [{"nom": "k", "band": "868", "freq_khz": 868425, "rx": {"decoder": "keeloq", "frame_symbols": 78}},
+check(plan_refused({"profils": [{"nom": "k", "band": "868", "freq_khz": 868425, "rx": {"decoder": KEELOQ, "frame_symbols": 78}},
                                 {"nom": "a", "band": "433", "freq_khz": 433420, "rx": {"decoder": "somfy-rts", "listen_default": True}},
                                 {"nom": "b", "band": "433", "freq_khz": 433920, "rx": {"decoder": "came-top432", "listen_default": True}}]}, super_board),
       "G12 deux porteuses d'ecoute par defaut sur la meme bande : refuse")
@@ -119,7 +125,7 @@ check(len(keeloq) > 0, "K0 le catalogue a des profils KeeLoq")
 for p in keeloq:
     got = (p.get("rx") or {}).get(KEY)
     check(got == keeloq_symbols, f"K1 {p.get('nom')} : rx.{KEY} = {got}, trame KeeLoq = {keeloq_symbols}")
-    check((p.get("rx") or {}).get(gen.DECODER_KEY) == "keeloq", f"K2 {p.get('nom')} : rx.{gen.DECODER_KEY} = keeloq")
+    check((p.get("rx") or {}).get(gen.DECODER_KEY) == KEELOQ, f"K2 {p.get('nom')} : rx.{gen.DECODER_KEY} = {KEELOQ}")
 
 print("ECHEC : %d controle(s)" % fails if fails else "OK")
 sys.exit(1 if fails else 0)

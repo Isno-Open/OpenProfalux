@@ -33,8 +33,8 @@
 #ifndef SIM_RMT_MEM_WORDS
 #error "SIM_RMT_MEM_WORDS absent : lancer par run.sh"
 #endif
-#define SEC_CHUNK (SIM_RMT_MEM_WORDS / 2)
-#define SEC_RING  (KEELOQ_CAP_SYMBOLS / 2)
+#define SEC_CHUNK (RX_SEC_MEM_BLOCKS * SIM_RMT_MEM_WORDS / 2)   /* comme RX_SEC_CHUNK de cc1101.c */
+#define SEC_RING  RX_SEC_RING_SYMBOLS
 
 /* Forme de la trame KeeLoq, lue dans hardware_config.h par run.sh (comme check_gen.py) : ce fichier
  * inclut sdkconfig.h et ne se compile pas sur PC. */
@@ -261,6 +261,7 @@ static int listen_decs_every(const rx_stream_decoders_t *decs, size_t cap, size_
     static int ei[MAX_PULSES];
     static size_t eo[MAX_PULSES];
     rx_stream_t s; memset(&s, 0, sizeof s); rx_stream_reset(&s, cap, node, RX_EVENT_QUEUE_DEPTH);
+    rx_stream_set_continuous(&s, cap == SEC_RING);   /* radio secondaire : anneau continu, comme cc1101.c */
     rx_confirm_t c[RX_DEC_COUNT];
     for (int d = 0; d < RX_DEC_COUNT; d++) rx_confirm_reset(&c[d]);
     int confirmed = 0, frames = 0, ne = 0;
@@ -281,12 +282,15 @@ static int listen_decs_every(const rx_stream_decoders_t *decs, size_t cap, size_
         rx_stream_note(&s, eo[e], node);
         if ((e + 1) % every) continue;
         int n = rx_stream_decode(&s, ring, work, false, decs, &which, out, 79, NULL);
-        const rx_decoder_desc_t *d = decs->dec[which];
-        if (decs->n && n >= d->cmp_bits) {
+        /* Comme cc1101.c : apres une trame, le reliquat deja recu se decode tout de suite. */
+        while (which >= 0 && which < decs->n && n >= decs->dec[which]->cmp_bits) {
+            const rx_decoder_desc_t *d = decs->dec[which];
             frames++; out[n] = 0;
             int k = 0; for (int j = 0; j < RX_DEC_COUNT; j++) if (rx_decoder(j) == d) k = j;
             if (rx_confirm_push_bits(&c[k], out, n, d->cmp_bits, d->frame_bits, g_tend[ei[e]])
                 && expect && !strncmp(out, expect, (size_t)d->cmp_bits)) confirmed++;
+            which = -1;
+            n = rx_stream_decode_pending(&s, ring, work, decs, &which, out, 79, NULL);
         }
     }
     *frames_out = frames;
