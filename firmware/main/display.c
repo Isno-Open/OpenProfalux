@@ -328,11 +328,6 @@ static void display_task(void *arg) {
             last_net = st.net; strlcpy(last_ip, st.ip, sizeof last_ip);
             s_activity_ms = net_change_ms = now;
         }
-        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) {
-            xSemaphoreTake(s_render_lock, portMAX_DELAY);   /* les courbes sont lues par la copie d'ecran */
-            last_sample_ms = now; traces_sample();
-            xSemaphoreGive(s_render_lock);
-        }
 
         display_pick_t pick = { .net = st.net, .has_cmd = st.has_cmd, .now_ms = now,
                                 .shutter_ms = s_shutter_ms, .net_change_ms = net_change_ms };
@@ -350,7 +345,13 @@ static void display_task(void *arg) {
         display_screen_t screen = display_pick_screen(&pick);
 
         display_power_t want = display_power(now, s_activity_ms);
-        xSemaphoreTake(s_render_lock, portMAX_DELAY);   /* la scene affichee, telle que la copie d'ecran la relit */
+        /* Echantillon des courbes, construction et envoi de la scene : une seule section sous le verrou
+         * du rendu. La scene garde un pointeur vers s_traces : un echantillon pris hors de cette section
+         * changerait les courbes d'une scene deja affichee, et la copie d'ecran montrerait des courbes
+         * que la dalle n'a pas encore recues (revue Codex de la PR #203). L'echantillon reste pris
+         * quelle que soit la vue, et meme dalle eteinte : les courbes se mesurent en continu. */
+        xSemaphoreTake(s_render_lock, portMAX_DELAY);
+        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }
         if (want != DISPLAY_POWER_OFF
             && display_scene_build(&st, &s_traces, screen, time(NULL), (uint32_t)(esp_timer_get_time() / 1000000),
                                    DISPLAY_WIDTH, DISPLAY_HEIGHT, &s_scene) == 0) {

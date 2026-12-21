@@ -292,8 +292,11 @@ if "display_capture_png(display_png_chunk, r)" not in hpng or "case DISPLAY_CAPT
 # 4 septies. Les courbes se mesurent quelle que soit la vue : l'echantillon est pris avant le choix de
 # l'ecran, et l'ecoute reprend apres un ordre (sinon un trou de toute la course du volet, vu sur la
 # Super le 2026-12-21), sauf STOP chronometre en attente.
-if not 0 <= task.find("traces_sample();") < task.find("display_pick_screen("):
-    errors.append("l'echantillon des courbes depend de la vue affichee : il doit preceder le choix de l'ecran")
+samp = task.find("if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }")
+rlock = task.rfind("xSemaphoreTake(s_render_lock, portMAX_DELAY);")
+if samp < 0 or not rlock < samp < task.find("if (want != DISPLAY_POWER_OFF"):
+    errors.append("l'echantillon des courbes n'est plus pris sous le verrou du rendu, avant la scene et quelle que "
+                  "soit la vue ou l'etat de la dalle (copie d'ecran incoherente, ou trou dans les courbes)")
 cmd_body = body(shutters, "int shutters_cmd(")
 rl = cmd_body.find("resume_listen_after_cmd();")
 if rl < 0 or rl > cmd_body.rfind("UNLOCK();") or rl < cmd_body.rfind("start_move("):

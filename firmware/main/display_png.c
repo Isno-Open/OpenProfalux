@@ -66,11 +66,11 @@ static void put(png_out_t *o, const uint8_t *p, size_t n, int crc, int adler) {
 
 static void be32(uint8_t *b, uint32_t v) { b[0] = (uint8_t)(v >> 24); b[1] = (uint8_t)(v >> 16); b[2] = (uint8_t)(v >> 8); b[3] = (uint8_t)v; }
 
-static void chunk_begin(png_out_t *o, const char type[4], uint32_t len) {
+static void chunk_begin(png_out_t *o, const char type[DISPLAY_PNG_CHUNK_TYPE_LEN], uint32_t len) {
     uint8_t b[4]; be32(b, len);
     put(o, b, 4, 0, 0);
     o->crc = 0xFFFFFFFFu;
-    put(o, (const uint8_t *)type, 4, 1, 0);
+    put(o, (const uint8_t *)type, DISPLAY_PNG_CHUNK_TYPE_LEN, 1, 0);
 }
 
 static void chunk_end(png_out_t *o) {
@@ -105,11 +105,11 @@ int display_png_encode(const uint8_t *src, int w, int h, int scale, uint8_t *wor
     uint8_t ihdr[IHDR_LEN];
     be32(ihdr, W); be32(ihdr + 4, H);
     ihdr[8] = PNG_DEPTH; ihdr[9] = PNG_RGB; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;   /* deflate, filtre 0, sans entrelacement */
-    chunk_begin(&o, "IHDR", IHDR_LEN);
+    chunk_begin(&o, DISPLAY_PNG_CHUNK_IHDR, IHDR_LEN);
     put(&o, ihdr, IHDR_LEN, 1, 0);
     chunk_end(&o);
 
-    chunk_begin(&o, "IDAT", (uint32_t)idat_len(w, h, scale));
+    chunk_begin(&o, DISPLAY_PNG_CHUNK_IDAT, (uint32_t)idat_len(w, h, scale));
     const uint8_t zh[ZLIB_HDR] = { ZLIB_CMF, ZLIB_FLG };
     put(&o, zh, ZLIB_HDR, 1, 0);
     const uint16_t len = (uint16_t)row_len(w, scale);
@@ -132,7 +132,7 @@ int display_png_encode(const uint8_t *src, int w, int h, int scale, uint8_t *wor
     put(&o, ad, ZLIB_ADLER, 1, 0);
     chunk_end(&o);
 
-    chunk_begin(&o, "IEND", 0);
+    chunk_begin(&o, DISPLAY_PNG_CHUNK_IEND, 0);
     chunk_end(&o);
     flush(&o);
     return o.err;

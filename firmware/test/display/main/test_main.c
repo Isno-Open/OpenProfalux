@@ -82,9 +82,9 @@ static int png_decode(const uint8_t *png, size_t len, uint32_t *w, uint32_t *h, 
         uint32_t n = rd32(png + at);
         if (at + 12 + n > len || rd32(png + at + 8 + n) != ref_crc(png + at + 4, n + 4)) return -1;
         const uint8_t *t = png + at + 4, *d = t + 4;
-        if (!memcmp(t, "IHDR", 4)) { *w = rd32(d); *h = rd32(d + 4); if (d[8] != 8 || d[9] != 2) return -1; ihdr = 1; }
-        else if (!memcmp(t, "IDAT", 4)) { if (zl + n > sizeof z) return -1; memcpy(z + zl, d, n); zl += n; }
-        else if (!memcmp(t, "IEND", 4)) ended = 1;
+        if (!memcmp(t, DISPLAY_PNG_CHUNK_IHDR, DISPLAY_PNG_CHUNK_TYPE_LEN)) { *w = rd32(d); *h = rd32(d + 4); if (d[8] != 8 || d[9] != 2) return -1; ihdr = 1; }
+        else if (!memcmp(t, DISPLAY_PNG_CHUNK_IDAT, DISPLAY_PNG_CHUNK_TYPE_LEN)) { if (zl + n > sizeof z) return -1; memcpy(z + zl, d, n); zl += n; }
+        else if (!memcmp(t, DISPLAY_PNG_CHUNK_IEND, DISPLAY_PNG_CHUNK_TYPE_LEN)) ended = 1;
         at += 12 + n;
     }
     if (!ended || !ihdr || zl < 6 || (z[0] << 8 | z[1]) % 31) return -1;
