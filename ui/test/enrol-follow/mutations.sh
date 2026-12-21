@@ -33,11 +33,15 @@ expect_fail() {
 fresh
 if ! bench; then echo "FAIL : les essais echouent deja sur la copie non mutee"; exit 1; fi
 
-fresh; mutate "$copy/views/devices/EnrolFlow.vue" "    follow.value = followView(reply, n);" ""
+fresh; mutate "$copy/views/devices/EnrolFlow.vue" "    follow.value = followView(reply, n, !!state.status?.listening);" ""
 expect_fail "enregistrement qui ne dit rien de la telecommande d'origine"
-fresh; mutate "$copy/views/devices/EnrolFlow.vue" "    follow.value = attachedView(serial, device, (await api.attachRemote(serial, device)).learned);" "    follow.value = attachedView(serial, device, '');"
+fresh; mutate "$copy/views/devices/EnrolFlow.vue" "    follow.value = { ...attachedView(serial, device, (await api.attachRemote(serial, device)).learned), listeningOff: !state.status?.listening };" "    follow.value = attachedView(serial, device, '');"
 expect_fail "completer ou choisir sans associer"
-fresh; mutate "$copy/lib/enrolFollow.ts" "choices: reply.candidates ?? [] };" "choices: [] };"
+fresh; mutate "$copy/views/devices/EnrolFlow.vue" "  if (saving) heardClock = setInterval(() => { if (!state.radioBusy) read(); }, HEARD_POLL_MS);" ""
+expect_fail "etape d'enregistrement qui ne relit plus ce que le boitier entend"
+fresh; mutate "$copy/lib/enrolFollow.ts" "      return { ...attachedView(reply.remote ?? '', device, reply.learned), listeningOff: !listening };" "      return attachedView(reply.remote ?? '', device, reply.learned);"
+expect_fail "ecoute coupee passee sous silence"
+fresh; mutate "$copy/lib/enrolFollow.ts" "choices: reply.candidates ?? [], listeningOff" "choices: [], listeningOff"
 expect_fail "plusieurs telecommandes sans choix propose"
 fresh; mutate "$copy/lib/enrolFollow.ts" "    complete: { serial, missing }," ""
 expect_fail "commande manquante sans « Completer le suivi »"

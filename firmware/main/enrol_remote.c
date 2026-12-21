@@ -5,12 +5,12 @@
 
 const char *er_follow_name(er_follow_t f) {
     switch (f) {
-    case ER_FOLLOW_ATTACHED: return "attached";
-    case ER_FOLLOW_CHOOSE:   return "choose";
-    case ER_FOLLOW_FAILED:   return "failed";
+    case ER_FOLLOW_ATTACHED: return ER_FOLLOW_NAME_ATTACHED;
+    case ER_FOLLOW_CHOOSE:   return ER_FOLLOW_NAME_CHOOSE;
+    case ER_FOLLOW_FAILED:   return ER_FOLLOW_NAME_FAILED;
     case ER_FOLLOW_NONE:     break;
     }
-    return "none";
+    return ER_FOLLOW_NAME_NONE;
 }
 
 void er_open(enrol_remote_t *t, int64_t now_ms) {

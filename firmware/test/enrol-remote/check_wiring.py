@@ -4,7 +4,8 @@ web_ui.c et shutters.c et refuse :
   - un enregistrement de volet enrole (h_pfx_save_volet) qui n'appelle pas l'association, une fois le volet cree ;
   - une association qui ne passe pas par shutters_attach_remote (la meme que « Associer a un volet ») ;
   - une capture qui n'ouvre pas la session, ou dont la trame n'entre ni au journal RF ni dans la session ;
-  - une session qui ne pose pas son observateur, ou que la deselection ne ferme pas ;
+  - une session qui ne pose pas son observateur, que la deselection ne ferme pas, ou sans echeance ;
+  - une ecoute coupee des l'enregistrement (« Completer le suivi » ne pourrait rien relire) ;
   - une ecoute qui ne transmet pas les trames a l'observateur, ou qui s'eteint malgre lui.
 Vu le 2026-12-21 : 4 volets enroles, aucun avec sa telecommande, 16 telecommandes captees.
 
@@ -47,8 +48,14 @@ if not re.search(r"\ber_decide\(", follow):
     errors.append("follow_original_remote ne lit pas la decision de la session")
 if not re.search(r"\bshutters_attach_remote\(\s*name\s*,\s*hex\s*,", branch(follow, "if (f == ER_FOLLOW_ATTACHED) {")):
     errors.append("follow_original_remote n'appelle pas shutters_attach_remote pour la telecommande unique")
-if not re.search(r"\beremote_close\(\)", follow):
-    errors.append("follow_original_remote ne ferme pas la session")
+if not re.search(r"\beremote_follow_up\(\)", follow) or re.search(r"\beremote_close\(\)", follow):
+    errors.append("follow_original_remote ne ferme pas la session, ou coupe l'ecoute avant « Completer le suivi »")
+if not re.search(r"\beremote_listen_for\(\s*ER_FOLLOW_UP_MS\s*\)", body(ui, "static void eremote_follow_up(")):
+    errors.append("apres l'enregistrement, l'ecoute n'est pas gardee le temps de completer")
+if not re.search(r"\beremote_listen_for\(\s*ER_SESSION_MS\s*\)", body(ui, "static void eremote_open(")):
+    errors.append("l'ecoute forcee de la session n'a pas d'echeance")
+if not re.search(r"\bshutters_observe_air\(\s*NULL\s*\)", body(ui, "static void eremote_release(")):
+    errors.append("l'echeance ne rend pas l'ecoute")
 
 if not re.search(r"\beremote_open\(\);", branch(body(ui, "static esp_err_t h_pfx_capture("), "if (!s_pcap_active) {")):
     errors.append("h_pfx_capture n'ouvre pas la session de la telecommande d'origine")

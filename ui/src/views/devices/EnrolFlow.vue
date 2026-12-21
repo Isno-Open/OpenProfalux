@@ -113,7 +113,7 @@ async function attachOriginal(serial: string): Promise<void> {
   if (!device || !serial || attaching.value) return;
   attaching.value = serial;
   try {
-    follow.value = attachedView(serial, device, (await api.attachRemote(serial, device)).learned);
+    follow.value = { ...attachedView(serial, device, (await api.attachRemote(serial, device)).learned), listeningOff: !state.status?.listening };
     refresh();
   } catch (e) { toast(`Refusé : ${e}`); } finally { attaching.value = ''; }
 }
@@ -161,7 +161,15 @@ watch([pfx, profile], () => {
   if (i >= 0) model.value = i;
   modelSet.value = true;
 }, { immediate: true });
-onUnmounted(() => clearInterval(clock));
+onUnmounted(() => { clearInterval(clock); clearInterval(heardClock); });
+/* A l'etape d'enregistrement, l'utilisateur appuie sur sa telecommande sans rien toucher a l'ecran : l'etat du boitier
+   est relu regulierement, pour que la telecommande entendue et les commandes qui manquent suivent ses appuis. */
+const HEARD_POLL_MS = 2000;
+let heardClock: ReturnType<typeof setInterval> | undefined;
+watch(() => active.value && countdown.value === 0, saving => {
+  clearInterval(heardClock); heardClock = undefined;
+  if (saving) heardClock = setInterval(() => { if (!state.radioBusy) read(); }, HEARD_POLL_MS);
+}, { immediate: true });
 
 /* Reglages du panneau -> corps de /api/pfx/capture et de /api/pfx/learn : le firmware lit des booleens, une option
    absente reste « heriter », une frequence ou un TE a 0 n'est pas envoye. Envoyes aux DEUX requetes (issue #159) : une
@@ -277,7 +285,7 @@ async function save(): Promise<void> {
     const reply = await api.pfxSave(n);
     toast('Volet créé : voir l\'onglet Volets');
     done.value = { tone: TONE.ok, text: `Volet « ${n} » enregistré. Il est dans l'onglet Volets et dans Home Assistant.` };
-    follow.value = followView(reply, n);
+    follow.value = followView(reply, n, !!state.status?.listening);
     followDevice.value = n;
     name.value = '';
     dropDraft();    // session finie : le prochain enrolement repart du profil
@@ -371,6 +379,8 @@ const subtitle = computed(() => (profile.value ? `${profile.value.nom}${profile.
         <OpButton small :variant="BUTTON.ghost" @click="navigate(TAB.control)">Aller aux Volets</OpButton></OpStatline>
       <template v-if="follow">
         <OpStatline :tone="follow.tone">{{ follow.text }}</OpStatline>
+        <OpStatline v-if="follow.listeningOff" :tone="TONE.warning"><b>Écoute RF permanente coupée :</b> le boîtier n'entend pas ta télécommande, la position ne suivra pas.
+          Active-la dans <button type="button" class="link" @click="navigate(`${TAB.system}/${SECTION.device}`)">Système › Appareil</button>.</OpStatline>
         <div v-if="completeSerial" class="row">
           <OpButton small :disabled="!!attaching" title="Appuie d'abord sur les boutons manquants de la télécommande" @click="attachOriginal(completeSerial)">Compléter le suivi</OpButton>
         </div>

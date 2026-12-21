@@ -87,9 +87,12 @@ int main(void) {
     check(!er_heard(&t, REMOTE, PFX_BTN_UP, 1) && er_decide(&t, NULL, NULL, &serial) == ER_FOLLOW_NONE, "T9 session fermee : rien");
 
     /* T10 : les noms qui partent sur le fil, et un CSV qui ne deborde pas. */
-    check(!strcmp(er_follow_name(ER_FOLLOW_ATTACHED), "attached") && !strcmp(er_follow_name(ER_FOLLOW_CHOOSE), "choose")
-          && !strcmp(er_follow_name(ER_FOLLOW_NONE), "none") && !strcmp(er_follow_name(ER_FOLLOW_FAILED), "failed"),
-          "T10 noms de la decision");
+    check(!strcmp(er_follow_name(ER_FOLLOW_ATTACHED), ER_FOLLOW_NAME_ATTACHED)
+          && !strcmp(er_follow_name(ER_FOLLOW_CHOOSE), ER_FOLLOW_NAME_CHOOSE)
+          && !strcmp(er_follow_name(ER_FOLLOW_NONE), ER_FOLLOW_NAME_NONE)
+          && !strcmp(er_follow_name(ER_FOLLOW_FAILED), ER_FOLLOW_NAME_FAILED)
+          && strcmp(ER_FOLLOW_NAME_ATTACHED, ER_FOLLOW_NAME_CHOOSE) && strcmp(ER_FOLLOW_NAME_NONE, ER_FOLLOW_NAME_FAILED),
+          "T10 noms de la decision, distincts");
     char small[6];
     er_moves_csv(0x7, small, sizeof(small));
     check(!strcmp(small, "up"), "T10 CSV tronque a une commande entiere");

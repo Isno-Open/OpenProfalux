@@ -12,6 +12,9 @@ export interface FollowView {
   complete?: { serial: string; missing: MoveCommand[] };
   /* Plusieurs telecommandes entendues : l'utilisateur choisit celle du volet. */
   choices?: PfxHeardRemote[];
+  /* Une telecommande est (ou sera) associee, mais l'ecoute RF permanente est coupee : sans elle, le boitier
+     n'entend pas la telecommande, et la position ne suit pas. L'ecran dit ou l'activer. */
+  listeningOff?: boolean;
 }
 
 const LATER = 'Associe-la plus tard dans Télécommandes captées (« Associer à un volet »).';
@@ -29,13 +32,14 @@ export function attachedView(serial: string, device: string, learned: string | u
   };
 }
 
-/* La reponse de l'enregistrement. null : un boitier qui ne rapporte rien de la telecommande (rien a afficher). */
-export function followView(reply: PfxSaveReply, device: string): FollowView | null {
+/* La reponse de l'enregistrement. null : un boitier qui ne rapporte rien de la telecommande (rien a afficher).
+   listening : l'ecoute RF permanente du boitier (status.listening). */
+export function followView(reply: PfxSaveReply, device: string, listening: boolean): FollowView | null {
   switch (reply.follow) {
     case FOLLOW.attached:
-      return attachedView(reply.remote ?? '', device, reply.learned);
+      return { ...attachedView(reply.remote ?? '', device, reply.learned), listeningOff: !listening };
     case FOLLOW.choose:
-      return { tone: TONE.warning, text: 'Plusieurs télécommandes entendues pendant l\'enrôlement (celle d\'un voisin ?). Choisis celle de ce volet : le boîtier suivra sa position quand tu t\'en sers.', choices: reply.candidates ?? [] };
+      return { tone: TONE.warning, text: 'Plusieurs télécommandes entendues pendant l\'enrôlement (celle d\'un voisin ?). Choisis celle de ce volet : le boîtier suivra sa position quand tu t\'en sers.', choices: reply.candidates ?? [], listeningOff: !listening };
     case FOLLOW.failed:
       return { tone: TONE.danger, text: `Volet enregistré, mais la télécommande ${reply.remote ?? ''} n'a pas pu lui être associée (${reply.why ?? 'refus'}). ${LATER}` };
     case FOLLOW.none:

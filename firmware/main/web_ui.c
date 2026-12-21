@@ -1466,34 +1466,53 @@ static enrol_remote_t eremote_snapshot(void) {
     portEXIT_CRITICAL(&s_eremote_mux);
     return t;
 }
-/* Fin de session : l'ecoute revient a l'option « capture ». */
-static void eremote_close(void) {
+/* L'ecoute forcee a une echeance : une minuterie la rend a l'option « capture », meme si plus aucune
+ * trame n'arrive (ecran quitte sans enregistrer ni deselectionner). */
+static esp_timer_handle_t s_eremote_timer;
+static void eremote_release(void *arg) {
+    (void)arg;
     portENTER_CRITICAL(&s_eremote_mux);
     er_close(&s_eremote);
     portEXIT_CRITICAL(&s_eremote_mux);
     shutters_observe_air(NULL);
+    ESP_LOGI(TAG, "enrolement : ecoute de la telecommande d'origine rendue a l'option « capture »");
 }
-/* Observateur de l'ecoute (tache radio), et trame de la capture (tache de capture). Une session laissee
- * ouverte au-dela de ER_SESSION_MS se ferme a la trame suivante et rend l'ecoute. */
+static void eremote_listen_for(int64_t ms) {
+    if (!s_eremote_timer) {
+        const esp_timer_create_args_t a = { .callback = eremote_release, .name = "enrol_remote" };
+        if (esp_timer_create(&a, &s_eremote_timer) != ESP_OK) { s_eremote_timer = NULL; return; }
+    }
+    esp_timer_stop(s_eremote_timer);   /* rien a arreter : sans effet */
+    esp_timer_start_once(s_eremote_timer, (uint64_t)ms * 1000);
+}
+/* Fin de session (deselection) : l'ecoute revient tout de suite a l'option « capture ». */
+static void eremote_close(void) {
+    if (s_eremote_timer) esp_timer_stop(s_eremote_timer);
+    eremote_release(NULL);
+}
+/* Observateur de l'ecoute (tache radio), et trame de la capture (tache de capture). */
 static void eremote_heard(uint32_t serial, uint8_t button) {
     int64_t now = eremote_now_ms();
     portENTER_CRITICAL(&s_eremote_mux);
-    bool expired = s_eremote.open && !er_is_open(&s_eremote, now);
-    if (expired) er_close(&s_eremote);
-    else er_heard(&s_eremote, serial, button, now);
+    er_heard(&s_eremote, serial, button, now);
     portEXIT_CRITICAL(&s_eremote_mux);
-    if (expired) {
-        ESP_LOGW(TAG, "enrolement laisse ouvert : la telecommande d'origine n'est plus suivie");
-        shutters_observe_air(NULL);
-    }
 }
 /* Nouvelle tentative (capture) : ce qui a ete entendu avant ne compte plus, et l'ecoute reste allumee
- * pour entendre les gestes, meme option « capture » coupee. */
+ * pour entendre les gestes, meme option « capture » coupee, jusqu'a ER_SESSION_MS. */
 static void eremote_open(void) {
     portENTER_CRITICAL(&s_eremote_mux);
     er_open(&s_eremote, eremote_now_ms());
     portEXIT_CRITICAL(&s_eremote_mux);
     shutters_observe_air(eremote_heard);
+    eremote_listen_for(ER_SESSION_MS);
+}
+/* Volet enregistre : la session ne retient plus rien, mais l'ecoute reste allumee ER_FOLLOW_UP_MS pour
+ * que les commandes manquantes, pressees maintenant, entrent au journal RF (« Completer le suivi »). */
+static void eremote_follow_up(void) {
+    portENTER_CRITICAL(&s_eremote_mux);
+    er_close(&s_eremote);
+    portEXIT_CRITICAL(&s_eremote_mux);
+    eremote_listen_for(ER_FOLLOW_UP_MS);
 }
 /* Ne comptent pas : nos propres identites virtuelles (celle de la session, celles des volets) et les
  * telecommandes que l'utilisateur a ignorees (celle d'un voisin, le plus souvent). */
@@ -1520,10 +1539,10 @@ static void eremote_add_list(cJSON *o, const char *key, const enrol_remote_t *t,
 /* A l'enregistrement du volet enrole `name` : la telecommande entendue pendant la session lui est
  * associee (shutters_attach_remote, la meme association que « Associer a un volet »), pour que le
  * boitier suive sa position quand on la manie. Plusieurs entendues : la liste part dans la reponse,
- * l'utilisateur choisit. La session se ferme ici. */
+ * l'utilisateur choisit. La session se ferme ici ; l'ecoute reste le temps de completer. */
 static void follow_original_remote(const char *name, const pfx_ident_t *id, cJSON *o) {
     enrol_remote_t t = eremote_snapshot();
-    eremote_close();
+    eremote_follow_up();
     uint32_t serial = 0;
     er_follow_t f = er_decide(&t, eremote_excluded, (void *)id, &serial);
     if (f == ER_FOLLOW_ATTACHED) {

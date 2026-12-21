@@ -22,6 +22,10 @@
  * passe ce delai, plus rien n'est retenu et l'ecoute forcee se libere. Un enrolement prend quelques
  * minutes (capture 15 s, emission 5 s, gestes, delai du moteur, essais). */
 #define ER_SESSION_MS (20LL * 60 * 1000)
+/* Apres l'enregistrement, l'ecoute reste allumee ce temps-la : l'utilisateur appuie sur les commandes
+ * manquantes, puis « Completer le suivi » les relit au journal RF. Sans ecoute, ses appuis ne
+ * l'atteindraient pas (option « capture » coupee). */
+#define ER_FOLLOW_UP_MS (5LL * 60 * 1000)
 
 typedef struct {
     uint32_t serial;   /* serial 28 bits de la telecommande */
@@ -38,7 +42,11 @@ typedef struct {
 
 /* Ce que l'enregistrement du volet fait de la telecommande d'origine. Les noms (er_follow_name) partent
  * sur le fil, dans la reponse de /api/pfx/save_volet : l'interface affiche la decision, elle ne la refait
- * pas. */
+ * pas. Ils sont declares une fois ici (FOLLOW dans ui/src/domain.ts porte les memes). */
+#define ER_FOLLOW_NAME_NONE     "none"
+#define ER_FOLLOW_NAME_ATTACHED "attached"
+#define ER_FOLLOW_NAME_CHOOSE   "choose"
+#define ER_FOLLOW_NAME_FAILED   "failed"
 typedef enum {
     ER_FOLLOW_NONE = 0,   /* aucune telecommande entendue : a associer plus tard, a la main */
     ER_FOLLOW_ATTACHED,   /* une seule : associee au volet */

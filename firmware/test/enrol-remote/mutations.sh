@@ -50,6 +50,16 @@ expect_fail "ecoute qui ne transmet rien a l'observateur"
 fresh; mutate "$m/shutters.c" "    radio_set_listening(s_log_frames || s_air_observer != NULL);" "    radio_set_listening(s_log_frames);"
 expect_fail "ecoute eteinte pendant la session (option capture coupee)"
 
+fresh; mutate "$m/web_ui.c" "    eremote_follow_up();
+    uint32_t serial = 0;" "    eremote_close();
+    uint32_t serial = 0;"
+expect_fail "ecoute coupee des l'enregistrement (rien a completer)"
+fresh; mutate "$m/web_ui.c" "    eremote_listen_for(ER_SESSION_MS);" ""
+expect_fail "ecoute forcee sans echeance"
+fresh; mutate "$m/web_ui.c" "    shutters_observe_air(NULL);
+    ESP_LOGI" "    ESP_LOGI"
+expect_fail "echeance qui ne rend pas l'ecoute"
+
 # La regle elle-meme.
 fresh; mutate "$m/enrol_remote.c" "    if (kept > 1 || (kept && t->overflow)) return ER_FOLLOW_CHOOSE;" "    if (kept > 1 && 0) return ER_FOLLOW_CHOOSE;"
 expect_fail "plusieurs telecommandes : la derniere associee au hasard"
@@ -59,6 +69,8 @@ fresh; mutate "$m/enrol_remote.c" "    if (!bit || !serial || !er_is_open(t, now
 expect_fail "trames retenues hors session, ou bouton sans commande retenu"
 fresh; mutate "$m/enrol_remote.c" "    return t->open && now_ms - t->opened_ms <= ER_SESSION_MS;" "    return t->open;"
 expect_fail "session laissee ouverte qui n'expire jamais"
+fresh; mutate "$m/enrol_remote.c" "    case ER_FOLLOW_CHOOSE:   return ER_FOLLOW_NAME_CHOOSE;" "    case ER_FOLLOW_CHOOSE:   return ER_FOLLOW_NAME_ATTACHED;"
+expect_fail "choix annonce comme une association"
 fresh; mutate "$m/enrol_remote.c" "    memset(t, 0, sizeof(*t));
     t->open = true;" "    t->open = true;"
 expect_fail "recapture qui garde la session d'avant"

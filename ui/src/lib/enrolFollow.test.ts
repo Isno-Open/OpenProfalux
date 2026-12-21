@@ -21,14 +21,14 @@ describe('movesOf', () => {
 
 describe('followView, apres l\'enregistrement', () => {
   it('telecommande associee avec ses trois commandes : rien a completer', () => {
-    const v = followView({ ok: 1, follow: FOLLOW.attached, remote: REMOTE, learned: ALL }, DEVICE);
+    const v = followView({ ok: 1, follow: FOLLOW.attached, remote: REMOTE, learned: ALL }, DEVICE, true);
     expect(v?.tone).toBe(TONE.ok);
     expect(v?.text).toContain(REMOTE);
     expect(v?.text).toContain('▲ ■ ▼ suivis');
     expect(v?.complete).toBeUndefined();
   });
   it('arret jamais entendu : le dit, et propose de completer avec cette telecommande', () => {
-    const v = followView({ ok: 1, follow: FOLLOW.attached, remote: REMOTE, learned: `${COMMAND.up},${COMMAND.down}` }, DEVICE);
+    const v = followView({ ok: 1, follow: FOLLOW.attached, remote: REMOTE, learned: `${COMMAND.up},${COMMAND.down}` }, DEVICE, true);
     expect(v?.tone).toBe(TONE.warning);
     expect(v?.complete).toEqual({ serial: REMOTE, missing: [COMMAND.stop] });
     expect(v?.text).toContain('■ pas entendu');
@@ -36,23 +36,34 @@ describe('followView, apres l\'enregistrement', () => {
   });
   it('plusieurs telecommandes : le choix, sans rien deviner', () => {
     const candidates = [heard(REMOTE, ALL, true), heard(NEIGHBOUR, COMMAND.down, false)];
-    const v = followView({ ok: 1, follow: FOLLOW.choose, candidates }, DEVICE);
+    const v = followView({ ok: 1, follow: FOLLOW.choose, candidates }, DEVICE, true);
     expect(v?.choices).toEqual(candidates);
     expect(v?.complete).toBeUndefined();
   });
   it('aucune telecommande : dit ou l\'associer plus tard', () => {
-    const v = followView({ ok: 1, follow: FOLLOW.none }, DEVICE);
+    const v = followView({ ok: 1, follow: FOLLOW.none }, DEVICE, true);
     expect(v?.text).toContain('Associer à un volet');
     expect(v?.choices).toBeUndefined();
   });
   it('association refusee : la raison du boitier', () => {
-    const v = followView({ ok: 1, follow: FOLLOW.failed, remote: REMOTE, why: 'volet inconnu' }, DEVICE);
+    const v = followView({ ok: 1, follow: FOLLOW.failed, remote: REMOTE, why: 'volet inconnu' }, DEVICE, true);
     expect(v?.tone).toBe(TONE.danger);
     expect(v?.text).toContain('volet inconnu');
   });
   it('reponse sans decision : rien a afficher', () => {
     const reply: PfxSaveReply = { ok: 1 };
-    expect(followView(reply, DEVICE)).toBeNull();
+    expect(followView(reply, DEVICE, true)).toBeNull();
+  });
+});
+
+describe('ecoute RF permanente coupee', () => {
+  it('telecommande associee ou a choisir : l\'ecran dit que la position ne suivra pas', () => {
+    expect(followView({ ok: 1, follow: FOLLOW.attached, remote: REMOTE, learned: ALL }, DEVICE, false)?.listeningOff).toBe(true);
+    expect(followView({ ok: 1, follow: FOLLOW.choose, candidates: [] }, DEVICE, false)?.listeningOff).toBe(true);
+  });
+  it('ecoute allumee, ou rien d\'associe : rien a dire', () => {
+    expect(followView({ ok: 1, follow: FOLLOW.attached, remote: REMOTE, learned: ALL }, DEVICE, true)?.listeningOff).toBe(false);
+    expect(followView({ ok: 1, follow: FOLLOW.none }, DEVICE, false)?.listeningOff).toBeUndefined();
   });
 });
 

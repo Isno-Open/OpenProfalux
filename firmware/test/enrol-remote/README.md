@@ -45,7 +45,7 @@ ni dans la session, une session sans observateur de l'écoute, une désélection
 ## Les témoins
 
 `mutations.sh` injecte chaque défaut dans une copie de `firmware/main` et exige l'échec de `run.sh` :
-l'appel de l'association retiré à l'enregistrement, l'association annoncée sans
+l'appel de l'association retiré à l'enregistrement, l'écoute coupée dès l'enregistrement, l'écoute forcée sans échéance, l'association annoncée sans
 `shutters_attach_remote`, la session jamais ouverte, l'observateur jamais posé, la trame de la capture
 hors session ou hors journal, l'écoute qui ne transmet rien ou qui s'éteint, puis la règle elle-même
 (plusieurs télécommandes associées au hasard, exclusion retirée, trames retenues hors session, session qui
