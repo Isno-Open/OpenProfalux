@@ -120,7 +120,7 @@ fresh; mutate "$m/cc1101.c" "            int n = rx_stream_decode_pending(&s_lrs
 expect_fail "ecoute qui n'appelle pas le decodage du reliquat"
 
 # Suivi de position d'un volet par sa telecommande 433.
-fresh; mutate "$m/shutters.c" "    if (decoder == RX_DEC_SOMFY_RTS) track_shutter_position(shex, button, SOMFY_RTS_CMD_UP, SOMFY_RTS_CMD_DOWN, SOMFY_RTS_CMD_MY);" "    if (decoder == RX_DEC_SOMFY_RTS) (void)0;"
+fresh; mutate "$m/shutters.c" "    if (decoder == RX_DEC_SOMFY_RTS) track_shutter_position(shex, button, SOMFY_RTS_CMD_UP, SOMFY_RTS_CMD_DOWN, SOMFY_RTS_CMD_MY, &moved);" "    if (decoder == RX_DEC_SOMFY_RTS) (void)0;"
 expect_fail "telecommande Somfy associee qui ne fait plus suivre son volet"
 
 # Les autres operations doivent arreter l'ecoute continue avant de toucher la puce.

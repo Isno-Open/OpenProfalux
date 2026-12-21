@@ -49,6 +49,9 @@ int  radio_listen_confirmed_on(int idx, uint32_t timeout_ms, char *buf, int max,
 int  radio_listen_confirmed_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, char *buf, int max, bool full); /* idem, cale idx sur freq_khz (0 = garder) : capture a la frequence du profil de marque */
 int  radio_capture_raw_on(int idx, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out); /* capture OOK brute sur la radio idx (issue #95) */
 int  radio_capture_raw_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out); /* idem, cale idx sur freq_khz (0 = garder) */
+/* Index de la radio (cc1101) qui a fait la derniere emission (la reception : radio_last_rx_radio,
+ * plus haut). Pour l'ecran du mikroBUS ; 0 avant la premiere. */
+int  radio_last_tx_radio(void);
 void radio_pause_rx(bool pause);       /* pause TEMPORAIRE pendant nos TX (stream maintien) */
 void radio_set_listening(bool on);     /* interrupteur MAITRE : l'ecoute permanente (case UI "capture") */
 

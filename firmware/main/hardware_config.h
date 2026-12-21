@@ -48,6 +48,7 @@
     #define LED_BRIGHTNESS_RED_PCT    0
     #define LED_BRIGHTNESS_GREEN_PCT  0
     #define LED_BRIGHTNESS_BLUE_PCT   0
+    #define BOARD_HAS_MIKROBUS        0
 
 #else
 

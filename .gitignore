@@ -41,8 +41,12 @@ dist/
 # Executables des bancs d essai sur PC (firmware/test/*), produits par la CI ou en local : jamais commites.
 firmware/test/sched/sched_host_test
 firmware/test/sched-list/sched_list_*
+# En-tete engendre par le banc de l'ecran depuis la declaration de la Super (gen_board_radios.py)
+firmware/test/display/board_radios.h
 !firmware/test/sched-list/sched_list_*.c
 !firmware/test/sched-list/sched_list_*.h
 # Banc de la LED d etat : en-tete engendre depuis boards/isno-super.json, et l executable.
 firmware/test/status-led/board_pins.h
 firmware/test/status-led/status_led_host_test
+firmware/test/display/display_host_test
+firmware/test/display/display_mut

@@ -2,6 +2,7 @@
  * web_ui.c : serveur HTTP OpenProfalux, sert l'UI embarquee + endpoints sous /api.
  */
 #include "web_ui.h"
+#include "display.h"   /* option de l'ecran du mikroBUS (/api/config) */
 #include "shutters.h"
 #include "cfg_model.h"   /* tx_override_t (TXOVR_*) : tri-etat des options d'emission par appareil */
 #include "pfx_enrol.h"
@@ -636,7 +637,7 @@ static esp_err_t h_config_get(httpd_req_t *r) {
         nvs_get_u32(h, "freq_khz", &fcustom);
         nvs_close(h);
     }
-    char out[900];
+    char out[960];   /* 900 jusqu'a l'option de l'ecran : 60 octets de plus pour elle */
     /* ui_auth : etat de la protection (jamais le mot de passe lui-meme, meme tronque).
      * Certificats TLS : on ne renvoie que leur longueur, jamais le contenu (surtout la cle). */
     snprintf(out, sizeof(out),
@@ -656,6 +657,13 @@ static esp_err_t h_config_get(httpd_req_t *r) {
         if (nvs_open("cfg", NVS_READONLY, &hh) == ESP_OK) { nvs_get_str(hh, "mdns_host", dflt, &dsz); nvs_close(hh); }
         if (k > 0 && k + 96 < sizeof(out)) snprintf(out + k - 1, sizeof(out) - k + 1, ",\"mdns_host\":\"%s\",\"mdns_default\":\"%s\"}",
                                                      wifi_bridge_hostname(), dflt);
+    }
+    {   /* ecran du mikroBUS : l'option, et si la carte peut la porter (l'interface ne la montre que la) */
+        uint8_t disp = 0; nvs_handle_t dh;
+        if (nvs_open("cfg", NVS_READONLY, &dh) == ESP_OK) { nvs_get_u8(dh, DISPLAY_NVS_KEY, &disp); nvs_close(dh); }
+        size_t k = strlen(out);
+        if (k > 0 && k + 40 < sizeof(out)) snprintf(out + k - 1, sizeof(out) - k + 1, ",\"display\":%d,\"display_available\":%d}",
+                                                     disp ? 1 : 0, display_available() ? 1 : 0);
     }
     {   /* verification de mise a jour automatique : ajoutee en fin d'objet */
         size_t k = strlen(out);
@@ -779,6 +787,12 @@ static esp_err_t h_config_post(httpd_req_t *r) {
             uint8_t on = cJSON_IsTrue(dbg) || (cJSON_IsNumber(dbg) && dbg->valuedouble != 0);
             nvs_set_u8(h, "debug", on);
             cc1101_set_rx_debug(on);   /* switch DEBUG console : prise en compte immediate */
+        }
+        cJSON *dpj = cJSON_GetObjectItem(j, DISPLAY_NVS_KEY);
+        if ((cJSON_IsBool(dpj) || cJSON_IsNumber(dpj)) && display_available()) {
+            uint8_t on = cJSON_IsTrue(dpj) || (cJSON_IsNumber(dpj) && dpj->valuedouble != 0);
+            nvs_set_u8(h, DISPLAY_NVS_KEY, on);
+            display_set_enabled(on);   /* prise en compte immediate : l'ecran s'allume ou s'eteint */
         }
         cJSON *uaj = cJSON_GetObjectItem(j, "update_auto");
         if (cJSON_IsBool(uaj) || cJSON_IsNumber(uaj)) {

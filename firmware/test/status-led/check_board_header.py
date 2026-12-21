@@ -19,6 +19,16 @@ gen = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gen)
 
 CHANNELS = ("red", "green", "blue")
+# Une carte a mikroBUS s'engendre avec la declaration de l'ecran qu'on y branche, comme le fait
+# firmware/main/CMakeLists.txt (DISPLAY_JSON) : sans elle, gen_board.py refuse la carte, et un refus
+# de LED vu ici le serait pour une autre raison.
+DISPLAY_JSON = root / "boards" / "mikrobus" / "oled-c.json"
+display_decl = json.loads(DISPLAY_JSON.read_text(encoding="utf-8"))
+
+
+def generate(d):
+    return gen.header(d, display_decl, str(DISPLAY_JSON)) if "mikrobus" in d else gen.header(d)
+
 errors = []
 
 
@@ -31,7 +41,7 @@ rgb_boards = 0
 for path in boards:
     d = json.loads(path.read_text(encoding="utf-8"))
     ui = d.get("ui", {})
-    m = macros(gen.header(d))
+    m = macros(generate(d))
     name = path.name
     if "led_rgb" in ui:
         rgb_boards += 1
@@ -62,7 +72,7 @@ def refused(what, mutate):
     d = copy.deepcopy(super_d)
     mutate(d["ui"])
     try:
-        gen.header(d)
+        generate(d)
     except SystemExit:
         return
     errors.append(f"gen_board.py accepte {what}")
