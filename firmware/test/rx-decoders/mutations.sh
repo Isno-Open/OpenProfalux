@@ -40,6 +40,8 @@ fresh; mutate "$d" "            if (!final) { if (keep_from) *keep_from = sync_s
 expect_fail "Somfy : trame en cours non gardee pour la suite"
 fresh; mutate "$d" "            if (!final) { if (keep_from) *keep_from = first_src; return best; }" "            if (!final) return best;"
 expect_fail "CAME : trame en cours non gardee pour la suite"
+fresh; mutate "$d" "        if (!e->final || e->synth || !e->last_high) return false;" "        return false;"
+expect_fail "fin de reception sans silence final (derniere trame perdue, mesure sur carte)"
 # Pas de temoin pour la verification Manchester ni pour l'ancre CAME sur un silence : ce sont des
 # defenses redondantes (la somme de controle Somfy refuse 15 erreurs sur 16 ; seules les vraies
 # trames CAME s'alignent sur 13 cellules valides), qu'aucun signal du banc ne separe.

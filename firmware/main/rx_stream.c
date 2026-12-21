@@ -3,7 +3,7 @@
 #include <string.h>
 
 void rx_stream_reset(rx_stream_t *s, size_t cap, size_t node, size_t queue_depth) {
-    s->cap = cap; s->node = node; s->head = 0; s->consumed = 0;
+    s->cap = cap; s->node = node; s->head = 0; s->consumed = 0;   /* continuous : garde par l'appelant */
     size_t ahead = node * (queue_depth + 1);   /* descripteurs que le DMA a pu ecrire apres head */
     s->span = cap > ahead ? cap - ahead : 0;
 }
@@ -37,6 +37,14 @@ void rx_stream_note(rx_stream_t *s, size_t off, size_t num) {
     s->head = start + num;
 }
 
+int rx_stream_decode_pending(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work,
+                             const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te) {
+    if (!s->final_pending) return -4;
+    s->final_pending = false;
+    *which = -1;
+    return rx_stream_decode(s, ring, work, true, decs, which, out, max_bits, te);
+}
+
 int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool is_last,
                      const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te) {
     /* Symboles surs : ceux que le DMA n'a pas pu ecraser, meme avec la file pleine (voir
@@ -47,6 +55,7 @@ int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool 
     uint64_t from = s->consumed > oldest ? s->consumed : oldest;
     size_t n = (size_t)(s->head - from);
     int r = -4;
+    bool found = false;
     s->last_len = n;
     if (n > 0) {
         size_t at = (size_t)(from % s->cap);
@@ -54,7 +63,6 @@ int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool 
         memcpy(work, ring + at, first * sizeof *work);
         if (n > first) memcpy(work + first, ring, (n - first) * sizeof *work);
         int partial = 0;   /* meilleure partielle lue, pour le diagnostic */
-        bool found = false;
         for (int d = 0; d < decs->n && !found; d++) {
             const rx_decoder_desc_t *dec = decs->dec[d];
             size_t keep = n;
@@ -66,6 +74,10 @@ int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool 
         }
         if (!found && partial >= 1) { s->partials++; r = partial; }
     }
-    if (is_last) { s->head = 0; s->consumed = 0; }   /* re-armement : l'anneau repart de 0 */
+    if (is_last) {
+        if (!s->continuous) { s->head = 0; s->consumed = 0; }   /* re-armement : l'anneau repart de 0 */
+        else if (found) s->final_pending = true;   /* la suite est a decoder (rx_stream_decode_pending) */
+        else { s->consumed = s->head; s->final_pending = false; }   /* ce qui precede est definitif */
+    }
     return r;
 }

@@ -55,8 +55,9 @@ static size_t to_symbols(void) {
     while (i < g_np && g_p[i].l == 0) i++;   /* le RMT commence au premier front montant */
     for (; i < g_np && n < MAXSYM; i += 2) {
         uint32_t hi = jitter(g_p[i].us, g_jit);
-        uint32_t lo = (i + 1 < g_np) ? jitter(g_p[i + 1].us, g_jit) : 32000;
-        if (g_glitch && lo > 400 && rnd() % g_glitch == 0) {   /* coupe le bas par un parasite */
+        /* Fin de reception : le RMT remplace le dernier bas par un marqueur de duree 0. */
+        uint32_t lo = (i + 1 < g_np) ? jitter(g_p[i + 1].us, g_jit) : 0;
+        if (g_glitch && lo > 400 && i + 1 < g_np && rnd() % g_glitch == 0) {   /* coupe le bas par un parasite */
             uint32_t a = lo / 2;
             g_sym[n++] = (kq_sym_t){ .duration0 = hi, .level0 = 1, .duration1 = a, .level1 = 0 };
             hi = 40; lo = lo - a - 40;
@@ -211,6 +212,25 @@ int main(void) {
       size_t n = to_symbols(), cut = n - 5, keep = 0;
       int r = rx_decode_came_top432(g_sym, cut, out, 79, NULL, false, &keep);
       check(r < CAME_TX_CODE_BITS && keep < cut, "CAME : trame coupee en cours gardee pour la suite, rien de rendu"); }
+
+    /* E : la trame clot la reception (plus de silence apres elle : le RMT met un marqueur de duree 0
+     * a la place du dernier bas). En fin de reception, elle se lit en entier, qu'elle finisse par un
+     * demi-symbole bas (Somfy) ou par le creux de sa derniere cellule (CAME). */
+    { int ok_s = 0, ok_c = 0;
+      for (int k = 0; k < 100; k++) {
+          uint8_t b[SOMFY_RTS_FRAME_BYTES]; somfy_rts_frame_t f; somfy_random(b, &f);
+          g_np = 0; g_jit = 4; g_glitch = 0; somfy_frame(b, k & 1);
+          if (g_p[g_np - 1].l == 0) g_np--;   /* le silence (et le dernier bas qu'il absorbe) disparait */
+          size_t n = to_symbols(), keep; somfy_bits(b, want);
+          if (rx_decode_somfy_rts(g_sym, n, out, 79, NULL, true, &keep) == SOMFY_RTS_FRAME_BITS && !strcmp(out, want)) ok_s++;
+          uint16_t code = (uint16_t)(rnd() & 0xFFF);
+          g_np = 0; came_frame(code); came_frame(code);
+          if (g_p[g_np - 1].l == 0) g_np--;
+          n = to_symbols(); int bad = 0; came_bits(code, want);
+          if (stream_frames(RX_DEC_CAME_TOP432, g_sym, n, want, &bad) == 1 && bad == 0) ok_c++;
+      }
+      snprintf(name, sizeof name, "trame qui clot la reception (marqueur de fin) : Somfy %d/100, CAME %d/100", ok_s, ok_c);
+      check(ok_s == 100 && ok_c == 100, name); }
 
     /* X : aucun protocole lu comme un autre. */
     { int conf = 0;

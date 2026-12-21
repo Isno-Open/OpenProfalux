@@ -220,8 +220,9 @@ static rx_stream_decoders_t s_listen_decs[CC1101_COUNT];   /* decodeurs actifs p
 static bool s_live_all = false;   /* s_live porte sur TOUTES les radios (cc1101_rx_listen_frame) */
 #if RX_MULTI
 /* Un demi-bloc de memoire RMT : la granularite du ping-pong d'un canal sans DMA d'un bloc. */
-#define RX_SEC_CHUNK (SOC_RMT_MEM_WORDS_PER_CHANNEL / 2)
-#define RX_SEC_RING  (CAP_SYMBOLS / 2)
+#define RX_SEC_MEM_BLOCKS 3
+#define RX_SEC_CHUNK (RX_SEC_MEM_BLOCKS * SOC_RMT_MEM_WORDS_PER_CHANNEL / 2)
+#define RX_SEC_RING  CAP_SYMBOLS
 _Static_assert(RX_SEC_RING >= RX_SEC_CHUNK * (RX_EVENT_QUEUE_DEPTH + 1) + 2 * (SOMFY_RTS_MAX_PULSES / 2 + 1),
                "l'anneau d'une radio secondaire ne tient pas la file pleine et deux trames Somfy");
 typedef struct { uint8_t radio; uint8_t is_last; uint16_t off, num; } rx_sec_ev_t;
@@ -236,6 +237,9 @@ static uint32_t s_lq_drops_seen = 0;
 static bool s_lcap_failed[CC1101_COUNT];   /* canal impossible a creer : la radio n'ecoute pas */
 static esp_err_t s_lrx_err[CC1101_COUNT];   /* dernier code de rmt_receive (diagnostic) */
 static uint32_t s_lpend[CC1101_COUNT];      /* symboles notes depuis le dernier decodage */
+static uint32_t s_lrecv[CC1101_COUNT];      /* symboles de la reception en cours (diagnostic) */
+#define RX_LREC_N 48
+static uint32_t s_lrec_len[RX_LREC_N], s_lrec_ms[RX_LREC_N], s_lrec_n;   /* dernieres receptions de la radio 1 */
 /* Decodage par paquets : dans le bruit, la radio 433 signale un evenement tous les RX_SEC_CHUNK
  * symboles ; decoder a chacun saturerait la tache. On decode tous les RX_SEC_DECODE symboles (et a
  * chaque fin de reception), sous la zone sure de l'anneau pour ne rien perdre. */
@@ -1184,7 +1188,7 @@ static int sec_capture_init(int r) {
     if (s_lcap_failed[r]) return -1;
     rmt_rx_channel_config_t c = {0};
     c.clk_src = RMT_CLK_SRC_DEFAULT; c.resolution_hz = 1000000;
-    c.mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL;   /* un bloc : ping-pong d'un demi-bloc */
+    c.mem_block_symbols = RX_SEC_MEM_BLOCKS * SOC_RMT_MEM_WORDS_PER_CHANNEL;
     c.gpio_num = s_radios[r].gdo0;
     if (rmt_new_rx_channel(&c, &s_lcap[r]) != ESP_OK) {
         s_lcap[r] = NULL; s_lcap_failed[r] = true;
@@ -1202,6 +1206,17 @@ static esp_err_t sec_receive(int r) {
                                       .flags.en_partial_rx = true };
     s_lw[r] = 0; s_lpend[r] = 0;
     rx_stream_reset(&s_lrs[r], RX_SEC_RING, RX_SEC_CHUNK, RX_EVENT_QUEUE_DEPTH);
+    rx_stream_set_continuous(&s_lrs[r], true);
+    s_lrx_err[r] = rmt_receive(s_lcap[r], s_lbuf[r], sizeof s_lbuf[r], &rc);
+    return s_lrx_err[r];
+}
+
+/* Re-arme la reception de la radio r apres une fin de reception, SANS vider son anneau : le rappel
+ * continue d'ecrire a la suite. Appele des que la fin est vue, avant tout decodage ou journal : une
+ * trame qui suit de pres (repetition Somfy, 27 ms) n'est pas perdue. */
+static esp_err_t sec_rearm(int r) {
+    const rmt_receive_config_t rc = { .signal_range_min_ns = 3000, .signal_range_max_ns = RX_IDLE_END_NS,
+                                      .flags.en_partial_rx = true };
     s_lrx_err[r] = rmt_receive(s_lcap[r], s_lbuf[r], sizeof s_lbuf[r], &rc);
     return s_lrx_err[r];
 }
@@ -1250,21 +1265,6 @@ static int listen_arm_all(void) {
 }
 #endif
 
-#if SOC_RMT_SUPPORT_DMA && RX_MULTI
-/* DEBUG : les symboles qui suivent un sync logiciel Somfy (haut de SOMFY_RTS_SW_SYNC_US) dans la
- * fenetre decodee d'une radio secondaire, pour voir la trame elle-meme quand le decodage echoue. */
-static void diag_log_sync(int r, const kq_sym_t *w, size_t n, int bits) {
-    const uint32_t sync = SOMFY_RTS_SW_SYNC_US;
-    for (size_t i = 0; i < n; i++) {
-        if (w[i].duration0 < sync * 3 / 4 || w[i].duration0 > sync * 5 / 4) continue;
-        char b[240]; int p = 0;
-        for (size_t k = i; k < n && k < i + 28 && p < (int)sizeof b - 16; k++)
-            p += snprintf(b + p, sizeof b - (size_t)p, "%u/%u ", (unsigned)w[k].duration0, (unsigned)w[k].duration1);
-        ESP_LOGW(TAG, "DIAG SYNC radio %d (%d bits) a %u/%u : %s", r, bits, (unsigned)i, (unsigned)n, b);
-        return;
-    }
-}
-#endif
 
 #if SOC_RMT_SUPPORT_DMA
 static void cc1101_ook_rx_values(uint8_t mdmcfg4, uint8_t mdmcfg3, uint32_t *bw_khz, uint32_t *drate_baud);
@@ -1312,6 +1312,20 @@ static void rx_diag_radios(void) {
                  (unsigned)g->partials, (unsigned)g->overruns, (unsigned)g->arms);
     }
     s_active = keep;
+#if RX_MULTI
+    {   /* les dernieres receptions des radios secondaires : symboles@ms de fin */
+        char b[200]; int p = 0;
+        const uint32_t n0 = s_lrec_n > RX_LREC_N ? s_lrec_n - RX_LREC_N : 0;
+        uint32_t small = 0;
+        for (uint32_t q = n0; q < s_lrec_n && p < (int)sizeof b - 28; q++) {
+            const uint32_t len = s_lrec_len[q % RX_LREC_N], ms = s_lrec_ms[q % RX_LREC_N];
+            const uint32_t gap = q ? ms - s_lrec_ms[(q - 1) % RX_LREC_N] : 0;
+            if (len < 20) { small++; continue; }
+            p += snprintf(b + p, sizeof b - (size_t)p, "%u@%u(+%u) ", (unsigned)len, (unsigned)ms, (unsigned)gap);
+        }
+        ESP_LOGW(TAG, "DIAG ECOUTE receptions 433 >= 20 symboles (symboles@ms(+ecart)) : %s ; %u petites", p ? b : "(aucune)", (unsigned)small);
+    }
+#endif
     memset(s_rxr, 0, sizeof s_rxr); s_rxr_t0 = now;
 }
 #endif
@@ -1381,17 +1395,48 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
             }
         }
 #if RX_MULTI
+        /* D'abord la suite d'une reception deja finie qui a rendu une trame (la repetition Somfy, dans
+         * la meme reception) : definitive, elle se decode sans attendre d'evenement. */
+        for (int k = 1; r < 0 && k < CC1101_COUNT; k++) {
+            if (!s_lrs[k].final_pending || !s_listen_decs[k].n) continue;
+            int which = -1;
+            int n = rx_stream_decode_pending(&s_lrs[k], s_lring[k], s_work, &s_listen_decs[k], &which, out_bits, max_bits, NULL);
+            if (which >= 0 && n >= s_listen_decs[k].dec[which]->cmp_bits) {
+                r = n; *radio = k;
+                for (int j = 0; j < RX_DEC_COUNT; j++) if (rx_decoder(j) == s_listen_decs[k].dec[which]) *decoder = j;
+                s_rxr[k].frames[*decoder]++;
+            }
+        }
         rx_sec_ev_t sev;
         for (int budget = RX_EVENT_QUEUE_DEPTH; r < 0 && s_lq && budget > 0 && xQueueReceive(s_lq, &sev, 0) == pdTRUE; budget--) {
             const int k = sev.radio;
             if (k < 1 || k >= CC1101_COUNT || !s_listen_decs[k].n) continue;
             rx_diag_radio_t *g = &s_rxr[k];
+            if (sev.is_last && sec_rearm(k) == ESP_OK) g->arms++;   /* d'abord : la trame suivante peut suivre de pres */
             g->events++; g->syms += sev.num;
             if (!sev.is_last && sev.num > g->max_part) g->max_part = sev.num;
             uint32_t o0 = s_lrs[k].overruns;
             rx_stream_note(&s_lrs[k], sev.off, sev.num);
             g->overruns += s_lrs[k].overruns - o0;
             s_lpend[k] += sev.num;
+            s_lrecv[k] += sev.num;
+            if (sev.is_last) {   /* relevé des receptions (diagnostic, sans journal : rien ne ralentit) */
+                const int q = s_lrec_n % RX_LREC_N;
+                s_lrec_len[q] = s_lrecv[k]; s_lrec_ms[q] = (uint32_t)(esp_timer_get_time() / 1000); s_lrec_n++;
+            }
+            if (s_rx_debug && sev.is_last && s_lrecv[k] >= 60) {   /* DEBUG : la reception entiere, en lignes de 14 */
+                const uint32_t end = (uint32_t)sev.off + sev.num, len = s_lrecv[k] < 140 ? s_lrecv[k] : 140;
+                for (uint32_t q0 = end - len; q0 < end; q0 += 14) {
+                    char b[220]; int p = 0;
+                    for (uint32_t q = q0; q < end && q < q0 + 14; q++) {
+                        const kq_sym_t *y = &s_lring[k][q % RX_SEC_RING];
+                        p += snprintf(b + p, sizeof b - (size_t)p, "%c%u %c%u ", y->level0 ? 'H' : 'L', (unsigned)y->duration0,
+                                      y->level1 ? 'H' : 'L', (unsigned)y->duration1);
+                    }
+                    ESP_LOGW(TAG, "DIAG REC radio %d [%u] %s", k, (unsigned)(q0 - (end - len)), b);
+                }
+            }
+            if (sev.is_last) s_lrecv[k] = 0;
             if (sev.is_last || s_lpend[k] >= RX_SEC_DECODE) {
                 s_lpend[k] = 0;
                 int which = 0;
@@ -1399,11 +1444,10 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
                 int n = rx_stream_decode(&s_lrs[k], s_lring[k], s_work, sev.is_last, &s_listen_decs[k], &which,
                                          out_bits, max_bits, NULL);
                 g->partials += s_lrs[k].partials - p0;
-                if (s_rx_debug && s_lrs[k].last_len) {   /* DIAG RX/RAW de CETTE radio (RSSI, FREQEST lus sur elle) */
+                if (s_rx_debug && s_lrs[k].last_len && n >= 1) {   /* DIAG RX/RAW de CETTE radio, seulement si une trame se lit */
                     const int keep = s_active; s_active = k;
                     diag_log_capture((const rmt_symbol_word_t *)s_work, s_lrs[k].last_len, n, out_bits);
                     s_active = keep;
-                    diag_log_sync(k, s_work, s_lrs[k].last_len, n);
                 }
                 if (n >= s_listen_decs[k].dec[which]->cmp_bits) {
                     r = n; *radio = k;
@@ -1411,7 +1455,6 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
                     g->frames[*decoder]++;
                 }
             }
-            if (sev.is_last && sec_receive(k) == ESP_OK) g->arms++;
         }
 #endif
     }

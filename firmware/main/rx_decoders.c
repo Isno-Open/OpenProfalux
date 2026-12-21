@@ -23,13 +23,16 @@ typedef struct {
     int k;                /* moitie courante (0 = duration0, 1 = duration1) */
     uint32_t glitch;
     bool done;
+    bool final;           /* fin de reception : la fin des donnees est un silence (voir edge) */
+    bool synth;           /* le silence final a deja ete rendu */
+    bool last_high;       /* le dernier front rendu des donnees etait haut */
     bool have;            /* un front est en attente (pend_*) */
     uint8_t pend_lvl; uint32_t pend_dur; size_t pend_src;
 } edges_t;
 
-static void edges_init(edges_t *e, const kq_sym_t *raw, size_t n, size_t from, uint32_t glitch) {
+static void edges_init(edges_t *e, const kq_sym_t *raw, size_t n, size_t from, uint32_t glitch, bool final) {
     memset(e, 0, sizeof *e);
-    e->raw = raw; e->n = n; e->i = from; e->glitch = glitch;
+    e->raw = raw; e->n = n; e->i = from; e->glitch = glitch; e->final = final;
 }
 
 /* Moitie brute suivante. false a la fin des donnees (ou au marqueur de fin du pilote, duree 0). */
@@ -45,7 +48,11 @@ static bool half(edges_t *e, uint8_t *lvl, uint32_t *dur, size_t *src) {
     return true;
 }
 
-/* Front suivant : *open = c'est le dernier des donnees, il peut encore s'allonger. */
+/* Front suivant : *open = c'est le dernier des donnees, il peut encore s'allonger.
+ * En fin de reception (final), la fin des donnees EST un silence : le RMT clot la reception par un
+ * marqueur de duree 0 a la place du dernier bas. Le dernier front n'est donc pas ouvert, et s'il est
+ * haut, un bas de duree illimitee le suit : la trame qui finit par un demi-symbole bas (Somfy) ou par
+ * le creux de sa derniere cellule (CAME) se lit en entier. */
 static bool edge(edges_t *e, uint8_t *lvl, uint32_t *dur, size_t *src, bool *open) {
     uint8_t l; uint32_t d; size_t s;
     while (half(e, &l, &d, &s)) {
@@ -56,8 +63,14 @@ static bool edge(edges_t *e, uint8_t *lvl, uint32_t *dur, size_t *src, bool *ope
         e->pend_lvl = l; e->pend_dur = d; e->pend_src = s;
         return true;
     }
-    if (!e->have) return false;
-    *lvl = e->pend_lvl; *dur = e->pend_dur; *src = e->pend_src; *open = true;
+    if (!e->have) {
+        if (!e->final || e->synth || !e->last_high) return false;
+        e->synth = true;   /* le silence qui clot la reception */
+        *lvl = 0; *dur = UINT32_MAX / 2; *src = e->n ? e->n - 1 : 0; *open = false;
+        return true;
+    }
+    *lvl = e->pend_lvl; *dur = e->pend_dur; *src = e->pend_src; *open = !e->final;
+    e->last_high = e->pend_lvl == 1;
     e->have = false;
     return true;
 }
@@ -80,7 +93,7 @@ int rx_decode_somfy_rts(const kq_sym_t *raw, size_t n, char *out, int max_bits, 
     if (keep_from) *keep_from = n;
     if (max_bits < SOMFY_RTS_FRAME_BITS + 1) return -1;
     edges_t e;
-    edges_init(&e, raw, n, 0, H * GLITCH_PCT / 100);
+    edges_init(&e, raw, n, 0, H * GLITCH_PCT / 100, final);
     uint8_t l; uint32_t d; size_t src; bool open;
     int best = -4;
     while (edge(&e, &l, &d, &src, &open)) {
@@ -139,7 +152,7 @@ int rx_decode_came_top432(const kq_sym_t *raw, size_t n, char *out, int max_bits
     if (keep_from) *keep_from = n;
     if (max_bits < CAME_TX_CODE_BITS + 1) return -1;
     edges_t e;
-    edges_init(&e, raw, n, 0, S * GLITCH_PCT / 100);
+    edges_init(&e, raw, n, 0, S * GLITCH_PCT / 100, final);
     uint8_t l; uint32_t d; size_t src; bool open;
     int best = -4;
     while (edge(&e, &l, &d, &src, &open)) {

@@ -122,7 +122,9 @@ static void to_symbols(void) {
         if (low < 1) low = 1;
         bool eof = low > IDLE_US;
         if (eof) low = IDLE_US;
-        g_sym[g_ns] = (kq_sym_t){ .duration0 = g_p[i].d, .level0 = 1, .duration1 = (uint16_t)(low > 32767 ? 32767 : low), .level1 = 0 };
+        /* Fin de reception : le RMT remplace le dernier bas par un marqueur de duree 0. */
+        const uint16_t d1 = eof ? 0 : (uint16_t)(low > 32767 ? 32767 : low);
+        g_sym[g_ns] = (kq_sym_t){ .duration0 = g_p[i].d, .level0 = 1, .duration1 = d1, .level1 = 0 };
         g_tend[g_ns] = g_p[i].t + g_p[i].d + low;
         g_eof[g_ns] = eof;
         g_ns++;
@@ -343,6 +345,37 @@ static void build_press_433(int dec, int64_t t0, int n, uint32_t noise_hz, int64
     qsort(g_p, (size_t)g_np, sizeof g_p[0], cmp_pulse);
 }
 
+/* Une reception 433 entiere sur l'anneau continu d'une radio secondaire, comme cc1101.c : evenements
+ * de SEC_CHUNK, decodage tous les RX_SEC_DECODE_EVENTS evenements et a la fin (is_last), puis la suite
+ * de la reception (rx_stream_decode_pending) jusqu'a epuisement. Rend les trames rendues. */
+static int reception_frames(const rx_stream_decoders_t *decs, const char *expect, int *good) {
+    static kq_sym_t ring[SEC_RING], work[SEC_RING];
+    rx_stream_t s; memset(&s, 0, sizeof s); rx_stream_reset(&s, SEC_RING, SEC_CHUNK, RX_EVENT_QUEUE_DEPTH);
+    rx_stream_set_continuous(&s, true);
+    int frames = 0, ev = 0; *good = 0;
+    size_t w = 0, off = 0, in = 0;
+    char out[80];
+    for (int i = 0; i < g_ns; i++) {
+        ring[w] = g_sym[i]; w = (w + 1) % SEC_RING; in++;
+        const bool last = i == g_ns - 1;
+        if (in < SEC_CHUNK && !last) continue;
+        rx_stream_note(&s, off, in); off = w; in = 0;
+        if (++ev % RX_SEC_DECODE_EVENTS && !last) continue;
+        int which = 0;
+        int n = rx_stream_decode(&s, ring, work, last, decs, &which, out, 79, NULL);
+        while (1) {
+            if (which >= 0 && which < decs->n && n >= decs->dec[which]->cmp_bits) {
+                frames++; out[n] = 0;
+                if (expect && !strncmp(out, expect, (size_t)decs->dec[which]->cmp_bits)) (*good)++;
+            } else if (!s.final_pending) break;
+            if (!s.final_pending) break;
+            which = -1;
+            n = rx_stream_decode_pending(&s, ring, work, decs, &which, out, 79, NULL);
+        }
+    }
+    return frames;
+}
+
 static void random_bits(char *b) {
     for (int i = 0; i < 66; i++) b[i] = (rnd() & 1) ? '1' : '0';
     b[66] = 0;
@@ -498,6 +531,21 @@ int main(void) {
             check(conf1 == 0 && twice == 0 && conf2 == 40, name);
         }
     }
+    /* Une reception qui porte la trame Somfy ET sa repetition (27 ms apres, sous le silence de fin) :
+     * les deux sont rendues, donc l'appui se confirme. Mesure sur carte le 2026-12-21 : seule la
+     * premiere l'etait (fin de reception consommee d'un coup, dernier bas = marqueur de duree 0). */
+    {
+        int ok2 = 0;
+        for (int k = 0; k < 40; k++) {
+            char expect[80]; int good = 0;
+            build_press_433(RX_DEC_SOMFY_RTS, 300000, 2, 0, 900000, expect);
+            to_symbols();
+            if (reception_frames(&decs433, expect, &good) == 2 && good == 2) ok2++;
+        }
+        snprintf(name, sizeof name, "433 : une reception portant la trame Somfy et sa repetition rend les deux (%d/40)", ok2);
+        check(ok2 == 40, name);
+    }
+
     /* Aucune confusion de radio : une trame 433 n'est jamais lue par le flux 868, ni l'inverse. */
     {
         int wrong = 0;

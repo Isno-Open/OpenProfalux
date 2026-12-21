@@ -49,12 +49,20 @@ typedef struct {
     uint32_t partials;   /* decodages qui ont trouve une entete mais moins de 64 bits */
     uint32_t overruns;   /* evenements perdus : la position n'est plus sure, on repart de head */
     size_t   last_len;   /* symboles decodes au dernier evenement (recopies a plat dans work) */
+    bool     continuous; /* l'anneau continue d'une reception a l'autre (rx_stream_set_continuous) */
+    bool     final_pending; /* anneau continu : une fin de reception a rendu une trame, la suite reste a
+                             * decoder comme finale (rx_stream_decode_pending) */
 } rx_stream_t;
 
 /* Repart d'un anneau vide (armement, ou re-armement apres la fin d'une reception). queue_depth : la
  * profondeur de la file des evenements (RX_EVENT_QUEUE_DEPTH), qui borne l'avance du DMA. Les
  * compteurs de diagnostic sont gardes. */
 void rx_stream_reset(rx_stream_t *s, size_t cap, size_t node, size_t queue_depth);
+
+/* Anneau CONTINU : l'ecriture ne repart pas de 0 a une fin de reception (le canal est re-arme tout
+ * de suite, sans vider l'anneau, pour ne pas perdre le debut de la trame suivante). Une fin de
+ * reception rend alors seulement definitif ce qui precede : consomme, sans remise a zero. */
+static inline void rx_stream_set_continuous(rx_stream_t *s, bool on) { s->continuous = on; }
 
 /* Des evenements ont ete perdus (file pleine) : les symboles d'avant ne sont plus surs. */
 void rx_stream_overrun(rx_stream_t *s);
@@ -91,3 +99,11 @@ int rx_stream_event_decs(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, s
 void rx_stream_note(rx_stream_t *s, size_t off, size_t num);
 int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool is_last,
                      const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te);
+
+/* Anneau continu : apres une fin de reception qui a rendu une trame, decode la suite (deja recue,
+ * definitive) sans attendre d'evenement. Une reception peut porter plusieurs trames (Somfy : la trame
+ * et sa repetition, 27 ms apres) : sans ceci, seule la premiere serait rendue, et la confirmation #39
+ * n'en verrait jamais deux. Rend comme rx_stream_decode ; < 1 quand il n'y a plus rien. */
+int rx_stream_decode_pending(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work,
+                             const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te);
+
