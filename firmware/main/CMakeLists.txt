@@ -27,6 +27,15 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
         message(FATAL_ERROR "gen_board.py a refuse ${BOARD_JSON}")
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BOARD_JSON}" "${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_board.py")
+    # rx_frames.h : la plus courte trame que le catalogue des protocoles declare (rx.frame_symbols),
+    # dont rx_dma.h deduit le decoupage DMA de l'ecoute. Engendre a cote de board_pins.h.
+    set(RX_PROFILES_JSON "${CMAKE_CURRENT_LIST_DIR}/web/profiles.json")
+    execute_process(COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_rx_frames.py" "${RX_PROFILES_JSON}" "${BOARD_HDR_DIR}/rx_frames.h"
+                    RESULT_VARIABLE r)
+    if(NOT r EQUAL 0)
+        message(FATAL_ERROR "gen_rx_frames.py a refuse ${RX_PROFILES_JSON}")
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${RX_PROFILES_JSON}" "${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_rx_frames.py")
 endif()
 
 # L'interface web est embarquee COMPRESSEE (gzip), envoyee telle quelle (Content-Encoding: gzip, voir
@@ -63,6 +72,7 @@ idf_component_register(
     SRCS
         "main.c"
         "cc1101.c"
+        "rx_stream.c"
         "wifi_bridge.c"
         "mqtt_bridge.c"
         "mqtt_subs.c"
