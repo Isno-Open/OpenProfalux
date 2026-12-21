@@ -515,7 +515,8 @@ jobs:
   banc-rx-stream:
     name: Banc de l'ecoute continue
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 20 : chaque temoin de mutation relance le banc ; a 10 le job etait coupe avant la fin.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
