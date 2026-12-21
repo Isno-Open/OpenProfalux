@@ -108,6 +108,10 @@ expect_fail "reliquat apres une trame laisse au paquet suivant (repetition perdu
 fresh; mutate "$m/cc1101.c" "            int n = rx_stream_decode_pending(&s_lrs[k], s_lring[k], s_work, &s_listen_decs[k], &which, out_bits, max_bits, NULL);" "            int n = -4; (void)which;"
 expect_fail "ecoute qui n'appelle pas le decodage du reliquat"
 
+# Suivi de position d'un volet par sa telecommande 433.
+fresh; mutate "$m/shutters.c" "    if (decoder == RX_DEC_SOMFY_RTS) track_shutter_position(shex, button, SOMFY_RTS_CMD_UP, SOMFY_RTS_CMD_DOWN, SOMFY_RTS_CMD_MY);" "    if (decoder == RX_DEC_SOMFY_RTS) (void)0;"
+expect_fail "telecommande Somfy associee qui ne fait plus suivre son volet"
+
 # Les autres operations doivent arreter l'ecoute continue avant de toucher la puce.
 fresh; mutate "$m/radio.c" "    xSemaphoreTake(s_mtx, portMAX_DELAY);
     cc1101_rx_listen_stop();" "    xSemaphoreTake(s_mtx, portMAX_DELAY);"

@@ -150,6 +150,12 @@ check(re.search(r"if\s*\(\s*!s_live\s*\|\|\s*!s_live_all\s*\|\|\s*s_live_stale\s
       and "&s_listen_decs[0]" in frame and "&s_listen_decs[k]" in frame and "s_lring[k]" in frame,
       "S1f l'ecoute de toutes les radios decode chaque file avec les decodeurs de SA radio")
 check("rx_stream_decode_pending(&s_lrs[k]" in frame, "S1g l'ecoute decode le reliquat d'une trame rendue sans attendre (radio secondaire)")
+# S7 : une telecommande 433 associee a un volet le suit, par la fonction de suivi commune, sous le LOCK.
+sh = strip_comments(open(os.path.join(MAIN, "shutters.c"), encoding="utf-8").read())
+onp = body(sh, "void shutters_on_rx_proto(")
+tr, unl = onp.find("track_shutter_position(shex, button, SOMFY_RTS_CMD_UP, SOMFY_RTS_CMD_DOWN, SOMFY_RTS_CMD_MY);"), onp.rfind("UNLOCK();")
+check(tr >= 0 and tr < unl and "track_shutter_position(shex, button, 0, 0, 0);" in onp,
+      "S7 une trame 433 confirmee suit la position du volet associe (track_shutter_position, sous le LOCK)")
 # S6 : #39 par radio et par protocole, dans radio.c.
 task = body(radio, "static void rx_task(void *arg)")
 check("cc1101_rx_listen_frame(" in task and re.search(r"rx_confirm_push_window\(\s*c\s*,", task) is not None

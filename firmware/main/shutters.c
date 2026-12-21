@@ -38,6 +38,7 @@
 #include "cc1101.h"
 #include "radio.h"
 #include "rx_decoders.h"
+#include "somfy_rts.h"   /* boutons Somfy par defaut du suivi de position */
 #include "esp_random.h"   /* base des appuis CAME (shutters_on_rx_proto) */
 #include "somfy_tx.h"
 #include "hardware_config.h"
@@ -2028,23 +2029,28 @@ static void dataset_log_frame(const char *shex, uint8_t button, uint32_t hop, in
 /* ══ FONCTION 2 : Suivi de position via telecommandes ENREGISTREES ══
  * Independante de l'option MQTT : des qu'un volet a appris ce serial+bouton, on suit
  * sa position quand la VRAIE telecommande l'actionne. Appele sous LOCK. */
-static void track_shutter_position(const char *shex, uint8_t button) {
+/* def_up/def_down/def_stop : les boutons du PROTOCOLE de la trame (Somfy : SOMFY_RTS_CMD_*), pris quand
+ * le volet ne declare pas les siens ; 0 = aucun (KeeLoq : les boutons appris sur le volet seulement). */
+static void track_shutter_position(const char *shex, uint8_t button, uint8_t def_up, uint8_t def_down, uint8_t def_stop) {
     for (int i = 0; i < s_nvolets; i++) {
         volet_t *v = &s_volets[i];
         bool mine = false;
         for (int j = 0; j < v->n_serials; j++) if (!strcmp(v->serials[j], shex)) { mine = true; break; }
         if (!mine) continue;
+        const uint8_t up_btn = v->up_btn ? v->up_btn : def_up;
+        const uint8_t down_btn = v->down_btn ? v->down_btn : def_down;
+        const uint8_t stop_btn = v->stop_btn ? v->stop_btn : def_stop;
         /* Profalux = appui + stop : ▲/▼ lance le moteur vers la butee, STOP le fige.
          * On demarre le suivi au 1er appui (repetitions du burst ignorees), on fige au STOP. */
-        if (v->stop_btn && button == v->stop_btn) {
+        if (stop_btn && button == stop_btn) {
             /* Toujours, meme si la zone est deja a l'arret : un suiveur plus lent qu'elle roule
              * encore quand elle a atteint sa butee estimee, et le STOP de la piece l'arrete aussi.
              * zone_follow ne fige que les suiveurs en mouvement : les repetitions sont sans effet. */
             zone_follow(v, 0);
             freeze(v);
-        } else if (v->up_btn && button == v->up_btn) {
+        } else if (up_btn && button == up_btn) {
             if (!v->own_move && v->dir != +1) { track_move(v, +1); zone_follow(v, +1); }
-        } else if (v->down_btn && button == v->down_btn) {
+        } else if (down_btn && button == down_btn) {
             if (!v->own_move && v->dir != -1) { track_move(v, -1); zone_follow(v, -1); }
         }
         /* v->own_move : notre propre echo (meme serial rejoue) -> ignore.
@@ -2101,7 +2107,7 @@ void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rs
             pub_slot = slot; do_pub = true;
         }
     }
-    track_shutter_position(shex, button);   /* toujours (idempotent sur les repetitions) */
+    track_shutter_position(shex, button, 0, 0, 0);   /* toujours (idempotent sur les repetitions) */
     UNLOCK();
     pub_flush();   /* etat pile eventuel (empile sous LOCK) */
     /* DEADLOCK FIX : ne JAMAIS publier en MQTT sous le LOCK. Un publish QoS1 retained peut
@@ -3142,6 +3148,11 @@ void shutters_on_rx_proto(int radio, int decoder, const char *bits, int8_t rssi,
             pub_slot = slot; do_pub = true;
         }
     }
+    /* Une telecommande 433 associee a un volet le suit comme une Profalux : la fonction de suivi commune,
+     * avec les boutons declares sur le volet, ou a defaut ceux du protocole (Somfy RTS). Un code fixe
+     * (CAME) n'a que les boutons declares. Toujours, comme shutters_on_rx : idempotent sur les repetitions. */
+    if (decoder == RX_DEC_SOMFY_RTS) track_shutter_position(shex, button, SOMFY_RTS_CMD_UP, SOMFY_RTS_CMD_DOWN, SOMFY_RTS_CMD_MY);
+    else track_shutter_position(shex, button, 0, 0, 0);
     UNLOCK();
     if (do_pub) {   /* hors du LOCK, comme shutters_on_rx */
         mqtt_pub_raw("openprofalux/frames/last", pub_lf, 0, 1);
