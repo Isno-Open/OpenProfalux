@@ -60,3 +60,44 @@ bool rx_confirm_push_bits(rx_confirm_t *c, const char *bits, int n, int cmp_bits
  * journal (revue Codex de la PR #200). */
 bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bits, int full_bits,
                             int64_t window_max_us, int64_t now_us);
+
+/* --- Trame isolee d'une telecommande connue (issue #195) -------------------------------------
+ *
+ * Les murales Eveno n'emettent qu'UNE trame par appui, meme bouton tenu : la paire identique
+ * n'arrive jamais. Une trame isolee peut donc etre livree, mais seulement si :
+ *  - elle est complete (66 bits), d'une telecommande deja enregistree et non ignoree (`known`),
+ *    et porte un bouton simple (un seul bit parmi 60..63) : rx_confirm_single ;
+ *  - elle RESTE seule : aucune autre trame de la meme telecommande pendant RXC_LONE_HOLD_US.
+ *
+ * Une telecommande qui repete (Profalux) garde la garantie de #39 : sa 2e trame arrive ~125 ms
+ * apres la 1re, bien avant RXC_LONE_HOLD_US. Identique, la paire confirme et la trame en attente
+ * est oubliee ; differente (1re trame abimee), la trame en attente est jetee. Seule une trame
+ * restee seule est livree : environ RXC_LONE_HOLD_US de latence, pour les murales seulement. */
+
+/* Une trame dure ~125 ms : 300 ms couvrent la repetition suivante, meme si une est perdue. */
+#define RXC_LONE_HOLD_US   300000
+
+typedef struct {
+    char    bits[RXC_FULL_BITS + 1];   /* trame isolee en attente ("" = aucune) */
+    int64_t since_us;                  /* sa reception */
+    int8_t  rssi;                      /* son RSSI, livre avec elle */
+} rx_lone_t;
+
+typedef enum {
+    RXA_NONE = 0,     /* rien a livrer */
+    RXA_CONFIRMED,    /* la trame presentee confirme la precedente (#39) : la livrer */
+    RXA_LONE,         /* une trame isolee en attente est restee seule : livrer lone_out */
+} rx_accept_t;
+
+void rx_lone_reset(rx_lone_t *l);
+
+/* Regle de la trame isolee : 66 bits, telecommande connue, un seul bit de bouton. */
+bool rx_confirm_single(const char *bits, int n, bool known_serial);
+
+/* Decision de la tache d'ecoute, a appeler apres CHAQUE fenetre, trame recue ou non (bits NULL
+ * ou n < 64 : aucune trame). `known` dit si la telecommande de cette trame est connue (ignore
+ * sans trame). Rend RXA_CONFIRMED : livrer la trame presentee ; RXA_LONE : livrer lone_out
+ * (RXC_FULL_BITS + 1 octets) et *lone_rssi. Une trame en attente plus vieille que
+ * RXC_WINDOW_MAX_US (ecoute en pause) est oubliee, jamais livree en retard. */
+rx_accept_t rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_t rssi,
+                      bool known, int64_t now_us, char *lone_out, int8_t *lone_rssi);

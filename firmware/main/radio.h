@@ -27,6 +27,12 @@ typedef void (*radio_proto_cb_t)(int radio, int decoder, const char *bits, int8_
 void radio_set_proto_cb(radio_proto_cb_t cb);
 /* Radio (index de la carte) de la derniere trame confirmee par l'ecoute permanente. */
 int radio_last_rx_radio(void);
+
+/* Optionnel : dit si un serial est celui d'une telecommande deja connue. L'ecoute permanente
+ * accepte alors une trame isolee de cette telecommande, restee seule (cf rx_accept). Appele hors
+ * mutex radio. NULL (defaut) = comportement d'avant : la paire identique est toujours exigee. */
+typedef bool (*radio_known_serial_fn_t)(uint32_t serial);
+void radio_set_known_serial(radio_known_serial_fn_t fn);
 void radio_tx(const char *bits, int repeats);   /* rejoue une trame `repeats` fois en UNE rafale TX (mutex-garde) */
 /* Parametres d'emission d'UN appareil (etage 2 de la pyramide, issue #111) : la porteuse, le TE, et
  * les deux options bit de repetition / RMT, PAR APPAREIL et non plus en global. Deux marques sur la

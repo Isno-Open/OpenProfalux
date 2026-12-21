@@ -957,13 +957,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: rx_confirm sur trames en bouchon (gcc + AddressSanitizer)
-        working-directory: firmware/test/rx-confirm
+      # Trame isolee d'une telecommande connue (#195) : la decision, son cablage dans radio.c et
+      # shutters.c, et les temoins de mutation (chaque appel retire doit faire echouer le banc).
+      - name: rx_confirm sur trames en bouchon, cablage, et temoins de mutation
         run: |
-          cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fsanitize=address -g \
-             -I main -I ../../main main/test_main.c ../../main/rx_confirm.c \
-             -o rx_confirm_host_test
-          ./rx_confirm_host_test
+          firmware/test/rx-confirm/run.sh
+          firmware/test/rx-confirm/mutations.sh
 
   # La politique TLS mqtts (mqtt_tls_policy.c) : quand lever le controle du nom (CN) du
   # certificat du broker. Pure, un simple gcc suffit. Issu de la revue codex sur #11 (P1).

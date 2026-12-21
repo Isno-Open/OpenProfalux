@@ -115,5 +115,96 @@ int main(void) {
         if (!(sep && same)) g_fail++;
     }
     printf(g_fail ? "\n%d test(s) en echec\n" : "\nTout passe\n", g_fail);
+    /* T7 : regle de la trame isolee (murales Eveno, #195). */
+    char two[67], none[67], odd[67];
+    strcpy(two, BASE "00");  two[61] = '1';                     /* deux bits de bouton */
+    strcpy(none, BASE "00"); none[63] = '0';                    /* aucun bit de bouton */
+    strcpy(odd, BASE "00");  odd[62] = 'x';                     /* caractere hors '0'/'1' */
+    check(rx_confirm_single(BASE "00", 66, true), "T7 66 bits, connue, bouton simple : acceptee");
+    check(!rx_confirm_single(BASE "00", 66, false), "T7 telecommande inconnue : refusee");
+    check(!rx_confirm_single(BASE, 64, true), "T7 64 bits seulement : refusee");
+    check(!rx_confirm_single(two, 66, true), "T7 deux bits de bouton : refusee");
+    check(!rx_confirm_single(none, 66, true), "T7 aucun bit de bouton : refusee");
+    check(!rx_confirm_single(odd, 66, true), "T7 caractere invalide dans le bouton : refusee");
+    check(!rx_confirm_single(NULL, 66, true), "T7 NULL : refusee");
+
+    /* T8 : decision de la tache d'ecoute (rx_accept), appelee a chaque fenetre. */
+    rx_lone_t lone;
+    char out[RXC_FULL_BITS + 1];
+    int8_t out_rssi = 0;
+    rx_accept_t v;
+
+    /* T8a : murale Eveno, une trame, rien ensuite : livree apres RXC_LONE_HOLD_US, une fois. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    v = rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
+    check(v == RXA_NONE, "T8a trame isolee connue : en attente, pas livree tout de suite");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_LONE_HOLD_US - 1, out, &out_rssi);
+    check(v == RXA_NONE, "T8a juste avant RXC_LONE_HOLD_US : toujours en attente");
+    out[0] = 0; out_rssi = 0;
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, BASE "00") == 0 && out_rssi == -90,
+          "T8a restee seule : livree avec ses 66 bits et son RSSI");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 2 * RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8a livree une seule fois");
+
+    /* T8b : telecommande qui repete (Profalux) : la paire confirme, jamais de livraison isolee. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    v = rx_accept(&c, &lone, BASE "00", 66, -70, true, 0, out, &out_rssi);
+    check(v == RXA_NONE, "T8b 1re trame : en attente de la 2e, comme avant");
+    v = rx_accept(&c, &lone, BASE "01", 66, -70, true, 125000, out, &out_rssi);
+    check(v == RXA_CONFIRMED, "T8b 2e trame identique : confirmee par la paire (#39)");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 125000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8b apres la paire : aucune livraison isolee en plus");
+
+    /* T8c : 1re trame abimee (code tournant), puis les bonnes : l'abimee n'est jamais livree. */
+    char hurt[67]; strcpy(hurt, flip(5));
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    bool hurt_out = false;
+    v = rx_accept(&c, &lone, hurt, 66, -70, true, 0, out, &out_rssi);
+    hurt_out |= v != RXA_NONE;
+    v = rx_accept(&c, &lone, BASE "00", 66, -70, true, 125000, out, &out_rssi);
+    hurt_out |= v != RXA_NONE;
+    v = rx_accept(&c, &lone, BASE "01", 66, -70, true, 250000, out, &out_rssi);
+    check(v == RXA_CONFIRMED, "T8c les bonnes trames confirment, comme avant");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 250000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    hurt_out |= v != RXA_NONE;
+    check(!hurt_out, "T8c trame abimee suivie de la meme telecommande : jamais livree");
+
+    /* T8d : telecommande inconnue : jamais de livraison isolee (#39 entiere). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    v = rx_accept(&c, &lone, BASE "00", 66, -70, false, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8d telecommande inconnue : trame isolee jamais livree");
+
+    /* T8e : une autre telecommande parle : la trame en attente est restee seule, livree tout de
+     * suite ; la nouvelle attend son tour. */
+    char other[67]; strcpy(other, flip(40));
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
+    out[0] = 0;
+    v = rx_accept(&c, &lone, other, 66, -80, true, 100000, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, BASE "00") == 0, "T8e autre telecommande : la 1re est livree");
+    out[0] = 0;
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 100000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, other) == 0 && out_rssi == -80, "T8e puis la 2e, restee seule a son tour");
+
+    /* T8f : trame isolee incomplete ou a deux boutons : jamais livree. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE, 64, -90, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8f 64 bits seulement : jamais livree seule");
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, two, 66, -90, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8f deux bits de bouton : jamais livree seule");
+
+    /* T8g : ecoute en pause longtemps : la trame en attente est oubliee, pas livree en retard. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_WINDOW_MAX_US + 1, out, &out_rssi);
+    check(v == RXA_NONE, "T8g trame trop vieille : oubliee");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_WINDOW_MAX_US + 2, out, &out_rssi);
+    check(v == RXA_NONE, "T8g et pas livree plus tard");
+
     return g_fail ? 1 : 0;
 }

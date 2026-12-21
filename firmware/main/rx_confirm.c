@@ -34,3 +34,54 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
     c->weak = same && age > RXC_WINDOW_US;
     return same;
 }
+
+void rx_lone_reset(rx_lone_t *l) {
+    l->bits[0] = 0; l->since_us = 0; l->rssi = 0;
+}
+
+bool rx_confirm_single(const char *bits, int n, bool known_serial) {
+    if (!bits || !known_serial || n < RXC_FULL_BITS || (int)strlen(bits) < RXC_FULL_BITS) return false;
+    int ones = 0;
+    for (int i = 60; i < 64; i++) {                 /* bouton : bits 60..63 */
+        if (bits[i] == '1') ones++;
+        else if (bits[i] != '0') return false;
+    }
+    return ones == 1;
+}
+
+/* Serial : bits 32..59 de la trame (ordre du fil). */
+#define SERIAL_FROM 32
+#define SERIAL_BITS 28
+
+rx_accept_t rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_t rssi,
+                      bool known, int64_t now_us, char *lone_out, int8_t *lone_rssi) {
+    rx_accept_t r = RXA_NONE;
+    bool frame = bits && n >= RXC_CMP_BITS;
+    if (l->bits[0]) {
+        int64_t age = now_us - l->since_us;
+        bool same_remote = frame && memcmp(bits + SERIAL_FROM, l->bits + SERIAL_FROM, SERIAL_BITS) == 0;
+        if (same_remote) {
+            /* La meme telecommande reparle : sa repetition (la paire confirme plus bas, comme
+             * avant) ou une autre trame d'elle (celle en attente etait abimee). Pas de livraison. */
+            l->bits[0] = 0;
+        } else if (frame || age >= RXC_LONE_HOLD_US) {
+            /* Restee seule : une autre telecommande parle, ou rien pendant RXC_LONE_HOLD_US. */
+            if (age <= RXC_WINDOW_MAX_US) {
+                memcpy(lone_out, l->bits, RXC_FULL_BITS + 1);
+                if (lone_rssi) *lone_rssi = l->rssi;
+                r = RXA_LONE;
+            }
+            l->bits[0] = 0;
+        }
+    }
+    if (!frame) return r;
+    /* La trame passe TOUJOURS par la confirmation par paire (#39) : rien ne change pour elle.
+     * Elle ne peut pas confirmer ET liberer une trame en attente : celle-ci est la derniere
+     * poussee, et une trame identique est de la meme telecommande (oubliee plus haut). */
+    if (rx_confirm_push(c, bits, n, now_us)) return RXA_CONFIRMED;
+    if (rx_confirm_single(bits, n, known)) {
+        memcpy(l->bits, bits, RXC_FULL_BITS); l->bits[RXC_FULL_BITS] = 0;
+        l->since_us = now_us; l->rssi = rssi;
+    }
+    return r;
+}
