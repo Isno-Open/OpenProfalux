@@ -71,6 +71,24 @@ jobs:
       # les anciens chemins.
       - name: Aucun ancien chemin vers les composants communs
         run: python3 tools/isno_ui_paths.py --check
+      # Le vocabulaire du fil entre firmware et interface (decision d'enregistrement, commandes du pave,
+      # boutons Profalux) : declare une fois de chaque cote, toute divergence refusee. Chaque temoin en
+      # injecte une dans une copie et EXIGE le refus.
+      - name: Vocabulaire du fil firmware et interface, et ses temoins
+        run: |
+          python3 tools/check_wire_vocab.py
+          expect_refused() {
+            t=$(mktemp -d); mkdir -p "$t/firmware/main" "$t/ui/src/api"
+            cp firmware/main/enrol_remote.h firmware/main/pfx_buttons.c firmware/main/pfx_buttons.h "$t/firmware/main/"
+            cp ui/src/domain.ts "$t/ui/src/"; cp ui/src/api/mock.ts "$t/ui/src/api/"
+            sed -i "$2" "$t/$3"
+            if cmp -s "$3" "$t/$3"; then echo "::error::temoin vide : $1"; exit 1; fi
+            if python3 tools/check_wire_vocab.py --root "$t"; then echo "::error::divergence non vue : $1"; exit 1; fi
+          }
+          expect_refused "decision renommee cote firmware"  's/"choose"/"pick"/'               firmware/main/enrol_remote.h
+          expect_refused "commande renommee cote firmware"  's/{ "stop", PFX_BTN_STOP }/{ "halt", PFX_BTN_STOP }/' firmware/main/pfx_buttons.c
+          expect_refused "bouton des fausses donnees faux"  's/down: 8 }/down: 9 }/'             ui/src/api/mock.ts
+
       # Un boitier publie derriere un reverse-proxy sortait dans un moteur de recherche (2026-12-09).
       - name: Interface hors des moteurs de recherche (web_ui.c)
         run: python3 tools/check_noindex.py

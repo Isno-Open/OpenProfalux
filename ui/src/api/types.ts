@@ -170,6 +170,8 @@ export interface PfxHeardRemote { serial: string; moves: string; captured: Flag 
 /* Enregistrement du volet enrole : ce que le boitier a fait de la telecommande d'origine (follow). attached : remote
    associee, learned = commandes rangees ; choose : candidates, a l'utilisateur de choisir ; failed : remote, why. */
 export interface PfxSaveReply extends OkReply {
+  id?: string;                                          // identifiant du volet tel que le boitier l'a cree
+  listen_s?: number;                                    // ecoute gardee pour « Completer le suivi », en secondes
   follow?: Follow;
   remote?: string;
   learned?: string;

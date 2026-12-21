@@ -31,27 +31,37 @@ static uint8_t move_bit(uint8_t button) {
     return 0;
 }
 
+void er_captured(enrol_remote_t *t, uint32_t serial, int64_t now_ms) {
+    if (er_is_open(t, now_ms)) t->captured = serial;
+}
+
 bool er_heard(enrol_remote_t *t, uint32_t serial, uint8_t button, int64_t now_ms) {
     uint8_t bit = move_bit(button);
     if (!bit || !serial || !er_is_open(t, now_ms)) return false;
     for (int i = 0; i < t->n; i++)
         if (t->remotes[i].serial == serial) { t->remotes[i].moves |= bit; return true; }
-    if (t->n >= ER_MAX_REMOTES) { t->overflow = true; return false; }
+    if (t->n >= ER_MAX_REMOTES) {
+        t->overflow = true;
+        if (!t->captured || serial != t->captured) return false;
+        t->n--;   /* la captee prend la derniere place : une autre est perdue, d'ou le debordement */
+    }
     t->remotes[t->n++] = (er_remote_t){ .serial = serial, .moves = bit };
     return true;
 }
 
-er_follow_t er_decide(const enrol_remote_t *t, er_excluded_t excluded, void *ctx, uint32_t *serial) {
-    int kept = 0; uint32_t one = 0;
+er_follow_t er_decide(const enrol_remote_t *t, int64_t now_ms, er_excluded_t excluded, void *ctx, uint32_t *serial) {
+    if (!er_is_open(t, now_ms)) return ER_FOLLOW_NONE;
+    int kept = 0; bool captured = false;
     for (int i = 0; i < t->n; i++) {
         if (excluded && excluded(t->remotes[i].serial, ctx)) continue;
-        kept++; one = t->remotes[i].serial;
+        kept++;
+        if (t->captured && t->remotes[i].serial == t->captured) captured = true;
     }
-    /* Debordement : d'autres telecommandes ont ete entendues sans etre retenues, l'unique restante
-     * n'est donc pas forcement la seule. */
-    if (kept > 1 || (kept && t->overflow)) return ER_FOLLOW_CHOOSE;
     if (!kept) return ER_FOLLOW_NONE;
-    if (serial) *serial = one;
+    /* D'office : la captee, et elle seule. Une autre entendue (un voisin qui appuie une fois pendant la
+     * session), ou un debordement (d'autres perdues), et c'est l'utilisateur qui choisit. */
+    if (kept > 1 || !captured || t->overflow) return ER_FOLLOW_CHOOSE;
+    if (serial) *serial = t->captured;
     return ER_FOLLOW_ATTACHED;
 }
 

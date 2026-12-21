@@ -1391,17 +1391,18 @@ bool shutters_virt_serial_used(uint32_t serial) {
  * déjà occupée par un tiers, sinon deux moteurs suivraient le même code roulant (collision KeeLoq)
  * et le moteur finirait par refuser nos émissions restées en arrière du compteur. Comparaison
  * numérique pour rester indépendant du format de la chaîne stockée. */
+bool shutters_heard_serial_used(uint32_t serial) {
+    for (int i = 0; i < s_nremotes; i++)
+        if ((uint32_t)strtoul(s_remotes[i].serial, NULL, 16) == serial) return true;
+    return false;
+}
+/* true si l'utilisateur a ignore cette telecommande (celle d'un voisin, le plus souvent). */
 bool shutters_remote_ignored(uint32_t serial) {
     char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)serial);
     LOCK();
     bool on = ignored(shex);
     UNLOCK();
     return on;
-}
-bool shutters_heard_serial_used(uint32_t serial) {
-    for (int i = 0; i < s_nremotes; i++)
-        if ((uint32_t)strtoul(s_remotes[i].serial, NULL, 16) == serial) return true;
-    return false;
 }
 bool shutters_virt_name_for_serial(uint32_t serial, char *out, size_t cap) {
     if (cap) out[0] = 0;

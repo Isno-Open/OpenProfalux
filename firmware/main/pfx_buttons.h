@@ -19,3 +19,5 @@ typedef struct { const char *action; uint8_t button; } pfx_move_t;
 #define PFX_MOVE_COUNT 3
 /* Dans l'ordre du pave : montee, arret, descente. */
 extern const pfx_move_t PFX_MOVES[PFX_MOVE_COUNT];
+/* Bouton de la commande `action` ("up", "stop", "down"), 0 si ce n'est pas une commande du pave. */
+uint8_t pfx_move_button(const char *action);

@@ -25,6 +25,7 @@ const done = ref<Message | null>(null);
    un changement d'onglet, avec le volet auquel elle se rapporte. */
 const follow = ref<FollowView | null>(null);
 const followDevice = ref('');
+const followUntil = ref(0);   // fin de l'ecoute de complement (listen_s), en ms ; 0 = aucune
 /* Reglages saisis dans le panneau avance et pas encore envoyes au boitier, par marque : ils survivent eux aussi a un
    aller-retour sur un autre onglet (issue #159, ils revenaient au profil et la capture partait avec ses valeurs). */
 const draft = ref<{ brand: string; values: Partial<Record<TxFieldName, number>> } | null>(null);
@@ -57,7 +58,7 @@ import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpSteps from '#isno-ui/components/OpSteps.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
 import TxParamsPanel from '../../components/domain/TxParamsPanel.vue';
-import { attachedView, choiceLabel, followView, heardView } from '../../lib/enrolFollow';
+import { DEVICE_SETTINGS_LABEL, attachedView, choiceLabel, followUpOverText, followView, goneView, heardView } from '../../lib/enrolFollow';
 import ShutterControl from '../../components/domain/ShutterControl.vue';
 
 /* Gestes PHYSIQUES a faire APRES l'emission, par routine du moteur (pfx_enrol.c, champ routine des modeles). */
@@ -104,6 +105,9 @@ const step = computed(() => (done.value?.tone === TONE.ok ? 5 : !active.value ? 
 /* Pendant la session : la telecommande entendue, qui sera associee au volet, et ce qui en manque. */
 const heard = computed(() => heardView(pfx.value?.heard));
 const completeSerial = computed(() => follow.value?.complete?.serial ?? '');
+/* « Completer le suivi » n'est offert que pendant l'ecoute de complement : apres, les appuis ne sont plus
+   forcement entendus. */
+const completeOpen = computed(() => now.value < followUntil.value);
 const remoteName = (serial: string): string => state.status?.remotes?.[serial] ?? '';
 const attaching = ref('');   // serial en cours d'association
 /* Associe une telecommande au volet tout juste enregistre (la meme association que « Associer a un volet ») : pour
@@ -111,9 +115,11 @@ const attaching = ref('');   // serial en cours d'association
 async function attachOriginal(serial: string): Promise<void> {
   const device = followDevice.value;
   if (!device || !serial || attaching.value) return;
+  /* Renomme ou supprime depuis l'enregistrement : l'association viserait un volet qui n'est plus la. */
+  if (state.status && !state.status.volets.some(d => d.id === device)) { follow.value = goneView(device); return; }
   attaching.value = serial;
   try {
-    follow.value = { ...attachedView(serial, device, (await api.attachRemote(serial, device)).learned), listeningOff: !state.status?.listening };
+    follow.value = attachedView(serial, device, (await api.attachRemote(serial, device)).learned, state.status?.listening);
     refresh();
   } catch (e) { toast(`Refusé : ${e}`); } finally { attaching.value = ''; }
 }
@@ -285,8 +291,9 @@ async function save(): Promise<void> {
     const reply = await api.pfxSave(n);
     toast('Volet créé : voir l\'onglet Volets');
     done.value = { tone: TONE.ok, text: `Volet « ${n} » enregistré. Il est dans l'onglet Volets et dans Home Assistant.` };
-    follow.value = followView(reply, n, !!state.status?.listening);
-    followDevice.value = n;
+    followDevice.value = reply.id || n;   // l'identifiant que le boitier a cree
+    follow.value = followView(reply, followDevice.value, state.status?.listening);
+    followUntil.value = Date.now() + (reply.listen_s ?? 0) * 1000;
     name.value = '';
     dropDraft();    // session finie : le prochain enrolement repart du profil
     await read();   // l'identite a migre vers le volet
@@ -380,8 +387,9 @@ const subtitle = computed(() => (profile.value ? `${profile.value.nom}${profile.
       <template v-if="follow">
         <OpStatline :tone="follow.tone">{{ follow.text }}</OpStatline>
         <OpStatline v-if="follow.listeningOff" :tone="TONE.warning"><b>Écoute RF permanente coupée :</b> le boîtier n'entend pas ta télécommande, la position ne suivra pas.
-          Active-la dans <button type="button" class="link" @click="navigate(`${TAB.system}/${SECTION.device}`)">Système › Appareil</button>.</OpStatline>
-        <div v-if="completeSerial" class="row">
+          Active-la dans <button type="button" class="link" @click="navigate(`${TAB.system}/${SECTION.device}`)">{{ DEVICE_SETTINGS_LABEL }}</button>.</OpStatline>
+        <OpStatline v-if="completeSerial && !completeOpen" :tone="TONE.neutral">{{ followUpOverText() }}</OpStatline>
+        <div v-if="completeSerial && completeOpen" class="row">
           <OpButton small :disabled="!!attaching" title="Appuie d'abord sur les boutons manquants de la télécommande" @click="attachOriginal(completeSerial)">Compléter le suivi</OpButton>
         </div>
         <div v-if="follow.choices?.length" class="row">

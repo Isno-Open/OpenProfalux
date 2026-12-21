@@ -5,9 +5,17 @@
  * de validation (monter, descendre de quelques lames, remonter). Le boitier ne la rattachait pas au volet
  * enregistre : appuyer dessus ne mettait pas a jour la position (constate sur 4 volets, tous sans
  * telecommande, alors que 16 telecommandes avaient ete captees). Cette unite retient, le temps d'une
- * session, les telecommandes entendues et les commandes (PFX_MOVES) vues de chacune, et dit a
- * l'enregistrement s'il y en a une seule (on l'associe), plusieurs (un voisin a appuye : on ne devine
- * pas, l'utilisateur choisit) ou aucune.
+ * session, la telecommande CAPTEE (l'identite du moteur) et les telecommandes ENTENDUES par l'ecoute du
+ * suivi de position, avec les commandes (PFX_MOVES) vues de chacune.
+ *
+ * Deux sources distinctes, a ne pas confondre. La capture ecoute a la porteuse de la session, parfois sur
+ * une autre radio : elle dit QUELLE telecommande est celle du moteur, mais pas que le suivi l'entendra.
+ * Seules les trames de l'ecoute permanente (porteuse de la radio, celle du suivi) comptent comme
+ * entendues : ce que la session entend est ce que le suivi entendra.
+ *
+ * Decision a l'enregistrement : la telecommande captee, seule entendue, s'associe d'office. Toute autre
+ * situation (une autre entendue, meme seule ; plusieurs ; debordement) se soumet au choix de
+ * l'utilisateur. Rien d'entendu : aucune.
  *
  * Unite PURE (aucune dependance ESP-IDF) : testee sur PC, cf firmware/test/enrol-remote. Le verrou et
  * l'horloge sont ceux de l'appelant (web_ui.c). */
@@ -35,6 +43,7 @@ typedef struct {
 typedef struct {
     bool        open;
     int64_t     opened_ms;
+    uint32_t    captured;   /* serial de la telecommande captee (0 = pas encore) */
     int         n;
     bool        overflow;   /* plus de ER_MAX_REMOTES telecommandes entendues */
     er_remote_t remotes[ER_MAX_REMOTES];
@@ -62,12 +71,15 @@ void er_open(enrol_remote_t *t, int64_t now_ms);    /* nouvelle tentative : vide
 void er_close(enrol_remote_t *t);
 /* Ouverte et pas expiree. */
 bool er_is_open(const enrol_remote_t *t, int64_t now_ms);
-/* Une trame confirmee : retenue si la session est ouverte et que le bouton porte une commande
- * (PFX_MOVES). Rend vrai si elle a ete retenue. */
+/* La telecommande captee (identite du moteur). Ne compte pas comme entendue : voir plus haut. */
+void er_captured(enrol_remote_t *t, uint32_t serial, int64_t now_ms);
+/* Une trame confirmee de l'ecoute permanente : retenue si la session est ouverte et que le bouton porte une
+ * commande (PFX_MOVES). La captee est retenue en priorite, meme liste pleine. Rend vrai si retenue. */
 bool er_heard(enrol_remote_t *t, uint32_t serial, uint8_t button, int64_t now_ms);
-/* Decision d'enregistrement : ER_FOLLOW_ATTACHED pour une telecommande unique (*serial la recoit),
- * ER_FOLLOW_CHOOSE pour plusieurs, ER_FOLLOW_NONE pour aucune. Les exclues ne comptent pas. Ne rend
- * jamais ER_FOLLOW_FAILED : c'est l'appelant qui le constate, s'il ne peut pas associer. */
-er_follow_t er_decide(const enrol_remote_t *t, er_excluded_t excluded, void *ctx, uint32_t *serial);
+/* Decision d'enregistrement : ER_FOLLOW_ATTACHED seulement pour la telecommande captee, seule entendue
+ * (*serial la recoit) ; ER_FOLLOW_CHOOSE des qu'une autre est entendue ; ER_FOLLOW_NONE si rien (ou
+ * session expiree). Les exclues ne comptent pas, la captee comprise. Ne rend jamais ER_FOLLOW_FAILED :
+ * c'est l'appelant qui le constate, s'il ne peut pas associer. */
+er_follow_t er_decide(const enrol_remote_t *t, int64_t now_ms, er_excluded_t excluded, void *ctx, uint32_t *serial);
 /* Commandes d'un masque, en CSV dans l'ordre du pave ("up,stop,down"). Rend la longueur ecrite. */
 size_t er_moves_csv(uint8_t moves, char *out, size_t cap);

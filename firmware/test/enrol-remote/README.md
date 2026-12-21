@@ -6,10 +6,14 @@ validation. Le boîtier ne la rattachait pas au volet enregistré : appuyer dess
 position, et l'écran n'affichait ni le nom du volet ni l'action. Constaté le 2026-12-21 sur un ATOM Lite :
 4 volets enrôlés, tous sans télécommande, alors que 16 télécommandes avaient été captées.
 
-La session retient les télécommandes entendues depuis la capture, et les commandes vues de chacune. À
-l'enregistrement du volet, une seule télécommande entendue lui est associée par `shutters_attach_remote`
-(la même association que « Associer à un volet ») ; plusieurs, l'interface propose le choix ; aucune,
-elle dit comment l'associer plus tard.
+La session retient deux choses distinctes : la télécommande **captée** (l'identité du moteur, prise à la
+porteuse de la session, parfois sur l'autre radio) et les télécommandes **entendues** par l'écoute
+permanente, celle du suivi de position, avec les commandes vues de chacune. La trame de la capture ne compte
+pas comme entendue : ce que la session entend est ce que le suivi entendra.
+
+À l'enregistrement, la captée, seule entendue, est associée par `shutters_attach_remote` (la même
+association que « Associer à un volet »). Toute autre situation (une autre entendue, même seule ; plusieurs ;
+débordement) laisse le choix à l'utilisateur. Rien d'entendu : aucune association, l'écran dit pourquoi.
 
 ## Lancer
 
@@ -23,33 +27,35 @@ firmware/test/enrol-remote/mutations.sh   # les témoins : chaque défaut inject
 | Test | Scénario | Attendu |
 |---|---|---|
 | T0 | Trame hors session | Rien de retenu |
-| T1 | Capture puis gestes R6 (▲ ▼ ■ ▲) | Associée, les trois commandes vues |
-| T2 | Gestes sans arrêt | Associée, ■ manquant (l'écran propose de compléter) |
-| T3 | Un voisin appuie pendant la session | Choix proposé, rien de deviné |
-| T4 | Notre identité virtuelle entendue | Exclue |
-| T5 | Bouton sans commande (apprentissage) | Ignoré |
-| T6 | Recapture | La session d'avant est oubliée |
-| T7 | Session laissée ouverte | Expire après `ER_SESSION_MS` |
-| T8 | Plus de télécommandes que de places | Choix proposé |
-| T9 | Session fermée | Rien |
-| T10 | Noms de la décision, CSV borné | Valeurs du fil, pas de débordement |
+| T1 | Capture puis gestes R6 entendus | La captée associée, trois commandes |
+| T2 | Gestes sans arrêt | Associée, ■ manquant |
+| T3 | Un voisin appuie aussi | Choix |
+| T4 | Une seule entendue, pas la captée | Choix, rien d'office |
+| T5 | Captée jamais entendue par l'écoute | Aucune |
+| T6 | Captée ignorée par l'utilisateur | Pas associée |
+| T7 | Notre identité virtuelle entendue | Exclue |
+| T8 | Bouton sans commande | Ignoré |
+| T9 | Recapture | La session d'avant oubliée |
+| T10 | Session laissée ouverte | Expire, plus rien de décidé |
+| T11 | Liste pleine | La captée retenue en priorité, choix |
+| T12 | Session fermée | Rien |
+| T13 | Noms de la décision, CSV borné | Constantes distinctes, pas de débordement |
+| T14 | Commande lue par son nom | Le bon bouton, 0 pour un nom inconnu |
 
 ## Le câblage
 
-L'unité ne voit pas le firmware. `check_wiring.py` lit `web_ui.c` et `shutters.c` et refuse un
-enregistrement qui n'appelle pas l'association, une association qui ne passe pas par
-`shutters_attach_remote`, une capture qui n'ouvre pas la session ou dont la trame n'entre ni au journal RF
-ni dans la session, une session sans observateur de l'écoute, une désélection qui ne la ferme pas, une
-écoute qui ne transmet rien à l'observateur ou qui s'éteint malgré lui.
+L'unité ne voit pas le firmware. `check_wiring.py` lit `web_ui.c` et `shutters.c` et refuse notamment : un
+enregistrement qui n'appelle pas l'association ou qui vise le nom demandé au lieu de l'identifiant créé ;
+une association sans `shutters_attach_remote` ; une capture qui n'ouvre pas la session, ne dit pas quelle
+télécommande est captée, ou compte sa trame comme entendue ; un observateur posé sans échéance ; une
+échéance qui ne relit pas, sous le verrou, une échéance repoussée ; une écoute coupée dès l'enregistrement.
 
 ## Les témoins
 
-`mutations.sh` injecte chaque défaut dans une copie de `firmware/main` et exige l'échec de `run.sh` :
-l'appel de l'association retiré à l'enregistrement, l'écoute coupée dès l'enregistrement, l'écoute forcée sans échéance, l'association annoncée sans
-`shutters_attach_remote`, la session jamais ouverte, l'observateur jamais posé, la trame de la capture
-hors session ou hors journal, l'écoute qui ne transmet rien ou qui s'éteint, puis la règle elle-même
-(plusieurs télécommandes associées au hasard, exclusion retirée, trames retenues hors session, session qui
-n'expire jamais, recapture qui garde la session d'avant).
+`mutations.sh` injecte chaque défaut dans une copie de `firmware/main` et exige l'échec de `run.sh`, dont
+l'appel de l'association retiré de l'enregistrement, une seule restante qui n'est pas la captée associée
+d'office, l'exclusion retirée (captée ignorée), la captée perdue quand la liste déborde, une échéance
+périmée qui coupe une session rouverte.
 
 ## Ce que le banc ne couvre pas
 
