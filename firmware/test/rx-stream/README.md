@@ -69,7 +69,7 @@ au moins 24 sur 30, et jamais de confirmation d'un appui d'une trame.
   `cc1101_get_rssi`) et le cycle de vie de l'écoute (`cc1101_init`, `cc1101_rx_listen_bits`,
   `cc1101_rx_listen_stop`).
 
-`mutations.sh` injecte 16 défauts, chacun dans une copie : une trame rendue sans consommer ses
+`mutations.sh` injecte 15 défauts, chacun dans une copie : une trame rendue sans consommer ses
 symboles ; une répétition en cours comptée ; une répétition coupée au bord tenue pour complète ; une
 zone sûre qui ignore la file ; une file créée plus profonde ; un armement sans la profondeur ; la
 répétition entamée consommée ; un événement non contigu décodé avec ce qui précède ; un réarmement à
