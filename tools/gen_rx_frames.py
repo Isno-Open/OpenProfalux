@@ -17,7 +17,8 @@ s'il la declare la forme de sa trame (rx.frame_symbols) et son reglage de demodu
     reglee (profil radio de l'interface) et le reglage d'origine de la puce, comme avant. Radios
     suivantes : centree entre les porteuses de sa bande, bande passante = leur ecart plus la plus
     large declaree, debit = le plus eleve declare (0 = reglage d'origine), pour entendre TOUS les
-    protocoles de la bande a la fois.
+    protocoles de la bande a la fois ; hysteresis AGC si un profil de la bande la demande
+    (rx.agc_hysteresis).
 
 Il refuse : un profil recu sans decodeur ou avec une forme de trame invalide, une radio 0 sans forme
 de trame. Un nom de decodeur inconnu devient un RX_DEC_ que le compilateur refuse.
@@ -28,6 +29,7 @@ import sys
 
 FRAME_SYMBOLS_KEY = "frame_symbols"
 DECODER_KEY = "decoder"
+AGC_HYST_KEY = "agc_hysteresis"   # decision OOK a 8 dB avec grande hysteresis (AGCCTRL0), mesure CAME
 
 
 def positive_int(v):
@@ -82,17 +84,18 @@ def listen_plan(catalog, board):
         decls.append((radio, decoder_macro(rx[DECODER_KEY]), khz, name))
         per_radio[radio].append((khz, rx))
     frame_min, frame_name = shortest_frame(catalog, bands[0])
-    tunes = [(0, 0, 0)]
+    tunes = [(0, 0, 0, False)]
     for radio in range(1, len(bands)):
         entries = per_radio[radio]
         if not entries:
-            tunes.append((0, 0, 0))
+            tunes.append((0, 0, 0, False))
             continue
         lo, hi = min(k for k, _ in entries), max(k for k, _ in entries)
         bws = [rx["bandwidth_khz"] for _, rx in entries if positive_int(rx.get("bandwidth_khz"))]
         drs = [rx["datarate_baud"] for _, rx in entries if positive_int(rx.get("datarate_baud"))]
         width = (hi - lo) + (max(bws) if bws else 0)
-        tunes.append(((lo + hi) // 2, width, max(drs) if drs else 0))
+        hyst = any(rx.get(AGC_HYST_KEY) is True for _, rx in entries)
+        tunes.append(((lo + hi) // 2, width, max(drs) if drs else 0, hyst))
     return decls, tunes, (frame_min, frame_name)
 
 
@@ -119,8 +122,8 @@ def main(argv):
     for radio, macro, khz, pname in decls:
         L.append(f"    {{ {radio}, {macro}, {khz} }},   /* {pname} */ \\")
     L.append("}")
-    L.append("/* Reglage d'ecoute par radio : (centre kHz, bande passante kHz, debit baud) ; 0 = d'origine. */")
-    L.append("#define RX_LISTEN_TUNE_INIT { " + ", ".join(f"{{ {c}, {b}, {d} }}" for c, b, d in tunes) + " }")
+    L.append("/* Reglage d'ecoute par radio : (centre kHz, bande passante kHz, debit baud, hysteresis AGC) ; 0 = d'origine. */")
+    L.append("#define RX_LISTEN_TUNE_INIT { " + ", ".join(f"{{ {c}, {b}, {d}, {'true' if h else 'false'} }}" for c, b, d, h in tunes) + " }")
     with open(argv[3], "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
 

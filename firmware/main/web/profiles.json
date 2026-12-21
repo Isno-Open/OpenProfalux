@@ -22,6 +22,7 @@
     "rx.bandwidth_khz":    { "statut": "valide" },
     "rx.frame_symbols":    { "statut": "structure" },
     "rx.decoder":          { "statut": "structure" },
+    "rx.agc_hysteresis":   { "statut": "valide" },
     "tx.repeats":          { "statut": "valide" },
     "tx.gap_us":           { "statut": "valide" },
     "tx.te_us":            { "statut": "valide" },
@@ -48,7 +49,7 @@
       "mecanisme": "rejeu", "modulation": "OOK", "code": "fixe", "band": "433",
       "flow": "rejeu",
       "freq_khz": 433920,
-      "rx": { "datarate_baud": 3800, "bandwidth_khz": 135, "decoder": "came-top432" },
+      "rx": { "datarate_baud": 3800, "bandwidth_khz": 135, "decoder": "came-top432", "agc_hysteresis": true },
       "tx": { "encoder": "came-top432", "short_us": 320, "long_us": 640, "repeats": 8, "gap_us": 11500 },
       "note": "AUJOURD'HUI = rejeu BRUT de la capture (shutters.c:480), code fixe OOK. rx (3800/135), tx.encoder (came-top432), short_us/long_us (320/640) sont DECLARES mais CABLES NULLE PART (grep vide dans firmware/main) : le code ne les lit pas. Cabler rx dans la capture = E4. Batir VRAIMENT l'encodeur (decoder la capture en code puis re-synthetiser une trame propre 320/640) = E6, decision de fond (robuste, rend le datarate quasi caduc) vs rejeu brut (fragile, la regression de Pascal). repeats/gap_us = rejeu, cables. freq_khz top-level (le deploye le met dans tx, legacy)."
     },

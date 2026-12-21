@@ -214,7 +214,7 @@ static SemaphoreHandle_t s_rx_sig = NULL;
 _Static_assert(RX_LISTEN_RADIOS == CC1101_COUNT, "rx_frames.h et board_pins.h ne decrivent pas la meme carte");
 typedef struct { int radio; int dec; uint32_t khz; } rx_listen_decl_t;
 static const rx_listen_decl_t s_listen_decl[RX_LISTEN_DECL_COUNT] = RX_LISTEN_DECL_INIT;
-typedef struct { uint32_t center_khz, bw_khz, drate_baud; } rx_listen_tune_t;
+typedef struct { uint32_t center_khz, bw_khz, drate_baud; bool agc_hyst; } rx_listen_tune_t;
 static const rx_listen_tune_t s_listen_tune[CC1101_COUNT] = RX_LISTEN_TUNE_INIT;
 static rx_stream_decoders_t s_listen_decs[CC1101_COUNT];   /* decodeurs actifs par radio (du plan) */
 static bool s_live_all = false;   /* s_live porte sur TOUTES les radios (cc1101_rx_listen_frame) */
@@ -295,6 +295,14 @@ static volatile bool      s_rx_running = false;
 #define CC_SRX      0x34
 #define CC_SFTX     0x3B
 #define CC_SFRX     0x3A
+
+/* AGCCTRL0 de la reception OOK : decision ASK/OOK a 8 dB, simple ou avec une grande hysteresis.
+ * Mesures de Pascal le 2026-10-31 (portail CAME 433, voir cc1101_rx_capture_pulses) : en simple,
+ * l'AGC remonte le gain dans les creux et le seuil bascule sur le bruit (parasites de 52 a 55 us) ;
+ * l'hysteresis garde les fronts et tue ces re-bascules. Le catalogue dit quelle bande la veut
+ * (rx.agc_hysteresis, rx_frames.h). */
+#define CC_AGCCTRL0_OOK_8DB       0x91
+#define CC_AGCCTRL0_OOK_8DB_HYST  0xD1
 
 /* Config array: OOK 868.425 MHz ~1550 baud asynchronous mode */
 static const struct { uint8_t reg, val; } s_regs[] = {
@@ -982,7 +990,7 @@ int cc1101_rx_probe(void) {
     if (!s_cap && cc1101_capture_init() != 0) return -1;
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT);
     cc1101_write_reg(0x02, 0x0D); cc1101_write_reg(0x0B, 0x06); cc1101_write_reg(0x19, 0x14);
-    cc1101_write_reg(0x1B, s_rx_gain[s_active]); cc1101_write_reg(0x1C, 0x00); cc1101_write_reg(0x1D, 0x91);   /* AGC : meme reglage que l'ecoute (rx_listen_bits) */
+    cc1101_write_reg(0x1B, s_rx_gain[s_active]); cc1101_write_reg(0x1C, 0x00); cc1101_write_reg(0x1D, CC_AGCCTRL0_OOK_8DB);   /* AGC : meme reglage que l'ecoute (rx_listen_bits) */
     strobe(CC_SIDLE); esp_rom_delay_us(200);
     strobe(0x33); vTaskDelay(pdMS_TO_TICKS(3));
     strobe(0x3A); strobe(0x34);
@@ -1081,6 +1089,10 @@ static void rx_diag_window(uint32_t nev, uint32_t nsym, uint32_t max_part, bool 
     memset(&s_rxd, 0, sizeof s_rxd); s_rxd.t0 = now;
 }
 
+/* AGCCTRL0 que pose le prochain listen_arm_chip : 8 dB simple, sauf pour une radio dont la bande
+ * demande l'hysteresis (listen_arm_all, d'apres rx_frames.h). */
+static uint8_t s_arm_agc0 = CC_AGCCTRL0_OOK_8DB;
+
 /* Regle la puce pour l'ecoute OOK et la passe en RX (commun a tous les chemins d'ecoute). */
 static void listen_arm_chip(void) {
     /* D'abord l'arret : un re-armement pendant l'ecoute continue (gain change, s_live_stale) passe
@@ -1096,7 +1108,7 @@ static void listen_arm_chip(void) {
                                      * mieux (retours issues #1 eleroy et #59 joha38, rollback = RX revient).
                                      * On restaure donc le reglage. Voir cc1101_set_rx_gain(). */
     cc1101_write_reg(0x1C, 0x00);   /* AGCCTRL1 */
-    cc1101_write_reg(0x1D, 0x91);   /* AGCCTRL0 : frontiere de decision ASK/OOK a 8 dB. Le passage a 12 dB
+    cc1101_write_reg(0x1D, s_arm_agc0);   /* AGCCTRL0 : frontiere de decision ASK/OOK a 8 dB. Le passage a 12 dB
                                      * (0x92) en v0.2.6 ratait des trames faibles a l'enrolement, on revient a 8. */
     /* GDO0 en INPUT APRES la derniere ecriture de registre (chacune peut arreter l'ecoute, qui remet
      * GDO0 en sortie) : la CC1101 (RX, IOCFG0=0x0D) sort la donnee demodulee, l'ESP ne la pilote pas. */
@@ -1163,6 +1175,7 @@ static void listen_tune_restore(int r) {
     if (!s_listen_tune[r].center_khz) return;
     write_freq_regs(s_chip_khz[r]);
     cc1101_write_reg(CC_MDMCFG4, reg_default(CC_MDMCFG4)); cc1101_write_reg(CC_MDMCFG3, reg_default(CC_MDMCFG3));
+    cc1101_write_reg(0x1D, CC_AGCCTRL0_OOK_8DB);   /* AGCCTRL0 : celui des autres chemins de reception */
 }
 
 /* Canal sans DMA de la radio secondaire r, sur SA broche GDO0 (boards/<carte>.json). */
@@ -1211,7 +1224,9 @@ static int listen_arm_all(void) {
         if (!s_listen_decs[r].n || sec_capture_init(r) != 0) continue;
         s_active = r;
         listen_tune_apply(r);
+        s_arm_agc0 = s_listen_tune[r].agc_hyst ? CC_AGCCTRL0_OOK_8DB_HYST : CC_AGCCTRL0_OOK_8DB;
         listen_arm_chip();
+        s_arm_agc0 = CC_AGCCTRL0_OOK_8DB;
         s_active = 0;
     }
 #endif
@@ -1232,6 +1247,22 @@ static int listen_arm_all(void) {
 #endif
     s_live = true; s_live_all = true;
     return 0;
+}
+#endif
+
+#if SOC_RMT_SUPPORT_DMA && RX_MULTI
+/* DEBUG : les symboles qui suivent un sync logiciel Somfy (haut de SOMFY_RTS_SW_SYNC_US) dans la
+ * fenetre decodee d'une radio secondaire, pour voir la trame elle-meme quand le decodage echoue. */
+static void diag_log_sync(int r, const kq_sym_t *w, size_t n, int bits) {
+    const uint32_t sync = SOMFY_RTS_SW_SYNC_US;
+    for (size_t i = 0; i < n; i++) {
+        if (w[i].duration0 < sync * 3 / 4 || w[i].duration0 > sync * 5 / 4) continue;
+        char b[240]; int p = 0;
+        for (size_t k = i; k < n && k < i + 28 && p < (int)sizeof b - 16; k++)
+            p += snprintf(b + p, sizeof b - (size_t)p, "%u/%u ", (unsigned)w[k].duration0, (unsigned)w[k].duration1);
+        ESP_LOGW(TAG, "DIAG SYNC radio %d (%d bits) a %u/%u : %s", r, bits, (unsigned)i, (unsigned)n, b);
+        return;
+    }
 }
 #endif
 
@@ -1372,6 +1403,7 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
                     const int keep = s_active; s_active = k;
                     diag_log_capture((const rmt_symbol_word_t *)s_work, s_lrs[k].last_len, n, out_bits);
                     s_active = keep;
+                    diag_log_sync(k, s_work, s_lrs[k].last_len, n);
                 }
                 if (n >= s_listen_decs[k].dec[which]->cmp_bits) {
                     r = n; *radio = k;
@@ -1630,7 +1662,7 @@ int cc1101_rx_capture_pulses(uint32_t timeout_ms, uint8_t *levels, uint16_t *us,
      *  - 8 dB + grande hysteresis (0xD1) : garde les fronts du 8 dB, et la bande morte autour
      *    du seuil tue les re-bascules de bruit dans les creux SANS deplacer le point de decision.
      * But : restaurer le 320/640 propre (le registre n'offre que 8/12/16 dB, pas de 10). #102. */
-    cc1101_write_reg(0x1D, 0xD1);
+    cc1101_write_reg(0x1D, CC_AGCCTRL0_OOK_8DB_HYST);
     strobe(CC_SIDLE); esp_rom_delay_us(200);
     strobe(0x33); vTaskDelay(pdMS_TO_TICKS(3));
     strobe(0x3A); strobe(0x34);
@@ -1713,7 +1745,7 @@ int cc1101_rssi_scan(const uint32_t *khz, int n, int dwell_ms, int16_t *peak_hdb
     cc1101_write_reg(CC_IOCFG0, 0x0D);
     cc1101_write_reg(0x1B, s_rx_gain[s_active]);   /* AGCCTRL2, AGCCTRL1, AGCCTRL0 : comme l'ecoute (rx_listen_bits) */
     cc1101_write_reg(0x1C, 0x00);
-    cc1101_write_reg(0x1D, 0x91);
+    cc1101_write_reg(0x1D, CC_AGCCTRL0_OOK_8DB);
     cc1101_write_reg(CC_MDMCFG4, (uint8_t)(0xF0 | (mdm4 & 0x0F)));   /* CHANBW 58 kHz, debit inchange */
     int rc = 0;
     for (int i = 0; i < n; i++) {

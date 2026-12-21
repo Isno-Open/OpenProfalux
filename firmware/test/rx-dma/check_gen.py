@@ -76,7 +76,7 @@ check(all(bands[radio] == by_name[name]["band"] for radio, _, _, name in decls) 
       "G7 Super : chaque profil recu ecoute sur la radio de sa bande")
 for radio in range(1, len(bands)):
     ks = [k for r, _, k, _ in decls if r == radio]
-    c, bw, _ = tunes[radio]
+    c, bw, _, _ = tunes[radio]
     check(bool(ks) and all(abs(k - c) * 2 <= bw for k in ks),
           f"G8 Super, radio {radio} : l'ecoute ({c} kHz, {bw} kHz) couvre toutes les porteuses de sa bande {ks}")
 atom = json.load(open(os.path.join(ROOT, "boards/m5-atom-lite.json"), encoding="utf-8"))
