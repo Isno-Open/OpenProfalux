@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Engendre board_pins.h depuis une declaration de carte, et son fragment sdkconfig.
 
-    python3 tools/gen_board.py boards/isno-super.json build/board/board_pins.h
+    python3 tools/gen_board.py boards/isno-super.json build/board/board_pins.h [boards/mikrobus/oled-c.json]
     python3 tools/gen_board.py --sdkconfig boards/isno-super.json build/board.sdkconfig
 
 Le fragment porte ce que la memoire de la carte decide (budgets reseau, voir
@@ -18,6 +18,10 @@ l'index 0. Mais TOUTES les radios declarees par la carte sont emises, dans la ta
 CC1101_RADIO_TABLE_INIT (voir cc1101.c), pour qu'une carte bi-bande comme la Super
 pilote aussi sa radio 433. Le firmware ne retient plus une radio en jetant les autres :
 il lit la declaration entiere.
+
+Le troisieme argument, facultatif, est l'ecran qu'on peut brancher sur le mikroBUS (voir
+mikrobus_lines) : une Click, declaree a part parce qu'elle se branche sur n'importe quelle carte
+qui a un mikroBUS.
 
 Les noms de macros sont ceux QUE LE CODE d'OpenProfalux lit deja
 (CC1101_PIN_*, LED_*, BTN_PIN_DEBUG_*), pas ceux d'OpenRFTest : chaque firmware
@@ -201,6 +205,124 @@ def led_rgb_lines(d):
     return L
 
 
+# Broches d'un connecteur mikroBUS, dans l'ordre de sa specification (MikroE, mikroBUS standard v2.00).
+MIKROBUS_PINS = ("an", "rst", "cs", "sck", "miso", "mosi", "pwm", "int")
+# Bus SPI de l'ecran du mikroBUS : un AUTRE bus que celui des radios (CC1101_SPI_HOST = SPI2_HOST),
+# pour que l'ecran ne touche jamais au bus ou passent les trames. Seules ces puces ont un second
+# bus SPI d'usage general ; une carte a mikroBUS sur une autre puce est refusee plutot que de
+# partager le bus des radios en silence.
+MIKROBUS_SPI_HOST_BY_MCU = {"esp32": "SPI3_HOST", "esp32s3": "SPI3_HOST"}
+# Controleurs d'ecran que le firmware sait piloter (display.c).
+DISPLAY_CONTROLLERS = ("ssd1351",)
+# Roles de l'ecran, tous obligatoires : la Click les relie a une broche du mikroBUS.
+DISPLAY_ROLES = ("cs", "dc", "rst", "enable", "rw")
+# Reglages du SSD1351 que la declaration de l'ecran doit porter (voir boards/mikrobus/oled-c.json).
+SSD1351_PANEL_U8 = ("remap", "start_line", "display_offset", "vcomh", "clock_div", "precharge",
+                    "precharge2", "master_contrast", "master_contrast_dim")
+SSD1351_PANEL_TRIPLES = ("contrast", "vsl")
+
+
+def board_gpios(d):
+    """Tous les GPIO que la carte declare, sauf ceux du mikroBUS : radios, bus, interface, reserve."""
+    used = {}
+    for r in d.get("radios", []):
+        for k, v in r["pins"].items():
+            if k not in ("sck", "miso", "mosi"):   # bus SPI partage des radios : compte une fois ci-dessous
+                used[int(v)] = "radio %s %s" % (r.get("band"), k)
+        for k in ("sck", "miso", "mosi"):
+            used[int(r["pins"][k])] = "SPI des radios %s" % k
+    for block in ("i2c", "uart", "usb", "secure_element"):
+        for k, v in d.get(block, {}).items():
+            if isinstance(v, int) and k != "address":
+                used[v] = "%s %s" % (block, k)
+    ui = d.get("ui", {})
+    for k in ("button", "led"):
+        if isinstance(ui.get(k), int) and ui[k] >= 0:
+            used[ui[k]] = "ui %s" % k
+    for k, v in ui.get("led_rgb", {}).items():
+        used[int(v)] = "ui led_rgb %s" % k
+    return used
+
+
+def mikrobus_lines(d, disp, disp_src):
+    """Le mikroBUS de la carte et l'ecran qu'on peut y brancher. Absent de la carte : BOARD_HAS_MIKROBUS 0,
+    et le firmware ne compile pas le pilote d'ecran (display.c sous cette garde)."""
+    mb = d.get("mikrobus")
+    if not mb:
+        return ["", "#define BOARD_HAS_MIKROBUS   0"]
+    missing = [p for p in MIKROBUS_PINS if not isinstance(mb.get(p), int)]
+    if missing:
+        raise SystemExit("mikrobus de %s incomplet : %s" % (d["id"], ", ".join(missing)))
+    pins = [mb[p] for p in MIKROBUS_PINS]
+    if len(set(pins)) != len(pins):
+        raise SystemExit("mikrobus de %s : deux broches sur le meme GPIO" % d["id"])
+    used = board_gpios(d)
+    for p in MIKROBUS_PINS:
+        if mb[p] in used:
+            raise SystemExit("mikrobus %s de %s sur GPIO%d, deja pris par %s" % (p, d["id"], mb[p], used[mb[p]]))
+    host = MIKROBUS_SPI_HOST_BY_MCU.get(d.get("mcu"))
+    if not host:
+        raise SystemExit("mikrobus de %s : la puce %s n'a pas de second bus SPI connu pour l'ecran (%s)"
+                         % (d["id"], d.get("mcu"), ", ".join(sorted(MIKROBUS_SPI_HOST_BY_MCU))))
+    L = [
+        "",
+        "/* Connecteur mikroBUS (voir boards/%s.json), sur un bus SPI distinct de celui des radios. */" % d["id"],
+        "#define BOARD_HAS_MIKROBUS   1",
+        "#define MIKROBUS_SPI_HOST    %s" % host,
+    ]
+    L += ["#define MIKROBUS_PIN_%-7s %d" % (p.upper(), mb[p]) for p in MIKROBUS_PINS]
+    if disp is None:
+        raise SystemExit("la carte %s a un mikroBUS : l'ecran a y brancher doit etre donne (3e argument)" % d["id"])
+    ctrl = disp.get("controller")
+    if ctrl not in DISPLAY_CONTROLLERS:
+        raise SystemExit("ecran %s : controleur %r non pris en charge (%s)" % (disp_src, ctrl, ", ".join(DISPLAY_CONTROLLERS)))
+    roles = disp.get("pins", {})
+    unknown = set(roles) - set(DISPLAY_ROLES)
+    if unknown:
+        raise SystemExit("ecran %s : role inconnu %s" % (disp_src, ", ".join(sorted(unknown))))
+    for role in DISPLAY_ROLES:
+        if roles.get(role) not in MIKROBUS_PINS:
+            raise SystemExit("ecran %s : le role %s doit nommer une broche du mikroBUS (%s), pas %r"
+                             % (disp_src, role, ", ".join(MIKROBUS_PINS), roles.get(role)))
+    taken = [roles[r] for r in DISPLAY_ROLES] + ["sck", "mosi"]
+    if len(set(taken)) != len(taken):
+        raise SystemExit("ecran %s : deux roles sur la meme broche du mikroBUS" % disp_src)
+    for k in ("width", "height", "col_offset", "row_offset", "spi_hz", "enable_level", "rw_level"):
+        if not isinstance(disp.get(k), int) or disp[k] < 0:
+            raise SystemExit("ecran %s : %s absent ou negatif" % (disp_src, k))
+    for k in ("enable_level", "rw_level"):
+        if disp[k] not in (0, 1):
+            raise SystemExit("ecran %s : %s vaut 0 ou 1" % (disp_src, k))
+    panel = disp.get("panel", {})
+    for k in SSD1351_PANEL_U8:
+        if not isinstance(panel.get(k), int) or not 0 <= panel[k] <= 255:
+            raise SystemExit("ecran %s : panel.%s absent ou hors d'un octet" % (disp_src, k))
+    for k in SSD1351_PANEL_TRIPLES:
+        v = panel.get(k)
+        if not (isinstance(v, list) and len(v) == 3 and all(isinstance(x, int) and 0 <= x <= 255 for x in v)):
+            raise SystemExit("ecran %s : panel.%s doit etre trois octets" % (disp_src, k))
+    L += [
+        "",
+        "/* Ecran branche sur le mikroBUS : %s (voir %s). */" % (disp.get("name", disp.get("id")), disp_src),
+        "/* Chaque role est une broche du mikroBUS ci-dessus, nommee par la declaration de l'ecran. */",
+    ]
+    L += ["#define DISPLAY_PIN_%-7s MIKROBUS_PIN_%s   /* %s */" % (r.upper(), roles[r].upper(), roles[r]) for r in DISPLAY_ROLES]
+    L += [
+        "#define DISPLAY_PIN_SCK     MIKROBUS_PIN_SCK",
+        "#define DISPLAY_PIN_MOSI    MIKROBUS_PIN_MOSI",
+        "#define DISPLAY_ENABLE_LEVEL %d" % disp["enable_level"],
+        "#define DISPLAY_RW_LEVEL     %d" % disp["rw_level"],
+        "#define DISPLAY_SPI_HZ       %d" % disp["spi_hz"],
+        "#define DISPLAY_WIDTH        %d" % disp["width"],
+        "#define DISPLAY_HEIGHT       %d" % disp["height"],
+        "#define DISPLAY_COL_OFFSET   %d" % disp["col_offset"],
+        "#define DISPLAY_ROW_OFFSET   %d" % disp["row_offset"],
+    ]
+    L += ["#define SSD1351_%-20s 0x%02X" % (k.upper(), panel[k]) for k in SSD1351_PANEL_U8]
+    L += ["#define SSD1351_%-20s { 0x%02X, 0x%02X, 0x%02X }" % ((k.upper(),) + tuple(panel[k])) for k in SSD1351_PANEL_TRIPLES]
+    return L
+
+
 # Frequence du bus SPI du CC1101. Mesure du 2026-11-29 (docs/MESURES-RF.md) : a 6 MHz demandes
 # (5,71 MHz reels sur l'ESP32), une ecriture EN RAFALE (file d'emission, PATABLE) sort avec environ
 # deux octets sur trois decales d'un bit, sur un montage a fils comme sur le circuit de la Super ;
@@ -210,7 +332,7 @@ def led_rgb_lines(d):
 # plus (spi_freq_hz dans son fichier) le fait sur sa propre mesure, a noter dans son _comment.
 SPI_FREQ_DEFAULT_HZ = 1_000_000
 
-def header(d):
+def header(d, disp=None, disp_src=""):
     ui = d.get("ui", {})
     radio = pick_radio(d)
     pins = radio["pins"]
@@ -261,6 +383,7 @@ def header(d):
     L += led_rgb_lines(d)
     L += ethernet_lines(d)
     L += init_gpio_lines(d)
+    L += mikrobus_lines(d, disp, disp_src)
     L += ["", "#endif"]
     return "\n".join(L) + "\n"
 
@@ -326,15 +449,16 @@ def write_if_changed(path, text):
 
 
 if __name__ == "__main__":
-    # gen_board.py <carte.json> <board_pins.h>           (composant main, a la configuration)
+    # gen_board.py <carte.json> <board_pins.h> [ecran.json]  (composant main, a la configuration)
     # gen_board.py --sdkconfig <carte.json> <fragment>   (CMakeLists.txt racine, avant project())
     if len(sys.argv) == 4 and sys.argv[1] == "--sdkconfig":
         write_if_changed(sys.argv[3], sdkconfig_lines(json.load(open(sys.argv[2], encoding="utf-8")), sys.argv[2]))
         sys.exit(0)
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         raise SystemExit(__doc__)
     d = json.load(open(sys.argv[1], encoding="utf-8"))
-    text = header(d)
+    disp = json.load(open(sys.argv[3], encoding="utf-8")) if len(sys.argv) == 4 else None
+    text = header(d, disp, sys.argv[3] if len(sys.argv) == 4 else "")
     try:
         if open(sys.argv[2], encoding="utf-8").read() == text:
             sys.exit(0)  # inchange : ne pas toucher au fichier, sinon tout recompile

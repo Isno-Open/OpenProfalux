@@ -1046,6 +1046,62 @@ static void diag_log_capture(const rmt_symbol_word_t *sym, size_t nsym, int nbit
     }
 }
 
+/* ── Niveau recu publie pour l'ecran du mikroBUS ──────────────────────────────
+ * L'ecran montre une courbe de RSSI par radio. Il ne lit JAMAIS la puce lui-meme : le bus SPI des
+ * radios est a la tache qui tient le mutex radio (radio.c), une lecture depuis la tache de l'ecran
+ * pourrait tomber au milieu d'une emission bit-bang ou d'un changement de radio active, et
+ * cc1101_select ne se fait que sous ce mutex. Le niveau est donc releve ICI, pendant l'ecoute
+ * (cc1101_rx_listen_bits, cc1101_rx_listen_frame), par l'appelant qui a DEJA le bus et les puces en
+ * RX : une lecture du registre d'etat RSSI, comme le fait deja cc1101_rx_probe. Elle ne touche ni
+ * GDO0 ni le RMT, qui captent la trame en parallele, et aucune emission n'est decalee (il n'y en a
+ * pas pendant une ecoute, le mutex l'interdit).
+ *
+ * Sa PLACE compte : jamais entre l'arrivee d'un evenement et son traitement, ni avant le rmt_receive
+ * qui rearme la capture sur une fin de reception ; la lecture SPI retarderait le rearmement et le
+ * debut de la rafale suivante pourrait se perdre (relecture de la PR #201). On lit donc quand aucun
+ * evenement n'est arrive (attente ecoulee), a la fin d'un tour deja traite (ecoute multi-radio), et
+ * une fois en fin de fenetre, juste avant de publier.
+ *
+ * Le maximum de la fenetre part dans un seul mot de 32 bits par radio, ecrit d'un coup (numero de
+ * l'echantillon sur 24 bits, dBm sur 8) : l'ecran le lit sans verrou et ne voit jamais une moitie.
+ * Sans ecran (option coupee, carte sans mikroBUS), rien n'est lu : s_level_on reste faux. */
+static volatile bool s_level_on = false;
+static uint32_t s_level[CC1101_COUNT];   /* (numero << 8) | dBm, 0 = jamais ; ecrit sous le mutex radio */
+#define LEVEL_NONE INT16_MIN
+
+void cc1101_rx_level_enable(bool on) { s_level_on = on; }
+
+uint32_t cc1101_rx_level(int idx, int8_t *dbm) {
+    if (idx < 0 || idx >= CC1101_COUNT) return 0;
+    uint32_t w = __atomic_load_n(&s_level[idx], __ATOMIC_RELAXED);
+    if (dbm) *dbm = (int8_t)(w & 0xFF);
+    return w >> 8;
+}
+
+/* Pendant l'ecoute : garde le plus fort niveau vu dans la fenetre. */
+static void level_track(int16_t *peak) {
+    if (!s_level_on) return;
+    int8_t r = cc1101_get_rssi();
+    if (r > *peak) *peak = r;
+}
+
+/* Ecoute de toutes les radios : le niveau de chacune (lecture d'etat, sans changer la radio active). */
+static void level_track_all(int16_t *peaks) {
+    if (!s_level_on) return;
+    for (int k = 0; k < CC1101_COUNT; k++) { int8_t v = cc1101_get_rssi_radio(k); if (v > peaks[k]) peaks[k] = v; }
+}
+
+/* Fin de fenetre, puces encore en RX : publie le maximum de la radio r. */
+static void level_publish_radio(int r, int16_t peak) {
+    if (peak == LEVEL_NONE || r < 0 || r >= CC1101_COUNT) return;
+    uint32_t seq = (__atomic_load_n(&s_level[r], __ATOMIC_RELAXED) >> 8) + 1;
+    if (seq > 0xFFFFFF) seq = 1;   /* 0 veut dire « jamais » */
+    __atomic_store_n(&s_level[r], (seq << 8) | (uint8_t)(int8_t)peak, __ATOMIC_RELAXED);
+}
+
+/* Fin de fenetre de l'ecoute d'une radio : le maximum de la radio active. */
+static void level_publish(int16_t peak) { level_publish_radio(s_active, peak); }
+
 /* ── Bilan de l'ecoute, dans le journal WEB (switch DEBUG) ──────────────────────
  * Le journal serie de la Super n'est pas lisible de facon fiable (USB-Serial-JTAG) : ce bilan
  * passe par ESP_LOGW, donc par log_ring, donc par la page Journal. Toutes les
@@ -1353,6 +1409,8 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
     const rmt_receive_config_t rc = { .signal_range_min_ns = 3000, .signal_range_max_ns = RX_IDLE_END_NS,
                                       .flags.en_partial_rx = true };
     int r = -3;
+    int16_t peaks[CC1101_COUNT];   /* niveau le plus fort de chaque radio dans la fenetre, pour l'ecran */
+    for (int k = 0; k < CC1101_COUNT; k++) peaks[k] = LEVEL_NONE;
     const int64_t t_end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     while (esp_timer_get_time() < t_end && r < 0) {
         /* Pertes : comme cc1101_rx_listen_bits, on re-arme, et pour chaque file (une fin de reception
@@ -1466,7 +1524,9 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
             }
         }
 #endif
+        level_track_all(peaks);   /* fin du tour : evenements traites, captures rearmees (s_level) */
     }
+    if (s_live) for (int k = 0; k < CC1101_COUNT; k++) level_publish_radio(k, peaks[k]);
     rx_diag_radios();
     return r;
 #else
@@ -1508,6 +1568,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
      *    on decode l'evenement, on re-arme. */
     int64_t t_end;   /* pose APRES l'armement : la fenetre ecoute timeout_ms pleins */
     int r = -3;
+    int16_t peak = LEVEL_NONE;   /* niveau le plus fort de la fenetre, pour l'ecran */
     rmt_rx_done_event_data_t ev;
     uint32_t d_nev = 0, d_nsym = 0, d_part = 0, d_arms = 0;   /* bilan de la fenetre (rx_diag_window) */
 #if SOC_RMT_SUPPORT_DMA
@@ -1552,7 +1613,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
             d_arms++;
         }
         bool got = xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) == pdTRUE;
-        if (!got) continue;   /* tjrs en RX */
+        if (!got) { level_track(&peak); continue; }   /* rien recu : le niveau, sans retarder un rearmement (s_level) */
         d_nev++; d_nsym += ev.num_symbols;
         if (!ev.flags.is_last && ev.num_symbols > d_part) d_part = ev.num_symbols;
         int te = 0;
@@ -1571,6 +1632,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
         }
         if (n >= 64) { r = n; break; }   /* vraie trame ; la suite du flux reste dans l'anneau */
     }
+    if (s_live) { level_track(&peak); level_publish(peak); }   /* fin de fenetre, puce encore en RX */
     rx_diag_window(d_nev, d_nsym, d_part, r >= 64, s_rs.partials - partials0, d_arms, s_rs.overruns - overruns0);
     /* Pas de SIDLE : la puce reste en RX, la fenetre suivante continue le meme flux. */
     return r;
@@ -1587,7 +1649,8 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     size_t prev_end = 0;              /* fin (offset) du fragment precedent, pour detecter le wrap */
     if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) == ESP_OK) {
         while (esp_timer_get_time() < t_end) {
-            if (xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) != pdTRUE) continue;  /* tjrs en RX */
+            bool got = xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) == pdTRUE;
+            if (!got) { level_track(&peak); continue; }   /* rien recu : le niveau, sans retarder un rearmement (s_level) */
             d_nev++; d_nsym += ev.num_symbols;
             if (!ev.flags.is_last && ev.num_symbols > d_part) d_part = ev.num_symbols;
             /* en_partial_rx : fin reelle calculee a partir du POINTEUR (robuste a un
@@ -1623,7 +1686,8 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     rmt_receive_config_t rc = { .signal_range_min_ns = 3000, .signal_range_max_ns = 8000000 };
     if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) == ESP_OK) {
         while (esp_timer_get_time() < t_end) {
-            if (xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) != pdTRUE) continue;  /* tjrs en RX */
+            bool got = xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) == pdTRUE;
+            if (!got) { level_track(&peak); continue; }   /* rien recu : le niveau, sans retarder un rearmement (s_level) */
             d_nev++; d_nsym += ev.num_symbols;
             int n = decode_rmt(ev.received_symbols, ev.num_symbols, out_bits, max_bits);
             diag_log_capture(ev.received_symbols, ev.num_symbols, n, out_bits);
@@ -1634,6 +1698,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     } else r = -2;
 #endif
 #if !SOC_RMT_SUPPORT_DMA
+    level_track(&peak); level_publish(peak);   /* avant le SIDLE : la mesure est celle de la fenetre en RX */
     rx_diag_window(d_nev, d_nsym, d_part, r >= 64, d_partials, d_arms, 0);   /* avant le SIDLE : registres de l'ecoute */
     strobe(CC_SIDLE);
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);   /* restaure pour le TX bit-bang */

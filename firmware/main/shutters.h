@@ -100,6 +100,10 @@ int  shutters_remote_name(const char *serial, const char *name);
  * permanente reste allumee, meme option « capture » coupee. NULL le retire et rend l'ecoute a l'option. */
 typedef void (*shutters_air_observer_t)(uint32_t serial, uint8_t button);
 void shutters_observe_air(shutters_air_observer_t observer);
+/* Pour l'ecran du mikroBUS : position (% de fermeture, -1 pour une centrale ou une zone, qui n'en
+ * ont pas) et sens (+1 monte, -1 descend, 0 arret) du volet id. Prend le LOCK un instant. 0, ou -1
+ * si le volet n'existe pas. Pointeurs NULL acceptes. */
+int  shutters_motion(const char *id, int *closed_pct, int *dir);
 /* Appele par le sniff RX : met a jour la position si une commande externe bouge un volet. */
 void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rssi, uint32_t hop);
 /* Trame confirmee d'un autre protocole (Somfy RTS, CAME) : journal RF et MQTT (voir radio_proto_cb_t). */

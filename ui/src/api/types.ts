@@ -202,6 +202,8 @@ export interface Config {
   debug: Flag;
   ui_auth: Flag;
   update_auto?: Flag;    // absent sur un firmware d'avant : oui
+  display?: Flag;              // ecran du mikroBUS (option) ; absent sur un firmware d'avant : coupe
+  display_available?: Flag;    // la carte a un mikroBUS ; absent sur un firmware d'avant : non
   radio_profile?: string;
   freq_khz?: number;
   rx_gain?: number;
@@ -209,8 +211,8 @@ export interface Config {
 /* /api/config (ecriture) : seuls les champs envoyes changent ; radio: N pour une radio secondaire. Les drapeaux
    s'ecrivent en booleen ; ui_auth ne s'ecrit pas (ui_pass). */
 type ConfigLength = 'mqtt_pass_len' | 'mqtt_ca_len' | 'mqtt_cert_len' | 'mqtt_key_len';
-type ConfigFlag = 'mqtt_obey' | 'log_frames' | 'debug' | 'ui_auth' | 'update_auto';
-export const WRITABLE_CONFIG_FLAGS = ['mqtt_obey', 'log_frames', 'debug', 'update_auto'] as const satisfies readonly ConfigFlag[];
+type ConfigFlag = 'mqtt_obey' | 'log_frames' | 'debug' | 'ui_auth' | 'update_auto' | 'display' | 'display_available';
+export const WRITABLE_CONFIG_FLAGS = ['mqtt_obey', 'log_frames', 'debug', 'update_auto', 'display'] as const satisfies readonly ConfigFlag[];
 export type ConfigUpdate = Partial<Omit<Config, ConfigLength | ConfigFlag>>
   & Partial<Record<(typeof WRITABLE_CONFIG_FLAGS)[number], boolean>> & {
   radio?: number;

@@ -33,6 +33,11 @@ void radio_set_proto_cb(radio_proto_cb_t cb) { s_pcb = cb; }
 static volatile bool     s_run     = false;
 static volatile bool     s_paused  = false;  /* pause temporaire (pendant nos TX stream) */
 static volatile bool     s_listen  = false;  /* interrupteur maitre (case UI "capture toutes les trames") */
+/* Radio de la derniere emission : l'ecran du mikroBUS dit sur quelle bande elle est passee. Ecrite
+ * sous s_mtx, lue sans verrou (un int). s_rx_radio et radio_last_rx_radio : plus haut. */
+static volatile int      s_tx_radio = 0;
+
+int radio_last_tx_radio(void) { return s_tx_radio; }
 
 /* Prend la main sur la radio pour autre chose que l'ecoute permanente. Sur la Super (S3), l'ecoute
  * permanente laisse la puce en RX entre deux fenetres pour ne rien perdre d'une rafale (rx_stream.h) :
@@ -62,6 +67,7 @@ void radio_init(void) {
 void radio_tx(const char *bits, int repeats) {
     if (!bits || !bits[0] || !s_mtx) return;
     radio_take();
+    s_tx_radio = cc1101_active_radio();
     cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);   /* rafale en UNE session TX */
     xSemaphoreGive(s_mtx);
 }
@@ -78,6 +84,7 @@ void radio_tx_device(const char *bits, int repeats, const tx_params_t *p) {
     if (p->te_us)    cc1101_set_tx_te(p->te_us);
     if (p->rpt >= 0) cc1101_set_tx_repeat_bit(p->rpt != 0);
     if (p->rmt >= 0) cc1101_set_tx_rmt(p->rmt != 0);
+    s_tx_radio = cc1101_active_radio();
     cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);
     if (p->freq_khz) cc1101_set_freq_khz(f0);
     if (p->te_us)    cc1101_set_tx_te(te0);
@@ -126,6 +133,7 @@ static int listen_confirmed_locked(uint32_t timeout_ms, char *buf, int max, bool
      * La double trame reste de rigueur pour l'ecoute permanente (telecommandes fantomes, #39) ;
      * ici la capture est explicite, une trame bien formee suffit (issue #1). */
     if (r < 0 && repli[0]) { strlcpy(buf, repli, (size_t)max); r = (int)strlen(buf); }
+    if (r >= 0) s_rx_radio = cc1101_active_radio();   /* l'apprentissage la montre aussi (shutters_on_rx) */
     return r;
 }
 
@@ -203,6 +211,7 @@ int radio_tx_ook_pulses(uint32_t freq_khz, const uint8_t *levels, const uint32_t
     ESP_LOGI(TAG, "emission OOK sur radio %d a %u kHz (%d impulsions)", idx, (unsigned)freq_khz, n);
     uint32_t back = cc1101_get_freq_khz();
     int r = cc1101_set_freq_khz(freq_khz);
+    s_tx_radio = idx;
     if (r == 0) r = cc1101_tx_ook_pulses(levels, us, n);
     /* retablit la porteuse de cette radio, quoi qu'il arrive. Un echec n'est plus avale : la radio
      * resterait a freq_khz alors que l'emission se disait reussie (revue de la PR #86). */

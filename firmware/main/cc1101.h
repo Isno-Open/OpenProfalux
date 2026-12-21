@@ -73,6 +73,12 @@ int8_t cc1101_get_rssi(void);
 /* Arrete l'ecoute continue de la Super (puce en IDLE). Sans effet si elle ne tourne pas, ou hors S3.
  * A appeler sous le mutex radio avant toute operation qui n'est pas l'ecoute permanente (radio.c). */
 void cc1101_rx_listen_stop(void);
+/* Niveau recu publie pour l'ecran (voir cc1101.c, s_level) : cc1101_rx_listen_bits releve le RSSI
+ * le plus fort de chaque fenetre d'ecoute, sur la puce qu'elle ecoute, tant que enable est vrai.
+ * cc1101_rx_level le lit SANS toucher a la puce ni au bus : sur de depuis n'importe quelle tache.
+ * Rend le numero de l'echantillon (0 = jamais ; il change a chaque fenetre) et son niveau en dBm. */
+void     cc1101_rx_level_enable(bool on);
+uint32_t cc1101_rx_level(int idx, int8_t *dbm);
 /* Ecoute permanente de TOUTES les radios de la carte (Super : 868 et 433), chacune sur sa bande avec
  * les decodeurs que le catalogue lui donne (rx_frames.h). Rend le nombre de bits de la premiere trame
  * decodee (>= cmp_bits de son decodeur), *radio = la radio qui l'a recue, *decoder = rx_decoder_t ;
