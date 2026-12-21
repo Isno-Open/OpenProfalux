@@ -871,6 +871,23 @@ static void do_stop(volet_t *v) {
     }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
 }
+/* Fin d'un ordre (shutters_cmd), rafales parties : l'ecoute permanente reprend, sauf si un STOP doit
+ * partir a l'heure. start_move la coupe pour que nos rafales ne l'attendent pas ; elle restait coupee
+ * jusqu'a la butee, soit toute la course (19 s), et pendant ce temps ni telecommande suivie ni niveau
+ * pour les courbes de l'ecran (trou constate sur la Super le 2026-12-21). Seul un mouvement vers une
+ * position INTERMEDIAIRE a un STOP chronometre (do_stop depuis tick_task) : une fenetre d'ecoute
+ * en cours le retarderait (RX_WINDOW_MS) et le volet s'arreterait trop loin. Il garde donc la pause.
+ * Sous LOCK. */
+static bool timed_stop_pending(void) {
+    for (int i = 0; i < s_nvolets; i++) {
+        const volet_t *w = &s_volets[i];
+        if (w->own_move && w->dir && w->target > 0 && w->target < 100) return true;
+    }
+    return false;
+}
+static void resume_listen_after_cmd(void) {
+    if (!timed_stop_pending()) radio_pause_rx(false);
+}
 /* Sync depuis une commande EXTERNE (vraie telecommande) : suit sans emettre.
  * Le moteur part vers la butee (target) ; l'arret intermediaire vient du STOP (freeze). */
 static void track_move(volet_t *v, int dir) {
@@ -1189,6 +1206,7 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         else if (value < v->position - 1) start_move(v, +1, value);   /* plus ouvert -> monter */
         else { v->target = value; v->dir = 0; }
     }
+    resume_listen_after_cmd();   /* rafales parties : l'ecoute reprend, sauf STOP chronometre en attente */
     publish_volet_state(v);
     UNLOCK();
     pub_flush();

@@ -5,6 +5,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "display_png.h"
 #include "display_view.h"
 #include "font5x7.h"
 #include "shutter_cmd.h"
@@ -53,6 +54,58 @@ static int count_color(const display_scene_t *sc, int x0, int x1, int y0, int y1
 static int cell_color(const display_view_t *v, int row, int col) {
     if (row < 0 || row >= v->rows) return -1;   /* ligne introuvable : un echec, pas un debordement */
     return v->split[row] > 0 && col >= v->split[row] ? v->color_right[row] : v->color[row];
+}
+
+
+/* ── Copie d'ecran : un PNG en memoire, relu par un decodeur minimal (blocs « stored » seulement) ── */
+typedef struct { uint8_t *buf; size_t len, cap; int calls; } membuf_t;
+static int mem_write(const uint8_t *b, size_t n, void *ctx) {
+    membuf_t *m = ctx;
+    if (m->len + n > m->cap) return 1;
+    memcpy(m->buf + m->len, b, n); m->len += n; m->calls++;
+    return 0;
+}
+static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static uint32_t ref_crc(const uint8_t *p, size_t n) {   /* CRC-32 de reference, bit a bit */
+    uint32_t c = 0xFFFFFFFFu;
+    while (n--) { c ^= *p++; for (int k = 0; k < 8; k++) c = c & 1 ? (c >> 1) ^ 0xEDB88320u : c >> 1; }
+    return c ^ 0xFFFFFFFFu;
+}
+/* Relit le PNG : signature, CRC de chaque bloc, IHDR, flux zlib (blocs stored, Adler-32). Rend les
+ * dimensions et les pixels RGB888 (sans octets de filtre) dans out, ou -1 sur le premier defaut. */
+static int png_decode(const uint8_t *png, size_t len, uint32_t *w, uint32_t *h, uint8_t *out, size_t out_cap) {
+    static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
+    if (len < 8 || memcmp(png, sig, 8)) return -1;
+    size_t at = 8, o = 0; int ended = 0, ihdr = 0;
+    static uint8_t z[2 * 1024 * 1024]; size_t zl = 0;
+    while (at + 12 <= len && !ended) {
+        uint32_t n = rd32(png + at);
+        if (at + 12 + n > len || rd32(png + at + 8 + n) != ref_crc(png + at + 4, n + 4)) return -1;
+        const uint8_t *t = png + at + 4, *d = t + 4;
+        if (!memcmp(t, "IHDR", 4)) { *w = rd32(d); *h = rd32(d + 4); if (d[8] != 8 || d[9] != 2) return -1; ihdr = 1; }
+        else if (!memcmp(t, "IDAT", 4)) { if (zl + n > sizeof z) return -1; memcpy(z + zl, d, n); zl += n; }
+        else if (!memcmp(t, "IEND", 4)) ended = 1;
+        at += 12 + n;
+    }
+    if (!ended || !ihdr || zl < 6 || (z[0] << 8 | z[1]) % 31) return -1;
+    size_t p = 2; int last = 0; uint32_t a = 1, b = 0;
+    size_t row = 1 + (size_t)*w * 3, inrow = 0;
+    while (!last) {
+        if (p + 5 > zl || (z[p] & 6) != 0) return -1;   /* BTYPE 00 : stored */
+        last = z[p] & 1;
+        uint16_t n = (uint16_t)(z[p + 1] | z[p + 2] << 8), nn = (uint16_t)(z[p + 3] | z[p + 4] << 8);
+        if ((uint16_t)~n != nn || p + 5 + n > zl) return -1;
+        for (size_t i = 0; i < n; i++) {
+            uint8_t v = z[p + 5 + i];
+            a = (a + v) % 65521; b = (b + a) % 65521;
+            if (inrow == 0) { if (v != 0) return -1; }   /* filtre 0 */
+            else { if (o >= out_cap) return -1; out[o++] = v; }
+            inrow = (inrow + 1) % row;
+        }
+        p += 5 + n;
+    }
+    if (p + 4 != zl || rd32(z + p) != (b << 16 | a) || o != (size_t)*w * *h * 3) return -1;
+    return 0;
 }
 
 /* Les radios de la Super, dans l'ordre de leur declaration : BOARD_RADIOS, RADIO_868 et RADIO_433
@@ -374,6 +427,17 @@ int main(void) {
     vs.shutter.move = DISPLAY_MOVE_STILL; vs.shutter.closed_pct = 0;
     display_scene_build(&vs, &ts, DISPLAY_SCREEN_SHUTTER, T_CMD, 100, 96, 96, &sc);
     CHECK(count_color(&sc, wr + 2, 95, wt, wb, green) == 0, "a l'arret : pas de fleche");
+    /* Un ordre « up » sur un volet suivi ferme (fermeture 100, comme /api/status) : la vue part de FERME,
+     * fleche vers le haut, puis l'ouverture suit la position suivie (cas reel de la Super, 2026-12-21) */
+    vs.shutter.closed_pct = 100; vs.shutter.move = DISPLAY_MOVE_OPENING;
+    display_scene_build(&vs, &ts, DISPLAY_SCREEN_SHUTTER, T_CMD, 100, 96, 96, &sc);
+    CHECK(strstr(sc.text.text[ROWS - 1], "FERME") && count_color(&sc, wr + 2, 95, wt, wb, green) > 0,
+          "volet suivi ferme qui monte : FERME et la fleche, pas une ouverture inventee");
+    vs.shutter.closed_pct = 92;
+    display_scene_build(&vs, &ts, DISPLAY_SCREEN_SHUTTER, T_CMD, 100, 96, 96, &sc);
+    CHECK(strstr(sc.text.text[ROWS - 1], "8% OUVERT") != NULL, "1,5 s de montee sur 19 s : 8% OUVERT (la capture monte-1)");
+    vs.shutter.move = DISPLAY_MOVE_STILL; vs.shutter.closed_pct = 0;
+    display_scene_build(&vs, &ts, DISPLAY_SCREEN_SHUTTER, T_CMD, 100, 96, 96, &sc);
     CHECK(count_color(&sc, wl, wr, wt, wb, slat) == 0 && strstr(sc.text.text[ROWS - 1], "100% OUVERT"), "ouvert : aucune lame, 100% OUVERT");
     vs.shutter.closed_pct = 100;
     display_scene_build(&vs, &ts, DISPLAY_SCREEN_SHUTTER, T_CMD, 100, 96, 96, &sc);
@@ -446,6 +510,50 @@ int main(void) {
     any = 0; for (size_t i = 0; i < sizeof band; i++) any |= band[i];
     CHECK(!any, "bande hors de l'ecran : noire, sans deborder");
 
+
+    /* ══ Copie d'ecran : le PNG de la vue rendue, point par point ══ */
+    {
+        /* L'image que display.c envoie au SSD1351 : les bandes de display_render_band, bout a bout */
+        static uint8_t fb[96 * 96 * 2];
+        display_state_t cs = connected();
+        cs.has_cmd = true; strcpy(cs.cmd_name, "Salon"); cs.shutter.radio = RADIO_868;
+        cs.shutter.closed_pct = 60; cs.shutter.move = DISPLAY_MOVE_OPENING; cs.shutter.origin = DISPLAY_ORIGIN_TX;
+        display_scene_build(&cs, &ts, DISPLAY_SCREEN_SHUTTER, T_CMD, 100, 96, 96, &sc);
+        for (int bnd = 0; bnd < ROWS; bnd++) display_render_band(&sc, bnd, fb + (size_t)bnd * 96 * DISPLAY_CELL_H * 2);
+        const int SC = 6;
+        static uint8_t png[2 * 1024 * 1024], rgb[576 * 576 * 3], work[2048];
+        membuf_t m = { png, 0, sizeof png, 0 };
+        CHECK(display_png_encode(fb, 96, 96, SC, work, sizeof work, mem_write, &m) == 0, "copie d'ecran encodee");
+        CHECK(m.len == display_png_size(96, 96, SC), "taille annoncee = taille ecrite (en-tete Content-Length juste)");
+        CHECK(m.calls > 1 && m.calls <= (int)(m.len / sizeof work) + 1, "encodage en flux : par tampons de travail pleins, jamais l'image entiere");
+        uint32_t pw = 0, ph = 0;
+        CHECK(png_decode(png, m.len, &pw, &ph, rgb, sizeof rgb) == 0, "PNG valide : signature, CRC des blocs, zlib stored, Adler-32");
+        CHECK(pw == (uint32_t)(96 * SC) && ph == (uint32_t)(96 * SC), "576 x 576 : agrandi six fois");
+        int bad = 0, colored = 0;
+        for (uint32_t y = 0; y < ph; y++)
+            for (uint32_t x = 0; x < pw; x++) {
+                const uint8_t *s565 = fb + ((size_t)(y / SC) * 96 + x / SC) * 2;
+                uint16_t v = (uint16_t)(s565[0] << 8 | s565[1]);
+                const uint8_t *q = rgb + ((size_t)y * pw + x) * 3;
+                uint8_t r = (uint8_t)((v >> 11) << 3 | (v >> 11) >> 2), g = (uint8_t)(((v >> 5) & 63) << 2 | ((v >> 5) & 63) >> 4),
+                        b = (uint8_t)((v & 31) << 3 | (v & 31) >> 2);
+                bad += q[0] != r || q[1] != g || q[2] != b;
+                colored += q[0] != q[2];
+            }
+        CHECK(bad == 0, "chaque point du PNG = le point du tampon envoye au SPI, au plus proche voisin");
+        CHECK(colored > 0, "l'image comparee n'est pas uniforme (la comparaison voit les couleurs)");
+        /* Ordre des octets : un point orange (rouge fort, bleu nul) le reste dans le PNG */
+        uint8_t one[2] = { 0xFD, 0x00 }, opng[256]; membuf_t om = { opng, 0, sizeof opng, 0 }; uint8_t ow[64];
+        display_png_encode(one, 1, 1, 1, ow, sizeof ow, mem_write, &om);
+        uint8_t px[3]; uint32_t w1, h1;
+        CHECK(png_decode(opng, om.len, &w1, &h1, px, sizeof px) == 0 && px[0] == 0xFF && px[1] == 0xA2 && px[2] == 0x00,
+              "RGB565 0xFD00 (poids fort en tete) : orange FF A2 00, pas d'octets inverses");
+        membuf_t full = { png, 0, 100, 0 };
+        CHECK(display_png_encode(fb, 96, 96, SC, work, sizeof work, mem_write, &full) != 0, "un envoi refuse arrete l'encodage");
+        CHECK(display_png_encode(fb, 96, 96, 0, work, sizeof work, mem_write, &m) == -1 && display_png_size(96, 96, 0) == 0,
+              "agrandissement nul : refuse");
+        CHECK(display_png_encode(fb, 96, 96, SC, work, DISPLAY_PNG_WORK_MIN - 1, mem_write, &m) == -1, "tampon de travail trop petit : refuse");
+    }
     printf("\n%s (%d echec%s)\n", failures ? "ECHEC" : "OK", failures, failures > 1 ? "s" : "");
     return failures ? 1 : 0;
 }

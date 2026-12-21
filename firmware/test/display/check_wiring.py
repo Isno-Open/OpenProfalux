@@ -252,7 +252,7 @@ for fn in ("void radio_tx(", "void radio_tx_device(", "int radio_tx_ook_pulses("
 
 # 4 quinquies. Un echec de hw_claim rend ce qu'il a pris (revue Codex de la PR #201)
 claim_src = body(disp, "static bool hw_claim(void)")
-for why, pat in (("tampon ou semaphore manquant", r"if \(!s_band \|\| !s_trans_done\) \{[^}]*hw_release\(false\); return false; \}"),
+for why, pat in (("tampon ou semaphore manquant", r"if \(!s_band \|\| !s_trans_done[^)]*\) \{[^}]*hw_release\(false\); return false; \}"),
                  ("bus SPI refuse", r"spi_bus_initialize\([^;]*\);\s*if \(e != ESP_OK\) \{[^}]*hw_release\(false\); return false; \}"),
                  ("liaison de l'ecran refusee", r"esp_lcd_new_panel_io_spi\([^;]*\);\s*if \(e != ESP_OK\) \{[^}]*s_io = NULL; hw_release\(true\); return false; \}")):
     if not re.search(pat, claim_src):
@@ -261,6 +261,52 @@ release = body(disp, "static void hw_release(bool bus)")
 for call in ("spi_bus_free(MIKROBUS_SPI_HOST)", "vSemaphoreDelete(s_trans_done)", "heap_caps_free(s_band)"):
     if call not in release:
         errors.append("hw_release ne libere plus " + call)
+
+# 4 sexies. Copie d'ecran (GET /api/display.png) : la scene AFFICHEE, redessinee par le code teste,
+# sous le verrou du rendu, dans un tampon de la requete, envoyee par l'encodeur PNG teste ; route
+# protegee comme le reste de l'API.
+cap = body(disp, "int display_capture_png(")
+for call, why in (("display_render_band(&s_scene,", "la scene affichee redessinee par display_render_band"),
+                  ("display_png_encode(fb, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_CAPTURE_SCALE,", "l'encodeur teste, aux dimensions declarees"),
+                  ("xSemaphoreTake(s_render_lock, portMAX_DELAY);", "le verrou du rendu"),
+                  ("return DISPLAY_CAPTURE_OFF;", "le refus sans ecran (404)")):
+    if call not in cap:
+        errors.append("display_capture_png ne passe plus par " + why)
+if not re.search(r"heap_caps_free\(work\);\s*heap_caps_free\(fb\);\s*return rc;", cap):
+    errors.append("display_capture_png ne libere plus le tampon de la requete a la fin (copie permanente ou fuite)")
+if cap.find("xSemaphoreGive(s_render_lock);") < cap.find("display_render_band(") or cap.find("display_png_encode(") < cap.find("xSemaphoreGive(s_render_lock);"):
+    errors.append("display_capture_png redessine hors du verrou du rendu, ou envoie le PNG en le tenant")
+if task.count("xSemaphoreTake(s_render_lock, portMAX_DELAY);") < 2 or "s_shown = ok;" not in task:
+    errors.append("la tache n'echantillonne plus, ne dessine plus sous le verrou du rendu, ou ne dit plus ce qui est affiche (s_shown)")
+lock_at = task.find("xSemaphoreTake(s_render_lock, portMAX_DELAY);   ")
+if not (task.find("traces_sample();") > task.find("xSemaphoreTake(s_render_lock")
+        and task.rfind("xSemaphoreTake(s_render_lock") < task.find("display_scene_build(") < task.find("draw_band(") < task.rfind("xSemaphoreGive(s_render_lock);")):
+    errors.append("la tache construit ou envoie la scene hors du verrou que la copie d'ecran prend")
+web_raw = (main / "web_ui.c").read_text(encoding="utf-8")   # code() vide les chaines : l'adresse se lit dans le source
+if not re.search(r'^    reg\(s, "/api/display\.png", HTTP_GET, h_display_png\);', web_raw, flags=re.M):
+    errors.append("/api/display.png n'est pas une route protegee (reg) : la copie d'ecran passerait sans mot de passe")
+hpng = body(web, "static esp_err_t h_display_png(")
+if "display_capture_png(display_png_chunk, r)" not in hpng or "case DISPLAY_CAPTURE_OFF:" not in hpng or "HTTPD_404_NOT_FOUND" not in hpng:
+    errors.append("h_display_png n'envoie plus la copie d'ecran, ou ne repond plus 404 sans ecran")
+
+# 4 septies. Les courbes se mesurent quelle que soit la vue : l'echantillon est pris avant le choix de
+# l'ecran, et l'ecoute reprend apres un ordre (sinon un trou de toute la course du volet, vu sur la
+# Super le 2026-12-21), sauf STOP chronometre en attente.
+if not 0 <= task.find("traces_sample();") < task.find("display_pick_screen("):
+    errors.append("l'echantillon des courbes depend de la vue affichee : il doit preceder le choix de l'ecran")
+cmd_body = body(shutters, "int shutters_cmd(")
+rl = cmd_body.find("resume_listen_after_cmd();")
+if rl < 0 or rl > cmd_body.rfind("UNLOCK();") or rl < cmd_body.rfind("start_move("):
+    errors.append("shutters_cmd ne reprend plus l'ecoute une fois ses rafales parties (resume_listen_after_cmd)")
+tsp = body(shutters, "static bool timed_stop_pending(")
+if "w->own_move && w->dir && w->target > 0 && w->target < 100" not in tsp:
+    errors.append("la pause de l'ecoute n'est plus reservee aux STOP chronometres (position intermediaire)")
+if "if (!timed_stop_pending()) radio_pause_rx(false);" not in body(shutters, "static void resume_listen_after_cmd("):
+    errors.append("resume_listen_after_cmd ne rend plus l'ecoute")
+# La vue du volet part de la position SUIVIE par le boitier : le meme champ que /api/status
+mot = body(shutters, "int shutters_motion(")
+if "(int)(v->position + 0.5f)" not in mot or not re.search(r'cJSON_AddNumberToObject\(o, "", \(int\)\(v->position \+ 0\.5f\)\)', shutters):
+    errors.append("la vue du volet ne lit plus la position suivie (v->position) que publie /api/status")
 
 # 5. Rien de l'ecran en dur : broches et reglages viennent de board_pins.h
 claim = body(disp, "static bool hw_claim(void)")
@@ -280,7 +326,7 @@ if "#if BOARD_HAS_MIKROBUS" not in disp:
     errors.append("display.c n'est pas garde par BOARD_HAS_MIKROBUS")
 
 # 6. Construit, et la declaration de l'ecran est passee a gen_board.py
-for f in ("display.c", "display_view.c", "font5x7.c"):
+for f in ("display.c", "display_view.c", "display_png.c", "font5x7.c"):
     if '"%s"' % f not in cmake:
         errors.append("%s n'est pas dans les sources du firmware" % f)
 if not re.search(r'gen_board\.py"[^)]*"\$\{DISPLAY_JSON\}"', cmake, flags=re.S):

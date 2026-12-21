@@ -65,6 +65,21 @@ L'écran s'atténue après une minute sans activité (ordre de volet, trame reç
 et s'éteint après dix, pour que la dalle ne garde pas la trace de l'image. Un ordre ou une trame le
 rallume.
 
+### Copie d'écran
+
+`GET /api/display.png` (protégé par le mot de passe de l'interface, comme toute l'API) renvoie ce
+que l'écran montre à cet instant : la scène affichée est redessinée par le même code
+(`display_render_band`), sous le verrou du rendu, dans un tampon alloué pour la requête et libéré
+après (18 Ko pour 96 x 96, aucune copie permanente). Le PNG est agrandi six fois au plus proche
+voisin (576 x 576, pixels nets) et encodé en flux par `display_png.c` (deflate « stored », non
+compressé : environ 1 Mo), sans jamais tenir l'image agrandie en mémoire. 404 sans écran (option
+coupée, carte sans mikroBUS), 503 tant que rien n'est affiché. Une dalle éteinte donne une image
+noire.
+
+```bash
+curl -s http://<boitier>/api/display.png -o ecran.png
+```
+
 ## Ce qui se vérifie ici
 
 Trois contrôles, chacun avec ses témoins de mutation dans `.github/workflows/firmware.yml`
@@ -85,7 +100,7 @@ Trois contrôles, chacun avec ses témoins de mutation dans `.github/workflows/f
 ```bash
 python3 gen_board_radios.py ../../../boards/isno-super.json board_radios.h   # radios de la Super, depuis sa declaration
 cc -std=gnu11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-   -I ../../main -I . main/test_main.c ../../main/display_view.c ../../main/font5x7.c -o display_host_test
+   -I ../../main -I . main/test_main.c ../../main/display_view.c ../../main/display_png.c ../../main/font5x7.c -o display_host_test
 ./display_host_test
 python3 check_gen.py
 python3 check_wiring.py

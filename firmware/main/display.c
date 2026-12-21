@@ -30,6 +30,7 @@
 #include <esp_timer.h>
 
 #include "cc1101.h"        /* cc1101_rx_level : niveau publie par l'ecoute, lu sans toucher a la puce */
+#include "display_png.h"
 #include "display_view.h"
 #include "radio.h"         /* radio_last_tx_radio */
 #include "shutters.h"      /* SH_ID_LEN, shutters_motion */
@@ -101,6 +102,13 @@ static volatile uint32_t s_shutter_ms;    /* dernier ordre, ou dernier instant o
  * bande qui n'a pas change ne repart pas sur le fil). */
 static display_traces_t s_traces;
 static display_scene_t s_scene;
+/* Copie d'ecran (display_capture_png) : elle redessine la scene AFFICHEE, avec le meme code
+ * (display_render_band), sous ce verrou que la tache tient pendant l'echantillon des courbes, la
+ * construction de la scene et son envoi. s_shown : la scene a ete envoyee en entier ; s_shown_power :
+ * l'etat de la dalle (eteinte, la copie est noire). */
+static SemaphoreHandle_t s_render_lock;
+static bool s_shown;
+static display_power_t s_shown_power = DISPLAY_POWER_OFF;
 static uint32_t s_band_hash[DISPLAY_BANDS];
 static bool s_band_known[DISPLAY_BANDS];
 
@@ -125,6 +133,7 @@ static esp_err_t cmd1(uint8_t c, uint8_t a) { return cmd(c, &a, 1); }
 static void hw_release(bool bus) {
     if (bus) spi_bus_free(MIKROBUS_SPI_HOST);
     if (s_trans_done) { vSemaphoreDelete(s_trans_done); s_trans_done = NULL; }
+    if (s_render_lock) { vSemaphoreDelete(s_render_lock); s_render_lock = NULL; }
     heap_caps_free(s_band);
     s_band = NULL;
 }
@@ -145,7 +154,8 @@ static bool hw_claim(void) {
 
     s_band = heap_caps_malloc((size_t)DISPLAY_WIDTH * DISPLAY_CELL_H * 2, MALLOC_CAP_DMA);
     s_trans_done = xSemaphoreCreateBinary();
-    if (!s_band || !s_trans_done) { ESP_LOGE(TAG, "memoire"); hw_release(false); return false; }
+    s_render_lock = xSemaphoreCreateMutex();
+    if (!s_band || !s_trans_done || !s_render_lock) { ESP_LOGE(TAG, "memoire"); hw_release(false); return false; }
     const spi_bus_config_t bus = {
         .sclk_io_num = DISPLAY_PIN_SCK,
         .mosi_io_num = DISPLAY_PIN_MOSI,
@@ -294,6 +304,9 @@ static void display_task(void *arg) {
     for (;;) {
         if (!s_enabled) {
             if (s_panel_up) {   /* option coupee : dalle eteinte, puis hors tension */
+                xSemaphoreTake(s_render_lock, portMAX_DELAY);
+                s_shown = false;
+                xSemaphoreGive(s_render_lock);
                 cmd(SSD1351_SLEEP_ON, NULL, 0);
                 gpio_set_level(DISPLAY_PIN_ENABLE, !DISPLAY_ENABLE_LEVEL);
                 s_panel_up = false;
@@ -315,7 +328,11 @@ static void display_task(void *arg) {
             last_net = st.net; strlcpy(last_ip, st.ip, sizeof last_ip);
             s_activity_ms = net_change_ms = now;
         }
-        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }
+        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) {
+            xSemaphoreTake(s_render_lock, portMAX_DELAY);   /* les courbes sont lues par la copie d'ecran */
+            last_sample_ms = now; traces_sample();
+            xSemaphoreGive(s_render_lock);
+        }
 
         display_pick_t pick = { .net = st.net, .has_cmd = st.has_cmd, .now_ms = now,
                                 .shutter_ms = s_shutter_ms, .net_change_ms = net_change_ms };
@@ -333,11 +350,13 @@ static void display_task(void *arg) {
         display_screen_t screen = display_pick_screen(&pick);
 
         display_power_t want = display_power(now, s_activity_ms);
+        xSemaphoreTake(s_render_lock, portMAX_DELAY);   /* la scene affichee, telle que la copie d'ecran la relit */
         if (want != DISPLAY_POWER_OFF
             && display_scene_build(&st, &s_traces, screen, time(NULL), (uint32_t)(esp_timer_get_time() / 1000000),
                                    DISPLAY_WIDTH, DISPLAY_HEIGHT, &s_scene) == 0) {
             bool ok = true;
             for (int b = 0; b < DISPLAY_BANDS && ok; b++) ok = draw_band(&s_scene, b);
+            s_shown = ok;
             if (!ok) { ESP_LOGW(TAG, "ecran : envoi interrompu, nouvel essai"); forget_bands(); }
             else if (!stack_logged) {   /* une fois : la pile reellement prise, pour regler DISPLAY_TASK_STACK */
                 stack_logged = true;
@@ -346,9 +365,39 @@ static void display_task(void *arg) {
             }
         }
         if (want != power) { apply_power(want); power = want; }
+        s_shown_power = power;
+        xSemaphoreGive(s_render_lock);
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(DISPLAY_TICK_MS));   /* un ordre ou une trame reveille la tache tout de suite */
     }
 }
+
+/* Copie d'ecran : voir display.h. Le tampon de l'image (DISPLAY_WIDTH x DISPLAY_HEIGHT en RGB565,
+ * 18 Ko pour la Click) n'existe que le temps de la requete : il n'y a pas de copie permanente de
+ * l'ecran (la RAM libre de la Super tourne autour de 61 Ko). Le verrou n'est tenu que pour redessiner
+ * la scene, pas pendant l'envoi : l'ecran continue de vivre pendant que le PNG part. */
+#define CAPTURE_WORK_LEN 2048   /* tampon d'envoi : une rangee agrandie (1729 octets en x6) par morceau */
+int display_capture_png(display_png_write_t write, void *ctx) {
+    if (!s_enabled || !s_task || !s_render_lock) return DISPLAY_CAPTURE_OFF;
+    const size_t fb_len = (size_t)DISPLAY_WIDTH * DISPLAY_HEIGHT * 2;
+    uint8_t *fb = heap_caps_malloc(fb_len, MALLOC_CAP_8BIT);
+    uint8_t *work = heap_caps_malloc(CAPTURE_WORK_LEN, MALLOC_CAP_8BIT);
+    if (!fb || !work) { heap_caps_free(fb); heap_caps_free(work); return DISPLAY_CAPTURE_NO_MEM; }
+    xSemaphoreTake(s_render_lock, portMAX_DELAY);
+    bool shown = s_shown;
+    if (shown && s_shown_power == DISPLAY_POWER_OFF) memset(fb, 0, fb_len);   /* dalle eteinte : noire */
+    else if (shown)   /* le meme code que l'envoi au SSD1351 (draw_band), bande apres bande */
+        for (int b = 0; b < DISPLAY_BANDS; b++) display_render_band(&s_scene, b, fb + (size_t)b * DISPLAY_WIDTH * DISPLAY_CELL_H * 2);
+    xSemaphoreGive(s_render_lock);
+    int rc = DISPLAY_CAPTURE_NOT_YET;
+    if (shown)
+        rc = display_png_encode(fb, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_CAPTURE_SCALE, work, CAPTURE_WORK_LEN, write, ctx) == 0
+             ? DISPLAY_CAPTURE_OK : DISPLAY_CAPTURE_SEND_FAILED;
+    heap_caps_free(work);
+    heap_caps_free(fb);
+    return rc;
+}
+
+size_t display_capture_size(void) { return display_png_size(DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_CAPTURE_SCALE); }
 
 void display_set_enabled(bool on) {
     s_enabled = on;
@@ -417,5 +466,7 @@ void display_set_enabled(bool on) { (void)on; }
 void display_note_command(const char *id, const char *cmd, int value) { (void)id; (void)cmd; (void)value; }
 void display_note_frame(const display_frame_t *f) { (void)f; }
 void display_note_remote(const char *id, display_action_t action) { (void)id; (void)action; }
+int display_capture_png(display_png_write_t write, void *ctx) { (void)write; (void)ctx; return DISPLAY_CAPTURE_OFF; }
+size_t display_capture_size(void) { return 0; }
 
 #endif

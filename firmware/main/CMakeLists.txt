@@ -133,6 +133,7 @@ idf_component_register(
         "cloud_grant.c"
         "display.c"
         "display_view.c"
+        "display_png.c"
         "font5x7.c"
     INCLUDE_DIRS "." "${BOARD_HDR_DIR}"
     EMBED_FILES
