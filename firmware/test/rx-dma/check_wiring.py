@@ -11,7 +11,8 @@ controle lit cc1101.c, commentaires retires, et exige :
   W3 le buffer alloue est celui que rx_dma.h decoupe (CAP_SYMBOLS symboles) ;
   W4 l'ecoute (cc1101_rx_listen_bits, branche DMA du S3) recoit en en_partial_rx dans ce buffer ;
   W5 aucun autre canal de reception n'est cree hors de cc1101_capture_init (la reprise apres une
-     emission et le changement de radio passent par elle).
+     emission et le changement de radio passent par elle) et de sec_capture_init (le canal sans DMA
+     de chaque radio secondaire, sur sa broche GDO0).
 Rend 1 au premier ecart.
 """
 import os
@@ -78,8 +79,9 @@ check(re.search(r"\.flags\.en_partial_rx\s*=\s*true", ping) is not None
       and re.search(r"rmt_receive\(\s*s_cap\s*,\s*s_capbuf\s*,\s*s_capbuf_sz\s*,", ping) is not None,
       "W4 l'ecoute recoit en en_partial_rx dans ce buffer")
 
-check(src.count("rmt_new_rx_channel(") == 1 and "rmt_new_rx_channel(" in init,
-      "W5 un seul canal de reception, cree par cc1101_capture_init")
+sec_init = body(src, "static int sec_capture_init(int r)")
+check(src.count("rmt_new_rx_channel(") == 1 + ("rmt_new_rx_channel(" in sec_init) and "rmt_new_rx_channel(" in init,
+      "W5 canaux de reception crees par cc1101_capture_init (radio active, DMA) et sec_capture_init (radios suivantes) seulement")
 
 print("ECHEC : %d controle(s)" % fails if fails else "OK")
 sys.exit(1 if fails else 0)

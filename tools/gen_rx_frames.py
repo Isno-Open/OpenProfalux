@@ -1,61 +1,128 @@
 #!/usr/bin/env python3
-"""Engendre rx_frames.h depuis le catalogue des protocoles (firmware/main/web/profiles.json).
+"""Engendre rx_frames.h depuis le catalogue des protocoles et la declaration de la carte.
 
-La capture DMA du S3 previent le firmware a chaque descripteur DMA plein (voir rx_dma.h). Un
-descripteur plus long que la plus courte trame a capter peut donc garder cette trame sans jamais la
-rendre, et la fenetre d'ecoute suivante la jette : c'est le defaut de la 0.2.22 sur la Super. La
-taille d'un descripteur se deduit donc de la trame la plus courte que le catalogue DECLARE, pas d'un
-nombre ecrit dans le C.
+    python3 tools/gen_rx_frames.py firmware/main/web/profiles.json boards/<carte>.json build/board/rx_frames.h
 
-Chaque profil qui se recoit par l'ecoute decoupee (les telecommandes KeeLoq aujourd'hui) declare
-`rx.frame_symbols` : le nombre de symboles RMT (un haut puis un bas) de sa trame. Ce script en prend
-le minimum et l'ecrit dans RX_FRAME_SYMBOLS_MIN. Il refuse un catalogue ou aucun profil ne le
-declare (la taille du descripteur ne se deduirait de rien), et une valeur qui n'est pas un entier
-strictement positif. Les bornes qui dependent du buffer (rx_dma.h) refusent ensuite a la
-compilation une trame trop courte pour etre decoupee.
+Le catalogue (profiles.json) dit, pour chaque profil recu par l'ecoute permanente, son decodeur
+(rx.decoder, nomme comme dans firmware/main/rx_decoders.c), sa bande et sa porteuse (freq_khz), et
+s'il la declare la forme de sa trame (rx.frame_symbols) et son reglage de demodulation
+(rx.datarate_baud, rx.bandwidth_khz). La carte dit quelle radio couvre quelle bande. D'ou :
 
-    python3 tools/gen_rx_frames.py firmware/main/web/profiles.json build/board/rx_frames.h
+  - RX_LISTEN_DECL_INIT : (radio, decodeur, porteuse) pour chaque profil recu dont la bande a une
+    radio sur la carte. Le firmware n'active un decodeur que si sa porteuse tombe dans la bande
+    passante d'ecoute de sa radio.
+  - RX_FRAME_SYMBOLS_MIN : la plus courte trame de la radio 0, dont la capture DMA se decoupe
+    (rx_dma.h). La radio 0 doit en declarer une.
+  - RX_LISTEN_TUNE_INIT : le reglage d'ecoute de chaque radio. Radio 0 : {0, 0, 0}, sa porteuse
+    reglee (profil radio de l'interface) et le reglage d'origine de la puce, comme avant. Radios
+    suivantes : centree entre les porteuses de sa bande, bande passante = leur ecart plus la plus
+    large declaree, debit = le plus eleve declare (0 = reglage d'origine), pour entendre TOUS les
+    protocoles de la bande a la fois.
+
+Il refuse : un profil recu sans decodeur ou avec une forme de trame invalide, une radio 0 sans forme
+de trame. Un nom de decodeur inconnu devient un RX_DEC_ que le compilateur refuse.
 """
 import json
+import re
 import sys
 
-# Cle du catalogue, dans le bloc `rx` d'un profil.
 FRAME_SYMBOLS_KEY = "frame_symbols"
+DECODER_KEY = "decoder"
 
 
-def shortest_frame(catalog):
-    """Rend (symboles, nom du profil) de la plus courte trame declaree ; leve ValueError sinon."""
+def positive_int(v):
+    return isinstance(v, int) and not isinstance(v, bool) and v > 0
+
+
+def shortest_frame(catalog, band=None):
+    """(symboles, nom) de la plus courte trame declaree, sur une bande ou toutes ; ValueError sinon."""
     declared = []
     for i, prof in enumerate(catalog.get("profils", [])):
         rx = prof.get("rx") or {}
-        if FRAME_SYMBOLS_KEY not in rx:
+        if FRAME_SYMBOLS_KEY not in rx or (band is not None and prof.get("band") != band):
             continue
         n = rx[FRAME_SYMBOLS_KEY]
         name = prof.get("nom", f"profil {i}")
-        # bool est un int en Python : on le refuse explicitement.
-        if isinstance(n, bool) or not isinstance(n, int) or n <= 0:
+        if not positive_int(n):
             raise ValueError(f"{name} : rx.{FRAME_SYMBOLS_KEY} doit etre un entier > 0 (lu {n!r})")
         declared.append((n, name))
     if not declared:
-        raise ValueError(f"aucun profil ne declare rx.{FRAME_SYMBOLS_KEY} : "
+        where = f"sur la bande {band}" if band else ""
+        raise ValueError(f"aucun profil ne declare rx.{FRAME_SYMBOLS_KEY} {where} : "
                          "la taille des descripteurs DMA de l'ecoute ne se deduirait de rien")
     return min(declared)
 
 
+def decoder_macro(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name):
+        raise ValueError(f"rx.{DECODER_KEY} invalide : {name!r}")
+    return "RX_DEC_" + name.upper().replace("-", "_")
+
+
+def listen_plan(catalog, board):
+    """Rend (decls, tunes, frame_min_r0). decls = [(radio, macro, khz, nom)], tunes = [(c, bw, dr)]."""
+    bands = [r.get("band") for r in board.get("radios", [])]
+    if not bands:
+        raise ValueError("la carte ne declare aucune radio")
+    decls, per_radio = [], {i: [] for i in range(len(bands))}
+    for i, prof in enumerate(catalog.get("profils", [])):
+        rx = prof.get("rx") or {}
+        name = prof.get("nom", f"profil {i}")
+        if DECODER_KEY not in rx:
+            if FRAME_SYMBOLS_KEY in rx:
+                raise ValueError(f"{name} : rx.{FRAME_SYMBOLS_KEY} sans rx.{DECODER_KEY}")
+            continue
+        band = prof.get("band")
+        if band not in bands:
+            continue   # cette carte n'a pas de radio sur cette bande
+        radio = bands.index(band)
+        khz = prof.get("freq_khz")
+        if not positive_int(khz):
+            raise ValueError(f"{name} : freq_khz absente ou invalide, la porteuse d'ecoute ne se deduit de rien")
+        decls.append((radio, decoder_macro(rx[DECODER_KEY]), khz, name))
+        per_radio[radio].append((khz, rx))
+    frame_min, frame_name = shortest_frame(catalog, bands[0])
+    tunes = [(0, 0, 0)]
+    for radio in range(1, len(bands)):
+        entries = per_radio[radio]
+        if not entries:
+            tunes.append((0, 0, 0))
+            continue
+        lo, hi = min(k for k, _ in entries), max(k for k, _ in entries)
+        bws = [rx["bandwidth_khz"] for _, rx in entries if positive_int(rx.get("bandwidth_khz"))]
+        drs = [rx["datarate_baud"] for _, rx in entries if positive_int(rx.get("datarate_baud"))]
+        width = (hi - lo) + (max(bws) if bws else 0)
+        tunes.append(((lo + hi) // 2, width, max(drs) if drs else 0))
+    return decls, tunes, (frame_min, frame_name)
+
+
 def main(argv):
-    if len(argv) != 3:
-        sys.exit(f"usage : {argv[0]} <profiles.json> <rx_frames.h>")
+    if len(argv) != 4:
+        sys.exit(f"usage : {argv[0]} <profiles.json> <carte.json> <rx_frames.h>")
     with open(argv[1], encoding="utf-8") as f:
         catalog = json.load(f)
+    with open(argv[2], encoding="utf-8") as f:
+        board = json.load(f)
     try:
-        n, name = shortest_frame(catalog)
+        decls, tunes, (n, name) = listen_plan(catalog, board)
     except ValueError as e:
         sys.exit(f"gen_rx_frames.py : {e}")
-    with open(argv[2], "w", encoding="utf-8") as f:
-        f.write("/* ENGENDRE par tools/gen_rx_frames.py depuis profiles.json : ne pas modifier. */\n")
-        f.write("#pragma once\n")
-        f.write(f"/* Plus courte trame que l'ecoute doit capter, en symboles RMT : {name}. */\n")
-        f.write(f"#define RX_FRAME_SYMBOLS_MIN {n}\n")
+    L = ["/* ENGENDRE par tools/gen_rx_frames.py depuis profiles.json et la carte : ne pas modifier. */",
+         "#pragma once",
+         f"/* Plus courte trame que la radio 0 (capture DMA) doit capter, en symboles RMT : {name}. */",
+         f"#define RX_FRAME_SYMBOLS_MIN {n}",
+         f"/* Radios de la carte, pour verifier l'accord avec board_pins.h (CC1101_COUNT). */",
+         f"#define RX_LISTEN_RADIOS {len(tunes)}",
+         "/* Ecoute permanente : (radio, decodeur, porteuse kHz) par profil recu. */",
+         f"#define RX_LISTEN_DECL_COUNT {len(decls)}",
+         "#define RX_LISTEN_DECL_INIT { \\"]
+    for radio, macro, khz, pname in decls:
+        L.append(f"    {{ {radio}, {macro}, {khz} }},   /* {pname} */ \\")
+    L.append("}")
+    L.append("/* Reglage d'ecoute par radio : (centre kHz, bande passante kHz, debit baud) ; 0 = d'origine. */")
+    L.append("#define RX_LISTEN_TUNE_INIT { " + ", ".join(f"{{ {c}, {b}, {d} }}" for c, b, d in tunes) + " }")
+    with open(argv[3], "w", encoding="utf-8") as f:
+        f.write("\n".join(L) + "\n")
 
 
 if __name__ == "__main__":

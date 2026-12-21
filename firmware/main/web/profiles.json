@@ -21,13 +21,14 @@
     "rx.datarate_baud":    { "statut": "valide" },
     "rx.bandwidth_khz":    { "statut": "valide" },
     "rx.frame_symbols":    { "statut": "structure" },
+    "rx.decoder":          { "statut": "structure" },
     "tx.repeats":          { "statut": "valide" },
     "tx.gap_us":           { "statut": "valide" },
     "tx.te_us":            { "statut": "valide" },
     "tx.repeat_bit":       { "statut": "valide" },
     "tx.frame_bits":       { "statut": "valide" },
     "tx.rmt":              { "statut": "implementation" },
-    "_note": "Structure PAR TRAIT (alignee sur pyramid-detect.js : params[k].statut, params[k].detecte). La detection ne filtre que statut=='certain'. certain = spec marque (modulation, band, code, mecanisme). valide = empirique grave en defaut profil (CAME 3800/135 n=1). releve = mesure sur trame reelle, vit dans la fiche appareil (ex. freq calee ; freq_khz est 'valide' en defaut ET surcharge 'releve' par appareil). implementation = choix firmware (RMT). structure = forme de trame du protocole, lue par la construction du firmware (rx.frame_symbols, tools/gen_rx_frames.py), jamais un filtre de detection. intention = DECLARE mais PAS CABLE (le code ne lit rien : rx, encoder, short/long ; cible E4, et E6 pour batir vraiment l'encodeur). detecte = observable d'une capture. A reconcilier avec le params non committe de Max, sa version fait foi."
+    "_note": "Structure PAR TRAIT (alignee sur pyramid-detect.js : params[k].statut, params[k].detecte). La detection ne filtre que statut=='certain'. certain = spec marque (modulation, band, code, mecanisme). valide = empirique grave en defaut profil (CAME 3800/135 n=1). releve = mesure sur trame reelle, vit dans la fiche appareil (ex. freq calee ; freq_khz est 'valide' en defaut ET surcharge 'releve' par appareil). implementation = choix firmware (RMT). structure = forme de trame du protocole, lue par la construction du firmware (rx.frame_symbols, rx.decoder : le decodeur de l'ecoute permanente, nomme comme dans firmware/main/rx_decoders.c ; tools/gen_rx_frames.py), jamais un filtre de detection. intention = DECLARE mais PAS CABLE (le code ne lit rien : rx, encoder, short/long ; cible E4, et E6 pour batir vraiment l'encodeur). detecte = observable d'une capture. A reconcilier avec le params non committe de Max, sa version fait foi."
   },
   "types": {
     "volet":   { "label": "Volet",   "code": 0, "icon": "shutter", "positional": true, "dpad": { "up": "Montée", "stop": "Stop", "down": "Descente" },
@@ -47,7 +48,7 @@
       "mecanisme": "rejeu", "modulation": "OOK", "code": "fixe", "band": "433",
       "flow": "rejeu",
       "freq_khz": 433920,
-      "rx": { "datarate_baud": 3800, "bandwidth_khz": 135 },
+      "rx": { "datarate_baud": 3800, "bandwidth_khz": 135, "decoder": "came-top432" },
       "tx": { "encoder": "came-top432", "short_us": 320, "long_us": 640, "repeats": 8, "gap_us": 11500 },
       "note": "AUJOURD'HUI = rejeu BRUT de la capture (shutters.c:480), code fixe OOK. rx (3800/135), tx.encoder (came-top432), short_us/long_us (320/640) sont DECLARES mais CABLES NULLE PART (grep vide dans firmware/main) : le code ne les lit pas. Cabler rx dans la capture = E4. Batir VRAIMENT l'encodeur (decoder la capture en code puis re-synthetiser une trame propre 320/640) = E6, decision de fond (robuste, rend le datarate quasi caduc) vs rejeu brut (fragile, la regression de Pascal). repeats/gap_us = rejeu, cables. freq_khz top-level (le deploye le met dans tx, legacy)."
     },
@@ -57,7 +58,7 @@
       "mecanisme": "cloner", "modulation": "OOK", "code": "roulant", "band": "868",
       "flow": "learn",
       "freq_khz": 868425,
-      "rx": { "frame_symbols": 78 },
+      "rx": { "decoder": "keeloq", "frame_symbols": 78 },
       "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
       "note": "Generation KeeLoq depuis l'identite APPRISE de la telecommande d'origine. Pas de reglage rx de capture (datarate, bande passante) : on ne capture pas pour piloter, code roulant. Le bloc rx ne porte que frame_symbols, la forme de la trame que l'ecoute recoit."
     },
@@ -67,7 +68,7 @@
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "868",
       "flow": "enrol-pfx",
       "freq_khz": 868425,
-      "rx": { "frame_symbols": 78 },
+      "rx": { "decoder": "keeloq", "frame_symbols": 78 },
       "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
       "note": "Genere une identite virtuelle 0x067 neuve. te_us=400 nominal HCS300. repeat_bit=true = defaut famille KeeLoq (INVERSE l'usine, ne touche QUE les nouveaux enrolements). rmt=true = implementation."
     },
@@ -77,7 +78,7 @@
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "868",
       "flow": "enrol-pfx",
       "freq_khz": 868330,
-      "rx": { "frame_symbols": 78 },
+      "rx": { "decoder": "keeloq", "frame_symbols": 78 },
       "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
       "note": "Famille KeeLoq basse, PHY commune Profalux, porteuse 868,330 (confirmee terrain par Olivier via 'Caler sur ma telecommande'). Coexiste avec Profalux (868,425) sur la radio 868 -> d'ou la freq PAR APPAREIL."
     },
@@ -87,7 +88,7 @@
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "868",
       "flow": "enrol-pfx",
       "freq_khz": 868330,
-      "rx": { "frame_symbols": 78 },
+      "rx": { "decoder": "keeloq", "frame_symbols": 78 },
       "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
       "note": "Ligne Profalux solaire (famille KeeLoq). Porteuse 868,330 mesuree terrain par Olivier (= Eveno a n=1, deux marques distinctes, surchargeable par appareil). Guidage specifique a l'enrolement : position de reference AVANT, geste haut/bas/haut, delai (voir #35 compat). repeat_bit recommande."
     },
@@ -97,6 +98,7 @@
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "433",
       "flow": "create-somfy", "endpoint": "/api/somfy/create",
       "freq_khz": 433420,
+      "rx": { "decoder": "somfy-rts" },
       "tx": { "frame_bits": 56 },
       "note": "Generation RTS (adresse 24 bits + code roulant). freq 433,42 DISTINCTE du CAME 433,92 (meme band 433, porteuse differente). frame_bits 56/80 PAR VOLET (semantique : le 80 ajoute une extension). Le timing sync Somfy (hw_sync 2560, sw_sync 4850, symbol 1280, first x2 / repeat x7) est une CONSTANTE de protocole, source unique dans somfy_rts.h, PAS dupliquee ici."
     }

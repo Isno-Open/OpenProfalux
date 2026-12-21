@@ -15,6 +15,14 @@ void rx_stream_overrun(rx_stream_t *s) {
 
 int rx_stream_event(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t off, size_t num,
                     bool is_last, char *out, int max_bits, int *te) {
+    const rx_stream_decoders_t keeloq = { { rx_decoder(RX_DEC_KEELOQ) }, 1 };
+    int which = 0;
+    return rx_stream_event_decs(s, ring, work, off, num, is_last, &keeloq, &which, out, max_bits, te);
+}
+
+int rx_stream_event_decs(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t off, size_t num,
+                         bool is_last, const rx_stream_decoders_t *decs, int *which,
+                         char *out, int max_bits, int *te) {
     /* Un evenement commence la ou le precedent finit. Sinon, un evenement a ete perdu sans etre
      * signale : ce qui precede n'est plus sur, on repart de celui-ci. Seules comptent les positions
      * modulo l'anneau et l'ecart consumed..head : head peut donc reculer d'un tour sans dommage. */
@@ -37,12 +45,18 @@ int rx_stream_event(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t
         size_t first = n < s->cap - at ? n : s->cap - at;
         memcpy(work, ring + at, first * sizeof *work);
         if (n > first) memcpy(work + first, ring, (n - first) * sizeof *work);
-        size_t keep = n;
-        r = keeloq_decode_tail(work, n, out, max_bits, te, is_last, &keep);
-        /* Trame rendue : ses repetitions completes sont consommees ; une repetition encore en cours
-         * de reception (keep < n) est gardee pour le decodage suivant. */
-        if (r >= 64) { s->consumed = from + keep; s->frames++; }
-        else if (r >= 1) s->partials++;
+        int partial = 0;   /* meilleure partielle lue, pour le diagnostic */
+        bool found = false;
+        for (int d = 0; d < decs->n && !found; d++) {
+            const rx_decoder_desc_t *dec = decs->dec[d];
+            size_t keep = n;
+            int rd = dec->decode(work, n, out, max_bits, te, is_last, &keep);
+            /* Trame rendue : ses symboles sont consommes ; ce qui la suit, ou une trame encore en
+             * cours de reception (keep < n), est garde pour le decodage suivant. */
+            if (rd >= dec->cmp_bits) { s->consumed = from + keep; s->frames++; *which = d; r = rd; found = true; }
+            else if (rd > partial) partial = rd;
+        }
+        if (!found && partial >= 1) { s->partials++; r = partial; }
     }
     if (is_last) { s->head = 0; s->consumed = 0; }   /* re-armement : l'anneau repart de 0 */
     return r;

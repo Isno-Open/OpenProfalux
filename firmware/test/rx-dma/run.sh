@@ -20,7 +20,7 @@ dmax="$(sed -n 's/^#define DMA_DESCRIPTOR_BUFFER_MAX_SIZE *(\([0-9]*\)).*/\1/p' 
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-python3 "$root/tools/gen_rx_frames.py" "$root/firmware/main/web/profiles.json" "$work/rx_frames.h"
+python3 "$root/tools/gen_rx_frames.py" "$root/firmware/main/web/profiles.json" "$root/boards/isno-super.json" "$work/rx_frames.h"
 cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g \
    -DDMA_DESCRIPTOR_BUFFER_MAX_SIZE="$dmax" -I "$root/firmware/main" -I "$work" \
    "$here/main/test_main.c" -o "$work/rx_dma_host_test"

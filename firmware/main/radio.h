@@ -20,6 +20,13 @@ typedef void (*radio_frame_cb_t)(const char *bits, uint32_t serial, uint8_t butt
 
 void radio_init(void);                 /* cree le mutex (idempotent) */
 void radio_start(radio_frame_cb_t cb); /* demarre la tache RX (en veille tant que listening OFF) */
+/* Trame confirmee d'un protocole autre que KeeLoq (Somfy RTS, CAME : rx_decoders.h), recue par
+ * l'ecoute permanente. bits : la trame telle que son decodeur la rend ; series : numero de l'appui
+ * (change a chaque nouvel appui, utile a un code fixe). */
+typedef void (*radio_proto_cb_t)(int radio, int decoder, const char *bits, int8_t rssi, uint32_t series);
+void radio_set_proto_cb(radio_proto_cb_t cb);
+/* Radio (index de la carte) de la derniere trame confirmee par l'ecoute permanente. */
+int radio_last_rx_radio(void);
 void radio_tx(const char *bits, int repeats);   /* rejoue une trame `repeats` fois en UNE rafale TX (mutex-garde) */
 /* Parametres d'emission d'UN appareil (etage 2 de la pyramide, issue #111) : la porteuse, le TE, et
  * les deux options bit de repetition / RMT, PAR APPAREIL et non plus en global. Deux marques sur la

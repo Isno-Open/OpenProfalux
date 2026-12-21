@@ -23,7 +23,7 @@ PY
 }
 fresh() {   # une copie neuve de ce que run.sh lit
   rm -rf "$work/r"; mkdir -p "$work/r/firmware" "$work/r/tools"
-  cp -r "$root/firmware/main" "$work/r/firmware/main"; cp "$root/tools/gen_rx_frames.py" "$work/r/tools/"
+  cp -r "$root/firmware/main" "$work/r/firmware/main"; cp "$root/tools/gen_rx_frames.py" "$work/r/tools/"; cp -r "$root/boards" "$work/r/boards"
 }
 bench() { "$here/run.sh" "$work/r" >/dev/null 2>&1; }
 expect_fail() {
@@ -35,7 +35,7 @@ fresh
 if ! bench; then echo "FAIL : le banc echoue deja sur la copie non mutee"; exit 1; fi
 
 # Regle #39 : une trame rendue doit consommer ses symboles, sinon une meme emission se confirme seule.
-fresh; mutate "$m/rx_stream.c" "        if (r >= 64) { s->consumed = from + keep; s->frames++; }" "        if (r >= 64) { (void)keep; s->frames++; }"
+fresh; mutate "$m/rx_stream.c" "            if (rd >= dec->cmp_bits) { s->consumed = from + keep; s->frames++; *which = d; r = rd; found = true; }" "            if (rd >= dec->cmp_bits) { (void)keep; s->frames++; *which = d; r = rd; found = true; }"
 expect_fail "trame rendue sans consommer ses symboles (une emission se confirme seule)"
 fresh; mutate "$m/keeloq_decode.c" "        if (!final && ran_out) { if (keep_from) *keep_from = s_ed_src[i]; continue; }" "        if (!final && ran_out && keep_from) *keep_from = s_ed_src[i];"
 expect_fail "repetition en cours comptee dans la trame, et gardee (meme emission deux fois)"
@@ -53,7 +53,7 @@ fresh; mutate "$m/cc1101.c" "        rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_
 expect_fail "armement sans la profondeur de file"
 
 # La repetition en cours de reception doit etre gardee, sinon un appui de deux trames se perd.
-fresh; mutate "$m/rx_stream.c" "        if (r >= 64) { s->consumed = from + keep; s->frames++; }" "        if (r >= 64) { s->consumed = s->head; (void)keep; s->frames++; }"
+fresh; mutate "$m/rx_stream.c" "            if (rd >= dec->cmp_bits) { s->consumed = from + keep; s->frames++; *which = d; r = rd; found = true; }" "            if (rd >= dec->cmp_bits) { s->consumed = s->head; (void)keep; s->frames++; *which = d; r = rd; found = true; }"
 expect_fail "trame rendue qui consomme aussi la repetition suivante, deja entamee"
 
 # Un evenement qui ne suit pas le precedent (perte non signalee) : on repart de lui.
@@ -61,7 +61,7 @@ fresh; mutate "$m/rx_stream.c" "    if (start != s->head) { s->consumed = start;
 expect_fail "evenement non contigu decode avec ce qui precede (perte non signalee)"
 
 # Ecoute re-armee a chaque fenetre (le defaut constate sur la carte).
-fresh; mutate "$m/cc1101.c" "    if (!s_live || s_live_stale) {" "    if (true) {"
+fresh; mutate "$m/cc1101.c" "    if (!s_live || s_live_all || s_live_stale) {" "    if (true) {"
 expect_fail "ecoute re-armee a chaque fenetre"
 fresh; mutate "$m/cc1101.c" "    /* Pas de SIDLE : la puce reste en RX, la fenetre suivante continue le meme flux. */
     return r;" "    strobe(CC_SIDLE);
@@ -82,6 +82,21 @@ fresh; mutate "$m/cc1101.c" "    cc1101_rx_listen_stop();
     cc1101_write_reg(0x02, 0x0D);" "    gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT);
     cc1101_write_reg(0x02, 0x0D);"
 expect_fail "armement qui met GDO0 en entree avant ses ecritures, sans arreter l'ecoute"
+
+# Plusieurs radios : une operation arrete l'ecoute des DEUX, et #39 tient sur chaque radio.
+fresh; mutate "$m/cc1101.c" "            s_active = r;
+            strobe(CC_SIDLE);
+            listen_tune_restore(r);" "            s_active = r;
+            listen_tune_restore(r);"
+expect_fail "arret de l'ecoute qui laisse la radio 433 en RX"
+fresh; mutate "$m/cc1101.c" "    s_live = true; s_live_all = true;
+    return 0;" "    s_live_all = true;
+    return 0;"
+expect_fail "ecoute de toutes les radios jamais dite armee (re-armee a chaque fenetre)"
+fresh; mutate "$m/radio.c" "        rx_confirm_t *c = frame ? &s_conf[radio][dec] : NULL;" "        rx_confirm_t *c = frame ? &s_conf[0][dec] : NULL;"
+expect_fail "confirmation partagee entre radios (une trame 433 confirmerait une 868)"
+fresh; mutate "$m/cc1101.c" "                                         &s_listen_decs[k], &which, out_bits, max_bits, NULL);" "                                         &s_listen_decs[0], &which, out_bits, max_bits, NULL);"
+expect_fail "flux 433 decode avec les decodeurs de la radio 868"
 
 # Les autres operations doivent arreter l'ecoute continue avant de toucher la puce.
 fresh; mutate "$m/radio.c" "    xSemaphoreTake(s_mtx, portMAX_DELAY);

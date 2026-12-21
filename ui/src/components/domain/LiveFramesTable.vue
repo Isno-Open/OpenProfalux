@@ -7,7 +7,7 @@ import { state, toast } from '../../store';
 import { navigate } from '../../router';
 import api from '../../api/index';
 import type { RfFrame } from '../../api/types';
-import { COMMAND, EXISTING_DEVICE, MOVE_COMMANDS, SECTION, TAB, TONE, type MoveCommand } from '../../domain';
+import { COMMAND, EXISTING_DEVICE, MOVE_COMMANDS, RX_DECODER, RX_DECODER_LABEL, SECTION, TAB, TONE, type MoveCommand } from '../../domain';
 import OpTable, { type Column } from '#isno-ui/components/OpTable.vue';
 import OpBadge from '#isno-ui/components/OpBadge.vue';
 
@@ -27,12 +27,23 @@ async function loadMore(fromStart: boolean): Promise<void> {
 }
 let timer: ReturnType<typeof setInterval> | undefined;
 onMounted(() => {
+  api.radios().then(rs => { const b: string[] = []; for (const r of rs) b[r.idx] = r.band; bands.value = b; }).catch(() => {});
   loadMore(true);
   timer = setInterval(() => { if (!document.hidden && frames.value.length <= PAGE) loadMore(true); }, REFRESH_MS);
 });
 onUnmounted(() => clearInterval(timer));
 defineExpose({ reload: () => loadMore(true) });
 
+/* Une trame sans « proto » vient d'un firmware d'avant l'ecoute 433 : c'est du KeeLoq. Seul le KeeLoq se
+   rejoue et se rattache a une telecommande apprise ou a un volet (un serial Somfy ou CAME n'en est pas un). */
+const isKeeloq = (f: RfFrame): boolean => (f.proto ?? RX_DECODER.keeloq) === RX_DECODER.keeloq;
+const protoLabel = (f: RfFrame): string => RX_DECODER_LABEL[f.proto ?? RX_DECODER.keeloq] ?? f.proto ?? '';
+/* La bande de la radio qui a recu la trame, lue une fois dans /api/radios (la carte la declare). */
+const bands = ref<string[]>([]);
+const radioLabel = (f: RfFrame): string => {
+  const band = bands.value[f.radio ?? 0];
+  return band ? `reçue par la radio ${band} MHz` : `reçue par la radio ${f.radio ?? 0}`;
+};
 const devices = () => state.status?.volets ?? [];
 const deviceOf = (serial: string): string => devices().find(d => d.serials.includes(serial))?.id ?? '';
 const nameOf = (serial: string): string => state.status?.remotes[serial] || deviceOf(serial);
@@ -52,7 +63,7 @@ async function replay(f: RfFrame): Promise<void> {
 }
 const openDevice = (serial: string): void => navigate(`${TAB.remotes}/${SECTION.learn}/${EXISTING_DEVICE}/${encodeURIComponent(deviceOf(serial))}`);
 const COLUMNS: Column[] = [
-  { key: 't', label: 'Heure', mono: true }, { key: 'serial', label: 'Télécommande' }, { key: 'button', label: 'Bouton' },
+  { key: 't', label: 'Heure', mono: true }, { key: 'proto', label: 'Protocole' }, { key: 'serial', label: 'Télécommande' }, { key: 'button', label: 'Bouton' },
   { key: 'hop', label: 'Hopping', mono: true }, { key: 'rssi', label: 'RSSI', mono: true, right: true }, { key: 'replay', label: '' },
 ];
 </script>
@@ -60,15 +71,17 @@ const COLUMNS: Column[] = [
 <template>
   <OpTable :columns="COLUMNS" :rows="frames" :row-key="(f, i) => f.hop ?? i" height="380px" empty="Aucune trame captée." @bottom="loadMore(false)">
     <template #cell-t="{ row }">{{ time(row.t) }}</template>
+    <template #cell-proto="{ row }"><span :title="radioLabel(row)">{{ protoLabel(row) }}</span></template>
     <template #cell-serial="{ row }">
-      <button v-if="deviceOf(row.serial)" type="button" class="link" :title="`${row.serial} : paramétrer ${deviceOf(row.serial)}`"
+      <code v-if="!isKeeloq(row)" class="m" :title="radioLabel(row)">{{ row.serial }}</code>
+      <button v-else-if="deviceOf(row.serial)" type="button" class="link" :title="`${row.serial} : paramétrer ${deviceOf(row.serial)}`"
               @click="openDevice(row.serial)">{{ nameOf(row.serial) }}</button>
       <span v-else-if="nameOf(row.serial)" :title="row.serial">{{ nameOf(row.serial) }}</span>
       <code v-else class="m" title="télécommande non nommée">{{ row.serial }}</code></template>
-    <template #cell-button="{ row }"><OpBadge :tone="buttonLabel(row.serial, row.button) ? TONE.accent : TONE.neutral">{{ buttonLabel(row.serial, row.button) || `0x${row.button}` }}</OpBadge></template>
+    <template #cell-button="{ row }"><OpBadge :tone="isKeeloq(row) && buttonLabel(row.serial, row.button) ? TONE.accent : TONE.neutral">{{ (isKeeloq(row) && buttonLabel(row.serial, row.button)) || `0x${row.button}` }}</OpBadge></template>
     <template #cell-hop="{ row }">0x{{ row.hop }}</template>
     <template #cell-rssi="{ row }">{{ row.rssi }} dBm</template>
-    <template #cell-replay="{ row }"><button type="button" class="replay" title="Rejouer cette trame" aria-label="Rejouer cette trame" @click="replay(row)">▶</button></template>
+    <template #cell-replay="{ row }"><button v-if="isKeeloq(row)" type="button" class="replay" title="Rejouer cette trame" aria-label="Rejouer cette trame" @click="replay(row)">▶</button></template>
   </OpTable>
   <p class="hint">{{ total ? `${Math.min(frames.length, total)} / ${total} trames${frames.length < total ? ' · descends pour charger la suite' : ''}` : '' }}</p>
 </template>

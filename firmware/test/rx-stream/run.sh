@@ -18,13 +18,16 @@ dmax="$(sed -n 's/^#define DMA_DESCRIPTOR_BUFFER_MAX_SIZE *(\([0-9]*\)).*/\1/p' 
 # Forme de la trame KeeLoq, lue la ou le firmware la declare (hardware_config.h ne se compile pas sur PC).
 define() { sed -n "s/^#define $1 *\([0-9]*\).*/\1/p" "$main/hardware_config.h"; }
 pre="$(define PROFALUX_PREAMBLE_ELEMENTS)"; hdr_us="$(define PROFALUX_HEADER_US)"
+# Memoire d'un canal RMT du S3 (la radio 433 en prend un bloc, sans DMA) : soc_caps.h de l'IDF.
+memw="$(sed -n 's/^#define SOC_RMT_MEM_WORDS_PER_CHANNEL *\([0-9]*\).*/\1/p' "$IDF_PATH/components/soc/esp32s3/include/soc/soc_caps.h")"
+[ -n "$memw" ] || { echo "SOC_RMT_MEM_WORDS_PER_CHANNEL introuvable : banc a mettre a jour"; exit 1; }
 [ -n "$pre" ] && [ -n "$hdr_us" ] || { echo "forme de trame introuvable dans hardware_config.h : banc a mettre a jour"; exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-python3 "$root/tools/gen_rx_frames.py" "$main/web/profiles.json" "$work/rx_frames.h"
+python3 "$root/tools/gen_rx_frames.py" "$main/web/profiles.json" "$root/boards/isno-super.json" "$work/rx_frames.h"
 cc -std=gnu11 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g \
-   -DDMA_DESCRIPTOR_BUFFER_MAX_SIZE="$dmax" -DSIM_PREAMBLE_ELEMENTS="$pre" -DSIM_HEADER_US="$hdr_us" \
-   -I "$main" -I "$work" "$here/main/test_main.c" "$main/rx_stream.c" "$main/keeloq_decode.c" "$main/rx_confirm.c" \
+   -DDMA_DESCRIPTOR_BUFFER_MAX_SIZE="$dmax" -DSIM_PREAMBLE_ELEMENTS="$pre" -DSIM_HEADER_US="$hdr_us" -DSIM_RMT_MEM_WORDS="$memw" \
+   -I "$main" -I "$work" "$here/main/test_main.c" "$main/rx_stream.c" "$main/keeloq_decode.c" "$main/rx_confirm.c" "$main/rx_decoders.c" "$main/somfy_rts.c" "$main/came_frame.c" \
    -o "$work/rx_stream_host_test"
 "$work/rx_stream_host_test"
 python3 "$here/check_wiring.py" "$main"

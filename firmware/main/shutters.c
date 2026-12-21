@@ -37,6 +37,7 @@
 #include "cJSON.h"
 #include "cc1101.h"
 #include "radio.h"
+#include "rx_decoders.h"
 #include "somfy_tx.h"
 #include "hardware_config.h"
 #include "mqtt_bridge.h"
@@ -56,7 +57,9 @@ static const char *TAG = "shutters";
 #define SH_HOPS_MIN   32   /* plancher : de quoi reconnaitre une telecommande meme a court de RAM */
 
 /* volet_t et remote_t : definis dans cfg_model.h (modele persistant + serialisation). */
-typedef struct { uint32_t t; char serial[SH_SERIAL_LEN]; uint8_t button; uint32_t hop; int8_t rssi; } rfrec_t;
+/* proto : decodeur qui a lu la trame (rx_decoder_t, 0 = KeeLoq) ; radio : index de la radio de la
+ * carte. Seules les trames KeeLoq se rejouent, s'adoptent et nourrissent les telecommandes. */
+typedef struct { uint32_t t; char serial[SH_SERIAL_LEN]; uint8_t button; uint32_t hop; int8_t rssi; uint8_t proto, radio; } rfrec_t;
 /* LEGER (pas de bits stockes) : les 66 bits sont RECONSTRUITS a la demande depuis serial+bouton+hop
  * (build_frame_bits) pour le rejeu et l'adoption -> permet un ring de 1000 sans exploser la RAM. */
 
@@ -414,7 +417,7 @@ static void build_frame_bits(char *out, uint32_t serial, uint8_t button, uint32_
 
 /* Persistance BORNEE du ring RF en NVS : on ne stocke que les METADONNEES {serial,bouton,hop,t,rssi}
  * (16 o/trame) et on RECONSTRUIT les bits au boot -> les trames restent REJOUABLES apres reboot/flash. */
-typedef struct { uint32_t serial, hop, t; uint8_t button; int8_t rssi; uint16_t _pad; } ringrec_t;
+typedef struct { uint32_t serial, hop, t; uint8_t button; int8_t rssi; uint8_t proto, radio; } ringrec_t;   /* proto/radio : l'ancien bourrage (0, 0 = KeeLoq, radio 0) */
 #define RING_FILE "/spiffs/rfring.bin"
 /* Conversion par blocs de RING_CHUNK, meme format de fichier qu'avant (int head, puis
  * s_rf_n enregistrements) : un tampon du ring entier immobilisait 16 Ko de RAM pour
@@ -429,11 +432,12 @@ static void spiffs_mount(void) {   /* la NVS (16 Ko) ne tient pas le ring 300 ->
 }
 /* Le (serial, hop) est-il deja dans le ring ? (dedup : une pression = ~10 repetitions du meme hop).
  * Le hop encode le bouton -> (serial, hop) identique => meme bouton. Caller detient le LOCK (ou boot). */
-static bool ring_contains(const char *shex, uint32_t hop) {
+static bool ring_contains_proto(const char *shex, uint32_t hop, uint8_t proto) {
     for (int k = 0; k < s_rf_n; k++)
-        if (s_rf[k].serial[0] && s_rf[k].hop == hop && !strcmp(s_rf[k].serial, shex)) return true;
+        if (s_rf[k].serial[0] && s_rf[k].hop == hop && s_rf[k].proto == proto && !strcmp(s_rf[k].serial, shex)) return true;
     return false;
 }
+static bool ring_contains(const char *shex, uint32_t hop) { return ring_contains_proto(shex, hop, RX_DEC_KEELOQ); }
 static void save_ring(void) {
     /* Avant le calcul, le ring ne tient que les trames du demarrage : l'ecrire effacerait celles
      * de la flash, qui n'ont pas encore ete rechargees. */
@@ -454,7 +458,7 @@ static void save_ring(void) {
             rfrec_t *r = &s_rf[i0 + j];
             ringrec_t *o = &s_ringchunk[j];
             o->serial = r->serial[0] ? (uint32_t)strtoul(r->serial, NULL, 16) : 0;
-            o->hop = r->hop; o->t = r->t; o->button = r->button; o->rssi = r->rssi; o->_pad = 0;
+            o->hop = r->hop; o->t = r->t; o->button = r->button; o->rssi = r->rssi; o->proto = r->proto; o->radio = r->radio;
         }
         UNLOCK();
         w += fwrite(s_ringchunk, 1, (size_t)m * sizeof(ringrec_t), f);
@@ -478,10 +482,11 @@ static void load_ring(void) {   /* boot : restaure le ring + reconstruit les bit
             ringrec_t *c = &s_ringchunk[j];
             if (!c->serial && !c->hop) continue;
             char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)c->serial);
-            if (ring_contains(shex, c->hop)) continue;   /* dedup (serial, hop) */
+            if (ring_contains_proto(shex, c->hop, c->proto)) continue;   /* dedup (serial, hop, protocole) */
             rfrec_t *rr = &s_rf[loaded];
             strlcpy(rr->serial, shex, SH_SERIAL_LEN);
             rr->hop = c->hop; rr->t = c->t; rr->button = c->button; rr->rssi = c->rssi;
+            rr->proto = c->proto; rr->radio = c->radio;
             loaded++;
         }
         if (got < want) break;
@@ -662,7 +667,7 @@ int shutters_replay_frame(const char *serial, uint32_t hop) {
     LOCK();
     for (int k = 0; k < s_rf_n; k++) {
         rfrec_t *r = &s_rf[k];
-        if (r->serial[0] && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits a la demande */
+        if (r->serial[0] && r->proto == RX_DEC_KEELOQ && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits a la demande */
             build_frame_bits(bits, (uint32_t)strtoul(serial, NULL, 16), r->button, hop); break;
         }
     }
@@ -709,6 +714,7 @@ int shutters_rf_page(int offset, int limit, shutters_rf_item_t *out, int *nout) 
         rfrec_t *r = &s_rf[keys[i].idx];
         strlcpy(out[c].serial, r->serial, sizeof(out[c].serial));
         out[c].button = r->button; out[c].hop = r->hop; out[c].t = r->t; out[c].rssi = r->rssi;
+        out[c].proto = r->proto; out[c].radio = r->radio;
     }
     UNLOCK();
     free(keys);
@@ -1681,7 +1687,7 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
     LOCK();
     for (int k = 0; k < s_rf_n; k++) {
         rfrec_t *r = &s_rf[k];
-        if (r->serial[0] && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits */
+        if (r->serial[0] && r->proto == RX_DEC_KEELOQ && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits */
             build_frame_bits(bits, (uint32_t)strtoul(serial, NULL, 16), r->button, hop); break;
         }
     }
@@ -1700,7 +1706,7 @@ static int assign_from_journal(const char *id, const char *serial, char *learned
     /* du plus recent au plus ancien : s_rfhead est la prochaine place libre de l'anneau */
     for (int k = 1; k <= s_rf_n; k++) {
         rfrec_t *r = &s_rf[(s_rfhead - k + s_rf_n) % s_rf_n];
-        if (!r->serial[0] || strcmp(r->serial, serial)) continue;
+        if (!r->serial[0] || r->proto != RX_DEC_KEELOQ || strcmp(r->serial, serial)) continue;
         for (int c = 0; c < PFX_MOVE_COUNT; c++)
             if (!bits[c][0] && r->button == PFX_MOVES[c].button)
                 build_frame_bits(bits[c], (uint32_t)strtoul(serial, NULL, 16), r->button, r->hop);
@@ -2068,6 +2074,7 @@ void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rs
         time_t now = time(NULL);
         uint32_t t = (now > 1600000000) ? (uint32_t)now : 0;   /* epoch si SNTP synchro, sinon 0 */
         r->t = t; r->button = button; r->hop = hop; r->rssi = rssi;
+        r->proto = RX_DEC_KEELOQ; r->radio = (uint8_t)radio_last_rx_radio();
         strlcpy(r->serial, shex, SH_SERIAL_LEN);
         s_rfhead = (s_rfhead + 1) % s_rf_n;
         s_ring_dirty = true;
@@ -2219,6 +2226,9 @@ static cJSON *status_rf_json(const rfrec_t *r) {
     char hx[10]; snprintf(hx, sizeof(hx), "%X", r->button); cJSON_AddStringToObject(f, "button", hx);
     snprintf(hx, sizeof(hx), "%08X", (unsigned)r->hop); cJSON_AddStringToObject(f, "hop", hx);
     cJSON_AddNumberToObject(f, "rssi", r->rssi);
+    const rx_decoder_desc_t *d = rx_decoder(r->proto);   /* nom du catalogue (rx.decoder) */
+    cJSON_AddStringToObject(f, "proto", d ? d->name : "");
+    cJSON_AddNumberToObject(f, "radio", r->radio);
     return f;
 }
 
@@ -3096,6 +3106,44 @@ void shutters_set_log_frames(bool on) {
 void shutters_set_mqtt_obey(bool on) { s_mqtt_obey = on; ESP_LOGI(TAG, "mqtt_obey=%d", on); }
 bool shutters_mqtt_obey(void) { return s_mqtt_obey; }
 
+/* Trame confirmee d'un autre protocole que KeeLoq (Somfy RTS, CAME), recue par l'ecoute permanente :
+ * le journal RF (« Trames en direct ») et, si la capture est active, MQTT, comme une trame KeeLoq.
+ * Rien d'autre : ni liste des telecommandes, ni pile, ni suivi de position, qui sont KeeLoq. Le code
+ * tournant distingue deux appuis ; un code fixe prend le numero de serie de la confirmation. */
+void shutters_on_rx_proto(int radio, int decoder, const char *bits, int8_t rssi, uint32_t series) {
+    uint32_t id = 0, rolling = 0; uint8_t button = 0; bool has_rolling = false;
+    const rx_decoder_desc_t *d = rx_decoder(decoder);
+    if (!d || !rx_decoder_fields(decoder, bits, &id, &button, &rolling, &has_rolling)) return;
+    const uint32_t hop = has_rolling ? rolling : series;
+    ESP_LOGI(TAG, "RX %s radio=%d id=0x%07X bouton=0x%X code=0x%08X rssi=%d dBm",
+             d->name, radio, (unsigned)id, button, (unsigned)hop, rssi);
+    bool do_pub = false; int pub_slot = -1; char pub_lf[160];
+    char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)id);
+    LOCK();
+    if (!ring_contains_proto(shex, hop, (uint8_t)decoder)) {
+        int slot = s_rfhead;
+        rfrec_t *r = &s_rf[s_rfhead];
+        time_t now = time(NULL);
+        uint32_t t = (now > 1600000000) ? (uint32_t)now : 0;
+        r->t = t; r->button = button; r->hop = hop; r->rssi = rssi;
+        r->proto = (uint8_t)decoder; r->radio = (uint8_t)radio;
+        strlcpy(r->serial, shex, SH_SERIAL_LEN);
+        s_rfhead = (s_rfhead + 1) % s_rf_n;
+        s_ring_dirty = true;
+        if (s_log_frames && s_mqtt_ready) {
+            snprintf(pub_lf, sizeof(pub_lf), "{\"proto\":\"%s\",\"radio\":%d,\"serial\":\"%s\",\"button\":\"0x%X\",\"hop\":\"0x%08X\",\"rssi\":%d,\"t\":%u}",
+                     d->name, radio, shex, button, (unsigned)hop, rssi, (unsigned)t);
+            pub_slot = slot; do_pub = true;
+        }
+    }
+    UNLOCK();
+    if (do_pub) {   /* hors du LOCK, comme shutters_on_rx */
+        mqtt_pub_raw("openprofalux/frames/last", pub_lf, 0, 1);
+        char lt[48]; snprintf(lt, sizeof(lt), "openprofalux/frames/log/%d", pub_slot);
+        mqtt_pub_raw(lt, pub_lf, 1, 1);
+    }
+}
+
 /* Dispatch d'une trame recue par la tache radio -> sync position + frame-log. */
 static void on_air(const char *bits, uint32_t serial, uint8_t button, uint32_t hop, int8_t rssi) {
     shutters_on_rx(bits, serial, button, rssi, hop);
@@ -3271,7 +3319,7 @@ void shutters_size_from_ram(void) {
     /* puis celles recues depuis le demarrage, des plus anciennes aux plus recentes, sans doublon */
     for (int k = 0; old && k < oldn; k++) {
         rfrec_t *r = &old[(oldhead + k) % oldn];
-        if (!r->serial[0] || ring_contains(r->serial, r->hop)) continue;
+        if (!r->serial[0] || ring_contains_proto(r->serial, r->hop, r->proto)) continue;
         s_rf[s_rfhead] = *r;
         s_rfhead = (s_rfhead + 1) % s_rf_n;
         s_ring_dirty = true;
@@ -3317,6 +3365,7 @@ void shutters_init(void) {
         else ESP_LOGE(TAG, "verification MAJ : minuterie non creee");
     }
     radio_init();
+    radio_set_proto_cb(shutters_on_rx_proto);   /* Somfy RTS, CAME : journal RF */
     radio_start(on_air);   /* tache radio prete (arbitre TX) */
     update_listening();    /* ecoute si des volets sont deja appris (suivi position) ou si capture ON */
     ESP_LOGI(TAG, "init : %d volets, %d telecommandes, ecoute permanente=%s", s_nvolets, s_nremotes, s_log_frames ? "ON" : "OFF");

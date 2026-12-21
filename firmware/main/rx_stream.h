@@ -25,6 +25,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "keeloq_decode.h"
+#include "rx_decoders.h"
 
 /* Profondeur de la file des evenements de reception (cc1101.c, xQueueCreate). Elle borne l'AVANCE
  * du DMA sur le dernier evenement traite : avec k evenements en attente, le DMA a deja ecrit k
@@ -54,6 +55,12 @@ void rx_stream_reset(rx_stream_t *s, size_t cap, size_t node, size_t queue_depth
 /* Des evenements ont ete perdus (file pleine) : les symboles d'avant ne sont plus surs. */
 void rx_stream_overrun(rx_stream_t *s);
 
+/* Les decodeurs actifs sur un flux (une radio), essayes dans l'ordre (rx_decoders.h). */
+typedef struct {
+    const rx_decoder_desc_t *dec[RX_DEC_COUNT];
+    int n;
+} rx_stream_decoders_t;
+
 /* Evenement de reception : les symboles [off, off + num) de l'anneau `ring` viennent d'etre ecrits
  * (off en symboles depuis le debut de l'anneau ; num peut deborder la fin, il continue au debut).
  * is_last : la reception est finie (silence) ; l'appelant re-arme, et l'anneau repart de 0 (deja
@@ -63,3 +70,12 @@ void rx_stream_overrun(rx_stream_t *s);
  * ses repetitions completes sont consommees ; sinon < 64. */
 int rx_stream_event(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t off, size_t num,
                     bool is_last, char *out, int max_bits, int *te);
+
+/* Comme rx_stream_event, pour plusieurs protocoles sur le meme flux (une radio 433 entend Somfy et
+ * CAME) : chaque decodeur de `decs` lit les memes symboles, le premier qui rend une trame la donne
+ * (*which = son rang dans decs) et consomme jusqu'a sa fin. Rend le nombre de bits de la trame, ou
+ * < cmp_bits. Deux telecommandes de protocoles differents au meme instant : la trame la plus
+ * tardive des deux peut faire perdre la plus ancienne (meme consommation) ; c'est accepte. */
+int rx_stream_event_decs(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t off, size_t num,
+                         bool is_last, const rx_stream_decoders_t *decs, int *which,
+                         char *out, int max_bits, int *te);

@@ -13,6 +13,7 @@
 #include "enrol_tx.h"
 #include "enrol_remote.h"   /* telecommande d'origine entendue pendant l'enrolement */
 #include "radio.h"
+#include "rx_decoders.h"
 #include "rf_capture.h"   /* capture OOK brute + rejeu (issue #95) */
 #include "ota.h"
 #include "sched_task.h"
@@ -917,9 +918,10 @@ static esp_err_t h_rf(httpd_req_t *req) {
     httpd_resp_send_chunk(req, line, p);
     for (int i = 0; i < c; i++) {
         shutters_rf_item_t *it = &items[i];
+        const rx_decoder_desc_t *dec = rx_decoder(it->proto);   /* nom du catalogue (rx.decoder) */
         p = snprintf(line, sizeof(line),
-            "%s{\"serial\":\"%s\",\"button\":\"%X\",\"hop\":\"%08X\",\"rssi\":%d,\"t\":%u}",
-            i ? "," : "", it->serial, it->button, (unsigned)it->hop, it->rssi, (unsigned)it->t);
+            "%s{\"serial\":\"%s\",\"button\":\"%X\",\"hop\":\"%08X\",\"rssi\":%d,\"t\":%u,\"proto\":\"%s\",\"radio\":%d}",
+            i ? "," : "", it->serial, it->button, (unsigned)it->hop, it->rssi, (unsigned)it->t, dec ? dec->name : "", it->radio);
         httpd_resp_send_chunk(req, line, p);
     }
     free(items);

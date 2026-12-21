@@ -65,7 +65,7 @@ print("Cablage de l'ecoute continue (cc1101.c, radio.c)")
 
 # S1
 dma = branch(body(cc, "int cc1101_rx_listen_bits("), "#if SOC_RMT_SUPPORT_DMA")
-check(re.search(r"if\s*\(\s*!s_live\s*\|\|\s*s_live_stale\s*\)", dma) is not None,
+check(re.search(r"if\s*\(\s*!s_live\s*\|\|\s*s_live_all\s*\|\|\s*s_live_stale\s*\)", dma) is not None,
       "S1a l'ecoute ne s'arme que si elle ne tourne pas deja")
 loop = dma[dma.find("while (esp_timer_get_time() < t_end)"):] if "while (esp_timer_get_time() < t_end)" in dma else ""
 check("rx_stream_event(" in loop, "S1b chaque evenement passe par rx_stream_event")
@@ -96,8 +96,9 @@ direct = radio.count("xSemaphoreTake(s_mtx") - take.count("xSemaphoreTake(s_mtx"
 check(direct == 0, f"S2b hors rx_task, le mutex radio ne se prend que par radio_take ({direct} prise(s) directe(s))")
 
 # S2c : une seule profondeur de file, pour la file et pour la zone sure de l'anneau.
-check(re.search(r"xQueueCreate\(\s*RX_EVENT_QUEUE_DEPTH\s*,", cc) is not None,
-      "S2c la file des evenements est creee avec RX_EVENT_QUEUE_DEPTH")
+depths = re.findall(r"xQueueCreate\(\s*([^,]+?)\s*,", cc)
+check(len(depths) >= 1 and all(d == "RX_EVENT_QUEUE_DEPTH" for d in depths),
+      f"S2c toutes les files d'evenements sont creees avec RX_EVENT_QUEUE_DEPTH (lu : {depths})")
 resets = re.findall(r"rx_stream_reset\(([^;]*)\);", cc)
 check(len(resets) > 0 and all(r.split(",")[-1].strip() == "RX_EVENT_QUEUE_DEPTH" for r in resets),
       f"S2c chaque rx_stream_reset recoit RX_EVENT_QUEUE_DEPTH ({len(resets)} appel(s))")
@@ -107,8 +108,8 @@ check(len(resets) > 0 and all(r.split(",")[-1].strip() == "RX_EVENT_QUEUE_DEPTH"
 #  - READS : lectures de registres d'etat qui ne changent rien a la puce, permises pendant l'ecoute
 #    (l'ecoute elle-meme et son diagnostic les utilisent) ;
 #  - LIFECYCLE : l'initialisation (avant toute ecoute), l'ecoute et son arret.
-READS = {"cc1101_read_reg", "cc1101_get_rssi"}
-LIFECYCLE = {"cc1101_init", "cc1101_rx_listen_bits", "cc1101_rx_listen_stop"}
+READS = {"cc1101_read_reg", "cc1101_get_rssi", "cc1101_get_rssi_radio"}
+LIFECYCLE = {"cc1101_init", "cc1101_rx_listen_bits", "cc1101_rx_listen_frame", "cc1101_rx_listen_stop"}
 CHIP = ("spi_xfer(", "strobe(", "write_raw(", "cs_low(", "cc1101_write_reg(", "cc1101_read_reg(",
         "gpio_set_level(", "gpio_set_direction(", "rmt_", "xTaskCreate(", "cc1101_capture_init(",
         "cc1101_configure_active_chip(", "cc1101_tx_")
@@ -129,6 +130,30 @@ for name in public:
 check(touching >= 10, f"S3 fonctions qui touchent la puce reperees ({touching})")
 gain = body(cc, "void cc1101_set_rx_gain(")
 check("s_live_stale = true" in gain, "S3 un changement de gain marque l'ecoute a re-armer")
+
+# S5 : plusieurs radios. Une operation sur N'IMPORTE QUELLE radio arrete l'ecoute des DEUX (bus SPI
+# commun) : l'arret passe chaque radio secondaire en IDLE et arrete son canal ; l'armement ne pose
+# s_live qu'une fois toutes les radios armees (sinon une ecriture de registre de la 2e radio, qui
+# arrete l'ecoute, defairait la 1re).
+stop = body(cc, "void cc1101_rx_listen_stop(void)")
+loop_at = stop.find("for (int r = 1; r < CC1101_COUNT; r++)")
+sec = body(stop[loop_at:], "for (int r = 1; r < CC1101_COUNT; r++)") if loop_at >= 0 else ""
+check("if (s_live_all)" in stop and "rmt_disable(s_lcap[r])" in sec and "strobe(CC_SIDLE)" in sec and "listen_tune_restore(r)" in sec,
+      "S5a l'arret de l'ecoute passe CHAQUE radio en IDLE, rend son reglage et arrete son canal")
+arm = body(cc, "static int listen_arm_all(void)")
+check(arm.rfind("listen_arm_chip()") >= 0 and arm.find("s_live = true") > arm.rfind("listen_arm_chip()")
+      and arm.find("s_live = true") > arm.rfind("sec_receive("),
+      "S5b l'ecoute de toutes les radios ne se dit armee qu'apres la derniere radio")
+# S1f : l'ecoute de toutes les radios lit les deux files, chacune avec les decodeurs de sa radio.
+frame = body(cc, "int cc1101_rx_listen_frame(")
+check(re.search(r"if\s*\(\s*!s_live\s*\|\|\s*!s_live_all\s*\|\|\s*s_live_stale\s*\)", frame) is not None
+      and "&s_listen_decs[0]" in frame and "&s_listen_decs[k]" in frame and "s_lring[k]" in frame,
+      "S1f l'ecoute de toutes les radios decode chaque file avec les decodeurs de SA radio")
+# S6 : #39 par radio et par protocole, dans radio.c.
+task = body(radio, "static void rx_task(void *arg)")
+check("cc1101_rx_listen_frame(" in task and re.search(r"rx_confirm_push_bits\(\s*c\s*,", task) is not None
+      and "&s_conf[radio][dec]" in task and "d->cmp_bits, d->frame_bits" in task,
+      "S6 l'ecoute permanente confirme par radio ET par protocole (#39 sur chaque radio)")
 
 print("ECHEC : %d controle(s)" % fails if fails else "OK")
 sys.exit(1 if fails else 0)

@@ -102,6 +102,8 @@ typedef void (*shutters_air_observer_t)(uint32_t serial, uint8_t button);
 void shutters_observe_air(shutters_air_observer_t observer);
 /* Appele par le sniff RX : met a jour la position si une commande externe bouge un volet. */
 void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rssi, uint32_t hop);
+/* Trame confirmee d'un autre protocole (Somfy RTS, CAME) : journal RF et MQTT (voir radio_proto_cb_t). */
+void shutters_on_rx_proto(int radio, int decoder, const char *bits, int8_t rssi, uint32_t series);
 /* Adopte une trame vue dans le journal RF (identifiee par serial+hop) et l'affecte a une action. */
 int  shutters_adopt(const char *id, const char *action, const char *serial, uint32_t hop);
 /* Volet cree depuis une telecommande du journal RF (derniere trame ▲ ■ ▼) ; learned = "up,stop,down". */
@@ -112,7 +114,7 @@ int  shutters_replay_frame(const char *serial, uint32_t hop);
 /* Journal RF pour /api/rf : la page [offset, offset + limit) des trames triees par date
  * (recentes d'abord), copiee dans out (limit places). Renvoie le nombre total de trames
  * (-1 si plus de memoire) ; *nout recoit le nombre copie. */
-typedef struct { char serial[SH_SERIAL_LEN]; uint32_t hop, t; uint8_t button; int8_t rssi; } shutters_rf_item_t;
+typedef struct { char serial[SH_SERIAL_LEN]; uint32_t hop, t; uint8_t button; int8_t rssi; uint8_t proto, radio; } shutters_rf_item_t;   /* proto : rx_decoder_t */
 int  shutters_rf_page(int offset, int limit, shutters_rf_item_t *out, int *nout);
 
 /* Une construction JSON peut tomber pendant un pic de memoire passager : la verification GitHub
