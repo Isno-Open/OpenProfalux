@@ -2328,6 +2328,25 @@ static esp_err_t h_cloud_forget(httpd_req_t *r) {
     return httpd_resp_sendstr(r, "{\"ok\":1}");
 }
 
+/* GET /api/display.png : copie d'ecran du mikroBUS (display_capture_png), envoyee en morceaux au fil
+ * de l'encodage. Protegee comme toute l'API (reg). 404 sans ecran (carte sans mikroBUS, option
+ * coupee), 503 tant que rien n'est affiche ou si la memoire du tampon manque. */
+static int display_png_chunk(const uint8_t *b, size_t n, void *ctx) {
+    return httpd_resp_send_chunk((httpd_req_t *)ctx, (const char *)b, (ssize_t)n) == ESP_OK ? 0 : 1;
+}
+static esp_err_t h_display_png(httpd_req_t *r) {
+    httpd_resp_set_type(r, "image/png");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    switch ((display_capture_t)display_capture_png(display_png_chunk, r)) {
+    case DISPLAY_CAPTURE_OK:          return httpd_resp_send_chunk(r, NULL, 0);
+    case DISPLAY_CAPTURE_OFF:         return httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, "pas d'ecran sur le mikroBUS (option coupee ou carte sans mikroBUS)");
+    case DISPLAY_CAPTURE_NOT_YET:     httpd_resp_set_type(r, "text/plain"); httpd_resp_set_status(r, "503 Service Unavailable"); return httpd_resp_sendstr(r, "ecran pas encore dessine");
+    case DISPLAY_CAPTURE_NO_MEM:      httpd_resp_set_type(r, "text/plain"); httpd_resp_set_status(r, "503 Service Unavailable"); return httpd_resp_sendstr(r, "memoire insuffisante pour la copie d'ecran");
+    case DISPLAY_CAPTURE_SEND_FAILED: break;
+    }
+    return ESP_FAIL;   /* envoi interrompu : la connexion se ferme */
+}
+
 /* Enregistre une route PROTEGEE (toutes les routes sous "/api/"). */
 static void reg(httpd_handle_t s, const char *uri, httpd_method_t m, esp_err_t (*h)(httpd_req_t *)) {
     if (s_nroutes >= MAX_ROUTES) { ESP_LOGE(TAG, "route NON enregistree: %s (table pleine)", uri); return; }
@@ -2428,6 +2447,7 @@ void web_ui_start(void) {
     reg(s, "/api/remote/unignore", HTTP_POST, h_remote_unignore);
     reg(s, "/api/config",    HTTP_GET,  h_config_get);
     reg(s, "/api/config",    HTTP_POST, h_config_post);
+    reg(s, "/api/display.png", HTTP_GET, h_display_png);   /* copie d'ecran du mikroBUS */
     reg(s, "/api/ota/status",   HTTP_GET,  h_ota_status);
     reg(s, "/api/ota/check",    HTTP_POST, h_ota_check);
     reg(s, "/api/ota/upload",   HTTP_POST, h_ota_upload);
