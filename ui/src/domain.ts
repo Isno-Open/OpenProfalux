@@ -49,6 +49,15 @@ export type Role = ValueOf<typeof ROLE>;
 /* Bandes radio (champ band des radios et des profils). */
 export const BAND = { mhz868: '868', mhz433: '433' } as const;
 
+/* Decodeur de l'ecoute permanente qui a lu une trame (profiles.json « rx.decoder », champ « proto » de
+   /api/rf et du statut, noms de firmware/main/rx_decoders.c). Seules les trames KeeLoq se rejouent et se
+   rattachent a une telecommande apprise. */
+export const RX_DECODER = { keeloq: 'keeloq', somfyRts: 'somfy-rts', cameTop432: 'came-top432' } as const;
+export type RxDecoder = ValueOf<typeof RX_DECODER>;
+export const RX_DECODER_LABEL = {
+  [RX_DECODER.keeloq]: 'KeeLoq', [RX_DECODER.somfyRts]: 'Somfy RTS', [RX_DECODER.cameTop432]: 'CAME',
+} as const satisfies Record<RxDecoder, string>;
+
 /* Profils de reception d'une radio (champ radio_profile). */
 export const RADIO_PROFILE = { profalux: 'profalux', eveno: 'eveno', custom: 'custom' } as const;
 

@@ -25,6 +25,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "keeloq_decode.h"
+#include "rx_decoders.h"
 
 /* Profondeur de la file des evenements de reception (cc1101.c, xQueueCreate). Elle borne l'AVANCE
  * du DMA sur le dernier evenement traite : avec k evenements en attente, le DMA a deja ecrit k
@@ -32,6 +33,14 @@
  * la zone sure n'est donc que cap - node x (profondeur + 1). Au-dela de la profondeur, un evenement
  * est perdu, et la perte re-arme tout (cc1101.c). Une seule definition, pour la file et la zone. */
 #define RX_EVENT_QUEUE_DEPTH 8
+
+/* Flux tres frequent (radio secondaire sans DMA, un evenement par demi-bloc RMT) : on ne decode que
+ * tous les RX_SEC_DECODE_EVENTS evenements (et a chaque fin de reception), voir rx_stream_note. */
+#define RX_SEC_DECODE_EVENTS 4
+/* Canal d'une radio secondaire : RX_SEC_MEM_BLOCKS blocs de memoire RMT (ping-pong d'un demi), et son
+ * anneau. Partages par cc1101.c et le banc firmware/test/rx-stream : les memes dimensions des deux cotes. */
+#define RX_SEC_MEM_BLOCKS 3
+#define RX_SEC_RING_SYMBOLS KEELOQ_CAP_SYMBOLS
 
 typedef struct {
     size_t   cap;        /* symboles de l'anneau */
@@ -44,6 +53,10 @@ typedef struct {
     uint32_t partials;   /* decodages qui ont trouve une entete mais moins de 64 bits */
     uint32_t overruns;   /* evenements perdus : la position n'est plus sure, on repart de head */
     size_t   last_len;   /* symboles decodes au dernier evenement (recopies a plat dans work) */
+    bool     continuous; /* l'anneau continue d'une reception a l'autre (rx_stream_set_continuous) */
+    bool     final_pending; /* anneau continu : une trame vient d'etre rendue, le reliquat deja recu reste a
+                             * decoder tout de suite (rx_stream_decode_pending) */
+    bool     pending_final; /* ce reliquat est-il definitif (la trame venait d'une fin de reception) */
 } rx_stream_t;
 
 /* Repart d'un anneau vide (armement, ou re-armement apres la fin d'une reception). queue_depth : la
@@ -51,8 +64,19 @@ typedef struct {
  * compteurs de diagnostic sont gardes. */
 void rx_stream_reset(rx_stream_t *s, size_t cap, size_t node, size_t queue_depth);
 
+/* Anneau CONTINU : l'ecriture ne repart pas de 0 a une fin de reception (le canal est re-arme tout
+ * de suite, sans vider l'anneau, pour ne pas perdre le debut de la trame suivante). Une fin de
+ * reception rend alors seulement definitif ce qui precede : consomme, sans remise a zero. */
+static inline void rx_stream_set_continuous(rx_stream_t *s, bool on) { s->continuous = on; }
+
 /* Des evenements ont ete perdus (file pleine) : les symboles d'avant ne sont plus surs. */
 void rx_stream_overrun(rx_stream_t *s);
+
+/* Les decodeurs actifs sur un flux (une radio), essayes dans l'ordre (rx_decoders.h). */
+typedef struct {
+    const rx_decoder_desc_t *dec[RX_DEC_COUNT];
+    int n;
+} rx_stream_decoders_t;
 
 /* Evenement de reception : les symboles [off, off + num) de l'anneau `ring` viennent d'etre ecrits
  * (off en symboles depuis le debut de l'anneau ; num peut deborder la fin, il continue au debut).
@@ -63,3 +87,29 @@ void rx_stream_overrun(rx_stream_t *s);
  * ses repetitions completes sont consommees ; sinon < 64. */
 int rx_stream_event(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t off, size_t num,
                     bool is_last, char *out, int max_bits, int *te);
+
+/* Comme rx_stream_event, pour plusieurs protocoles sur le meme flux (une radio 433 entend Somfy et
+ * CAME) : chaque decodeur de `decs` lit les memes symboles, le premier qui rend une trame la donne
+ * (*which = son rang dans decs) et consomme jusqu'a sa fin. Rend le nombre de bits de la trame, ou
+ * < cmp_bits. Deux telecommandes de protocoles differents au meme instant : la trame la plus
+ * tardive des deux peut faire perdre la plus ancienne (meme consommation) ; c'est accepte. */
+int rx_stream_event_decs(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t off, size_t num,
+                         bool is_last, const rx_stream_decoders_t *decs, int *which,
+                         char *out, int max_bits, int *te);
+
+/* Les deux moities de rx_stream_event_decs, pour un flux tres frequent (radio 433 sans DMA, un
+ * evenement tous les quelques symboles dans le bruit) : rx_stream_note suit l'evenement sans le
+ * decoder, rx_stream_decode decode ce qui est sur et non consomme. L'appelant decode au moins tous
+ * les `span` symboles (sinon les plus vieux sont perdus) et a chaque fin de reception (is_last). */
+void rx_stream_note(rx_stream_t *s, size_t off, size_t num);
+int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool is_last,
+                     const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te);
+
+/* Anneau continu : apres une trame rendue, decode le reliquat DEJA recu sans attendre d'evenement (ni
+ * le paquet suivant, ni une fin de reception). Un decodage ne rend qu'une trame ; une reception en
+ * porte souvent plusieurs (Somfy : la trame et sa repetition, 27 ms apres). Sans ceci, la suivante
+ * attendait un paquet de plus et pouvait sortir de la zone sure (revue Codex de la PR #200). Rend
+ * comme rx_stream_decode ; < 1 quand il n'y a plus rien. */
+int rx_stream_decode_pending(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work,
+                             const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te);
+

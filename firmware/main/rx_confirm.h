@@ -36,6 +36,8 @@ typedef struct {
     int64_t last_us;
     char    full[RXC_FULL_BITS + 1];   /* derniere trame de 66 bits de la serie confirmee ("" = aucune) */
     bool    weak;                      /* derniere confirmation obtenue par la fenetre longue (reception faible) */
+    uint32_t series;                   /* numero de la serie en cours : change a chaque nouvel appui (un code
+                                        * fixe, CAME, n'a pas de code tournant pour distinguer deux appuis) */
 } rx_confirm_t;
 
 void rx_confirm_reset(rx_confirm_t *c);
@@ -46,3 +48,15 @@ void rx_confirm_reset(rx_confirm_t *c);
  * trames confirmees l'etait (sinon ""), et c->weak vaut true si la confirmation a demande plus
  * de RXC_WINDOW_US (reception faible). */
 bool rx_confirm_push(rx_confirm_t *c, const char *bits, int n, int64_t now_us);
+
+/* La meme regle pour un autre protocole (rx_decoders.h) : cmp_bits compares, full_bits pour une
+ * trame complete (au plus RXC_FULL_BITS). rx_confirm_push = (RXC_CMP_BITS, RXC_FULL_BITS). Une
+ * trame de moins de cmp_bits est ignoree. */
+bool rx_confirm_push_bits(rx_confirm_t *c, const char *bits, int n, int cmp_bits, int full_bits, int64_t now_us);
+
+/* Idem avec la fenetre maximale de confirmation (us). Un code FIXE (CAME) n'a pas de code tournant pour
+ * separer deux appuis : il prend RXC_WINDOW_US (une rafale tenue repete bien plus vite), sans quoi deux
+ * appuis a moins de RXC_WINDOW_MAX_US formeraient une seule serie, et le second disparaitrait du
+ * journal (revue Codex de la PR #200). */
+bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bits, int full_bits,
+                            int64_t window_max_us, int64_t now_us);

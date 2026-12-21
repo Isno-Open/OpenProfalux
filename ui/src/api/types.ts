@@ -1,7 +1,7 @@
 // Les contrats echanges avec le firmware (web_ui.c, shutters.c, ota.c...) : un type par reponse ou par corps
 // envoye. Les noms de champs sont ceux du JSON du firmware (des donnees, pas des identifiants : ils restent tels
 // quels). Les fausses donnees (mock*.ts) sont verifiees contre ces memes types.
-import type { Command, Flag, Follow, SchedAction, TargetKind, TxFieldName } from '../domain';
+import type { Command, Flag, Follow, RxDecoder, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
 import type { OkReply } from '#isno-ui/lib/http';
@@ -40,7 +40,7 @@ export interface Device {
   travel_down_ms?: number;
 }
 
-export interface RfFrame { serial: string; button: string; rssi: number; hop?: string; t?: number }
+export interface RfFrame { serial: string; button: string; rssi: number; hop?: string; t?: number; proto?: RxDecoder; radio?: number }
 export interface WifiStatus { connected: boolean; ssid: string; rssi?: number; ip: string; fallback: boolean }
 export interface BatteryState { low: boolean }
 
@@ -108,7 +108,7 @@ export interface Profile {
   band: string;
   freq_khz?: number;
   description?: string;
-  rx?: { datarate_baud?: number; bandwidth_khz?: number; frame_symbols?: number };
+  rx?: { datarate_baud?: number; bandwidth_khz?: number; frame_symbols?: number; decoder?: string };
   tx?: ProfileTx;
 }
 export interface RoleEntry { label?: string; icon?: string; members_label?: string; members?: string[]; positional_only?: boolean; list_first?: boolean }

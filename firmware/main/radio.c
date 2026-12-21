@@ -6,6 +6,10 @@
 #include "freq_sweep.h"
 #include "hardware_config.h"
 #include "rx_confirm.h"
+#include "rx_decoders.h"
+#ifndef CC1101_COUNT
+#define CC1101_COUNT 1   /* carte a une radio : meme repli que cc1101.c */
+#endif
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -19,6 +23,13 @@ static const char *TAG = "radio";
 
 static SemaphoreHandle_t s_mtx = NULL;   /* proprietaire exclusif du radio (GDO0 + RMT) */
 static radio_frame_cb_t  s_cb  = NULL;
+static radio_proto_cb_t  s_pcb = NULL;   /* trames d'un autre protocole que KeeLoq (Somfy, CAME) */
+/* Radio de la derniere trame confirmee : l'ecran du mikroBUS dit sur quelle bande elle est passee.
+ * Ecrite par rx_task, lue sans verrou (un int). */
+static volatile int      s_rx_radio = 0;
+
+int radio_last_rx_radio(void) { return s_rx_radio; }
+void radio_set_proto_cb(radio_proto_cb_t cb) { s_pcb = cb; }
 static volatile bool     s_run     = false;
 static volatile bool     s_paused  = false;  /* pause temporaire (pendant nos TX stream) */
 static volatile bool     s_listen  = false;  /* interrupteur maitre (case UI "capture toutes les trames") */
@@ -389,11 +400,14 @@ void radio_set_listening(bool on) {
     ESP_LOGI(TAG, "ecoute permanente %s (case UI 'capture toutes les trames')", on ? "ON" : "OFF");
 }
 
+/* Confirmation (#39) par radio ET par protocole : une serie Somfy sur la 433 ne confirme jamais une
+ * trame KeeLoq de la 868, ni l'inverse. */
+static rx_confirm_t s_conf[CC1101_COUNT][RX_DEC_COUNT];
+
 static void rx_task(void *arg) {
     (void)arg;
     char bits[80];
-    static rx_confirm_t c;   /* serie en cours : une trame n'est transmise que confirmee (issue #39) */
-    rx_confirm_reset(&c);
+    for (int r = 0; r < CC1101_COUNT; r++) for (int d = 0; d < RX_DEC_COUNT; d++) rx_confirm_reset(&s_conf[r][d]);
     while (s_run) {
         if (!s_listen || s_paused) {   /* veille tant que capture OFF ou TX en cours */
             /* Ecoute coupee depuis l'interface : la puce ne reste pas en RX pour rien. En pause, celui
@@ -403,19 +417,26 @@ static void rx_task(void *arg) {
         }
         /* Prise DIRECTE, pas radio_take : l'ecoute permanente continue son propre flux (rx_stream). */
         xSemaphoreTake(s_mtx, portMAX_DELAY);
-        int n = (!s_listen || s_paused) ? -1 : cc1101_rx_listen_bits(RX_WINDOW_MS, bits, 79);
-        int8_t rssi = (n >= 64) ? cc1101_get_rssi() : 0;
+        int radio = 0, dec = RX_DEC_KEELOQ;
+        int n = (!s_listen || s_paused) ? -1 : cc1101_rx_listen_frame(RX_WINDOW_MS, bits, 79, &radio, &dec);
+        const rx_decoder_desc_t *d = rx_decoder(dec);
+        const bool frame = d && radio >= 0 && radio < CC1101_COUNT && n >= d->cmp_bits;
+        int8_t rssi = frame ? cc1101_get_rssi_radio(radio) : 0;
         xSemaphoreGive(s_mtx);
-        if (n >= 64) bits[n] = 0;
-        /* Confirmee = identique a la precedente (64 premiers bits) : la 1re trame d'un appui
-         * attend la 2e (~125 ms). Les suivantes de la rafale passent toutes (le suivi de
-         * position et le journal RF dedupliquent). */
-        if (n >= 64 && rx_confirm_push(&c, bits, n, esp_timer_get_time()) && s_cb) {
-            if (c.weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
-            uint32_t serial = lsb(bits, 32, 28);
-            uint32_t hop    = lsb(bits, 0, 32);
-            uint8_t  button = (uint8_t)lsb(bits, 60, 4);
-            s_cb(bits, serial, button, hop, rssi);
+        if (frame) bits[n] = 0;
+        /* Confirmee = identique a la precedente de la meme radio et du meme protocole : la 1re trame
+         * d'un appui attend la 2e. Les suivantes de la rafale passent toutes (le suivi de position et
+         * le journal RF dedupliquent). */
+        rx_confirm_t *c = frame ? &s_conf[radio][dec] : NULL;
+        if (frame && rx_confirm_push_window(c, bits, n, d->cmp_bits, d->frame_bits,
+                                            d->fixed_code ? RXC_WINDOW_US : RXC_WINDOW_MAX_US, esp_timer_get_time())) {
+            if (c->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
+            s_rx_radio = radio;
+            if (dec == RX_DEC_KEELOQ) {
+                if (s_cb) s_cb(bits, lsb(bits, 32, 28), (uint8_t)lsb(bits, 60, 4), lsb(bits, 0, 32), rssi);
+            } else if (s_pcb) {
+                s_pcb(radio, dec, bits, rssi, c->series);
+            }
         } else {
             vTaskDelay(pdMS_TO_TICKS(5));   /* cede la main entre 2 fenetres */
         }
@@ -426,7 +447,8 @@ static void rx_task(void *arg) {
 void radio_start(radio_frame_cb_t cb) {
     if (!s_mtx) radio_init();
     s_cb = cb; s_run = true;
-    /* 3072 : marge minimale mesuree 3072 o sur 4096 (ATOM Lite, ecoute permanente, 2026-11-14). */
-    xTaskCreate(rx_task, "radio_rx", 3072, NULL, 5, NULL);
+    /* 3072 : marge minimale mesuree 3072 o sur 4096 (ATOM Lite, ecoute permanente, 2026-11-14). Plus
+     * 512 pour les decodeurs 433 (Somfy : 113 demi-symboles et deux iterateurs de fronts sur la pile). */
+    xTaskCreate(rx_task, "radio_rx", 3072 + 512, NULL, 5, NULL);
     ESP_LOGI(TAG, "RX permanent demarre (arbitrage RX/TX par mutex, fenetre %d ms)", RX_WINDOW_MS);
 }

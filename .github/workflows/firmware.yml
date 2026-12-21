@@ -489,6 +489,22 @@ jobs:
               firmware/test/rx-dma/mutations.sh
             "
 
+  # Les decodeurs de l'ecoute permanente (rx_decoders.c) : KeeLoq, Somfy RTS, CAME TOP-432. Aller-retour
+  # avec les encodeurs du depot (derive, parasites, rafales, trames coupees, somme fausse, confusion
+  # entre protocoles et entre bandes) ; mutations.sh exige chaque echec.
+  banc-rx-decoders:
+    name: Banc des decodeurs de l'ecoute
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Aller-retour avec les encodeurs (gcc + AddressSanitizer + UndefinedBehaviorSanitizer)
+        run: firmware/test/rx-decoders/run.sh
+
+      - name: Temoins de mutation (somme, tolerance, cellule CAME, ancre, trames en cours)
+        run: firmware/test/rx-decoders/mutations.sh
+
   # L'ecoute continue de la Super (rx_stream.c) : la puce reste en RX d'une fenetre d'ecoute a
   # l'autre et l'anneau DMA se decode sans rien jeter. Le banc simule des appuis reels (trames de
   # 78 symboles toutes les ~110 ms, bruit) avec le vrai decodeur et la vraie confirmation (#39) :

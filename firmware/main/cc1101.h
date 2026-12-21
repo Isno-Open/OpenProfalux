@@ -73,6 +73,16 @@ int8_t cc1101_get_rssi(void);
 /* Arrete l'ecoute continue de la Super (puce en IDLE). Sans effet si elle ne tourne pas, ou hors S3.
  * A appeler sous le mutex radio avant toute operation qui n'est pas l'ecoute permanente (radio.c). */
 void cc1101_rx_listen_stop(void);
+/* Ecoute permanente de TOUTES les radios de la carte (Super : 868 et 433), chacune sur sa bande avec
+ * les decodeurs que le catalogue lui donne (rx_frames.h). Rend le nombre de bits de la premiere trame
+ * decodee (>= cmp_bits de son decodeur), *radio = la radio qui l'a recue, *decoder = rx_decoder_t ;
+ * < 0 si rien pendant timeout_ms. Une carte a une radio, ou hors S3 : cc1101_rx_listen_bits (KeeLoq). */
+int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, int *radio, int *decoder);
+/* RSSI de la radio idx, sans changer la radio active (lecture d'etat, permise pendant l'ecoute). */
+int8_t cc1101_get_rssi_radio(int idx);
+/* Porteuse d'ecoute par defaut de la radio idx (kHz), tant que l'utilisateur n'en a pas regle une :
+ * celle du profil rx.listen_default de sa bande (rx_frames.h), 0 = celle de la carte. */
+uint32_t cc1101_listen_default_khz(int idx);
 /* Balayage RSSI : RSSI max (demi-dB) sur dwell_ms a chaque frequence khz[i]. Filtre RX a 58 kHz
  * pendant le balayage ; frequence et filtre restaures. L'appelant tient le radio. 0, ou -1. */
 int cc1101_rssi_scan(const uint32_t *khz, int n, int dwell_ms, int16_t *peak_hdb);

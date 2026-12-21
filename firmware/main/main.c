@@ -372,7 +372,11 @@ void app_main(void) {
             uint32_t lo = 0, hi = 0, carrier = 0;
             cc1101_radio_info(i, NULL, &carrier, NULL, &lo, &hi, NULL, NULL);
             uint32_t khz;
-            if (!radio_profile_resolve(prof, fcustom, lo, hi, &khz)) khz = carrier ? carrier : lo;
+            /* Pas de porteuse reglee par l'utilisateur : celle d'ecoute par defaut du catalogue (Somfy sur
+             * la 433, rx.listen_default), sinon celle que declare la carte. */
+            const uint32_t ld = cc1101_listen_default_khz(i);
+            if (!radio_profile_resolve(prof, fcustom, lo, hi, &khz))
+                khz = (ld && ld >= lo && ld <= hi) ? ld : (carrier ? carrier : lo);
             int rpt_i = rpt, rmt_i = rmt;
             radio_apply(i, &khz, &rxg, &te, &rpt_i, &rmt_i);
         }
