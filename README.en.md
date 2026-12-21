@@ -163,6 +163,14 @@ network settings (Wi-Fi, MQTT, Cloud). The interface itself is in French.
 
 **CC1101 = 3.3 V max, never 5 V.** Frequency depends on the shutter generation (see Compatibility).
 
+### Screen on the mikroBUS (Super)
+
+![The OLED C Click screen on the Super: live radio, then the moving shutter](https://www.isno.fr/projets/images/super-oled-volet.gif)
+
+On the [Super board](https://www.isno.fr/en/projects/isno-super), a MikroElektronika **OLED C Click** screen (MIKROE-1585, [in the shop](https://www.isno.fr/en/shop/carte-click-oled-c-ecran-couleur-9696)) plugs into the mikroBUS port, through the [riser](https://www.isno.fr/en/shop/riser-mikrobus) or the corner. It shows the radio live (one curve per band and the last frame received), then the shutter moving, whether the box or its remote sent the command; an arrow tells where the command came from.
+
+It is an option, off by default: **Système > Appareil > « Écran sur le mikroBUS »** (System > Device; the interface is in French). Pinout and sources: [`firmware/test/display/README.md`](firmware/test/display/README.md). Other Click boards are presented on [the Super page](https://www.isno.fr/en/projects/isno-super#click-boards-through-the-riser-or-the-corner).
+
 ## Boards and build
 
 The pinout does not live in the code: each board is declared in `boards/<board>.json`, and
