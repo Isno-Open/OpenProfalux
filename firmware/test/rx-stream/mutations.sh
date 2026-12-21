@@ -77,6 +77,12 @@ fresh; mutate "$m/cc1101.c" "            if (rmt_receive(s_cap, s_capbuf, s_capb
         bool got"
 expect_fail "perte d'evenements sans re-armer le RMT"
 
+# Re-armement apres un changement de gain : GDO0 doit rester en entree (revue Codex).
+fresh; mutate "$m/cc1101.c" "    cc1101_rx_listen_stop();
+    cc1101_write_reg(0x02, 0x0D);" "    gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT);
+    cc1101_write_reg(0x02, 0x0D);"
+expect_fail "armement qui met GDO0 en entree avant ses ecritures, sans arreter l'ecoute"
+
 # Les autres operations doivent arreter l'ecoute continue avant de toucher la puce.
 fresh; mutate "$m/radio.c" "    xSemaphoreTake(s_mtx, portMAX_DELAY);
     cc1101_rx_listen_stop();" "    xSemaphoreTake(s_mtx, portMAX_DELAY);"

@@ -9,6 +9,7 @@ radio.c. Ce controle lit leurs sources, commentaires retires, et exige :
      tourne pas deja (s_live), chaque evenement passe par rx_stream_event, et apres l'armement
      ni SIDLE ni rmt_disable : la fenetre suivante continue le meme flux ; seule une perte
      d'evenements (file pleine, peut-etre la fin de reception) re-arme le RMT, testee a chaque tour ;
+  S1e l'armement de la puce arrete d'abord l'ecoute, et met GDO0 en entree apres ses ecritures ;
   S2 radio.c : toute prise du mutex radio passe par radio_take, qui arrete l'ecoute continue,
      sauf celle de rx_task (l'ecoute permanente elle-meme) ;
   S2c une seule profondeur de file (RX_EVENT_QUEUE_DEPTH) pour la file et pour rx_stream_reset ;
@@ -78,6 +79,14 @@ check(loop != "" and "strobe(CC_SIDLE)" not in after and "rmt_disable(" not in r
 wait_at = loop.find("xQueueReceive(")
 check(drop != "" and 0 <= drop_at < wait_at and "rx_stream_reset(" in drop and "rmt_receive(" in drop,
       "S1d une perte d'evenements re-arme le RMT, testee a chaque tour avant l'attente (fin de reception perdue)")
+
+# S1e : l'armement de la puce arrete d'abord l'ecoute, et ne met GDO0 en entree qu'apres sa
+# derniere ecriture de registre (chaque ecriture peut arreter l'ecoute, qui remet GDO0 en sortie).
+arm = body(cc, "static void listen_arm_chip(void)")
+first = arm[1:].strip().split(";")[0] if arm else ""
+gdo_in = arm.rfind("gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT)")
+check(first.startswith("cc1101_rx_listen_stop()") and gdo_in > arm.rfind("cc1101_write_reg("),
+      "S1e l'armement arrete d'abord l'ecoute, et met GDO0 en entree apres sa derniere ecriture")
 
 # S2
 take = body(radio, "static void radio_take(void)")

@@ -61,7 +61,8 @@ au moins 24 sur 30, et jamais de confirmation d'un appui d'une trame.
 `check_wiring.py` contrôle quatre points :
 
 - l'écoute ne s'arme qu'une fois, passe chaque événement à `rx_stream_event`, et ne fait ni SIDLE ni
-  `rmt_disable` hors de la récupération des pertes, testée à chaque tour ;
+  `rmt_disable` hors de la récupération des pertes, testée à chaque tour ; l'armement arrête d'abord
+  l'écoute et ne met GDO0 en entrée qu'après sa dernière écriture de registre ;
 - dans `radio.c`, toute prise du mutex hors `rx_task` passe par `radio_take` ;
 - la file et chaque `rx_stream_reset` utilisent `RX_EVENT_QUEUE_DEPTH` ;
 - règle inverse sur toutes les fonctions publiques de `cc1101.h` : celle dont le corps touche la puce
@@ -69,10 +70,10 @@ au moins 24 sur 30, et jamais de confirmation d'un appui d'une trame.
   `cc1101_get_rssi`) et le cycle de vie de l'écoute (`cc1101_init`, `cc1101_rx_listen_bits`,
   `cc1101_rx_listen_stop`).
 
-`mutations.sh` injecte 15 défauts, chacun dans une copie : une trame rendue sans consommer ses
+`mutations.sh` injecte 16 défauts, chacun dans une copie : une trame rendue sans consommer ses
 symboles ; une répétition en cours comptée ; une répétition coupée au bord tenue pour complète ; une
 zone sûre qui ignore la file ; une file créée plus profonde ; un armement sans la profondeur ; la
 répétition entamée consommée ; un événement non contigu décodé avec ce qui précède ; un réarmement à
 chaque fenêtre ; un SIDLE en fin de fenêtre ; une perte sans réarmement ; `radio_take` sans arrêt ;
 une émission qui prend le mutex directement ; une émission KeeLoq sans arrêt ; une écriture de
-registre sans arrêt.
+registre sans arrêt ; un armement qui met GDO0 en entrée avant ses écritures.

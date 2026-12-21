@@ -982,8 +982,10 @@ static void rx_diag_window(uint32_t nev, uint32_t nsym, uint32_t max_part, bool 
 
 /* Regle la puce pour l'ecoute OOK et la passe en RX (commun a tous les chemins d'ecoute). */
 static void listen_arm_chip(void) {
-    /* GDO0 en INPUT : la CC1101 (RX, IOCFG0=0x0D) sort la donnee demodulee, on la lit */
-    gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT);
+    /* D'abord l'arret : un re-armement pendant l'ecoute continue (gain change, s_live_stale) passe
+     * ici, et l'arret rend GDO0 au GPIO en entree-sortie. Fait AVANT, il ne defait rien de ce qui suit
+     * (revue Codex de la PR #197). */
+    cc1101_rx_listen_stop();
     cc1101_write_reg(0x02, 0x0D);   /* IOCFG0 = donnee serie demodulee sur GDO0 */
     cc1101_write_reg(0x0B, 0x06);   /* FSCTRL1 */
     cc1101_write_reg(0x19, 0x14);   /* FOCCFG  */
@@ -995,6 +997,9 @@ static void listen_arm_chip(void) {
     cc1101_write_reg(0x1C, 0x00);   /* AGCCTRL1 */
     cc1101_write_reg(0x1D, 0x91);   /* AGCCTRL0 : frontiere de decision ASK/OOK a 8 dB. Le passage a 12 dB
                                      * (0x92) en v0.2.6 ratait des trames faibles a l'enrolement, on revient a 8. */
+    /* GDO0 en INPUT APRES la derniere ecriture de registre (chacune peut arreter l'ecoute, qui remet
+     * GDO0 en sortie) : la CC1101 (RX, IOCFG0=0x0D) sort la donnee demodulee, l'ESP ne la pilote pas. */
+    gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT);
     strobe(CC_SIDLE); esp_rom_delay_us(200);
     strobe(0x33);     /* SCAL */
     vTaskDelay(pdMS_TO_TICKS(3));
