@@ -1397,6 +1397,14 @@ bool shutters_heard_serial_used(uint32_t serial) {
         if ((uint32_t)strtoul(s_remotes[i].serial, NULL, 16) == serial) return true;
     return false;
 }
+/* true si l'utilisateur a ignore cette telecommande (celle d'un voisin, le plus souvent). */
+bool shutters_remote_ignored(uint32_t serial) {
+    char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)serial);
+    LOCK();
+    bool on = ignored(shex);
+    UNLOCK();
+    return on;
+}
 bool shutters_virt_name_for_serial(uint32_t serial, char *out, size_t cap) {
     if (cap) out[0] = 0;
     for (int i = 0; i < s_nvolets; i++)
@@ -1687,24 +1695,22 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
  * apprendre. *learned recoit "up,stop,down" (celles trouvees). Coeur commun de la creation et de
  * l'association : une seule lecture du journal. */
 static int assign_from_journal(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
-    static const struct { const char *action; uint8_t btn; } CMD[] = {
-        { "up", PFX_BTN_UP }, { "stop", PFX_BTN_STOP }, { "down", PFX_BTN_DOWN } };
-    char bits[3][SH_BITS_LEN] = {{0}};
+    char bits[PFX_MOVE_COUNT][SH_BITS_LEN] = {{0}};
     LOCK();
     /* du plus recent au plus ancien : s_rfhead est la prochaine place libre de l'anneau */
     for (int k = 1; k <= s_rf_n; k++) {
         rfrec_t *r = &s_rf[(s_rfhead - k + s_rf_n) % s_rf_n];
         if (!r->serial[0] || strcmp(r->serial, serial)) continue;
-        for (int c = 0; c < 3; c++)
-            if (!bits[c][0] && r->button == CMD[c].btn)
+        for (int c = 0; c < PFX_MOVE_COUNT; c++)
+            if (!bits[c][0] && r->button == PFX_MOVES[c].button)
                 build_frame_bits(bits[c], (uint32_t)strtoul(serial, NULL, 16), r->button, r->hop);
     }
     UNLOCK();
     if (!bits[0][0] && !bits[1][0] && !bits[2][0]) { *why = "aucune trame ▲ ■ ▼ de cette telecommande dans le journal RF"; return -1; }
-    for (int c = 0; c < 3; c++) {
+    for (int c = 0; c < PFX_MOVE_COUNT; c++) {
         if (!bits[c][0]) continue;
-        if (shutters_learn_assign(id, CMD[c].action, bits[c]) != 0) { *why = "affectation au volet impossible"; return -1; }
-        if (cap) { if (learned[0]) strlcat(learned, ",", cap); strlcat(learned, CMD[c].action, cap); }
+        if (shutters_learn_assign(id, PFX_MOVES[c].action, bits[c]) != 0) { *why = "affectation au volet impossible"; return -1; }
+        if (cap) { if (learned[0]) strlcat(learned, ",", cap); strlcat(learned, PFX_MOVES[c].action, cap); }
     }
     return 0;
 }
@@ -3055,12 +3061,23 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
  *  - suivre la position via une vraie telecommande  -> des qu'au moins un volet est appris,
  *  - collecter le dataset slide                      -> si l'option "capture" est ON.
  * On ecoute donc si l'une OU l'autre est vraie. */
+/* Observateur des trames recues (shutters_observe_air) : non NULL pendant une session qui a besoin
+ * d'entendre l'air, comme un enrolement qui retient la telecommande d'origine. */
+static volatile shutters_air_observer_t s_air_observer = NULL;
+
 static void update_listening(void) {
     /* Ecoute permanente = uniquement si l'option est activee. Evite la saturation
      * (boucle RMT sur le bruit OOK) en usage normal. L'apprentissage et le rejeu
      * n'en dependent pas ; seuls le RF debug live, le suivi de position via la vraie
-     * telecommande et le dataset MQTT necessitent cette ecoute. */
-    radio_set_listening(s_log_frames);
+     * telecommande et le dataset MQTT necessitent cette ecoute. Un observateur la demande aussi, le
+     * temps de sa session : sans elle, les gestes faits a la telecommande pendant un enrolement ne
+     * seraient pas entendus. */
+    radio_set_listening(s_log_frames || s_air_observer != NULL);
+}
+
+void shutters_observe_air(shutters_air_observer_t observer) {
+    s_air_observer = observer;
+    update_listening();
 }
 
 void shutters_set_log_frames(bool on) {
@@ -3082,6 +3099,8 @@ bool shutters_mqtt_obey(void) { return s_mqtt_obey; }
 /* Dispatch d'une trame recue par la tache radio -> sync position + frame-log. */
 static void on_air(const char *bits, uint32_t serial, uint8_t button, uint32_t hop, int8_t rssi) {
     shutters_on_rx(bits, serial, button, rssi, hop);
+    shutters_air_observer_t observer = s_air_observer;   /* lu une fois : il peut se retirer entre-temps */
+    if (observer) observer(serial, button);
 }
 
 /* Verifie GitHub au demarrage puis toutes les 6 h (si la verification automatique est
