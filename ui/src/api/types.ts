@@ -108,7 +108,7 @@ export interface Profile {
   band: string;
   freq_khz?: number;
   description?: string;
-  rx?: { datarate_baud?: number; bandwidth_khz?: number };
+  rx?: { datarate_baud?: number; bandwidth_khz?: number; frame_symbols?: number };
   tx?: ProfileTx;
 }
 export interface RoleEntry { label?: string; icon?: string; members_label?: string; members?: string[]; positional_only?: boolean; list_first?: boolean }

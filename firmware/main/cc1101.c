@@ -155,14 +155,8 @@ static QueueHandle_t s_capq = NULL;
  * l'alignement NI MALLOC_CAP_DMA. On l'alloue donc a l'init avec heap_caps. */
 #define CAP_SYMBOLS KEELOQ_CAP_SYMBOLS   /* source unique (keeloq_decode.h) */
 #if SOC_RMT_SUPPORT_DMA
-#include "hal/dma_types.h"   /* DMA_DESCRIPTOR_BUFFER_MAX_SIZE : voir cc1101_capture_init */
-/* Granularite des evenements de reception en DMA (S3) : voir cc1101_capture_init. */
-#define RX_DMA_NODE_SYMBOLS 128
-#define RX_DMA_NODES (CAP_SYMBOLS / RX_DMA_NODE_SYMBOLS)
-_Static_assert(CAP_SYMBOLS % RX_DMA_NODE_SYMBOLS == 0, "le buffer se partage en descripteurs egaux");
-_Static_assert(RX_DMA_NODES >= 2 && RX_DMA_NODES <= 64, "le calcul ci-dessous ne tient que de 2 a 64 descripteurs");
-#define RX_DMA_MEM_BLOCK_SYMBOLS \
-    ((((RX_DMA_NODES - 1) * DMA_DESCRIPTOR_BUFFER_MAX_SIZE) / sizeof(rmt_symbol_word_t) + 2) & ~1u)
+#include "rx_dma.h"   /* decoupage DMA de l'ecoute, deduit de profiles.json : voir cc1101_capture_init */
+_Static_assert(CAP_SYMBOLS == RX_CAP_SYMBOLS, "rx_dma.h decoupe le buffer que l'ecoute alloue");
 #endif
 _Static_assert(sizeof(kq_sym_t) == sizeof(rmt_symbol_word_t), "kq_sym_t doit avoir la meme disposition que rmt_symbol_word_t");
 static rmt_symbol_word_t *s_capbuf = NULL;
@@ -770,26 +764,10 @@ int cc1101_capture_init(void) {
                                    * ici) : seulement 48 words/canal -> ping-pong bogue
                                    * (#13419) sur une trame >48 symb. Le DMA stream vers un
                                    * grand buffer et evite ce chemin. */
-    /* ⚠️ Avec le DMA, mem_block_symbols ne reserve AUCUNE memoire RMT (un bloc, toujours) : il
-     * ne sert qu'a compter les descripteurs DMA (esp_driver_rmt/src/rmt_rx.c, v6.1,
-     * rmt_rx_init_dma_link : ceil(mem_block_symbols * 4 / DMA_DESCRIPTOR_BUFFER_MAX_SIZE)).
-     * rmt_receive partage ensuite le buffer a parts egales entre ces descripteurs, et en
-     * en_partial_rx le pilote ne previent qu'a CHAQUE DESCRIPTEUR PLEIN, ou apres un silence
-     * de signal_range_max_ns (32 ms).
-     *
-     * Avec mem_block_symbols = CAP_SYMBOLS (1024), cela faisait 2 descripteurs de 512
-     * symboles. Une rafale Profalux, c'est ~80 symboles par trame, une trame toutes les
-     * ~110 ms, et des silences de 16 a 23 ms entre trames, donc jamais 32 ms : une fenetre
-     * d'ecoute de 250 ms (radio.c) voit ~180 symboles, n'atteint jamais 512, et la fenetre
-     * suivante re-arme et jette tout. Resultat constate sur une Super v1.1 le 2026-12-21 : le
-     * RSSI monte a chaque appui, mais ni trame ni ligne « DIAG RX ». Ca ne marchait que si le
-     * bruit remplissait les 512 symboles a lui seul : c'etait le cas le 2026-10-05 (AGCCTRL2
-     * fige a 0x04, gain maximal), plus depuis le retour au gain reglable (99d7e02, 0x27).
-     *
-     * On demande donc RX_DMA_NODES descripteurs : un evenement tous les RX_DMA_NODE_SYMBOLS
-     * symboles, moins de deux trames, sans rien changer au buffer contigu que lit l'ecoute.
-     * mem_block_symbols est pose juste au-dessus de (RX_DMA_NODES - 1) descripteurs pleins :
-     * le compte tombe sur RX_DMA_NODES quel que soit l'alignement DMA (de 4 a 64 octets). */
+    /* Avec le DMA, mem_block_symbols ne fait que compter les descripteurs DMA, et le pilote ne
+     * previent qu'a chaque descripteur plein : il doit donc etre deduit de la plus courte trame
+     * declaree, sinon l'ecoute ne recoit rien (defaut de la 0.2.22 sur la Super). Voir rx_dma.h ;
+     * le banc firmware/test/rx-dma verifie que cette ligne est bien celle-ci. */
     c.mem_block_symbols = RX_DMA_MEM_BLOCK_SYMBOLS;
 #else
     /* C3, C6 : 48 words, la trame longue sera tronquee (voir ci-dessus). */
@@ -905,10 +883,12 @@ static void diag_log_capture(const rmt_symbol_word_t *sym, size_t nsym, int nbit
  *    (IOCFG0 = 0x0D attendu, MARCSTATE = 0x0D en RX, AGCCTRL2 = le gain, FREQ) ;
  *  - le nombre de fenetres, combien n'ont recu AUCUN evenement RMT, le total d'evenements et
  *    de symboles, et la plus grande partie (non finale) recue : elle vaut la taille d'un
- *    descripteur DMA, RX_DMA_NODE_SYMBOLS attendu sur le S3. 512 voudrait dire que la
- *    granularite n'a pas pris (voir cc1101_capture_init).
+ *    descripteur DMA, RX_DMA_NODE_SYMBOLS attendu sur le S3 (rx_dma.h). 512 voudrait dire que
+ *    le decoupage n'a pas pris.
  * Lecture : evenements a 0 pendant les appuis = GDO0 muet (puce, broche, IOCFG0) ; evenements
- * presents mais 0 trame = demodulation ou decodage. */
+ * presents mais 0 trame = demodulation ou decodage.
+ * Hors DEBUG, le cout est celui de trois compteurs locaux et d'un test par fenetre de 250 ms : ni
+ * lecture SPI, ni journal. */
 #define RX_DIAG_PERIOD_US (5 * 1000 * 1000)
 static struct { int64_t t0; uint32_t windows, empty, events, syms, frames, max_part; } s_rxd;
 
