@@ -70,6 +70,9 @@ int  cc1101_tx_ook_pulses(const uint8_t *levels, const uint32_t *us, int n);
 /* Utils */
 extern int g_tx_marc;   /* MARCSTATE lu apres le dernier STX (0x13=TX). Diagnostic. */
 int8_t cc1101_get_rssi(void);
+/* Arrete l'ecoute continue de la Super (puce en IDLE). Sans effet si elle ne tourne pas, ou hors S3.
+ * A appeler sous le mutex radio avant toute operation qui n'est pas l'ecoute permanente (radio.c). */
+void cc1101_rx_listen_stop(void);
 /* Balayage RSSI : RSSI max (demi-dB) sur dwell_ms a chaque frequence khz[i]. Filtre RX a 58 kHz
  * pendant le balayage ; frequence et filtre restaures. L'appelant tient le radio. 0, ou -1. */
 int cc1101_rssi_scan(const uint32_t *khz, int n, int dwell_ms, int16_t *peak_hdb);

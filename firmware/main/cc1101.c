@@ -27,6 +27,7 @@
 #include <esp_heap_caps.h>
 #include "memprobe.h"   /* heap_caps_aligned_alloc : buffer RX DMA-capable aligne (S3) */
 #include "keeloq_decode.h"   /* decodeur OOK HCS/KeeLoq, unite pure testable sur hote */
+#include "rx_stream.h"      /* ecoute continue sur l'anneau DMA (S3), unite pure testable sur hote */
 #include <math.h>            /* fabs/lround : mapping debit/bande passante -> registres */
 
 static const char *TAG = "cc1101";
@@ -102,7 +103,15 @@ bool cc1101_get_rx_debug(void)    { return s_rx_debug; }
  * timing en TX) lit toujours le slot de la radio active, donc basculer de radio applique
  * naturellement ses reglages. Defauts poses dans cc1101_init. */
 static volatile uint8_t s_rx_gain[CC1101_COUNT];
-void cc1101_set_rx_gain(uint8_t v) { s_rx_gain[s_active] = v; ESP_LOGW(TAG, "radio %d : RX gain AGCCTRL2=0x%02X", s_active, v); }
+#if SOC_RMT_SUPPORT_DMA
+/* Un reglage de l'ecoute a change : l'ecoute continue se re-arme a la prochaine fenetre (voir s_live). */
+static volatile bool s_live_stale = false;
+#endif
+void cc1101_set_rx_gain(uint8_t v) {
+#if SOC_RMT_SUPPORT_DMA
+    s_live_stale = true;   /* applique au prochain armement (peut venir d'une tache sans le bus) */
+#endif
+    s_rx_gain[s_active] = v; ESP_LOGW(TAG, "radio %d : RX gain AGCCTRL2=0x%02X", s_active, v); }
 uint8_t cc1101_get_rx_gain(void)   { return s_rx_gain[s_active]; }
 /* Timing d'EMISSION : TE (temps elementaire), 400 us par defaut, le nominal de la datasheet HCS300
  * (plage garantie 260-660 us). Le TE d'une vraie telecommande depend de son oscillateur RC ; les
@@ -161,6 +170,20 @@ _Static_assert(CAP_SYMBOLS == RX_CAP_SYMBOLS, "rx_dma.h decoupe le buffer que l'
 _Static_assert(sizeof(kq_sym_t) == sizeof(rmt_symbol_word_t), "kq_sym_t doit avoir la meme disposition que rmt_symbol_word_t");
 static rmt_symbol_word_t *s_capbuf = NULL;
 static size_t s_capbuf_sz = 0;
+/* Evenements de reception perdus (file pleine) : l'ecoute continue ne sait plus ou elle en est. */
+static volatile uint32_t s_capq_drops = 0;
+#if SOC_RMT_SUPPORT_DMA
+/* ── Ecoute continue (S3), voir rx_stream.h ──────────────────────────────────
+ * s_live : la puce est en RX et la reception RMT tourne sur l'anneau DMA, suivie par s_rs. La
+ * fenetre d'ecoute suivante CONTINUE ce flux au lieu de repartir de zero. Toute autre operation
+ * sur la puce (emission, changement de radio ou de frequence, capture brute, balayage...) l'arrete
+ * d'abord (cc1101_rx_listen_stop) ; un changement de gain, qui peut venir d'une autre tache sans
+ * le bus, la marque seulement a re-armer (s_live_stale). */
+static bool s_live = false;
+static rx_stream_t s_rs;
+static kq_sym_t *s_work = NULL;   /* l'anneau recopie a plat pour le decodeur */
+static uint32_t s_drops_seen = 0;
+#endif
 /* RX et auto-capture partagent l'unique canal RMT s_cap sur GDO0 (memoire RMT limitee). */
 static cc1101_rx_cb_t     s_rx_cb = NULL;
 static TaskHandle_t       s_rx_task = NULL;
@@ -298,9 +321,21 @@ static void strobe(uint8_t s) {
     cs_low(); spi_xfer(&tx, &rx, 1); cs_high();
 }
 
+/* Arrete l'ecoute continue : puce en IDLE, GDO0 rendu au GPIO. Sans effet si elle ne tourne pas
+ * (et toujours sans effet hors S3). Appelee en tete de chaque fonction qui pilote la puce, et par
+ * radio.c avant toute operation qui n'est pas l'ecoute permanente. */
+void cc1101_rx_listen_stop(void) {
+#if SOC_RMT_SUPPORT_DMA
+    if (!s_live) return;
+    s_live = false;
+    strobe(CC_SIDLE);
+    gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);
+#endif
+}
+
 /* ── Acces mode PAQUET (FIFO + strobes), pour un backend FSK. Transferts burst bornes a 31 octets
  * utiles. Le chemin OOK n'en a pas besoin. ── */
-void cc1101_strobe_cmd(uint8_t s) { strobe(s); }
+void cc1101_strobe_cmd(uint8_t s) { cc1101_rx_listen_stop(); strobe(s); }
 
 void cc1101_write_burst(uint8_t addr, const uint8_t *buf, size_t len) {
     if (!buf || len == 0 || len > 31) return;
@@ -320,6 +355,7 @@ void cc1101_read_burst(uint8_t addr, uint8_t *buf, size_t len) {
 
 /* Reapplique la config OOK/Profalux (restaure la modulation apres un passage FSK). */
 void cc1101_apply_config_ook(void) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     strobe(CC_SIDLE);
     for (size_t i = 0; i < sizeof(s_regs) / sizeof(s_regs[0]); i++)
         cc1101_write_reg(s_regs[i].reg, s_regs[i].val);
@@ -455,6 +491,7 @@ uint32_t cc1101_get_freq_khz(void) { return s_freq_khz; }
  * l'ecoute etait armee, et restaure la porteuse figee de cette radio. 0=OK, -1=index hors
  * borne. A appeler sous le mutex radio (voir radio.c). */
 int cc1101_select(int idx) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     if (idx < 0 || idx >= CC1101_COUNT) return -1;
     if (idx == s_active) return 0;
     bool had_cap = (s_cap != NULL);
@@ -472,6 +509,7 @@ int cc1101_select(int idx) {
 }
 
 int cc1101_set_freq_khz(uint32_t khz) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     uint32_t w = radio_cc1101_freq_word(khz);
     uint8_t f2 = (w >> 16) & 0xFF, f1 = (w >> 8) & 0xFF, f0 = w & 0xFF;
     strobe(CC_SIDLE);
@@ -518,6 +556,7 @@ static void gdo0_free_test(void) {
 }
 
 int cc1101_tx_selftest(void) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     gdo0_free_test();
     strobe(CC_STX);
     esp_rom_delay_us(1000);
@@ -535,6 +574,7 @@ int cc1101_tx_selftest(void) {
 }
 
 int cc1101_tx_ook_frame(const uint8_t *frame, size_t bits) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     strobe(CC_STX);
     esp_rom_delay_us(800);   /* laisse le PLL se caler (FS_AUTOCAL) avant de moduler */
 
@@ -647,6 +687,7 @@ out:
 /* Rejoue une trame brute (chaine de bits '0'/'1' en ordre du fil) en OOK :
  * preambule + entete + symboles HCS30x. Sert au replay d'une trame captee. */
 int cc1101_tx_raw_bits(const char *bits, int n, int repeats) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     memprobe("tx-debut");
     /* UNE seule session TX (un STX, FS_AUTOCAL calibre le PLL), puis `repeats` trames dos-a-dos
      * = une vraie rafale de telecommande. Evite un STX/calibration par trame et rend l'emission
@@ -707,6 +748,7 @@ int cc1101_tx_raw_bits(const char *bits, int n, int repeats) {
  * GDO0 en sortie, un seul STX, capture re-armee au SIDLE. Le TX n'a pas besoin de la bande
  * RX : seule la frequence porteuse compte, et l'appelant l'a deja posee. */
 int cc1101_tx_ook_pulses(const uint8_t *levels, const uint32_t *us, int n) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     if (!levels || !us || n <= 0) return -1;
     if (s_cap) rmt_disable(s_cap);
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);
@@ -724,11 +766,16 @@ int cc1101_tx_ook_pulses(const uint8_t *levels, const uint32_t *us, int n) {
 
 /* ── Auto-capture : le RMT lit GDO0 pendant qu'on bit-bang (verifie la trame). ── */
 static bool IRAM_ATTR cc_cap_cb(rmt_channel_handle_t ch, const rmt_rx_done_event_data_t *e, void *ctx) {
-    BaseType_t hp = pdFALSE; xQueueSendFromISR((QueueHandle_t)ctx, e, &hp); return hp == pdTRUE;
+    BaseType_t hp = pdFALSE;
+    if (xQueueSendFromISR((QueueHandle_t)ctx, e, &hp) != pdTRUE) s_capq_drops++;   /* voir rx_stream_overrun */
+    return hp == pdTRUE;
 }
 
 int cc1101_capture_init(void) {
     if (s_cap) return 0;
+#if SOC_RMT_SUPPORT_DMA
+    s_live = false;   /* nouveau canal : le flux d'avant n'existe plus */
+#endif
     if (!s_capq) s_capq = xQueueCreate(8, sizeof(rmt_rx_done_event_data_t));   /* une seule file : la reception est recreee apres chaque emission RMT */  /* marge : en_partial_rx genere
                                  * plusieurs callbacks par reception ; eviter de perdre un fragment
                                  * si le consommateur (log DEBUG) ralentit. */
@@ -803,6 +850,7 @@ static int decode_rmt(const rmt_symbol_word_t *raw, size_t n, char *out, int max
 }
 
 int cc1101_tx_and_capture_bits(const uint8_t *frame, size_t bits, char *out_bits, int max_bits) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     if (!s_cap && cc1101_capture_init() != 0) return -1;
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);   /* on pilote GDO0 (TX) */
     rmt_receive_config_t rc = { .signal_range_min_ns = 2000, .signal_range_max_ns = 6000000 };
@@ -819,6 +867,7 @@ int cc1101_tx_and_capture_bits(const uint8_t *frame, size_t bits, char *out_bits
  * (= activite bruit OOK) et suit le RSSI. Sert a comparer objectivement un module/antenne :
  * MOINS d'evenements = moins de bruit qui inonde le buffer = meilleur pour l'ecoute continue. */
 int cc1101_rx_probe(void) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     if (!s_cap && cc1101_capture_init() != 0) return -1;
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT);
     cc1101_write_reg(0x02, 0x0D); cc1101_write_reg(0x0B, 0x06); cc1101_write_reg(0x19, 0x14);
@@ -885,20 +934,26 @@ static void diag_log_capture(const rmt_symbol_word_t *sym, size_t nsym, int nbit
  *    de symboles, et la plus grande partie (non finale) recue : elle vaut la taille d'un
  *    descripteur DMA, RX_DMA_NODE_SYMBOLS attendu sur le S3 (rx_dma.h). 512 voudrait dire que
  *    le decoupage n'a pas pris.
+ *  - les decodages partiels (une entete trouvee, moins de 64 bits), les armements (S3 : un au
+ *    depart de l'ecoute continue, puis un par fin de reception ; ailleurs, un par fenetre) et les
+ *    debordements (evenements perdus, file pleine).
  * Lecture : evenements a 0 pendant les appuis = GDO0 muet (puce, broche, IOCFG0) ; evenements
- * presents mais 0 trame = demodulation ou decodage.
+ * presents mais 0 trame = demodulation ou decodage ; armements nombreux sur le S3 = l'ecoute est
+ * souvent interrompue (emissions, changements de radio).
  * Hors DEBUG, le cout est celui de trois compteurs locaux et d'un test par fenetre de 250 ms : ni
  * lecture SPI, ni journal. */
 #define RX_DIAG_PERIOD_US (5 * 1000 * 1000)
-static struct { int64_t t0; uint32_t windows, empty, events, syms, frames, max_part; } s_rxd;
+static struct { int64_t t0; uint32_t windows, empty, events, syms, frames, max_part, partials, arms, overruns; } s_rxd;
 
-static void rx_diag_window(uint32_t nev, uint32_t nsym, uint32_t max_part, bool frame) {
+static void rx_diag_window(uint32_t nev, uint32_t nsym, uint32_t max_part, bool frame,
+                           uint32_t partials, uint32_t arms, uint32_t overruns) {
     if (!s_rx_debug) { s_rxd.t0 = 0; return; }
     int64_t now = esp_timer_get_time();
     if (!s_rxd.t0) { memset(&s_rxd, 0, sizeof s_rxd); s_rxd.t0 = now; }
     s_rxd.windows++; s_rxd.events += nev; s_rxd.syms += nsym;
     if (!nev) s_rxd.empty++;
     if (frame) s_rxd.frames++;
+    s_rxd.partials += partials; s_rxd.arms += arms; s_rxd.overruns += overruns;
     if (max_part > s_rxd.max_part) s_rxd.max_part = max_part;
     if (now - s_rxd.t0 < RX_DIAG_PERIOD_US) return;
     /* Puce encore en RX : les registres relus sont ceux de l'ecoute. */
@@ -906,18 +961,17 @@ static void rx_diag_window(uint32_t nev, uint32_t nsym, uint32_t max_part, bool 
     uint8_t marc = cc1101_read_reg(CC_MARCSTATE | 0x40) & 0x1F;
     ESP_LOGW(TAG, "DIAG ECOUTE: radio %d (%s) GDO0=GPIO%d, IOCFG0=0x%02X MARCSTATE=0x%02X AGCCTRL2=0x%02X, "
              "%u kHz, RSSI %d dBm | %u fenetres dont %u sans evenement RMT, %u evenements, %u symboles, "
-             "plus grande partie %u symb, %u trame(s) >= 64 bits",
+             "plus grande partie %u symb, %u trame(s) >= 64 bits, %u partielle(s), %u armement(s), "
+             "%u debordement(s)",
              s_active, s_radios[s_active].band, s_radios[s_active].gdo0, iocfg0, marc, agc2,
              (unsigned)s_freq_khz, cc1101_get_rssi(), (unsigned)s_rxd.windows, (unsigned)s_rxd.empty,
-             (unsigned)s_rxd.events, (unsigned)s_rxd.syms, (unsigned)s_rxd.max_part, (unsigned)s_rxd.frames);
+             (unsigned)s_rxd.events, (unsigned)s_rxd.syms, (unsigned)s_rxd.max_part, (unsigned)s_rxd.frames,
+             (unsigned)s_rxd.partials, (unsigned)s_rxd.arms, (unsigned)s_rxd.overruns);
     memset(&s_rxd, 0, sizeof s_rxd); s_rxd.t0 = now;
 }
 
-int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
-    /* RX sur GDO0 (GPIO25) comme le sniffer. On REUTILISE l'unique canal RMT s_cap :
-     * l'ESP32 n'a pas assez de memoire RMT pour un 2e canal de 512 symboles
-     * ("no free rx channels"). GDO0 est prouve OK par le SELFVERIFY au boot. */
-    if (!s_cap && cc1101_capture_init() != 0) return -1;
+/* Regle la puce pour l'ecoute OOK et la passe en RX (commun a tous les chemins d'ecoute). */
+static void listen_arm_chip(void) {
     /* GDO0 en INPUT : la CC1101 (RX, IOCFG0=0x0D) sort la donnee demodulee, on la lit */
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT);
     cc1101_write_reg(0x02, 0x0D);   /* IOCFG0 = donnee serie demodulee sur GDO0 */
@@ -941,22 +995,81 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
         vTaskDelay(pdMS_TO_TICKS(1));
     }
     ESP_LOGI(TAG, "RX(GDO0): MARCSTATE=0x%02X (0x0D=RX attendu)", cc1101_read_reg(CC_MARCSTATE | 0x40) & 0x1F);
+}
+
+int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
+    /* RX sur GDO0 comme le sniffer. On REUTILISE l'unique canal RMT s_cap :
+     * l'ESP32 n'a pas assez de memoire RMT pour un 2e canal de 512 symboles
+     * ("no free rx channels"). GDO0 est prouve OK par le SELFVERIFY au boot. */
+    if (!s_cap && cc1101_capture_init() != 0) return -1;
     /* OOK sans squelch => bruit continu sur GDO0. Une rafale Profalux (preambule + entete
-     * + 66 bits) est repetee ~10x. DEUX chemins selon la puce (cf issue #12) :
-     *  - S3/C3 (SOC_RMT_SUPPORT_RX_PINGPONG) : en_partial_rx -> le driver remplit s_capbuf
-     *    de facon CONTIGUE sur plusieurs callbacks d'UNE meme reception ; on accumule et on
-     *    decode tout le buffer (vote majoritaire dans decode_rmt sur les repetitions), on ne
-     *    re-arme qu'a la fin de reception (is_last) ou avant que le buffer ne reboucle.
+     * + 66 bits) est repetee tant que le bouton est tenu. TROIS chemins selon la puce (cf #12) :
+     *  - S3 (DMA) : ecoute CONTINUE sur l'anneau DMA (rx_stream.h). La puce reste en RX d'une
+     *    fenetre a l'autre, rien n'est re-arme ni jete entre deux fenetres ; seule une fin de
+     *    reception (32 ms de silence) re-arme le RMT.
+     *  - C3/C6 (ping-pong sans DMA) : en_partial_rx sur un buffer contigu, re-arme a chaque fenetre.
      *  - ESP32 classique : PAS de ping-pong RX -> ESP-IDF v6.1 REFUSE en_partial_rx
-     *    (rmt_rx.c: ESP_ERR_NOT_SUPPORTED) et rmt_receive echoue (regression v0.2.6). On
-     *    garde donc l'ancien fonctionnement : une reception = un evenement delimite par
-     *    l'idle, on decode l'evenement, on re-arme. */
-    rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq);
+     *    (rmt_rx.c: ESP_ERR_NOT_SUPPORTED). Une reception = un evenement delimite par l'idle,
+     *    on decode l'evenement, on re-arme. */
     int64_t t_end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     int r = -3;
     rmt_rx_done_event_data_t ev;
-    uint32_t d_nev = 0, d_nsym = 0, d_part = 0;   /* bilan de la fenetre (rx_diag_window) */
-#if SOC_RMT_SUPPORT_RX_PINGPONG
+    uint32_t d_nev = 0, d_nsym = 0, d_part = 0, d_arms = 0;   /* bilan de la fenetre (rx_diag_window) */
+#if SOC_RMT_SUPPORT_DMA
+    /* signal_range_max_ns plafonne a 32767000 ns (compteur 15 bits). 32 ms > la garde HCS
+     * (~16-23 ms) : une rafale reste une seule reception. en_partial_rx : un evenement par
+     * descripteur DMA plein (rx_dma.h). */
+    rmt_receive_config_t rc = { .signal_range_min_ns = 3000, .signal_range_max_ns = 32000000,
+                                .flags.en_partial_rx = true };
+    if (!s_work) {
+        s_work = heap_caps_malloc(CAP_SYMBOLS * sizeof(kq_sym_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        if (!s_work) return -1;
+    }
+    uint32_t partials0 = s_rs.partials, overruns0 = s_rs.overruns;
+    if (!s_live || s_live_stale) {
+        /* Armement : puce reglee et en RX, anneau vide. Ensuite, les fenetres CONTINUENT. */
+        s_live_stale = false;
+        listen_arm_chip();
+        rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq);
+        s_drops_seen = s_capq_drops;
+        rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS);
+        partials0 = s_rs.partials; overruns0 = s_rs.overruns;
+        if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) {
+            strobe(CC_SIDLE);
+            gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);
+            return -2;
+        }
+        s_live = true; d_arms++;
+    }
+    while (esp_timer_get_time() < t_end) {
+        bool got = xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) == pdTRUE;
+        if (!got) continue;   /* tjrs en RX */
+        d_nev++; d_nsym += ev.num_symbols;
+        if (!ev.flags.is_last && ev.num_symbols > d_part) d_part = ev.num_symbols;
+        if (s_capq_drops != s_drops_seen) { s_drops_seen = s_capq_drops; rx_stream_overrun(&s_rs); }
+        int te = 0;
+        int n = rx_stream_event(&s_rs, (const kq_sym_t *)s_capbuf, s_work,
+                                (size_t)(ev.received_symbols - s_capbuf), ev.num_symbols,
+                                ev.flags.is_last, out_bits, max_bits, &te);
+        if (te) s_last_te = te;
+        diag_log_capture((const rmt_symbol_word_t *)s_work, s_rs.last_len, n, out_bits);
+        if (ev.flags.is_last) {   /* fin de reception (silence) : le RMT s'est arrete, on re-arme */
+            if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) {
+                cc1101_rx_listen_stop();
+                r = n >= 64 ? n : -2;
+                break;
+            }
+            d_arms++;
+        }
+        if (n >= 64) { r = n; break; }   /* vraie trame ; la suite du flux reste dans l'anneau */
+    }
+    rx_diag_window(d_nev, d_nsym, d_part, r >= 64, s_rs.partials - partials0, d_arms, s_rs.overruns - overruns0);
+    /* Pas de SIDLE : la puce reste en RX, la fenetre suivante continue le meme flux. */
+    return r;
+#elif SOC_RMT_SUPPORT_RX_PINGPONG
+    listen_arm_chip();
+    rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq); d_arms++;
+    uint32_t d_partials = 0;
     /* signal_range_max_ns plafonne a 32767000 ns (compteur 15 bits). 32 ms > la garde HCS
      * (~16-23 ms) -> toute la rafale s'accumule dans UNE reception. en_partial_rx requis. */
     rmt_receive_config_t rc = { .signal_range_min_ns = 3000, .signal_range_max_ns = 32000000,
@@ -981,14 +1094,19 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
             prev_end = end;
             int n = decode_rmt(s_capbuf, end, out_bits, max_bits);
             diag_log_capture(s_capbuf, end, n, out_bits);
+            if (n >= 1 && n < 64) d_partials++;
             if (n >= 64) { r = n; break; }                                  /* vraie trame */
             if (ev.flags.is_last || end >= cap - 160) {   /* fin de reception / wrap imminent */
                 rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq); prev_end = 0;
                 if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) break;
+                d_arms++;
             }
         }
     } else r = -2;
 #else
+    listen_arm_chip();
+    rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq); d_arms++;
+    uint32_t d_partials = 0;
     /* ESP32 classique (pas de ping-pong RX) : en_partial_rx INTERDIT. Une reception =
      * un evenement (idle a 8 ms), on decode, on re-arme. decode_rmt (de-glitch + vote)
      * reste commun et tolere le bruit meme sur un seul evenement. */
@@ -999,15 +1117,18 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
             d_nev++; d_nsym += ev.num_symbols;
             int n = decode_rmt(ev.received_symbols, ev.num_symbols, out_bits, max_bits);
             diag_log_capture(ev.received_symbols, ev.num_symbols, n, out_bits);
+            if (n >= 1 && n < 64) d_partials++;
             if (n >= 64) { r = n; break; }                                  /* vraie trame */
             if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) break;  /* re-arme */
         }
     } else r = -2;
 #endif
-    rx_diag_window(d_nev, d_nsym, d_part, r >= 64);   /* avant le SIDLE : registres de l'ecoute */
+#if !SOC_RMT_SUPPORT_DMA
+    rx_diag_window(d_nev, d_nsym, d_part, r >= 64, d_partials, d_arms, 0);   /* avant le SIDLE : registres de l'ecoute */
     strobe(CC_SIDLE);
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);   /* restaure pour le TX bit-bang */
     return r;
+#endif
 }
 
 /* Profil RX de capture (one-shot) : le PROFIL (profiles.json) declare un debit et une bande
@@ -1047,6 +1168,7 @@ static void cc1101_ook_rx_regs(uint32_t drate_baud, uint32_t bw_khz, uint8_t *md
  * rien/erreur. Code FIXE uniquement : rejouer une trame a code tournant est rejete (il change a
  * chaque appui), ca reste l'affaire des decodeurs dedies (Profalux, io). */
 int cc1101_rx_capture_pulses(uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     if (!levels || !us || max < 2) return -1;
     if (!s_cap && cc1101_capture_init() != 0) return -1;
     /* Profil RX du protocole (depuis profiles.json, via cc1101_set_capture_rx) : regle le debit
@@ -1156,6 +1278,7 @@ int cc1101_rx_stop(void) {
  * filtre restaures a la fin. RSSI en demi-dB (dBm = valeur / 2). L'appelant tient le radio
  * (ecoute permanente en pause). Rend 0, ou -1 si la puce ne passe pas en RX. */
 int cc1101_rssi_scan(const uint32_t *khz, int n, int dwell_ms, int16_t *peak_hdb) {
+    cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     const uint32_t f0 = s_freq_khz;
     const uint8_t mdm4 = cc1101_read_reg(CC_MDMCFG4);
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT);

@@ -25,3 +25,14 @@ typedef struct {
  * Retour : nombre de bits (66 si trame votee complete ; meilleure partielle sinon ; -4 si
  * aucune entete). */
 int keeloq_decode(const kq_sym_t *raw, size_t raw_n, char *out, int max_bits, int *out_te);
+
+/* Bits d'une repetition complete : code tournant, serial et bouton (les bits VLOW et Repeat
+ * peuvent manquer, coupes par la garde). */
+#define KEELOQ_COMPLETE_BITS 64
+
+/* Comme keeloq_decode, et dit en plus ou reprendre : *keep_from = index dans raw du symbole qui
+ * porte l'entete de la DERNIERE repetition, si elle a moins de KEELOQ_COMPLETE_BITS bits (encore en
+ * cours de reception) ; raw_n sinon (tout peut etre consomme). Sert a l'ecoute continue
+ * (rx_stream.c) : une trame rendue consomme ses repetitions completes, pas celle qui arrive. */
+int keeloq_decode_tail(const kq_sym_t *raw, size_t raw_n, char *out, int max_bits, int *out_te,
+                       size_t *keep_from);

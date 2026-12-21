@@ -72,6 +72,7 @@ idf_component_register(
     SRCS
         "main.c"
         "cc1101.c"
+        "rx_stream.c"
         "wifi_bridge.c"
         "mqtt_bridge.c"
         "mqtt_subs.c"

@@ -9,7 +9,7 @@ controle lit cc1101.c, commentaires retires, et exige :
   W2 dans cc1101_capture_init, la branche DMA (#elif SOC_RMT_SUPPORT_DMA) active le DMA et donne au
      canal mem_block_symbols = RX_DMA_MEM_BLOCK_SYMBOLS, et rien d'autre ;
   W3 le buffer alloue est celui que rx_dma.h decoupe (CAP_SYMBOLS symboles) ;
-  W4 l'ecoute (cc1101_rx_listen_bits, branche ping-pong) recoit en en_partial_rx dans ce buffer ;
+  W4 l'ecoute (cc1101_rx_listen_bits, branche DMA du S3) recoit en en_partial_rx dans ce buffer ;
   W5 aucun autre canal de reception n'est cree hors de cc1101_capture_init (la reprise apres une
      emission et le changement de radio passent par elle).
 Rend 1 au premier ecart.
@@ -73,7 +73,7 @@ check(re.search(r"s_capbuf_sz\s*=\s*CAP_SYMBOLS\s*\*\s*sizeof\(rmt_symbol_word_t
       "W3 le buffer alloue fait CAP_SYMBOLS symboles")
 
 listen = body(src, "int cc1101_rx_listen_bits(")
-ping = branch(listen, "#if SOC_RMT_SUPPORT_RX_PINGPONG")
+ping = branch(listen, "#if SOC_RMT_SUPPORT_DMA")
 check(re.search(r"\.flags\.en_partial_rx\s*=\s*true", ping) is not None
       and re.search(r"rmt_receive\(\s*s_cap\s*,\s*s_capbuf\s*,\s*s_capbuf_sz\s*,", ping) is not None,
       "W4 l'ecoute recoit en en_partial_rx dans ce buffer")
