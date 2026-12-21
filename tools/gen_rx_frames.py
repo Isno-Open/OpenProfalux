@@ -13,12 +13,13 @@ s'il la declare la forme de sa trame (rx.frame_symbols) et son reglage de demodu
     passante d'ecoute de sa radio.
   - RX_FRAME_SYMBOLS_MIN : la plus courte trame de la radio 0, dont la capture DMA se decoupe
     (rx_dma.h). La radio 0 doit en declarer une.
-  - RX_LISTEN_TUNE_INIT : le reglage d'ecoute de chaque radio. Radio 0 : {0, 0, 0}, sa porteuse
-    reglee (profil radio de l'interface) et le reglage d'origine de la puce, comme avant. Radios
-    suivantes : centree entre les porteuses de sa bande, bande passante = leur ecart plus la plus
-    large declaree, debit = le plus eleve declare (0 = reglage d'origine), pour entendre TOUS les
-    protocoles de la bande a la fois ; hysteresis AGC si un profil de la bande la demande
-    (rx.agc_hysteresis).
+  - RX_LISTEN_DECL_INIT porte aussi le reglage de demodulation de chaque profil (rx.bandwidth_khz,
+    rx.datarate_baud, rx.agc_hysteresis). Une radio ecoute en BANDE ETROITE sur sa porteuse reglee
+    (comme la 868) ; le firmware applique le reglage du profil dont la porteuse y correspond, sinon
+    celui d'origine de la puce. (Mesure du 2026-12-21 : une ecoute large couvrant Somfy et CAME a la
+    fois, 650 kHz, confirmait 2 ordres Somfy sur 10 ; en bande etroite, 9 sur 10.)
+  - RX_LISTEN_DEFAULT_KHZ_INIT : la porteuse d'ecoute par defaut de chaque radio (rx.listen_default),
+    tant que l'utilisateur n'en a pas regle une.
 
 Il refuse : un profil recu sans decodeur ou avec une forme de trame invalide, une radio 0 sans forme
 de trame. Un nom de decodeur inconnu devient un RX_DEC_ que le compilateur refuse.
@@ -30,6 +31,7 @@ import sys
 FRAME_SYMBOLS_KEY = "frame_symbols"
 DECODER_KEY = "decoder"
 AGC_HYST_KEY = "agc_hysteresis"   # decision OOK a 8 dB avec grande hysteresis (AGCCTRL0), mesure CAME
+LISTEN_DEFAULT_KEY = "listen_default"   # porteuse d'ecoute par defaut de la radio de sa bande
 
 
 def positive_int(v):
@@ -62,17 +64,25 @@ def decoder_macro(name):
 
 
 def listen_plan(catalog, board):
-    """Rend (decls, tunes, frame_min_r0). decls = [(radio, macro, khz, nom)], tunes = [(c, bw, dr)]."""
+    """Rend (decls, defaults, frame_min_r0).
+
+    decls = [(radio, macro, khz, bw_khz, drate_baud, hyst, nom)] : un par profil recu dont la bande a
+    une radio ; son reglage de demodulation (0 = celui d'origine de la puce).
+    defaults = porteuse d'ecoute par defaut de chaque radio (0 = celle de la carte) : celle du profil
+    rx.listen_default de sa bande, au plus un par bande.
+    """
     bands = [r.get("band") for r in board.get("radios", [])]
     if not bands:
         raise ValueError("la carte ne declare aucune radio")
-    decls, per_radio = [], {i: [] for i in range(len(bands))}
+    decls, defaults = [], [0] * len(bands)
     for i, prof in enumerate(catalog.get("profils", [])):
         rx = prof.get("rx") or {}
         name = prof.get("nom", f"profil {i}")
         if DECODER_KEY not in rx:
             if FRAME_SYMBOLS_KEY in rx:
                 raise ValueError(f"{name} : rx.{FRAME_SYMBOLS_KEY} sans rx.{DECODER_KEY}")
+            if rx.get(LISTEN_DEFAULT_KEY):
+                raise ValueError(f"{name} : rx.{LISTEN_DEFAULT_KEY} sans rx.{DECODER_KEY}")
             continue
         band = prof.get("band")
         if band not in bands:
@@ -81,22 +91,15 @@ def listen_plan(catalog, board):
         khz = prof.get("freq_khz")
         if not positive_int(khz):
             raise ValueError(f"{name} : freq_khz absente ou invalide, la porteuse d'ecoute ne se deduit de rien")
-        decls.append((radio, decoder_macro(rx[DECODER_KEY]), khz, name))
-        per_radio[radio].append((khz, rx))
+        bw = rx.get("bandwidth_khz") if positive_int(rx.get("bandwidth_khz")) else 0
+        dr = rx.get("datarate_baud") if positive_int(rx.get("datarate_baud")) else 0
+        decls.append((radio, decoder_macro(rx[DECODER_KEY]), khz, bw, dr, rx.get(AGC_HYST_KEY) is True, name))
+        if rx.get(LISTEN_DEFAULT_KEY) is True:
+            if defaults[radio] and defaults[radio] != khz:
+                raise ValueError(f"{name} : deux porteuses d'ecoute par defaut sur la bande {band}")
+            defaults[radio] = khz
     frame_min, frame_name = shortest_frame(catalog, bands[0])
-    tunes = [(0, 0, 0, False)]
-    for radio in range(1, len(bands)):
-        entries = per_radio[radio]
-        if not entries:
-            tunes.append((0, 0, 0, False))
-            continue
-        lo, hi = min(k for k, _ in entries), max(k for k, _ in entries)
-        bws = [rx["bandwidth_khz"] for _, rx in entries if positive_int(rx.get("bandwidth_khz"))]
-        drs = [rx["datarate_baud"] for _, rx in entries if positive_int(rx.get("datarate_baud"))]
-        width = (hi - lo) + (max(bws) if bws else 0)
-        hyst = any(rx.get(AGC_HYST_KEY) is True for _, rx in entries)
-        tunes.append(((lo + hi) // 2, width, max(drs) if drs else 0, hyst))
-    return decls, tunes, (frame_min, frame_name)
+    return decls, defaults, (frame_min, frame_name)
 
 
 def main(argv):
@@ -107,23 +110,26 @@ def main(argv):
     with open(argv[2], encoding="utf-8") as f:
         board = json.load(f)
     try:
-        decls, tunes, (n, name) = listen_plan(catalog, board)
+        decls, defaults, (n, name) = listen_plan(catalog, board)
     except ValueError as e:
         sys.exit(f"gen_rx_frames.py : {e}")
     L = ["/* ENGENDRE par tools/gen_rx_frames.py depuis profiles.json et la carte : ne pas modifier. */",
          "#pragma once",
          f"/* Plus courte trame que la radio 0 (capture DMA) doit capter, en symboles RMT : {name}. */",
          f"#define RX_FRAME_SYMBOLS_MIN {n}",
-         f"/* Radios de la carte, pour verifier l'accord avec board_pins.h (CC1101_COUNT). */",
-         f"#define RX_LISTEN_RADIOS {len(tunes)}",
-         "/* Ecoute permanente : (radio, decodeur, porteuse kHz) par profil recu. */",
+         "/* Radios de la carte, pour verifier l'accord avec board_pins.h (CC1101_COUNT). */",
+         f"#define RX_LISTEN_RADIOS {len(defaults)}",
+         "/* Ecoute permanente, par profil recu : (radio, decodeur, porteuse kHz, bande passante kHz,",
+         " * debit baud, hysteresis AGC). 0 = reglage d'origine de la puce. Une radio ecoute sur SA porteuse",
+         " * reglee ; la demodulation suit le profil dont la porteuse y correspond. */",
          f"#define RX_LISTEN_DECL_COUNT {len(decls)}",
          "#define RX_LISTEN_DECL_INIT { \\"]
-    for radio, macro, khz, pname in decls:
-        L.append(f"    {{ {radio}, {macro}, {khz} }},   /* {pname} */ \\")
+    for radio, macro, khz, bw, dr, hyst, pname in decls:
+        L.append(f"    {{ {radio}, {macro}, {khz}, {bw}, {dr}, {'true' if hyst else 'false'} }},   /* {pname} */ \\")
     L.append("}")
-    L.append("/* Reglage d'ecoute par radio : (centre kHz, bande passante kHz, debit baud, hysteresis AGC) ; 0 = d'origine. */")
-    L.append("#define RX_LISTEN_TUNE_INIT { " + ", ".join(f"{{ {c}, {b}, {d}, {'true' if h else 'false'} }}" for c, b, d, h in tunes) + " }")
+    L.append("/* Porteuse d'ecoute par defaut de chaque radio, tant que l'utilisateur n'en a pas regle une")
+    L.append(" * (rx.listen_default) ; 0 = la porteuse declaree par la carte. */")
+    L.append("#define RX_LISTEN_DEFAULT_KHZ_INIT { " + ", ".join(str(k) for k in defaults) + " }")
     with open(argv[3], "w", encoding="utf-8") as f:
         f.write("\n".join(L) + "\n")
 

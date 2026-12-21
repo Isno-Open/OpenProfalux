@@ -69,9 +69,12 @@ expect_fail "generateur qui retient la plus longue trame"
 # Le generateur met tous les decodeurs sur la radio 0 (une trame 433 lue par la radio 868).
 fresh; mutate "$work/r/tools/gen_rx_frames.py" "        radio = bands.index(band)" "        radio = 0"
 expect_fail "generateur qui met les decodeurs 433 sur la radio 868"
-# Le reglage d'ecoute de la radio 433 ne couvre plus l'ecart entre ses porteuses.
-fresh; mutate "$work/r/tools/gen_rx_frames.py" "        width = (hi - lo) + (max(bws) if bws else 0)" "        width = max(bws) if bws else 0"
-expect_fail "reglage d'ecoute qui ne couvre pas toutes les porteuses de la bande"
+# La porteuse d'ecoute par defaut (rx.listen_default) n'est plus reportee a la radio de sa bande.
+fresh; mutate "$work/r/tools/gen_rx_frames.py" "            defaults[radio] = khz" "            pass"
+expect_fail "porteuse d'ecoute par defaut ignoree (la 433 ecouterait la porteuse de la carte, CAME)"
+# Le reglage de demodulation d'un profil n'est plus porte par sa declaration.
+fresh; mutate "$work/r/tools/gen_rx_frames.py" "        bw = rx.get(\"bandwidth_khz\") if positive_int(rx.get(\"bandwidth_khz\")) else 0" "        bw = 0"
+expect_fail "bande passante du profil perdue (CAME ecoute avec la bande d'origine)"
 
 # Un profil KeeLoq perd sa declaration.
 fresh; mutate "$work/r/firmware/main/web/profiles.json" '"rx": { "decoder": "keeloq", "frame_symbols": 78 },

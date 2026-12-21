@@ -212,10 +212,10 @@ static SemaphoreHandle_t s_rx_sig = NULL;
  * applique les memes regles que sur l'anneau DMA (zone sure, trames en cours, #39). */
 #define RX_MULTI (CC1101_COUNT > 1)
 _Static_assert(RX_LISTEN_RADIOS == CC1101_COUNT, "rx_frames.h et board_pins.h ne decrivent pas la meme carte");
-typedef struct { int radio; int dec; uint32_t khz; } rx_listen_decl_t;
+typedef struct { int radio; int dec; uint32_t khz, bw_khz, drate_baud; bool agc_hyst; } rx_listen_decl_t;
 static const rx_listen_decl_t s_listen_decl[RX_LISTEN_DECL_COUNT] = RX_LISTEN_DECL_INIT;
-typedef struct { uint32_t center_khz, bw_khz, drate_baud; bool agc_hyst; } rx_listen_tune_t;
-static const rx_listen_tune_t s_listen_tune[CC1101_COUNT] = RX_LISTEN_TUNE_INIT;
+static const uint32_t s_listen_default[CC1101_COUNT] = RX_LISTEN_DEFAULT_KHZ_INIT;
+static bool s_listen_tuned[CC1101_COUNT];   /* un reglage de profil a ete pose (a rendre a l'arret) */
 static rx_stream_decoders_t s_listen_decs[CC1101_COUNT];   /* decodeurs actifs par radio (du plan) */
 static bool s_live_all = false;   /* s_live porte sur TOUTES les radios (cc1101_rx_listen_frame) */
 #if RX_MULTI
@@ -1131,6 +1131,7 @@ static void listen_arm_chip(void) {
 
 #if SOC_RMT_SUPPORT_DMA
 static void cc1101_ook_rx_regs(uint32_t drate_baud, uint32_t bw_khz, uint8_t *mdmcfg4, uint8_t *mdmcfg3);
+static void cc1101_ook_rx_values(uint8_t mdmcfg4, uint8_t mdmcfg3, uint32_t *bw_khz, uint32_t *drate_baud);
 
 /* Valeur d'origine d'un registre (s_regs, la configuration posee a l'init). */
 static uint8_t reg_default(uint8_t reg) {
@@ -1153,31 +1154,41 @@ static void listen_decs_build(void) {
 }
 
 #if RX_MULTI
-/* Pose les registres de porteuse de la radio ACTIVE, sans toucher au cache s_freq_khz/s_chip_khz :
- * le reglage d'ecoute est provisoire, la porteuse reglee de la radio reste celle de l'emission. */
-static void write_freq_regs(uint32_t khz) {
-    uint32_t w = radio_cc1101_freq_word(khz);
-    cc1101_write_reg(CC_FREQ2, (w >> 16) & 0xFF); cc1101_write_reg(CC_FREQ1, (w >> 8) & 0xFF); cc1101_write_reg(CC_FREQ0, w & 0xFF);
-}
-
-/* Reglage d'ecoute de la radio r (active), tire du catalogue : centre, bande passante, debit. */
+/* Reglage d'ecoute de la radio r (active) : elle ecoute en BANDE ETROITE sur SA porteuse reglee
+ * (s_chip_khz[r], comme la 868). La demodulation suit le profil du catalogue dont la porteuse tombe
+ * dans sa bande passante (rx.bandwidth_khz, sinon celle d'origine de la puce) : debit, bande passante,
+ * hysteresis AGC. Sans profil correspondant, le reglage d'origine reste. Mesure du 2026-12-21 : une
+ * ecoute large couvrant Somfy et CAME a la fois (650 kHz) confirmait 2 ordres Somfy sur 10 ; en bande
+ * etroite sur la porteuse Somfy, 9 sur 10. */
 static void listen_tune_apply(int r) {
-    const rx_listen_tune_t *t = &s_listen_tune[r];
-    if (!t->center_khz) return;
-    strobe(CC_SIDLE);
-    write_freq_regs(t->center_khz);
-    if (t->bw_khz) {
-        uint8_t m4 = 0, m3 = 0;
-        cc1101_ook_rx_regs(t->drate_baud ? t->drate_baud : 1, t->bw_khz, &m4, &m3);
-        if (!t->drate_baud) { m4 = (uint8_t)((m4 & 0xF0) | (reg_default(CC_MDMCFG4) & 0x0F)); m3 = reg_default(CC_MDMCFG3); }
-        cc1101_write_reg(CC_MDMCFG4, m4); cc1101_write_reg(CC_MDMCFG3, m3);
+    s_listen_tuned[r] = false;
+    uint32_t bw0 = 0, dr0 = 0;
+    cc1101_ook_rx_values(reg_default(CC_MDMCFG4), reg_default(CC_MDMCFG3), &bw0, &dr0);
+    const uint32_t f = s_chip_khz[r];
+    const rx_listen_decl_t *best = NULL;
+    uint32_t best_d = UINT32_MAX;
+    for (int i = 0; i < RX_LISTEN_DECL_COUNT; i++) {
+        const rx_listen_decl_t *d = &s_listen_decl[i];
+        if (d->radio != r) continue;
+        const uint32_t dist = d->khz > f ? d->khz - f : f - d->khz;
+        const uint32_t half = (d->bw_khz ? d->bw_khz : bw0) / 2;
+        if (dist <= half && dist < best_d) { best = d; best_d = dist; }
     }
+    if (!best) return;
+    if (best->bw_khz) {
+        uint8_t m4 = 0, m3 = 0;
+        cc1101_ook_rx_regs(best->drate_baud ? best->drate_baud : dr0, best->bw_khz, &m4, &m3);
+        strobe(CC_SIDLE);
+        cc1101_write_reg(CC_MDMCFG4, m4); cc1101_write_reg(CC_MDMCFG3, m3);
+        s_listen_tuned[r] = true;
+    }
+    if (best->agc_hyst) { s_arm_agc0 = CC_AGCCTRL0_OOK_8DB_HYST; s_listen_tuned[r] = true; }
 }
 
-/* Rend a la radio r (active) sa porteuse reglee et sa demodulation d'origine. */
+/* Rend a la radio r (active) sa demodulation d'origine (la porteuse, elle, n'a pas bouge). */
 static void listen_tune_restore(int r) {
-    if (!s_listen_tune[r].center_khz) return;
-    write_freq_regs(s_chip_khz[r]);
+    if (!s_listen_tuned[r]) return;
+    s_listen_tuned[r] = false;
     cc1101_write_reg(CC_MDMCFG4, reg_default(CC_MDMCFG4)); cc1101_write_reg(CC_MDMCFG3, reg_default(CC_MDMCFG3));
     cc1101_write_reg(0x1D, CC_AGCCTRL0_OOK_8DB);   /* AGCCTRL0 : celui des autres chemins de reception */
 }
@@ -1238,8 +1249,7 @@ static int listen_arm_all(void) {
     for (int r = 1; r < CC1101_COUNT; r++) {
         if (!s_listen_decs[r].n || sec_capture_init(r) != 0) continue;
         s_active = r;
-        listen_tune_apply(r);
-        s_arm_agc0 = s_listen_tune[r].agc_hyst ? CC_AGCCTRL0_OOK_8DB_HYST : CC_AGCCTRL0_OOK_8DB;
+        listen_tune_apply(r);   /* peut poser s_arm_agc0 (hysteresis du profil) */
         listen_arm_chip();
         s_arm_agc0 = CC_AGCCTRL0_OOK_8DB;
         s_active = 0;
@@ -1462,6 +1472,14 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
     return r;
 #else
     return cc1101_rx_listen_bits(timeout_ms, out_bits, max_bits);   /* une seule radio, KeeLoq */
+#endif
+}
+
+uint32_t cc1101_listen_default_khz(int idx) {
+#if SOC_RMT_SUPPORT_DMA
+    return (idx >= 0 && idx < CC1101_COUNT) ? s_listen_default[idx] : 0;
+#else
+    (void)idx; return 0;
 #endif
 }
 

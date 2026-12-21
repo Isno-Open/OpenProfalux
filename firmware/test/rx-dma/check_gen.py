@@ -69,19 +69,21 @@ with tempfile.TemporaryDirectory() as d:
 real = json.load(open(os.path.join(MAIN, "web/profiles.json"), encoding="utf-8"))
 super_board = json.load(open(os.path.join(ROOT, "boards/isno-super.json"), encoding="utf-8"))
 bands = [r["band"] for r in super_board["radios"]]
-decls, tunes, _ = gen.listen_plan(real, super_board)
+decls, defaults, _ = gen.listen_plan(real, super_board)
 by_name = {pr.get("nom"): pr for pr in real["profils"]}
-check(all(bands[radio] == by_name[name]["band"] for radio, _, _, name in decls) and len(decls) == sum(
+check(all(bands[d[0]] == by_name[d[6]]["band"] for d in decls) and len(decls) == sum(
       1 for pr in real["profils"] if (pr.get("rx") or {}).get(gen.DECODER_KEY) and pr.get("band") in bands),
       "G7 Super : chaque profil recu ecoute sur la radio de sa bande")
-for radio in range(1, len(bands)):
-    ks = [k for r, _, k, _ in decls if r == radio]
-    c, bw, _, _ = tunes[radio]
-    check(bool(ks) and all(abs(k - c) * 2 <= bw for k in ks),
-          f"G8 Super, radio {radio} : l'ecoute ({c} kHz, {bw} kHz) couvre toutes les porteuses de sa bande {ks}")
+check(all(d[3] == (by_name[d[6]].get("rx") or {}).get("bandwidth_khz", 0) and d[4] == (by_name[d[6]].get("rx") or {}).get("datarate_baud", 0)
+          and d[5] == ((by_name[d[6]].get("rx") or {}).get(gen.AGC_HYST_KEY) is True) for d in decls),
+      "G8 chaque profil recu porte SON reglage de demodulation (bande, debit, hysteresis)")
+for radio in range(len(bands)):
+    want = [pr["freq_khz"] for pr in real["profils"] if pr.get("band") == bands[radio] and (pr.get("rx") or {}).get(gen.LISTEN_DEFAULT_KEY)]
+    check(defaults[radio] == (want[0] if want else 0),
+          f"G8b radio {radio} ({bands[radio]}) : porteuse d'ecoute par defaut {defaults[radio]} = celle de rx.listen_default {want}")
 atom = json.load(open(os.path.join(ROOT, "boards/m5-atom-lite.json"), encoding="utf-8"))
 d_atom, t_atom, _ = gen.listen_plan(real, atom)
-check(len(t_atom) == 1 and all(r == 0 for r, _, _, _ in d_atom) and len(d_atom) == sum(
+check(len(t_atom) == 1 and all(d[0] == 0 for d in d_atom) and len(d_atom) == sum(
       1 for pr in real["profils"] if (pr.get("rx") or {}).get(gen.DECODER_KEY) and pr.get("band") == atom["radios"][0]["band"]),
       "G9 carte a une radio : seuls les profils de sa bande, rien d'autre")
 def plan_refused(cat, board):
@@ -94,6 +96,10 @@ check(plan_refused({"profils": [{"nom": "x", "band": "868", "rx": {"decoder": "k
       "G10 profil recu sans porteuse : refuse")
 check(plan_refused({"profils": [{"nom": "x", "band": "433", "freq_khz": 433920, "rx": {"decoder": "came-top432"}}]}, super_board),
       "G11 radio 0 sans forme de trame (decoupage DMA) : refuse")
+check(plan_refused({"profils": [{"nom": "k", "band": "868", "freq_khz": 868425, "rx": {"decoder": "keeloq", "frame_symbols": 78}},
+                                {"nom": "a", "band": "433", "freq_khz": 433420, "rx": {"decoder": "somfy-rts", "listen_default": True}},
+                                {"nom": "b", "band": "433", "freq_khz": 433920, "rx": {"decoder": "came-top432", "listen_default": True}}]}, super_board),
+      "G12 deux porteuses d'ecoute par defaut sur la meme bande : refuse")
 
 
 def define(path, name):

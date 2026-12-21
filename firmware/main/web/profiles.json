@@ -23,13 +23,14 @@
     "rx.frame_symbols":    { "statut": "structure" },
     "rx.decoder":          { "statut": "structure" },
     "rx.agc_hysteresis":   { "statut": "valide" },
+    "rx.listen_default":   { "statut": "structure" },
     "tx.repeats":          { "statut": "valide" },
     "tx.gap_us":           { "statut": "valide" },
     "tx.te_us":            { "statut": "valide" },
     "tx.repeat_bit":       { "statut": "valide" },
     "tx.frame_bits":       { "statut": "valide" },
     "tx.rmt":              { "statut": "implementation" },
-    "_note": "Structure PAR TRAIT (alignee sur pyramid-detect.js : params[k].statut, params[k].detecte). La detection ne filtre que statut=='certain'. certain = spec marque (modulation, band, code, mecanisme). valide = empirique grave en defaut profil (CAME 3800/135 n=1). releve = mesure sur trame reelle, vit dans la fiche appareil (ex. freq calee ; freq_khz est 'valide' en defaut ET surcharge 'releve' par appareil). implementation = choix firmware (RMT). structure = forme de trame du protocole, lue par la construction du firmware (rx.frame_symbols, rx.decoder : le decodeur de l'ecoute permanente, nomme comme dans firmware/main/rx_decoders.c ; tools/gen_rx_frames.py), jamais un filtre de detection. intention = DECLARE mais PAS CABLE (le code ne lit rien : rx, encoder, short/long ; cible E4, et E6 pour batir vraiment l'encodeur). detecte = observable d'une capture. A reconcilier avec le params non committe de Max, sa version fait foi."
+    "_note": "Structure PAR TRAIT (alignee sur pyramid-detect.js : params[k].statut, params[k].detecte). La detection ne filtre que statut=='certain'. certain = spec marque (modulation, band, code, mecanisme). valide = empirique grave en defaut profil (CAME 3800/135 n=1). releve = mesure sur trame reelle, vit dans la fiche appareil (ex. freq calee ; freq_khz est 'valide' en defaut ET surcharge 'releve' par appareil). implementation = choix firmware (RMT). structure = forme de trame du protocole, lue par la construction du firmware (rx.frame_symbols, rx.decoder : le decodeur de l'ecoute permanente, nomme comme dans firmware/main/rx_decoders.c ; rx.listen_default : la porteuse de ce profil est celle qu'ecoute par defaut la radio de sa bande, tant que l'utilisateur n'en a pas regle une ; tools/gen_rx_frames.py), jamais un filtre de detection. intention = DECLARE mais PAS CABLE (le code ne lit rien : rx, encoder, short/long ; cible E4, et E6 pour batir vraiment l'encodeur). detecte = observable d'une capture. A reconcilier avec le params non committe de Max, sa version fait foi."
   },
   "types": {
     "volet":   { "label": "Volet",   "code": 0, "icon": "shutter", "positional": true, "dpad": { "up": "Montée", "stop": "Stop", "down": "Descente" },
@@ -99,7 +100,7 @@
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "433",
       "flow": "create-somfy", "endpoint": "/api/somfy/create",
       "freq_khz": 433420,
-      "rx": { "decoder": "somfy-rts" },
+      "rx": { "decoder": "somfy-rts", "listen_default": true },
       "tx": { "frame_bits": 56 },
       "note": "Generation RTS (adresse 24 bits + code roulant). freq 433,42 DISTINCTE du CAME 433,92 (meme band 433, porteuse differente). frame_bits 56/80 PAR VOLET (semantique : le 80 ajoute une extension). Le timing sync Somfy (hw_sync 2560, sw_sync 4850, symbol 1280, first x2 / repeat x7) est une CONSTANTE de protocole, source unique dans somfy_rts.h, PAS dupliquee ici."
     }
