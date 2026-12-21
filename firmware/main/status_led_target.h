@@ -25,4 +25,11 @@ void status_led_start(void);
 /* Le lien reseau a change (wifi_bridge.c, et main.c avant le demarrage du Wi-Fi). */
 void status_led_set_wifi(status_led_link_t link);
 
+/* Une trame radio confirmee vient d'arriver (shutters_on_rx, nouvel appui) : demande l'eclat de
+ * reception (status_led.h, STATUS_LED_RX_DIP_MS). Non bloquant, appelable sous verrou et depuis
+ * n'importe quelle tache : pose un drapeau atomique que la tache de la LED consomme a son tour
+ * suivant. La decision (bleu fixe seulement, fenetre de garde) est prise par elle. Sans LED RGB
+ * declaree, ne fait rien. */
+void status_led_rx_flash(void);
+
 #endif /* STATUS_LED_TARGET_H */

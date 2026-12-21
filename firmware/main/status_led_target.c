@@ -19,6 +19,8 @@
  * valeur engendree depuis la declaration. */
 #if LED_PIN_RED >= 0
 
+#include <stdatomic.h>
+
 #include "driver/ledc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -55,7 +57,14 @@ static const unsigned BRIGHTNESS_PCT[STATUS_LED_CH_COUNT] = {
 #define LED_FIRST_CHANNEL LEDC_CHANNEL_0
 #define LED_TICK_MS       20   /* bien sous la demi-periode du clignotement (500 ms) */
 
+/* Le creux de reception doit couvrir au moins deux tours de la tache, sinon il pourrait tomber
+ * entre deux tours et ne jamais se voir. */
+_Static_assert(STATUS_LED_RX_DIP_MS >= 2u * LED_TICK_MS, "creux de reception plus court que deux tours");
+
 static volatile status_led_link_t s_link = STATUS_LINK_UNCONFIGURED;
+/* Une trame confirmee attend son eclat : pose par status_led_rx_flash (tache radio), consomme
+ * par led_task. Le seul lien entre les deux, la tache de la LED reste seule sur ses broches. */
+static atomic_bool s_rx_pending;
 static bool s_ready;     /* LEDC configure, broches prises */
 static bool s_started;   /* la tache d'etat tourne */
 
@@ -74,6 +83,7 @@ static void led_task(void *arg)
     (void)arg;
     status_led_status_t last_status = STATUS_COUNT;
     status_led_color_t last_color = STATUS_LED_COLOR_COUNT;
+    status_led_rx_flash_t flash = { 0 };
     for (;;) {
         status_led_status_t status = status_led_derive(s_link);
         if (status != last_status) {
@@ -81,7 +91,12 @@ static void led_task(void *arg)
             last_status = status;
         }
         uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
-        status_led_color_t color = status_led_color_at(status_led_look(status), now_ms);
+        /* Consomme la demande a chaque tour, quel que soit l'etat : une trame captee hors bleu
+         * fixe est oubliee, elle ne fera pas de creux une fois connecte. */
+        bool rx = atomic_exchange(&s_rx_pending, false);
+        bool dip = status_led_rx_flash_step(&flash, status, rx, now_ms);
+        status_led_color_t color = dip ? STATUS_LED_COLOR_OFF
+                                       : status_led_color_at(status_led_look(status), now_ms);
         if (color != last_color) {
             show(color);
             last_color = color;
@@ -143,6 +158,11 @@ void status_led_set_wifi(status_led_link_t link)
     s_link = link;
 }
 
+void status_led_rx_flash(void)
+{
+    atomic_store(&s_rx_pending, true);
+}
+
 #else /* pas de LED RGB declaree : rien a piloter, comme avant */
 
 _Static_assert(LED_RGB_KIND == STATUS_LED_KIND_NONE, "sorte de LED RGB declaree sans ses canaux");
@@ -150,5 +170,6 @@ _Static_assert(LED_RGB_KIND == STATUS_LED_KIND_NONE, "sorte de LED RGB declaree 
 void status_led_init(void) {}
 void status_led_start(void) {}
 void status_led_set_wifi(status_led_link_t link) { (void)link; }
+void status_led_rx_flash(void) {}
 
 #endif

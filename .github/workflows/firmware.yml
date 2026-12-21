@@ -262,6 +262,8 @@ jobs:
   # declarees par la carte. Le banc lit board_pins.h engendre depuis la Super (anode commune). Les
   # deux controles prouvent que le generateur rend la declaration et que le Wi-Fi APPELLE le pilote ;
   # mutations.sh injecte polarite inversee, etat fige et broche oubliee, et exige chaque echec.
+  # L'eclat de reception (creux en bleu fixe a chaque trame confirmee) y est eprouve de meme : la
+  # regle dans le banc, l'APPEL depuis shutters_on_rx et sa consommation dans check_wiring.py.
   banc-status-led:
     name: Banc de test de la LED d'etat
     runs-on: ubuntu-latest
@@ -278,13 +280,13 @@ jobs:
              -o status_led_host_test
           ./status_led_host_test
 
-      - name: LED engendree depuis chaque carte, et cablage au Wi-Fi
+      - name: LED engendree depuis chaque carte, cablage au Wi-Fi et a la reception radio
         working-directory: firmware/test/status-led
         run: |
           python3 check_board_header.py
           python3 check_wiring.py
 
-      - name: Temoins de mutation (polarite, etat fige, broche oubliee, bouton, appel retire)
+      - name: Temoins de mutation (polarite, etat fige, broche oubliee, eclat de reception, appel retire)
         run: firmware/test/status-led/mutations.sh
 
   # L'alerte pile des telecommandes (remote_battery.c) : decision a partir du bit VLOW.

@@ -53,6 +53,22 @@ status_led_color_t status_led_color_at(status_led_look_t look, uint32_t now_ms)
     return look.color;
 }
 
+bool status_led_rx_flash_step(status_led_rx_flash_t *f, status_led_status_t status, bool rx,
+                              uint32_t now_ms)
+{
+    if (f->guarded && now_ms - f->start_ms >= STATUS_LED_RX_GUARD_MS) {
+        f->guarded = false;
+    }
+    if (status != STATUS_WIFI_CONNECTED) {
+        return false;   /* seulement en bleu fixe : un autre etat garde sa propre apparence */
+    }
+    if (rx && !f->guarded) {
+        f->guarded = true;
+        f->start_ms = now_ms;
+    }
+    return f->guarded && now_ms - f->start_ms < STATUS_LED_RX_DIP_MS;
+}
+
 uint32_t status_led_duty(bool lit, unsigned brightness_pct, bool active_high, uint32_t duty_full)
 {
     if (brightness_pct > 100u) {
