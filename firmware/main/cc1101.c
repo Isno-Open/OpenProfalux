@@ -154,6 +154,16 @@ static QueueHandle_t s_capq = NULL;
  * (cf esp-idf #12564, FastLED #2156). Un simple tableau statique ne garantit NI
  * l'alignement NI MALLOC_CAP_DMA. On l'alloue donc a l'init avec heap_caps. */
 #define CAP_SYMBOLS KEELOQ_CAP_SYMBOLS   /* source unique (keeloq_decode.h) */
+#if SOC_RMT_SUPPORT_DMA
+#include "hal/dma_types.h"   /* DMA_DESCRIPTOR_BUFFER_MAX_SIZE : voir cc1101_capture_init */
+/* Granularite des evenements de reception en DMA (S3) : voir cc1101_capture_init. */
+#define RX_DMA_NODE_SYMBOLS 128
+#define RX_DMA_NODES (CAP_SYMBOLS / RX_DMA_NODE_SYMBOLS)
+_Static_assert(CAP_SYMBOLS % RX_DMA_NODE_SYMBOLS == 0, "le buffer se partage en descripteurs egaux");
+_Static_assert(RX_DMA_NODES >= 2 && RX_DMA_NODES <= 64, "le calcul ci-dessous ne tient que de 2 a 64 descripteurs");
+#define RX_DMA_MEM_BLOCK_SYMBOLS \
+    ((((RX_DMA_NODES - 1) * DMA_DESCRIPTOR_BUFFER_MAX_SIZE) / sizeof(rmt_symbol_word_t) + 2) & ~1u)
+#endif
 _Static_assert(sizeof(kq_sym_t) == sizeof(rmt_symbol_word_t), "kq_sym_t doit avoir la meme disposition que rmt_symbol_word_t");
 static rmt_symbol_word_t *s_capbuf = NULL;
 static size_t s_capbuf_sz = 0;
@@ -759,9 +769,28 @@ int cc1101_capture_init(void) {
     c.flags.with_dma    = true;   /* S3 seul (le C3 n'a pas le DMA, il ne passe jamais
                                    * ici) : seulement 48 words/canal -> ping-pong bogue
                                    * (#13419) sur une trame >48 symb. Le DMA stream vers un
-                                   * grand buffer et evite ce chemin. mem_block_symbols petit
-                                   * avec DMA corrompt (#12564) -> on prend tout le buffer. */
-    c.mem_block_symbols = CAP_SYMBOLS;
+                                   * grand buffer et evite ce chemin. */
+    /* ⚠️ Avec le DMA, mem_block_symbols ne reserve AUCUNE memoire RMT (un bloc, toujours) : il
+     * ne sert qu'a compter les descripteurs DMA (esp_driver_rmt/src/rmt_rx.c, v6.1,
+     * rmt_rx_init_dma_link : ceil(mem_block_symbols * 4 / DMA_DESCRIPTOR_BUFFER_MAX_SIZE)).
+     * rmt_receive partage ensuite le buffer a parts egales entre ces descripteurs, et en
+     * en_partial_rx le pilote ne previent qu'a CHAQUE DESCRIPTEUR PLEIN, ou apres un silence
+     * de signal_range_max_ns (32 ms).
+     *
+     * Avec mem_block_symbols = CAP_SYMBOLS (1024), cela faisait 2 descripteurs de 512
+     * symboles. Une rafale Profalux, c'est ~80 symboles par trame, une trame toutes les
+     * ~110 ms, et des silences de 16 a 23 ms entre trames, donc jamais 32 ms : une fenetre
+     * d'ecoute de 250 ms (radio.c) voit ~180 symboles, n'atteint jamais 512, et la fenetre
+     * suivante re-arme et jette tout. Resultat constate sur une Super v1.1 le 2026-12-21 : le
+     * RSSI monte a chaque appui, mais ni trame ni ligne « DIAG RX ». Ca ne marchait que si le
+     * bruit remplissait les 512 symboles a lui seul : c'etait le cas le 2026-10-05 (AGCCTRL2
+     * fige a 0x04, gain maximal), plus depuis le retour au gain reglable (99d7e02, 0x27).
+     *
+     * On demande donc RX_DMA_NODES descripteurs : un evenement tous les RX_DMA_NODE_SYMBOLS
+     * symboles, moins de deux trames, sans rien changer au buffer contigu que lit l'ecoute.
+     * mem_block_symbols est pose juste au-dessus de (RX_DMA_NODES - 1) descripteurs pleins :
+     * le compte tombe sur RX_DMA_NODES quel que soit l'alignement DMA (de 4 a 64 octets). */
+    c.mem_block_symbols = RX_DMA_MEM_BLOCK_SYMBOLS;
 #else
     /* C3, C6 : 48 words, la trame longue sera tronquee (voir ci-dessus). */
     c.mem_block_symbols = SOC_RMT_MEM_WORDS_PER_CHANNEL;
@@ -868,6 +897,42 @@ static void diag_log_capture(const rmt_symbol_word_t *sym, size_t nsym, int nbit
     }
 }
 
+/* ── Bilan de l'ecoute, dans le journal WEB (switch DEBUG) ──────────────────────
+ * Le journal serie de la Super n'est pas lisible de facon fiable (USB-Serial-JTAG) : ce bilan
+ * passe par ESP_LOGW, donc par log_ring, donc par la page Journal. Toutes les
+ * RX_DIAG_PERIOD_US, il dit ce qu'il faut pour trancher sur la carte, sans materiel de mesure :
+ *  - la radio ecoutee, la broche GDO0 sur laquelle le RMT capture, et les registres relus
+ *    (IOCFG0 = 0x0D attendu, MARCSTATE = 0x0D en RX, AGCCTRL2 = le gain, FREQ) ;
+ *  - le nombre de fenetres, combien n'ont recu AUCUN evenement RMT, le total d'evenements et
+ *    de symboles, et la plus grande partie (non finale) recue : elle vaut la taille d'un
+ *    descripteur DMA, RX_DMA_NODE_SYMBOLS attendu sur le S3. 512 voudrait dire que la
+ *    granularite n'a pas pris (voir cc1101_capture_init).
+ * Lecture : evenements a 0 pendant les appuis = GDO0 muet (puce, broche, IOCFG0) ; evenements
+ * presents mais 0 trame = demodulation ou decodage. */
+#define RX_DIAG_PERIOD_US (5 * 1000 * 1000)
+static struct { int64_t t0; uint32_t windows, empty, events, syms, frames, max_part; } s_rxd;
+
+static void rx_diag_window(uint32_t nev, uint32_t nsym, uint32_t max_part, bool frame) {
+    if (!s_rx_debug) { s_rxd.t0 = 0; return; }
+    int64_t now = esp_timer_get_time();
+    if (!s_rxd.t0) { memset(&s_rxd, 0, sizeof s_rxd); s_rxd.t0 = now; }
+    s_rxd.windows++; s_rxd.events += nev; s_rxd.syms += nsym;
+    if (!nev) s_rxd.empty++;
+    if (frame) s_rxd.frames++;
+    if (max_part > s_rxd.max_part) s_rxd.max_part = max_part;
+    if (now - s_rxd.t0 < RX_DIAG_PERIOD_US) return;
+    /* Puce encore en RX : les registres relus sont ceux de l'ecoute. */
+    uint8_t iocfg0 = cc1101_read_reg(CC_IOCFG0), agc2 = cc1101_read_reg(0x1B);
+    uint8_t marc = cc1101_read_reg(CC_MARCSTATE | 0x40) & 0x1F;
+    ESP_LOGW(TAG, "DIAG ECOUTE: radio %d (%s) GDO0=GPIO%d, IOCFG0=0x%02X MARCSTATE=0x%02X AGCCTRL2=0x%02X, "
+             "%u kHz, RSSI %d dBm | %u fenetres dont %u sans evenement RMT, %u evenements, %u symboles, "
+             "plus grande partie %u symb, %u trame(s) >= 64 bits",
+             s_active, s_radios[s_active].band, s_radios[s_active].gdo0, iocfg0, marc, agc2,
+             (unsigned)s_freq_khz, cc1101_get_rssi(), (unsigned)s_rxd.windows, (unsigned)s_rxd.empty,
+             (unsigned)s_rxd.events, (unsigned)s_rxd.syms, (unsigned)s_rxd.max_part, (unsigned)s_rxd.frames);
+    memset(&s_rxd, 0, sizeof s_rxd); s_rxd.t0 = now;
+}
+
 int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     /* RX sur GDO0 (GPIO25) comme le sniffer. On REUTILISE l'unique canal RMT s_cap :
      * l'ESP32 n'a pas assez de memoire RMT pour un 2e canal de 512 symboles
@@ -910,6 +975,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     int64_t t_end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     int r = -3;
     rmt_rx_done_event_data_t ev;
+    uint32_t d_nev = 0, d_nsym = 0, d_part = 0;   /* bilan de la fenetre (rx_diag_window) */
 #if SOC_RMT_SUPPORT_RX_PINGPONG
     /* signal_range_max_ns plafonne a 32767000 ns (compteur 15 bits). 32 ms > la garde HCS
      * (~16-23 ms) -> toute la rafale s'accumule dans UNE reception. en_partial_rx requis. */
@@ -920,6 +986,8 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) == ESP_OK) {
         while (esp_timer_get_time() < t_end) {
             if (xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) != pdTRUE) continue;  /* tjrs en RX */
+            d_nev++; d_nsym += ev.num_symbols;
+            if (!ev.flags.is_last && ev.num_symbols > d_part) d_part = ev.num_symbols;
             /* en_partial_rx : fin reelle calculee a partir du POINTEUR (robuste a un
              * callback manque : les symboles intermediaires sont bien dans s_capbuf). */
             size_t off = (size_t)(ev.received_symbols - s_capbuf);
@@ -948,6 +1016,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) == ESP_OK) {
         while (esp_timer_get_time() < t_end) {
             if (xQueueReceive(s_capq, &ev, pdMS_TO_TICKS(100)) != pdTRUE) continue;  /* tjrs en RX */
+            d_nev++; d_nsym += ev.num_symbols;
             int n = decode_rmt(ev.received_symbols, ev.num_symbols, out_bits, max_bits);
             diag_log_capture(ev.received_symbols, ev.num_symbols, n, out_bits);
             if (n >= 64) { r = n; break; }                                  /* vraie trame */
@@ -955,6 +1024,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
         }
     } else r = -2;
 #endif
+    rx_diag_window(d_nev, d_nsym, d_part, r >= 64);   /* avant le SIDLE : registres de l'ecoute */
     strobe(CC_SIDLE);
     gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);   /* restaure pour le TX bit-bang */
     return r;
