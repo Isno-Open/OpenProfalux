@@ -206,5 +206,20 @@ int main(void) {
     v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_WINDOW_MAX_US + 2, out, &out_rssi);
     check(v == RXA_NONE, "T8g et pas livree plus tard");
 
+    /* T8h : paire confirmee puis 3e copie abimee (murale Eveno, trois trames pour un appui) :
+     * suite de la rafale, jamais livree. Un vrai nouvel appui, plus tard, l'est. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -82, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, BASE "01", 66, -82, true, 105000, out, &out_rssi);
+    check(v == RXA_CONFIRMED, "T8h la paire confirme");
+    v = rx_accept(&c, &lone, flip(5), 66, -88, true, 192000, out, &out_rssi);
+    check(v == RXA_NONE, "T8h 3e copie abimee : rien tout de suite");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 192000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8h 3e copie abimee : jamais livree");
+    v = rx_accept(&c, &lone, flip(3), 66, -88, true, 192000 + 2 * RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8h appui suivant, apres une pause : en attente");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 192000 + 3 * RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, flip(3)) == 0, "T8h appui suivant reste seul : livre");
+
     return g_fail ? 1 : 0;
 }

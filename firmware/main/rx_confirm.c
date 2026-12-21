@@ -36,7 +36,7 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
 }
 
 void rx_lone_reset(rx_lone_t *l) {
-    l->bits[0] = 0; l->since_us = 0; l->rssi = 0;
+    l->bits[0] = 0; l->since_us = 0; l->rssi = 0; l->burst[0] = 0; l->burst_us = 0;
 }
 
 bool rx_confirm_single(const char *bits, int n, bool known_serial) {
@@ -78,7 +78,15 @@ rx_accept_t rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, in
     /* La trame passe TOUJOURS par la confirmation par paire (#39) : rien ne change pour elle.
      * Elle ne peut pas confirmer ET liberer une trame en attente : celle-ci est la derniere
      * poussee, et une trame identique est de la meme telecommande (oubliee plus haut). */
-    if (rx_confirm_push(c, bits, n, now_us)) return RXA_CONFIRMED;
+    if (rx_confirm_push(c, bits, n, now_us)) {
+        memcpy(l->burst, bits, RXC_CMP_BITS); l->burst[RXC_CMP_BITS] = 0;
+        l->burst_us = now_us;
+        return RXA_CONFIRMED;
+    }
+    /* Suite d'une rafale deja confirmee (meme telecommande, sans pause) : pas un nouvel appui. */
+    bool in_burst = l->burst[0] && now_us - l->burst_us <= RXC_LONE_HOLD_US
+                 && memcmp(bits + SERIAL_FROM, l->burst + SERIAL_FROM, SERIAL_BITS) == 0;
+    if (in_burst) { l->burst_us = now_us; return r; }
     if (rx_confirm_single(bits, n, known)) {
         memcpy(l->bits, bits, RXC_FULL_BITS); l->bits[RXC_FULL_BITS] = 0;
         l->since_us = now_us; l->rssi = rssi;

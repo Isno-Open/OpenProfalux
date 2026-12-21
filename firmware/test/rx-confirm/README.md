@@ -50,6 +50,7 @@ puis passe `check_wiring.py`. Il rend 0 si tout passe, 1 sinon.
 | T8e | Une autre télécommande parle | La trame en attente est livrée tout de suite, la nouvelle attend son tour |
 | T8f | 64 bits, ou deux bits de bouton | Jamais livrée seule |
 | T8g | Écoute en pause plus de 4 s | La trame en attente est oubliée, jamais livrée en retard |
+| T8h | Paire confirmée puis 3e copie abîmée, puis un appui après une pause | La copie n'est jamais livrée, l'appui suivant l'est |
 
 ## Câblage
 
@@ -62,7 +63,7 @@ puis passe `check_wiring.py`. Il rend 0 si tout passe, 1 sinon.
 - `shutters_init` l'enregistre avant `radio_start` ;
 - `known_remote_serial` exige une télécommande enregistrée et non ignorée.
 
-`mutations.sh` injecte 12 défauts, chacun dans une copie : chaque appel retiré
+`mutations.sh` injecte 14 défauts, chacun dans une copie : chaque appel retiré
 (`rx_accept`, la livraison isolée, la question « connue », le rangement du
 rappel, son enregistrement, le filtre des télécommandes ignorées), et six
 défauts de la décision (plusieurs bits de bouton, télécommande inconnue, trame

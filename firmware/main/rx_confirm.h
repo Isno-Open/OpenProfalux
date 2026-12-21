@@ -72,7 +72,12 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
  * Une telecommande qui repete (Profalux) garde la garantie de #39 : sa 2e trame arrive ~125 ms
  * apres la 1re, bien avant RXC_LONE_HOLD_US. Identique, la paire confirme et la trame en attente
  * est oubliee ; differente (1re trame abimee), la trame en attente est jetee. Seule une trame
- * restee seule est livree : environ RXC_LONE_HOLD_US de latence, pour les murales seulement. */
+ * restee seule est livree : environ RXC_LONE_HOLD_US de latence, pour les murales seulement.
+ *
+ * Apres une paire confirmee, les trames suivantes de la meme telecommande, a moins de
+ * RXC_LONE_HOLD_US l'une de l'autre, sont la suite de la meme rafale : jamais mises en attente.
+ * Sans cela, une 3e copie abimee (code tournant faux) serait livree comme un appui de plus
+ * (vu sur une murale Eveno, trois trames pour un appui). */
 
 /* Une trame dure ~125 ms : 300 ms couvrent la repetition suivante, meme si une est perdue. */
 #define RXC_LONE_HOLD_US   300000
@@ -81,6 +86,8 @@ typedef struct {
     char    bits[RXC_FULL_BITS + 1];   /* trame isolee en attente ("" = aucune) */
     int64_t since_us;                  /* sa reception */
     int8_t  rssi;                      /* son RSSI, livre avec elle */
+    char    burst[RXC_CMP_BITS + 1];   /* derniere trame confirmee : sa rafale ("" = aucune) */
+    int64_t burst_us;                  /* derniere trame vue de cette rafale */
 } rx_lone_t;
 
 typedef enum {

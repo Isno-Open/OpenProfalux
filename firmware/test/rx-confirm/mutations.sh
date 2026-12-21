@@ -68,5 +68,7 @@ fresh; mutate "$m/rx_confirm.c" "                r = RXA_LONE;
             l->bits[0] = 0;" "                r = RXA_LONE;
             }"
 expect_fail "trame isolee livree plusieurs fois"
+fresh; mutate "$m/rx_confirm.c" "    if (in_burst) { l->burst_us = now_us; return r; }" "    (void)in_burst;"
+expect_fail "copie abimee apres une paire livree comme un appui de plus"
 
 exit "$fail"
