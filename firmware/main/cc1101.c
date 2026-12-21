@@ -234,7 +234,20 @@ static QueueHandle_t s_lq = NULL;
 static volatile uint32_t s_lq_drops = 0;
 static uint32_t s_lq_drops_seen = 0;
 static bool s_lcap_failed[CC1101_COUNT];   /* canal impossible a creer : la radio n'ecoute pas */
+static esp_err_t s_lrx_err[CC1101_COUNT];   /* dernier code de rmt_receive (diagnostic) */
+static uint32_t s_lpend[CC1101_COUNT];      /* symboles notes depuis le dernier decodage */
+/* Decodage par paquets : dans le bruit, la radio 433 signale un evenement tous les RX_SEC_CHUNK
+ * symboles ; decoder a chacun saturerait la tache. On decode tous les RX_SEC_DECODE symboles (et a
+ * chaque fin de reception), sous la zone sure de l'anneau pour ne rien perdre. */
+#define RX_SEC_DECODE (RX_SEC_DECODE_EVENTS * RX_SEC_CHUNK)
+_Static_assert(RX_SEC_DECODE + RX_SEC_CHUNK * (RX_EVENT_QUEUE_DEPTH + 1) < RX_SEC_RING,
+               "le decodage par paquets doit rester dans la zone sure de l'anneau");
 #endif
+/* Diagnostic de l'ecoute par radio (DIAG ECOUTE, switch DEBUG) : de quoi trancher entre une capture
+ * muette (aucun evenement) et un decodage qui echoue (evenements, symboles, mais 0 trame). */
+typedef struct { uint32_t events, syms, max_part, partials, overruns, arms, frames[RX_DEC_COUNT]; } rx_diag_radio_t;
+static rx_diag_radio_t s_rxr[CC1101_COUNT];
+static int64_t s_rxr_t0 = 0;
 #endif
 /* RX et auto-capture partagent l'unique canal RMT s_cap sur GDO0 (memoire RMT limitee). */
 static cc1101_rx_cb_t     s_rx_cb = NULL;
@@ -1174,9 +1187,10 @@ static int sec_capture_init(int r) {
 static esp_err_t sec_receive(int r) {
     const rmt_receive_config_t rc = { .signal_range_min_ns = 3000, .signal_range_max_ns = RX_IDLE_END_NS,
                                       .flags.en_partial_rx = true };
-    s_lw[r] = 0;
+    s_lw[r] = 0; s_lpend[r] = 0;
     rx_stream_reset(&s_lrs[r], RX_SEC_RING, RX_SEC_CHUNK, RX_EVENT_QUEUE_DEPTH);
-    return rmt_receive(s_lcap[r], s_lbuf[r], sizeof s_lbuf[r], &rc);
+    s_lrx_err[r] = rmt_receive(s_lcap[r], s_lbuf[r], sizeof s_lbuf[r], &rc);
+    return s_lrx_err[r];
 }
 #endif
 
@@ -1221,6 +1235,56 @@ static int listen_arm_all(void) {
 }
 #endif
 
+#if SOC_RMT_SUPPORT_DMA
+static void cc1101_ook_rx_values(uint8_t mdmcfg4, uint8_t mdmcfg3, uint32_t *bw_khz, uint32_t *drate_baud);
+/* DIAG ECOUTE par radio, toutes les RX_DIAG_PERIOD_US, sous DEBUG (journal web). Deux lignes par
+ * radio, chacune sous la taille d'une ligne du journal (log_ring) :
+ *  - « reglage » : registres RELUS sur cette puce (IOCFG0, MARCSTATE, porteuse, bande passante et
+ *    debit de MDMCFG4/MDMCFG3, AGCCTRL2), RSSI, broche GDO0 et etat de son canal RMT ;
+ *  - « capture » : evenements et symboles recus, plus grande partie (taille d'un evenement partiel :
+ *    RX_DMA_NODE_SYMBOLS sur la radio 0, RX_SEC_CHUNK sur les suivantes), trames par protocole,
+ *    partielles, debordements, armements.
+ * Lecture : 0 evenement pendant une emission = capture RMT muette ; evenements mais 0 trame =
+ * decodage (les lignes DIAG RX/RAW de la meme radio donnent alors les durees brutes). */
+static void rx_diag_radios(void) {
+    if (!s_rx_debug) { s_rxr_t0 = 0; return; }
+    const int64_t now = esp_timer_get_time();
+    if (!s_rxr_t0) { memset(s_rxr, 0, sizeof s_rxr); s_rxr_t0 = now; return; }
+    if (now - s_rxr_t0 < RX_DIAG_PERIOD_US) return;
+    const int keep = s_active;
+    for (int r = 0; r < CC1101_COUNT; r++) {
+        s_active = r;   /* lectures d'etat sur CETTE puce (permises pendant l'ecoute) */
+        const uint8_t iocfg0 = cc1101_read_reg(CC_IOCFG0), marc = cc1101_read_reg(CC_MARCSTATE | 0x40) & 0x1F;
+        const uint32_t word = ((uint32_t)cc1101_read_reg(CC_FREQ2) << 16) | ((uint32_t)cc1101_read_reg(CC_FREQ1) << 8) | cc1101_read_reg(CC_FREQ0);
+        const uint8_t m4 = cc1101_read_reg(CC_MDMCFG4), m3 = cc1101_read_reg(CC_MDMCFG3), agc2 = cc1101_read_reg(0x1B);
+        uint32_t bw = 0, dr = 0;
+        cc1101_ook_rx_values(m4, m3, &bw, &dr);
+        const char *chan = r == 0 ? (s_cap ? "DMA" : "absent")
+#if RX_MULTI
+                         : s_lcap[r] ? (s_lrx_err[r] == ESP_OK ? "ok" : esp_err_to_name(s_lrx_err[r])) : (s_lcap_failed[r] ? "KO" : "absent");
+#else
+                         : "absent";
+#endif
+        ESP_LOGW(TAG, "DIAG ECOUTE radio %d (%s) reglage : GDO0=GPIO%d canal %s, IOCFG0=0x%02X MARCSTATE=0x%02X, "
+                 "%u kHz, bande %u kHz, debit %u baud, AGCCTRL2=0x%02X, RSSI %d dBm",
+                 r, s_radios[r].band, s_radios[r].gdo0, chan, iocfg0, marc,
+                 (unsigned)radio_cc1101_word_khz(word), (unsigned)bw, (unsigned)dr, agc2, cc1101_get_rssi());
+        const rx_diag_radio_t *g = &s_rxr[r];
+        char fr[96]; int p = 0; fr[0] = 0;
+        for (int d = 0; d < s_listen_decs[r].n && p < (int)sizeof fr - 24; d++)
+            for (int k = 0; k < RX_DEC_COUNT; k++)
+                if (rx_decoder(k) == s_listen_decs[r].dec[d])
+                    p += snprintf(fr + p, sizeof fr - (size_t)p, "%s%s=%u", p ? " " : "", rx_decoder(k)->name, (unsigned)g->frames[k]);
+        ESP_LOGW(TAG, "DIAG ECOUTE radio %d capture : %u evenements, %u symboles, plus grande partie %u symb, "
+                 "trames %s, %u partielle(s), %u debordement(s), %u armement(s)",
+                 r, (unsigned)g->events, (unsigned)g->syms, (unsigned)g->max_part, fr[0] ? fr : "(aucun decodeur)",
+                 (unsigned)g->partials, (unsigned)g->overruns, (unsigned)g->arms);
+    }
+    s_active = keep;
+    memset(s_rxr, 0, sizeof s_rxr); s_rxr_t0 = now;
+}
+#endif
+
 int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, int *radio, int *decoder) {
     *radio = s_active; *decoder = RX_DEC_KEELOQ;
 #if SOC_RMT_SUPPORT_DMA
@@ -1228,12 +1292,9 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
         s_work = heap_caps_malloc(CAP_SYMBOLS * sizeof(kq_sym_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         if (!s_work) return -1;
     }
-    uint32_t d_nev = 0, d_nsym = 0, d_part = 0, d_arms = 0;
-    uint32_t partials0 = s_rs.partials, overruns0 = s_rs.overruns;
     if (!s_live || !s_live_all || s_live_stale) {
         if (listen_arm_all() != 0) { cc1101_rx_listen_stop(); return -2; }
-        d_arms++;
-        partials0 = s_rs.partials; overruns0 = s_rs.overruns;
+        for (int k = 0; k < CC1101_COUNT; k++) s_rxr[k].arms++;
     }
     const rmt_receive_config_t rc = { .signal_range_min_ns = 3000, .signal_range_max_ns = RX_IDLE_END_NS,
                                       .flags.en_partial_rx = true };
@@ -1243,12 +1304,12 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
         /* Pertes : comme cc1101_rx_listen_bits, on re-arme, et pour chaque file (une fin de reception
          * perdue arreterait la capture). */
         if (s_capq_drops != s_drops_seen) {
-            rx_stream_overrun(&s_rs);
+            rx_stream_overrun(&s_rs); s_rxr[0].overruns++;
             rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq);
             s_drops_seen = s_capq_drops;
             rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS, RX_EVENT_QUEUE_DEPTH);
             if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) { cc1101_rx_listen_stop(); r = -2; break; }
-            d_arms++;
+            s_rxr[0].arms++;
         }
 #if RX_MULTI
         if (s_lq && s_lq_drops != s_lq_drops_seen) {
@@ -1256,50 +1317,73 @@ int cc1101_rx_listen_frame(uint32_t timeout_ms, char *out_bits, int max_bits, in
             s_lq_drops_seen = s_lq_drops;
             for (int k = 1; k < CC1101_COUNT; k++) {
                 if (!s_lcap[k] || !s_listen_decs[k].n) continue;
-                rx_stream_overrun(&s_lrs[k]);
+                rx_stream_overrun(&s_lrs[k]); s_rxr[k].overruns++;
                 rmt_disable(s_lcap[k]); rmt_enable(s_lcap[k]);
-                if (sec_receive(k) == ESP_OK) d_arms++;
+                if (sec_receive(k) == ESP_OK) s_rxr[k].arms++;
             }
         }
 #endif
         xSemaphoreTake(s_rx_sig, pdMS_TO_TICKS(100));
+        /* Vidanges BORNEES a la profondeur de la file : la boucle repasse par le controle des pertes
+         * et de la fin de fenetre, meme quand le bruit remplit la file sans arret. */
         rmt_rx_done_event_data_t ev;
-        while (r < 0 && xQueueReceive(s_capq, &ev, 0) == pdTRUE) {
-            d_nev++; d_nsym += ev.num_symbols;
-            if (!ev.flags.is_last && ev.num_symbols > d_part) d_part = ev.num_symbols;
+        for (int budget = RX_EVENT_QUEUE_DEPTH; r < 0 && budget > 0 && xQueueReceive(s_capq, &ev, 0) == pdTRUE; budget--) {
+            rx_diag_radio_t *g = &s_rxr[0];
+            g->events++; g->syms += ev.num_symbols;
+            if (!ev.flags.is_last && ev.num_symbols > g->max_part) g->max_part = ev.num_symbols;
             int te = 0, which = 0;
+            uint32_t p0 = s_rs.partials;
             int n = rx_stream_event_decs(&s_rs, (const kq_sym_t *)s_capbuf, s_work,
                                          (size_t)(ev.received_symbols - s_capbuf), ev.num_symbols,
                                          ev.flags.is_last, &s_listen_decs[0], &which, out_bits, max_bits, &te);
+            g->partials += s_rs.partials - p0;
             if (te) s_last_te = te;
             diag_log_capture((const rmt_symbol_word_t *)s_work, s_rs.last_len, n, out_bits);
             if (ev.flags.is_last) {
                 if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) { cc1101_rx_listen_stop(); r = -2; }
-                else d_arms++;
+                else g->arms++;
             }
             if (s_listen_decs[0].n && n >= s_listen_decs[0].dec[which]->cmp_bits) {
                 r = n; *radio = 0;
                 for (int k = 0; k < RX_DEC_COUNT; k++) if (rx_decoder(k) == s_listen_decs[0].dec[which]) *decoder = k;
+                g->frames[*decoder]++;
             }
         }
 #if RX_MULTI
         rx_sec_ev_t sev;
-        while (r < 0 && s_lq && xQueueReceive(s_lq, &sev, 0) == pdTRUE) {
+        for (int budget = RX_EVENT_QUEUE_DEPTH; r < 0 && s_lq && budget > 0 && xQueueReceive(s_lq, &sev, 0) == pdTRUE; budget--) {
             const int k = sev.radio;
             if (k < 1 || k >= CC1101_COUNT || !s_listen_decs[k].n) continue;
-            d_nev++; d_nsym += sev.num;
-            int which = 0;
-            int n = rx_stream_event_decs(&s_lrs[k], s_lring[k], s_work, sev.off, sev.num, sev.is_last,
-                                         &s_listen_decs[k], &which, out_bits, max_bits, NULL);
-            if (sev.is_last) { if (sec_receive(k) == ESP_OK) d_arms++; }
-            if (n >= s_listen_decs[k].dec[which]->cmp_bits) {
-                r = n; *radio = k;
-                for (int j = 0; j < RX_DEC_COUNT; j++) if (rx_decoder(j) == s_listen_decs[k].dec[which]) *decoder = j;
+            rx_diag_radio_t *g = &s_rxr[k];
+            g->events++; g->syms += sev.num;
+            if (!sev.is_last && sev.num > g->max_part) g->max_part = sev.num;
+            uint32_t o0 = s_lrs[k].overruns;
+            rx_stream_note(&s_lrs[k], sev.off, sev.num);
+            g->overruns += s_lrs[k].overruns - o0;
+            s_lpend[k] += sev.num;
+            if (sev.is_last || s_lpend[k] >= RX_SEC_DECODE) {
+                s_lpend[k] = 0;
+                int which = 0;
+                uint32_t p0 = s_lrs[k].partials;
+                int n = rx_stream_decode(&s_lrs[k], s_lring[k], s_work, sev.is_last, &s_listen_decs[k], &which,
+                                         out_bits, max_bits, NULL);
+                g->partials += s_lrs[k].partials - p0;
+                if (s_rx_debug && s_lrs[k].last_len) {   /* DIAG RX/RAW de CETTE radio (RSSI, FREQEST lus sur elle) */
+                    const int keep = s_active; s_active = k;
+                    diag_log_capture((const rmt_symbol_word_t *)s_work, s_lrs[k].last_len, n, out_bits);
+                    s_active = keep;
+                }
+                if (n >= s_listen_decs[k].dec[which]->cmp_bits) {
+                    r = n; *radio = k;
+                    for (int j = 0; j < RX_DEC_COUNT; j++) if (rx_decoder(j) == s_listen_decs[k].dec[which]) *decoder = j;
+                    g->frames[*decoder]++;
+                }
             }
+            if (sev.is_last && sec_receive(k) == ESP_OK) g->arms++;
         }
 #endif
     }
-    rx_diag_window(d_nev, d_nsym, d_part, r >= 0, s_rs.partials - partials0, d_arms, s_rs.overruns - overruns0);
+    rx_diag_radios();
     return r;
 #else
     return cc1101_rx_listen_bits(timeout_ms, out_bits, max_bits);   /* une seule radio, KeeLoq */
@@ -1476,8 +1560,17 @@ void cc1101_set_capture_rx(uint32_t drate_baud, uint32_t bw_khz) {
 /* Mappe (debit baud, bande passante kHz) vers MDMCFG4/MDMCFG3, fosc 26 MHz (verifie : l'actuel
  * 0xC6 rend 101,6 kHz). MDMCFG4 = CHANBW_E<<6 | CHANBW_M<<4 | DRATE_E ; MDMCFG3 = DRATE_M.
  * BW = fosc/(8*(4+M)*2^E) ; DRATE = (256+M)*2^E/2^28*fosc. On cherche les (E,M) les plus proches. */
+/* Quartz du CC1101 : la seule definition des calculs de demodulation (voir radio_profile.c pour FREQ). */
+#define CC1101_FOSC_HZ 26000000.0
+/* Bande passante (kHz) et debit (baud) que donnent MDMCFG4/MDMCFG3 : l'inverse de cc1101_ook_rx_regs,
+ * pour le diagnostic. */
+static void cc1101_ook_rx_values(uint8_t mdmcfg4, uint8_t mdmcfg3, uint32_t *bw_khz, uint32_t *drate_baud) {
+    const int bw_e = (mdmcfg4 >> 6) & 3, bw_m = (mdmcfg4 >> 4) & 3, dr_e = mdmcfg4 & 0x0F;
+    *bw_khz = (uint32_t)lround(CC1101_FOSC_HZ / (8.0 * (4 + bw_m) * (double)(1u << bw_e)) / 1000.0);
+    *drate_baud = (uint32_t)lround((256.0 + mdmcfg3) * (double)(1u << dr_e) / 268435456.0 * CC1101_FOSC_HZ);
+}
 static void cc1101_ook_rx_regs(uint32_t drate_baud, uint32_t bw_khz, uint8_t *mdmcfg4, uint8_t *mdmcfg3) {
-    const double fosc = 26000000.0;
+    const double fosc = CC1101_FOSC_HZ;
     int bw_e = 0, bw_m = 0; double bw_best = 1e18, bw_tgt = (double)bw_khz * 1000.0;
     for (int e = 0; e < 4; e++) for (int m = 0; m < 4; m++) {
         double bw = fosc / (8.0 * (4 + m) * (double)(1u << e));

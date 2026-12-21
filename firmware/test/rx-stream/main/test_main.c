@@ -253,8 +253,8 @@ static int listen_lag(const char *bits, size_t node, int lag, int *frames_out) {
  * Rejoue un flux (anneau `cap`, evenements de `node` symboles, consommateur en retard de `lag`
  * evenements, sans fin de reception : le bruit la rend continue) avec la confirmation par protocole de
  * radio.c. Rend le nombre d'appuis confirmes portant `expect` (cmp bits), et les trames rendues. */
-static int listen_decs(const rx_stream_decoders_t *decs, size_t cap, size_t node, int lag,
-                       const char *expect, int *frames_out) {
+static int listen_decs_every(const rx_stream_decoders_t *decs, size_t cap, size_t node, int lag, int every,
+                             const char *expect, int *frames_out) {
     static kq_sym_t ring[CAP], work[CAP];
     static int ei[MAX_PULSES];
     static size_t eo[MAX_PULSES];
@@ -274,7 +274,11 @@ static int listen_decs(const rx_stream_decoders_t *decs, size_t cap, size_t node
         if (upto >= g_ns) upto = g_ns - 1;
         while (written <= upto) { ring[w] = g_sym[written]; w = (w + 1) % cap; written++; }
         int which = 0;
-        int n = rx_stream_event_decs(&s, ring, work, eo[e], node, false, decs, &which, out, 79, NULL);
+        /* Comme cc1101.c : la radio 0 decode a chaque evenement, une radio secondaire tous les
+         * RX_SEC_DECODE_EVENTS evenements (rx_stream_note entre deux). */
+        rx_stream_note(&s, eo[e], node);
+        if ((e + 1) % every) continue;
+        int n = rx_stream_decode(&s, ring, work, false, decs, &which, out, 79, NULL);
         const rx_decoder_desc_t *d = decs->dec[which];
         if (decs->n && n >= d->cmp_bits) {
             frames++; out[n] = 0;
@@ -285,6 +289,12 @@ static int listen_decs(const rx_stream_decoders_t *decs, size_t cap, size_t node
     }
     *frames_out = frames;
     return confirmed;
+}
+
+static int listen_decs(const rx_stream_decoders_t *decs, size_t cap, size_t node, int lag,
+                       const char *expect, int *frames_out) {
+    /* La radio 433 (anneau SEC_RING) decode par paquets, comme dans cc1101.c ; la 868 a chaque evenement. */
+    return listen_decs_every(decs, cap, node, lag, cap == SEC_RING ? RX_SEC_DECODE_EVENTS : 1, expect, frames_out);
 }
 
 /* Impulsions (niveau, duree) a la suite, a partir de t : les hauts deviennent des impulsions. */

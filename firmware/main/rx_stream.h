@@ -34,6 +34,10 @@
  * est perdu, et la perte re-arme tout (cc1101.c). Une seule definition, pour la file et la zone. */
 #define RX_EVENT_QUEUE_DEPTH 8
 
+/* Flux tres frequent (radio secondaire sans DMA, un evenement par demi-bloc RMT) : on ne decode que
+ * tous les RX_SEC_DECODE_EVENTS evenements (et a chaque fin de reception), voir rx_stream_note. */
+#define RX_SEC_DECODE_EVENTS 4
+
 typedef struct {
     size_t   cap;        /* symboles de l'anneau */
     size_t   node;       /* symboles d'un descripteur */
@@ -79,3 +83,11 @@ int rx_stream_event(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t
 int rx_stream_event_decs(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t off, size_t num,
                          bool is_last, const rx_stream_decoders_t *decs, int *which,
                          char *out, int max_bits, int *te);
+
+/* Les deux moities de rx_stream_event_decs, pour un flux tres frequent (radio 433 sans DMA, un
+ * evenement tous les quelques symboles dans le bruit) : rx_stream_note suit l'evenement sans le
+ * decoder, rx_stream_decode decode ce qui est sur et non consomme. L'appelant decode au moins tous
+ * les `span` symboles (sinon les plus vieux sont perdus) et a chaque fin de reception (is_last). */
+void rx_stream_note(rx_stream_t *s, size_t off, size_t num);
+int rx_stream_decode(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, bool is_last,
+                     const rx_stream_decoders_t *decs, int *which, char *out, int max_bits, int *te);
