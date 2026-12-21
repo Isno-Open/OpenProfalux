@@ -89,6 +89,56 @@ typedef struct {
  * d'interface, pas une propriete de la carte. */
 #define STATUS_LED_BLINK_HALF_MS 500u
 
+/*
+ * L'eclat de reception : en bleu fixe (connecte), chaque trame radio CONFIRMEE (shutters_on_rx,
+ * nouvel appui) fait un bref CREUX, la LED s'eteint STATUS_LED_RX_DIP_MS puis revient au bleu
+ * fixe. On verifie ainsi la reception sans ecran.
+ *
+ * Pourquoi un creux, et pas une autre forme :
+ *   - aucune couleur nouvelle : le magenta dit « pas de reseau », le rouge appartient au
+ *     materiel ; une couleur de plus serait un etat de plus a apprendre ;
+ *   - pas une surbrillance du bleu : la luminosite est une valeur DECLAREE par la carte
+ *     (`ui.led_brightness`), en inventer une seconde serait une valeur materielle de plus, et a
+ *     3 % de bleu une surbrillance discrete se voit mal ;
+ *   - pas un clignotement : le bleu clignotant (500 ms allume, 500 ms eteint) est reserve par le
+ *     launcher a « connexion en cours ». Le creux dure au plus le quart de la phase eteinte du
+ *     clignotement, et il n'est jamais periodique de lui-meme : il ne revient qu'avec une
+ *     trame, au plus une fois par fenetre de garde, elle-meme au moins une periode complete de
+ *     clignotement (assertions ci-dessous). Meme sous une rafale continue, la LED reste allumee
+ *     presque tout le temps, rien qui ressemble au rythme moitie allume, moitie eteint.
+ * Le creux n'a lieu qu'en bleu fixe : jamais en magenta, jamais pendant le bleu clignotant (une
+ * extinction de plus y brouillerait le rythme), et si le lien tombe pendant le creux, l'etat
+ * reprend aussitot sa propre apparence.
+ */
+#define STATUS_LED_RX_DIP_MS   60u
+/* La fenetre de garde : apres un creux, les trames suivantes n'en refont pas pendant ce temps.
+ * Une telecommande repete sa trame tant qu'on appuie, et une rafale ne doit pas faire une
+ * guirlande : au plus un creux par appui. */
+#define STATUS_LED_RX_GUARD_MS 1500u
+
+/* La garde doit couvrir le creux, et tenir le creux loin du rythme du clignotement : au plus un
+ * creux par periode complete de clignotement. */
+_Static_assert(STATUS_LED_RX_GUARD_MS > STATUS_LED_RX_DIP_MS, "garde plus courte que le creux");
+_Static_assert(STATUS_LED_RX_GUARD_MS >= 2u * STATUS_LED_BLINK_HALF_MS,
+               "creux plus frequents que le clignotement : on les lirait comme bleu clignotant");
+_Static_assert(STATUS_LED_RX_DIP_MS * 4u <= STATUS_LED_BLINK_HALF_MS,
+               "creux trop long : il ressemblerait a la phase eteinte du clignotement");
+
+/* L'eclat en cours, tenu par la tache de la LED. Mis a zero, aucun eclat. */
+typedef struct {
+    bool     guarded;    /* un creux a commence il y a moins de STATUS_LED_RX_GUARD_MS */
+    uint32_t start_ms;   /* son debut */
+} status_led_rx_flash_t;
+
+/*
+ * Un pas de l'eclat, a chaque tour de la tache. `rx` : une trame confirmee est arrivee depuis le
+ * pas precedent. Rend vrai si la LED doit etre eteinte (creux) a l'instant `now_ms`.
+ * Une trame hors bleu fixe, ou pendant la garde, est oubliee : elle ne fait pas de creux plus
+ * tard. La garde expire d'elle-meme, ce qui tient aussi le debordement de l'horloge (49 jours).
+ */
+bool status_led_rx_flash_step(status_led_rx_flash_t *f, status_led_status_t status, bool rx,
+                              uint32_t now_ms);
+
 /* L'etat a montrer, deduit du lien reseau. */
 status_led_status_t status_led_derive(status_led_link_t link);
 

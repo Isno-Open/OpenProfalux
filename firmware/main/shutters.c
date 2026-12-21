@@ -17,6 +17,7 @@
 #include "json_out.h"       /* JSON_OUT_BAD : textes des horaires ecrits au fil de l'eau */
 #include "cloud_topic.h"    /* OPF_ROOT, la racine des topics du boitier */
 #include "cover_attrs.h"    /* description d'un appareil pour le portail cloud (attrs) */
+#include "status_led_target.h"   /* eclat de reception sur la LED d'etat (bleu fixe) */
 #include <string.h>
 #include <ctype.h>
 #include <strings.h>
@@ -2052,6 +2053,10 @@ void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rs
      * le bit 64 (VLOW, pile faible) est exploite, une fois par appui, ci-dessous. */
     /* DEDUP : meme (serial, hop) deja vu -> repetition d'un meme appui, on n'ajoute rien (ni ring ni MQTT). */
     if (!ring_contains(shex, hop)) {
+        /* Nouvel appui confirme : un bref creux de la LED d'etat le montre sans ecran (bleu fixe
+         * seulement, une fois par fenetre de garde ; status_led.h). Non bloquant : un drapeau
+         * atomique, la tache de la LED decide. Aucun effet sur une carte sans LED RGB. */
+        status_led_rx_flash();
         int slot = s_rfhead;   /* emplacement -> topic MQTT recuperable frames/log/<slot> */
         rfrec_t *r = &s_rf[s_rfhead];
         time_t now = time(NULL);

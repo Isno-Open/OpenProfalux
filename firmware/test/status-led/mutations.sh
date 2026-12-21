@@ -78,4 +78,34 @@ expect_fail "pilote sans le canal vert" wiring
 fresh; mutate "$work/main/main.c" "    status_led_start();" "    status_led_start(); gpio_set_level(LED_PIN_RED, 0);"
 expect_fail "une broche de la LED touchee hors du pilote" wiring
 
+# L'eclat de reception : la regle (banc), puis l'APPEL et sa consommation (cablage).
+fresh; mutate "$work/main/status_led.c" "    if (status != STATUS_WIFI_CONNECTED) {
+        return false;" "    if (false) {
+        return false;"
+expect_fail "eclat montre hors bleu fixe" bench
+fresh; mutate "$work/main/status_led.c" "    if (rx && !f->guarded) {" "    if (rx) {"
+expect_fail "eclat sans fenetre de garde (guirlande)" bench
+fresh; mutate "$work/main/status_led.c" "    return f->guarded && now_ms - f->start_ms < STATUS_LED_RX_DIP_MS;" "    return f->guarded;"
+expect_fail "creux qui ne rend pas le bleu fixe avant la fin de la garde" bench
+fresh; mutate "$work/main/status_led.c" "    if (f->guarded && now_ms - f->start_ms >= STATUS_LED_RX_GUARD_MS) {" "    if (false) {"
+expect_fail "garde qui n'expire jamais (un seul eclat par demarrage)" bench
+fresh; mutate "$work/main/shutters.c" "        status_led_rx_flash();
+        int slot = s_rfhead;" "        int slot = s_rfhead;"
+expect_fail "trame confirmee sans demander l'eclat (appel retire de shutters_on_rx)" wiring
+fresh; mutate "$work/main/shutters.c" "        status_led_rx_flash();
+        int slot = s_rfhead;" "        int slot = s_rfhead;"
+mutate "$work/main/shutters.c" "    LOCK();
+    char shex[SH_SERIAL_LEN];" "    status_led_rx_flash();
+    LOCK();
+    char shex[SH_SERIAL_LEN];"
+expect_fail "eclat a chaque repetition au lieu de chaque nouvel appui" wiring
+fresh; mutate "$work/main/main.c" "    status_led_start();" "    status_led_start(); status_led_rx_flash();"
+expect_fail "eclat demande hors de shutters_on_rx" wiring
+fresh; mutate "$work/main/status_led_target.c" "        bool rx = atomic_exchange(&s_rx_pending, false);" "        bool rx = false;"
+expect_fail "demande d'eclat jamais consommee par la tache" wiring
+fresh; mutate "$work/main/status_led_target.c" "        status_led_color_t color = dip ? STATUS_LED_COLOR_OFF" "        status_led_color_t color = false ? STATUS_LED_COLOR_OFF"
+expect_fail "creux decide mais jamais montre" wiring
+fresh; mutate "$work/main/status_led_target.c" "    atomic_store(&s_rx_pending, true);" "    (void)0;"
+expect_fail "status_led_rx_flash qui ne pose rien" wiring
+
 exit $fail

@@ -138,6 +138,69 @@ int main(void)
           duty(STATUS_LED_COLOR_BLUE, STATUS_LED_CH_BLUE)
           == status_led_duty(true, LED_BRIGHTNESS_BLUE_PCT, LED_ACTIVE_HIGH != 0, FULL));
 
+    /* T8 : l'eclat de reception. Un creux de STATUS_LED_RX_DIP_MS en bleu fixe, puis retour au
+     * bleu fixe ; rien dans un autre etat ; au plus un creux par fenetre de garde. Le pas de 10 ms
+     * est plus fin que la tache (20 ms) : les bords se voient a la milliseconde pres. */
+    {
+        status_led_rx_flash_t f = { 0 };
+        const uint32_t t0 = 10000;
+        CHECK("T8 sans trame, aucun creux", !status_led_rx_flash_step(&f, STATUS_WIFI_CONNECTED, false, t0));
+        CHECK("T8 trame en bleu fixe : creux immediat", status_led_rx_flash_step(&f, STATUS_WIFI_CONNECTED, true, t0));
+        CHECK("T8 creux tenu jusqu'a sa fin",
+              status_led_rx_flash_step(&f, STATUS_WIFI_CONNECTED, false, t0 + STATUS_LED_RX_DIP_MS - 1));
+        CHECK("T8 retour au bleu fixe apres le creux",
+              !status_led_rx_flash_step(&f, STATUS_WIFI_CONNECTED, false, t0 + STATUS_LED_RX_DIP_MS));
+
+        /* Rafale : une trame tous les 100 ms pendant toute la garde, un seul creux. */
+        int dips = 0, prev = 1;
+        for (uint32_t t = t0 + 100; t < t0 + STATUS_LED_RX_GUARD_MS; t += 10) {
+            int d = status_led_rx_flash_step(&f, STATUS_WIFI_CONNECTED, (t % 100) == 0, t);
+            if (d && !prev) dips++;
+            prev = d;
+        }
+        CHECK("T8 rafale pendant la garde : aucun creux de plus", dips == 0);
+        CHECK("T8 apres la garde, une trame refait un creux",
+              status_led_rx_flash_step(&f, STATUS_WIFI_CONNECTED, true, t0 + STATUS_LED_RX_GUARD_MS));
+
+        /* Rafale continue sur 10 s : creux comptes, et LED allumee l'essentiel du temps. */
+        status_led_rx_flash_t g = { 0 };
+        int n = 0, off = 0, total = 0; prev = 0;
+        for (uint32_t t = 50000; t < 60000; t += 10) {
+            int d = status_led_rx_flash_step(&g, STATUS_WIFI_CONNECTED, (t % 50) == 0, t);
+            if (d && !prev) n++;
+            prev = d; off += d; total++;
+        }
+        CHECK("T8 rafale continue : un creux par fenetre de garde, pas plus",
+              n == (int)((10000 + STATUS_LED_RX_GUARD_MS - 1) / STATUS_LED_RX_GUARD_MS));
+        CHECK("T8 rafale continue : jamais le rythme du clignotement (eteinte moins de 10 % du temps)",
+              off * 10 < total);
+
+        /* Hors bleu fixe : jamais de creux, et la trame est oubliee (pas de creux en retard). */
+        status_led_status_t others[] = { STATUS_WIFI_UNCONFIGURED, STATUS_WIFI_SETUP_AP, STATUS_WIFI_CONNECTING };
+        int none = 1;
+        for (unsigned i = 0; i < 3; i++) {
+            status_led_rx_flash_t h = { 0 };
+            if (status_led_rx_flash_step(&h, others[i], true, t0)) none = 0;
+            if (status_led_rx_flash_step(&h, STATUS_WIFI_CONNECTED, false, t0 + 10)) none = 0;
+        }
+        CHECK("T8 magenta et bleu clignotant : aucun creux, trame oubliee", none);
+
+        /* Le lien tombe pendant le creux : l'etat reprend son apparence, le creux ne revient pas. */
+        status_led_rx_flash_t m = { 0 };
+        status_led_rx_flash_step(&m, STATUS_WIFI_CONNECTED, true, t0);
+        CHECK("T8 lien perdu pendant le creux : pas de creux",
+              !status_led_rx_flash_step(&m, STATUS_WIFI_CONNECTING, false, t0 + 10));
+
+        /* L'horloge deborde (49 jours) : la garde expire, une trame fait encore son creux. */
+        status_led_rx_flash_t w = { 0 };
+        status_led_rx_flash_step(&w, STATUS_WIFI_CONNECTED, true, UINT32_MAX - 20u);
+        CHECK("T8 debordement de l'horloge : creux puis garde",
+              status_led_rx_flash_step(&w, STATUS_WIFI_CONNECTED, false, 10u)
+              && !status_led_rx_flash_step(&w, STATUS_WIFI_CONNECTED, true, 100u));
+        CHECK("T8 debordement de l'horloge : garde expiree, nouveau creux",
+              status_led_rx_flash_step(&w, STATUS_WIFI_CONNECTED, true, STATUS_LED_RX_GUARD_MS));
+    }
+
     printf("LED d'etat : %s\n", s_fail ? "en echec" : "ok");
     return s_fail;
 }

@@ -9,7 +9,10 @@ la pilotait (Super v1.1 eteinte, essai du 2026-12-19). Ce controle lit le code e
   - un pilote qui ne pose pas les trois canaux declares, ou qui ne lit pas la polarite declaree ;
   - un autre fichier que status_led_target.c qui touche les broches de la LED RGB (deux pilotes
     sur la meme broche : « gpio: conflict found », vu sur le launcher le 2026-12-18) ;
-  - un composant qui ne compile pas status_led.c et status_led_target.c.
+  - un composant qui ne compile pas status_led.c et status_led_target.c ;
+  - un eclat de reception qui n'est pas demande par shutters_on_rx a chaque NOUVEL appui (trame
+    confirmee, pas l'energie RSSI), qui est demande d'ailleurs, ou que la tache de la LED ne
+    consomme pas (le banc prouve la regle, ce controle prouve qu'elle est APPELEE).
 
   python3 check_wiring.py [firmware/main]      (par defaut : ../../main)
 """
@@ -103,6 +106,34 @@ for path in sorted(main.glob("*.c")):
     for m in re.finditer(r"\bLED_PIN_(RED|GREEN|BLUE)\b", src):
         line = src.count("\n", 0, m.start()) + 1
         errors.append(f"{path.name}:{line} touche une broche de la LED RGB hors de status_led_target.c")
+
+# L'eclat de reception : demande par shutters_on_rx a chaque nouvel appui, et par lui seul.
+shutters = (main / "shutters.c").read_text(encoding="utf-8")
+on_rx = body(shutters, "void shutters_on_rx(")
+fresh = branch(on_rx, "if (!ring_contains(shex, hop))")
+if not on_rx or not fresh:
+    errors.append("shutters.c : shutters_on_rx ou son nouvel appui introuvable, le controle est a mettre a jour")
+elif not re.search(r"\bstatus_led_rx_flash\(\s*\);", fresh):
+    errors.append("shutters_on_rx ne demande pas l'eclat de reception a chaque nouvel appui (status_led_rx_flash)")
+if not re.search(r'#include "status_led_target.h"', shutters):
+    errors.append("shutters.c n'inclut pas status_led_target.h")
+for path in sorted(main.glob("*.c")):
+    if path.name == "status_led_target.c":
+        continue
+    src = path.read_text(encoding="utf-8")
+    n = len(re.findall(r"\bstatus_led_rx_flash\(", src))
+    want_n = 1 if path.name == "shutters.c" else 0
+    if n != want_n:
+        errors.append(f"{path.name} demande l'eclat de reception {n} fois (attendu {want_n}) : seule la trame confirmee de shutters_on_rx le declenche")
+task = body(target, "static void led_task(void *arg)")
+if not re.search(r"atomic_exchange\(&s_rx_pending, false\)", task):
+    errors.append("led_task ne consomme pas la demande d'eclat (s_rx_pending)")
+if not re.search(r"status_led_rx_flash_step\(&flash, status, rx, now_ms\)", task):
+    errors.append("led_task ne passe pas la demande d'eclat a status_led_rx_flash_step")
+if not re.search(r"dip \? STATUS_LED_COLOR_OFF", task):
+    errors.append("led_task ne montre pas le creux de reception")
+if not re.search(r"atomic_store\(&s_rx_pending, true\)", body(target, "void status_led_rx_flash(void)")):
+    errors.append("status_led_rx_flash ne pose pas la demande d'eclat")
 
 for f in ("status_led.c", "status_led_target.c"):
     if f'"{f}"' not in cmake:
