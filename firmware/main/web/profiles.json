@@ -59,7 +59,7 @@
       "freq_khz": 868425,
       "rx": { "frame_symbols": 78 },
       "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
-      "note": "Generation KeeLoq depuis l'identite APPRISE de la telecommande d'origine. Pas de rx (on ne capture pas pour piloter, code roulant)."
+      "note": "Generation KeeLoq depuis l'identite APPRISE de la telecommande d'origine. Pas de reglage rx de capture (datarate, bande passante) : on ne capture pas pour piloter, code roulant. Le bloc rx ne porte que frame_symbols, la forme de la trame que l'ecoute recoit."
     },
     {
       "type": "volet", "marque": "Profalux", "nom": "Nouvelle télécommande Profalux",

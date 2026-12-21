@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 /* Decodeur OOK HCS30x / KeeLoq, PUR (aucune dependance ESP-IDF) : il se compile et se
  * teste sur hote (cible linux), cf firmware/test/keeloq. cc1101.c lui passe ses symboles
@@ -26,13 +27,12 @@ typedef struct {
  * aucune entete). */
 int keeloq_decode(const kq_sym_t *raw, size_t raw_n, char *out, int max_bits, int *out_te);
 
-/* Bits d'une repetition complete : code tournant, serial et bouton (les bits VLOW et Repeat
- * peuvent manquer, coupes par la garde). */
-#define KEELOQ_COMPLETE_BITS 64
-
-/* Comme keeloq_decode, et dit en plus ou reprendre : *keep_from = index dans raw du symbole qui
- * porte l'entete de la DERNIERE repetition, si elle a moins de KEELOQ_COMPLETE_BITS bits (encore en
- * cours de reception) ; raw_n sinon (tout peut etre consomme). Sert a l'ecoute continue
- * (rx_stream.c) : une trame rendue consomme ses repetitions completes, pas celle qui arrive. */
+/* Pour l'ecoute continue (rx_stream.c), qui decode un flux encore en cours de reception.
+ * final = false : la DERNIERE repetition, si elle s'arrete faute de donnees avant ses 66 bits, est EN
+ * COURS : elle ne compte pas dans le resultat (ni vote ni partielle), et *keep_from = index dans raw
+ * du symbole de son entete, pour la reprendre au decodage suivant. Une repetition n'est complete a 64
+ * ou 65 bits que si un silence la suit (garde, entete suivante). final = true (fin de reception) :
+ * comme keeloq_decode. *keep_from = raw_n si rien n'est a reprendre. Une repetition qui a compte dans
+ * le resultat n'est jamais gardee : une meme emission ne donne pas deux trames (#39). */
 int keeloq_decode_tail(const kq_sym_t *raw, size_t raw_n, char *out, int max_bits, int *out_te,
-                       size_t *keep_from);
+                       bool final, size_t *keep_from);

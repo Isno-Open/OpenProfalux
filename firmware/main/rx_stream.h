@@ -26,9 +26,17 @@
 #include <stdint.h>
 #include "keeloq_decode.h"
 
+/* Profondeur de la file des evenements de reception (cc1101.c, xQueueCreate). Elle borne l'AVANCE
+ * du DMA sur le dernier evenement traite : avec k evenements en attente, le DMA a deja ecrit k
+ * descripteurs apres head, et ecrit le suivant. Ces descripteurs ecrasent les plus VIEUX de l'anneau :
+ * la zone sure n'est donc que cap - node x (profondeur + 1). Au-dela de la profondeur, un evenement
+ * est perdu, et la perte re-arme tout (cc1101.c). Une seule definition, pour la file et la zone. */
+#define RX_EVENT_QUEUE_DEPTH 8
+
 typedef struct {
     size_t   cap;        /* symboles de l'anneau */
-    size_t   node;       /* symboles d'un descripteur : celui en cours d'ecriture n'est pas sur */
+    size_t   node;       /* symboles d'un descripteur */
+    size_t   span;       /* symboles surs derriere head : cap - node x (profondeur de file + 1) */
     uint64_t head;       /* symboles ecrits depuis l'armement, en position absolue */
     uint64_t consumed;   /* debut absolu des symboles qui n'ont pas encore donne de trame */
     /* Compteurs pour le diagnostic (DIAG ECOUTE), remis a zero par l'appelant quand il veut. */
@@ -38,9 +46,10 @@ typedef struct {
     size_t   last_len;   /* symboles decodes au dernier evenement (recopies a plat dans work) */
 } rx_stream_t;
 
-/* Repart d'un anneau vide (armement, ou re-armement apres la fin d'une reception). Les compteurs
- * de diagnostic sont gardes. */
-void rx_stream_reset(rx_stream_t *s, size_t cap, size_t node);
+/* Repart d'un anneau vide (armement, ou re-armement apres la fin d'une reception). queue_depth : la
+ * profondeur de la file des evenements (RX_EVENT_QUEUE_DEPTH), qui borne l'avance du DMA. Les
+ * compteurs de diagnostic sont gardes. */
+void rx_stream_reset(rx_stream_t *s, size_t cap, size_t node, size_t queue_depth);
 
 /* Des evenements ont ete perdus (file pleine) : les symboles d'avant ne sont plus surs. */
 void rx_stream_overrun(rx_stream_t *s);
@@ -48,7 +57,9 @@ void rx_stream_overrun(rx_stream_t *s);
 /* Evenement de reception : les symboles [off, off + num) de l'anneau `ring` viennent d'etre ecrits
  * (off en symboles depuis le debut de l'anneau ; num peut deborder la fin, il continue au debut).
  * is_last : la reception est finie (silence) ; l'appelant re-arme, et l'anneau repart de 0 (deja
- * fait ici). Decode les symboles non consommes, recopies a plat dans `work` (cap symboles au moins).
- * Rend le nombre de bits : >= 64, une trame, et ses symboles sont consommes ; sinon < 64. */
+ * fait ici). Decode les symboles non consommes et surs (span), recopies a plat dans `work` (cap
+ * symboles au moins). Une repetition qui s'arrete faute de donnees est EN COURS : elle ne compte pas
+ * dans la trame et reste a decoder, sauf sur is_last. Rend le nombre de bits : >= 64, une trame, et
+ * ses repetitions completes sont consommees ; sinon < 64. */
 int rx_stream_event(rx_stream_t *s, const kq_sym_t *ring, kq_sym_t *work, size_t off, size_t num,
                     bool is_last, char *out, int max_bits, int *te);

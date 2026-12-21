@@ -11,8 +11,10 @@ radio.c. Ce controle lit leurs sources, commentaires retires, et exige :
      d'evenements (file pleine, peut-etre la fin de reception) re-arme le RMT, testee a chaque tour ;
   S2 radio.c : toute prise du mutex radio passe par radio_take, qui arrete l'ecoute continue,
      sauf celle de rx_task (l'ecoute permanente elle-meme) ;
-  S3 cc1101.c : chaque fonction qui pilote la puce commence par cc1101_rx_listen_stop, et un
-     changement de gain marque l'ecoute a re-armer.
+  S2c une seule profondeur de file (RX_EVENT_QUEUE_DEPTH) pour la file et pour rx_stream_reset ;
+  S3 cc1101.h : toute fonction publique dont le corps touche la puce commence par
+     cc1101_rx_listen_stop, hors deux lectures d'etat et le cycle de vie de l'ecoute (declares
+     ci-dessous) ; un changement de gain marque l'ecoute a re-armer.
 Rend 1 au premier ecart.
 """
 import os
@@ -84,15 +86,38 @@ task = body(radio, "static void rx_task(void *arg)")
 direct = radio.count("xSemaphoreTake(s_mtx") - take.count("xSemaphoreTake(s_mtx") - task.count("xSemaphoreTake(s_mtx")
 check(direct == 0, f"S2b hors rx_task, le mutex radio ne se prend que par radio_take ({direct} prise(s) directe(s))")
 
-# S3
-DRIVERS = ["int cc1101_select(", "int cc1101_set_freq_khz(", "int cc1101_tx_selftest(", "int cc1101_tx_ook_frame(",
-           "int cc1101_tx_raw_bits(", "int cc1101_tx_ook_pulses(", "int cc1101_tx_and_capture_bits(",
-           "int cc1101_rx_probe(", "int cc1101_rx_capture_pulses(", "int cc1101_rssi_scan(",
-           "void cc1101_apply_config_ook(", "void cc1101_strobe_cmd("]
-for sig in DRIVERS:
-    b = body(cc, sig)
-    first = b[1:].strip().split(";")[0] if b else ""
-    check(first.startswith("cc1101_rx_listen_stop()"), f"S3 {sig.split('(')[0].split()[-1]} commence par cc1101_rx_listen_stop")
+# S2c : une seule profondeur de file, pour la file et pour la zone sure de l'anneau.
+check(re.search(r"xQueueCreate\(\s*RX_EVENT_QUEUE_DEPTH\s*,", cc) is not None,
+      "S2c la file des evenements est creee avec RX_EVENT_QUEUE_DEPTH")
+resets = re.findall(r"rx_stream_reset\(([^;]*)\);", cc)
+check(len(resets) > 0 and all(r.split(",")[-1].strip() == "RX_EVENT_QUEUE_DEPTH" for r in resets),
+      f"S2c chaque rx_stream_reset recoit RX_EVENT_QUEUE_DEPTH ({len(resets)} appel(s))")
+
+# S3 : regle inverse, sur TOUTES les fonctions publiques de cc1101.h. Une fonction dont le corps
+# touche la puce (SPI, strobe, broches, RMT, tache) commence par cc1101_rx_listen_stop, sauf :
+#  - READS : lectures de registres d'etat qui ne changent rien a la puce, permises pendant l'ecoute
+#    (l'ecoute elle-meme et son diagnostic les utilisent) ;
+#  - LIFECYCLE : l'initialisation (avant toute ecoute), l'ecoute et son arret.
+READS = {"cc1101_read_reg", "cc1101_get_rssi"}
+LIFECYCLE = {"cc1101_init", "cc1101_rx_listen_bits", "cc1101_rx_listen_stop"}
+CHIP = ("spi_xfer(", "strobe(", "write_raw(", "cs_low(", "cc1101_write_reg(", "cc1101_read_reg(",
+        "gpio_set_level(", "gpio_set_direction(", "rmt_", "xTaskCreate(", "cc1101_capture_init(",
+        "cc1101_configure_active_chip(", "cc1101_tx_")
+hdr = strip_comments(open(os.path.join(MAIN, "cc1101.h"), encoding="utf-8").read())
+public = sorted(set(re.findall(r"^\s*[a-z_0-9]+\s+\**(cc1101_[a-z_0-9]+)\s*\(", hdr, flags=re.M)))
+check(len(public) > 20, f"S3 fonctions publiques lues dans cc1101.h ({len(public)})")
+touching = 0
+for name in public:
+    m = re.search(rf"^[a-z_0-9]+\s+\**{name}\s*\([^)]*\)\s*\{{", cc, flags=re.M)
+    if not m:
+        continue
+    b = body(cc[m.start():], name + "(")
+    if name in READS or name in LIFECYCLE or not any(k in b for k in CHIP):
+        continue
+    touching += 1
+    first = b[1:].strip().split(";")[0]
+    check(first.startswith("cc1101_rx_listen_stop()"), f"S3 {name} touche la puce et commence par cc1101_rx_listen_stop")
+check(touching >= 10, f"S3 fonctions qui touchent la puce reperees ({touching})")
 gain = body(cc, "void cc1101_set_rx_gain(")
 check("s_live_stale = true" in gain, "S3 un changement de gain marque l'ecoute a re-armer")
 

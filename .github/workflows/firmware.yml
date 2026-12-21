@@ -450,7 +450,8 @@ jobs:
   # 78 symboles toutes les ~110 ms, bruit) avec le vrai decodeur et la vraie confirmation (#39) :
   # l'ecoute continue capte tout appui de 2 trames ou plus, une trame isolee n'est jamais
   # confirmee, et le temoin integre montre que l'ecoute par fenetres de la 0.2.22 perdait des
-  # appuis. Le cablage (cc1101.c, radio.c) se controle a part ; mutations.sh exige chaque echec.
+  # appuis, et un consommateur en retard de toute la file ne confirme jamais une trame seule. Le
+  # cablage (cc1101.c, radio.c, cc1101.h) se controle a part ; mutations.sh exige chaque echec.
   banc-rx-stream:
     name: Banc de l'ecoute continue
     runs-on: ubuntu-latest
@@ -458,11 +459,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Appuis simules, decodeur et confirmation reels, cablage (gcc + AddressSanitizer)
-        run: firmware/test/rx-stream/run.sh
-
-      - name: Temoins de mutation (regle #39, repetition entamee, rebouclage, re-armement, arrets)
-        run: firmware/test/rx-stream/mutations.sh
+      # Dans l'image ESP-IDF : le banc compile rx_dma.h (le decoupage reel) avec la constante DMA de l'IDF.
+      - name: Appuis simules, retard du consommateur, cablage, et temoins de mutation
+        run: |
+          docker run --rm --name "opf-rx-stream-$GITHUB_RUN_ID" \
+            -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD":/project -w /project \
+            "$IDF_IMAGE" bash -c "
+              set -e
+              firmware/test/rx-stream/run.sh
+              firmware/test/rx-stream/mutations.sh
+            "
 
   # L'ecran d'enrolement dans un vrai navigateur, sans boitier (issue #159) : les reglages saisis dans le
   # panneau avance doivent etre ceux que le boitier emet, apres une capture ratee comme apres un changement

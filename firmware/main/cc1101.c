@@ -166,6 +166,13 @@ static QueueHandle_t s_capq = NULL;
 #if SOC_RMT_SUPPORT_DMA
 #include "rx_dma.h"   /* decoupage DMA de l'ecoute, deduit de profiles.json : voir cc1101_capture_init */
 _Static_assert(CAP_SYMBOLS == RX_CAP_SYMBOLS, "rx_dma.h decoupe le buffer que l'ecoute alloue");
+/* Avec la file pleine, le DMA a pu ecrire RX_EVENT_QUEUE_DEPTH + 1 descripteurs apres le dernier
+ * evenement traite : la zone sure de l'anneau (rx_stream.h) doit encore tenir deux trames. */
+_Static_assert(CAP_SYMBOLS >= RX_DMA_NODE_SYMBOLS * (RX_EVENT_QUEUE_DEPTH + 1) + 2 * RX_FRAME_SYMBOLS_MIN,
+               "l'anneau de l'ecoute est trop petit pour la profondeur de file et la trame la plus courte");
+#define CAPBUF_ALIGN RX_DMA_ALIGN_MAX   /* buffer aligne pour le GDMA (une seule definition : rx_dma.h) */
+#else
+#define CAPBUF_ALIGN sizeof(rmt_symbol_word_t)   /* sans DMA, l'alignement d'un symbole suffit */
 #endif
 _Static_assert(sizeof(kq_sym_t) == sizeof(rmt_symbol_word_t), "kq_sym_t doit avoir la meme disposition que rmt_symbol_word_t");
 static rmt_symbol_word_t *s_capbuf = NULL;
@@ -297,6 +304,7 @@ static void write_raw(uint8_t addr, uint8_t val) {
 }
 
 void cc1101_write_reg(uint8_t addr, uint8_t val) {
+    cc1101_rx_listen_stop();   /* une ecriture change l'etat de la puce : l'ecoute continue s'arrete */
     for (int i = 0; ; i++) {
         write_raw(addr, val);
         if (addr > 0x2E || cc1101_read_reg(addr) == val) return;   /* au-dela : pas relisible */
@@ -323,7 +331,9 @@ static void strobe(uint8_t s) {
 
 /* Arrete l'ecoute continue : puce en IDLE, GDO0 rendu au GPIO. Sans effet si elle ne tourne pas
  * (et toujours sans effet hors S3). Appelee en tete de chaque fonction qui pilote la puce, et par
- * radio.c avant toute operation qui n'est pas l'ecoute permanente. */
+ * radio.c avant toute operation qui n'est pas l'ecoute permanente. Le RMT n'est PAS desactive ici :
+ * la puce en IDLE ne sort plus rien sur GDO0, et chaque operation qui reprend GDO0 (emission,
+ * capture) desactive ou recree le canal elle-meme, comme avant l'ecoute continue. */
 void cc1101_rx_listen_stop(void) {
 #if SOC_RMT_SUPPORT_DMA
     if (!s_live) return;
@@ -338,6 +348,7 @@ void cc1101_rx_listen_stop(void) {
 void cc1101_strobe_cmd(uint8_t s) { cc1101_rx_listen_stop(); strobe(s); }
 
 void cc1101_write_burst(uint8_t addr, const uint8_t *buf, size_t len) {
+    cc1101_rx_listen_stop();
     if (!buf || len == 0 || len > 31) return;
     uint8_t tx[32], rx[32];
     tx[0] = addr | 0x40;   /* bit burst */
@@ -346,6 +357,7 @@ void cc1101_write_burst(uint8_t addr, const uint8_t *buf, size_t len) {
 }
 
 void cc1101_read_burst(uint8_t addr, uint8_t *buf, size_t len) {
+    cc1101_rx_listen_stop();   /* une lecture de la FIFO change l'etat de la puce */
     if (!buf || len == 0 || len > 31) return;
     uint8_t tx[32] = {0}, rx[32];
     tx[0] = addr | 0xC0;   /* bits burst + lecture */
@@ -772,16 +784,14 @@ static bool IRAM_ATTR cc_cap_cb(rmt_channel_handle_t ch, const rmt_rx_done_event
 }
 
 int cc1101_capture_init(void) {
+    cc1101_rx_listen_stop();   /* un canal neuf : le flux d'avant n'existe plus (voir s_live) */
     if (s_cap) return 0;
-#if SOC_RMT_SUPPORT_DMA
-    s_live = false;   /* nouveau canal : le flux d'avant n'existe plus */
-#endif
-    if (!s_capq) s_capq = xQueueCreate(8, sizeof(rmt_rx_done_event_data_t));   /* une seule file : la reception est recreee apres chaque emission RMT */  /* marge : en_partial_rx genere
-                                 * plusieurs callbacks par reception ; eviter de perdre un fragment
-                                 * si le consommateur (log DEBUG) ralentit. */
+    /* Une seule file (la reception est recreee apres chaque emission RMT). Sa profondeur borne
+     * aussi l'avance du DMA sur l'ecoute continue : voir RX_EVENT_QUEUE_DEPTH (rx_stream.h). */
+    if (!s_capq) s_capq = xQueueCreate(RX_EVENT_QUEUE_DEPTH, sizeof(rmt_rx_done_event_data_t));
     rmt_rx_channel_config_t c = {0};
     c.clk_src = RMT_CLK_SRC_DEFAULT; c.resolution_hz = 1000000;
-    /* Une trame entiere (~132 symboles) doit tenir dans UN buffer RX, sinon la
+    /* Une trame entiere (78 symboles, rx.frame_symbols de profiles.json) doit tenir dans UN buffer RX, sinon la
      * capture est hachee en pleine trame et le decode echoue (vu sur ISNO Super/S3).
      *
      * DEUX drapeaux decident, et ils ne vont pas ensemble (verifie dans l'ESP-IDF
@@ -825,7 +835,7 @@ int cc1101_capture_init(void) {
     /* Buffer RX aligne + DMA-capable (voir note sur s_capbuf). */
     if (!s_capbuf) {
         s_capbuf_sz = CAP_SYMBOLS * sizeof(rmt_symbol_word_t);
-        s_capbuf = heap_caps_aligned_alloc(64, s_capbuf_sz, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        s_capbuf = heap_caps_aligned_alloc(CAPBUF_ALIGN, s_capbuf_sz, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
         if (!s_capbuf) { ESP_LOGW(TAG, "RMT capture: alloc buffer DMA KO"); rmt_del_channel(s_cap); s_cap = NULL; return -1; }
     }
     rmt_rx_event_callbacks_t cb = { .on_recv_done = cc_cap_cb };
@@ -1011,7 +1021,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
      *  - ESP32 classique : PAS de ping-pong RX -> ESP-IDF v6.1 REFUSE en_partial_rx
      *    (rmt_rx.c: ESP_ERR_NOT_SUPPORTED). Une reception = un evenement delimite par l'idle,
      *    on decode l'evenement, on re-arme. */
-    int64_t t_end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    int64_t t_end;   /* pose APRES l'armement : la fenetre ecoute timeout_ms pleins */
     int r = -3;
     rmt_rx_done_event_data_t ev;
     uint32_t d_nev = 0, d_nsym = 0, d_part = 0, d_arms = 0;   /* bilan de la fenetre (rx_diag_window) */
@@ -1032,7 +1042,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
         listen_arm_chip();
         rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq);
         s_drops_seen = s_capq_drops;
-        rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS);
+        rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS, RX_EVENT_QUEUE_DEPTH);
         partials0 = s_rs.partials; overruns0 = s_rs.overruns;
         if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) {
             strobe(CC_SIDLE);
@@ -1041,6 +1051,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
         }
         s_live = true; d_arms++;
     }
+    t_end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     while (esp_timer_get_time() < t_end) {
         /* Evenements perdus (file pleine) : parmi eux, peut-etre la FIN de reception, apres laquelle
          * le RMT est arrete et ne produit plus rien. On ne peut pas le savoir : on re-arme donc le
@@ -1050,7 +1061,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
             rx_stream_overrun(&s_rs);
             rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq);
             s_drops_seen = s_capq_drops;
-            rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS);
+            rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS, RX_EVENT_QUEUE_DEPTH);
             if (rmt_receive(s_cap, s_capbuf, s_capbuf_sz, &rc) != ESP_OK) { cc1101_rx_listen_stop(); r = -2; break; }
             d_arms++;
         }
@@ -1081,6 +1092,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     listen_arm_chip();
     rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq); d_arms++;
     uint32_t d_partials = 0;
+    t_end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     /* signal_range_max_ns plafonne a 32767000 ns (compteur 15 bits). 32 ms > la garde HCS
      * (~16-23 ms) -> toute la rafale s'accumule dans UNE reception. en_partial_rx requis. */
     rmt_receive_config_t rc = { .signal_range_min_ns = 3000, .signal_range_max_ns = 32000000,
@@ -1118,6 +1130,7 @@ int cc1101_rx_listen_bits(uint32_t timeout_ms, char *out_bits, int max_bits) {
     listen_arm_chip();
     rmt_disable(s_cap); rmt_enable(s_cap); xQueueReset(s_capq); d_arms++;
     uint32_t d_partials = 0;
+    t_end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     /* ESP32 classique (pas de ping-pong RX) : en_partial_rx INTERDIT. Une reception =
      * un evenement (idle a 8 ms), on decode, on re-arme. decode_rmt (de-glitch + vote)
      * reste commun et tolere le bruit meme sur un seul evenement. */
@@ -1271,6 +1284,7 @@ static void rx_task(void *pv) {
 }
 
 int cc1101_rx_start(cc1101_rx_cb_t cb) {
+    cc1101_rx_listen_stop();   /* sa tache passe la puce en RX */
     if (s_rx_running) return -1;
     s_rx_cb = cb;
     s_rx_running = true;

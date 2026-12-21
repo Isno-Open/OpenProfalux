@@ -3,7 +3,7 @@
 # firmware/main, et run.sh doit ECHOUER dessus. Rend 1 si une mutation passe inapercue, ou si un
 # motif n'est plus trouve (le temoin serait vide : a mettre a jour avec le code).
 #
-#   firmware/test/rx-stream/mutations.sh
+#   firmware/test/rx-stream/mutations.sh        dans l'image espressif/idf:v6.1 (IDF_PATH)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
@@ -21,7 +21,10 @@ if s.count(old) != 1:
 open(p, "w", encoding="utf-8").write(s.replace(old, new))
 PY
 }
-fresh() { rm -rf "$work/r"; mkdir -p "$work/r/firmware"; cp -r "$root/firmware/main" "$work/r/firmware/main"; }
+fresh() {   # une copie neuve de ce que run.sh lit
+  rm -rf "$work/r"; mkdir -p "$work/r/firmware" "$work/r/tools"
+  cp -r "$root/firmware/main" "$work/r/firmware/main"; cp "$root/tools/gen_rx_frames.py" "$work/r/tools/"
+}
 bench() { "$here/run.sh" "$work/r" >/dev/null 2>&1; }
 expect_fail() {
   if bench; then echo "FAIL temoin : $1, passe inapercu"; fail=1; else echo "ok   temoin : $1, vu"; fi
@@ -34,16 +37,28 @@ if ! bench; then echo "FAIL : le banc echoue deja sur la copie non mutee"; exit 
 # Regle #39 : une trame rendue doit consommer ses symboles, sinon une meme emission se confirme seule.
 fresh; mutate "$m/rx_stream.c" "        if (r >= 64) { s->consumed = from + keep; s->frames++; }" "        if (r >= 64) { (void)keep; s->frames++; }"
 expect_fail "trame rendue sans consommer ses symboles (une emission se confirme seule)"
-fresh; mutate "$m/keeloq_decode.c" "last_nb < KEELOQ_COMPLETE_BITS" "last_nb < 67"
-expect_fail "repetition complete gardee pour le decodage suivant (meme emission deux fois)"
+fresh; mutate "$m/keeloq_decode.c" "        if (!final && ran_out) { if (keep_from) *keep_from = s_ed_src[i]; continue; }" "        if (!final && ran_out && keep_from) *keep_from = s_ed_src[i];"
+expect_fail "repetition en cours comptee dans la trame, et gardee (meme emission deux fois)"
+fresh; mutate "$m/keeloq_decode.c" "    if (nb < 66 && i >= w) *ran_out = true;" ""
+expect_fail "repetition coupee au bord d'un descripteur tenue pour complete (bits 65 et 66 perdus)"
+
+# Zone sure de l'anneau : le DMA peut avoir l'avance de toute la file (revue de la PR #197).
+fresh; mutate "$m/rx_stream.c" "    size_t ahead = node * (queue_depth + 1);" "    size_t ahead = node;"
+expect_fail "zone sure qui ignore la profondeur de file (trame lue avant son evenement)"
+fresh; mutate "$m/cc1101.c" "    if (!s_capq) s_capq = xQueueCreate(RX_EVENT_QUEUE_DEPTH, sizeof(rmt_rx_done_event_data_t));" "    if (!s_capq) s_capq = xQueueCreate(16, sizeof(rmt_rx_done_event_data_t));"
+expect_fail "file creee plus profonde que la zone sure ne le suppose"
+fresh; mutate "$m/cc1101.c" "        rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS, RX_EVENT_QUEUE_DEPTH);
+        partials0" "        rx_stream_reset(&s_rs, CAP_SYMBOLS, RX_DMA_NODE_SYMBOLS, 0);
+        partials0"
+expect_fail "armement sans la profondeur de file"
 
 # La repetition en cours de reception doit etre gardee, sinon un appui de deux trames se perd.
 fresh; mutate "$m/rx_stream.c" "        if (r >= 64) { s->consumed = from + keep; s->frames++; }" "        if (r >= 64) { s->consumed = s->head; (void)keep; s->frames++; }"
 expect_fail "trame rendue qui consomme aussi la repetition suivante, deja entamee"
 
-# L'anneau : un evenement qui commence avant la position courante vient apres un rebouclage.
-fresh; mutate "$m/rx_stream.c" "    if (off < pos) start += s->cap;" ""
-expect_fail "rebouclage de l'anneau ignore"
+# Un evenement qui ne suit pas le precedent (perte non signalee) : on repart de lui.
+fresh; mutate "$m/rx_stream.c" "    if (start != s->head) { s->consumed = start; s->overruns++; }" ""
+expect_fail "evenement non contigu decode avec ce qui precede (perte non signalee)"
 
 # Ecoute re-armee a chaque fenetre (le defaut constate sur la carte).
 fresh; mutate "$m/cc1101.c" "    if (!s_live || s_live_stale) {" "    if (true) {"
@@ -75,5 +90,7 @@ expect_fail "emission OOK qui prend le mutex sans arreter l'ecoute"
 fresh; mutate "$m/cc1101.c" "int cc1101_tx_raw_bits(const char *bits, int n, int repeats) {
     cc1101_rx_listen_stop();" "int cc1101_tx_raw_bits(const char *bits, int n, int repeats) {"
 expect_fail "emission KeeLoq sans arreter l'ecoute"
+fresh; mutate "$m/cc1101.c" "    cc1101_rx_listen_stop();   /* une ecriture change l'etat de la puce : l'ecoute continue s'arrete */" ""
+expect_fail "ecriture de registre publique sans arreter l'ecoute"
 
 exit "$fail"

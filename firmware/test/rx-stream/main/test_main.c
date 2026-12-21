@@ -23,9 +23,20 @@
 #include "keeloq_decode.h"
 #include "rx_confirm.h"
 #include "rx_stream.h"
+#include "rx_dma.h"       /* le decoupage que le firmware compile (rx_frames.h engendre par run.sh) */
+
+/* Forme de la trame KeeLoq, lue dans hardware_config.h par run.sh (comme check_gen.py) : ce fichier
+ * inclut sdkconfig.h et ne se compile pas sur PC. */
+#ifndef SIM_PREAMBLE_ELEMENTS
+#error "SIM_PREAMBLE_ELEMENTS absent : lancer par run.sh"
+#endif
+#ifndef SIM_HEADER_US
+#error "SIM_HEADER_US absent : lancer par run.sh"
+#endif
 
 #define CAP        KEELOQ_CAP_SYMBOLS
-#define TE         400
+#define NODE       RX_DMA_NODE_SYMBOLS
+#define TE         400        /* Te de la telecommande simulee (nominal HCS300) */
 #define GUARD_US   18000      /* silence entre deux trames d'une rafale */
 #define IDLE_US    32000      /* signal_range_max_ns de l'ecoute : fin de reception */
 #define WINDOW_US  250000     /* RX_WINDOW_MS de radio.c */
@@ -51,12 +62,13 @@ static int g_np;
 
 static void add_pulse(int64_t t, uint32_t d) { if (g_np < MAX_PULSES) g_p[g_np++] = (pulse_t){ t, d }; }
 
-/* Une trame KeeLoq : preambule (23 alternances de Te, la derniere haute), entete basse de 10 Te,
- * puis 66 bits : '1' = Te haut + 2 Te bas, '0' = 2 Te haut + Te bas. Rend la fin de la trame. */
+/* Une trame KeeLoq : preambule (SIM_PREAMBLE_ELEMENTS alternances de Te, la derniere haute), entete
+ * basse de SIM_HEADER_US, puis RXC_FULL_BITS bits : '1' = Te haut + 2 Te bas, '0' = 2 Te haut + Te
+ * bas. Rend la fin de la trame. */
 static int64_t add_frame(int64_t t, const char *bits) {
-    for (int i = 0; i < 23; i++, t += TE) if (!(i & 1)) add_pulse(t, TE);
-    t += 10 * TE;
-    for (int i = 0; i < 66; i++) {
+    for (int i = 0; i < SIM_PREAMBLE_ELEMENTS; i++, t += TE) if (!(i & 1)) add_pulse(t, TE);
+    t += SIM_HEADER_US;
+    for (int i = 0; i < RXC_FULL_BITS; i++) {
         if (bits[i] == '1') { add_pulse(t, TE); t += 3 * TE; }
         else                { add_pulse(t, 2 * TE); t += 3 * TE; }
     }
@@ -108,12 +120,17 @@ static void to_symbols(void) {
 
 /* ── Ecoute continue : rx_stream sur l'anneau, un evenement par descripteur plein ou fin. ──
  * g_drop_wrap : perd l'evenement du DERNIER descripteur de l'anneau (file pleine au moment du
- * rebouclage), signale par rx_stream_overrun comme le fait cc1101.c. L'evenement suivant commence
- * alors au debut de l'anneau, AVANT la position courante. */
-static bool g_drop_wrap = false;
+ * rebouclage). DROP_SIGNALED, comme cc1101.c : au tour suivant, la perte est vue, le RMT est re-arme
+ * et le DMA repart du premier descripteur ; ce qui a ete ecrit entre-temps est perdu.
+ * DROP_SILENT : la perte n'est pas signalee (defense de rx_stream) ; l'evenement suivant commence
+ * au debut de l'anneau, AVANT la position courante.
+ * g_short : trames rendues avec moins de RXC_FULL_BITS bits (l'enrolement « full » en exige 66). */
+enum { DROP_NONE, DROP_SIGNALED, DROP_SILENT };
+static int g_drop_wrap = DROP_NONE;
+static int g_short = 0;
 static int listen_continuous(const char *bits, size_t node, int *frames_out) {
     static kq_sym_t ring[CAP], work[CAP];
-    rx_stream_t s; memset(&s, 0, sizeof s); rx_stream_reset(&s, CAP, node);
+    rx_stream_t s; memset(&s, 0, sizeof s); rx_stream_reset(&s, CAP, node, RX_EVENT_QUEUE_DEPTH);
     rx_confirm_t c; rx_confirm_reset(&c);
     int confirmed = 0, frames = 0;
     size_t w = 0;          /* position d'ecriture dans l'anneau */
@@ -125,14 +142,20 @@ static int listen_continuous(const char *bits, size_t node, int *frames_out) {
         ring[w] = g_sym[i]; w = (w + 1) % CAP; in_node++;
         bool last = g_eof[i];
         if (in_node == node || last) {
-            if (g_drop_wrap && !last && w == 0) {   /* evenement du dernier descripteur perdu */
+            if (g_drop_wrap && !last && w == 0 && !dropped) {   /* evenement du dernier descripteur perdu */
                 dropped = true; ev_off = w; in_node = 0; continue;
             }
-            if (dropped) { rx_stream_overrun(&s); dropped = false; }
+            if (dropped && g_drop_wrap == DROP_SILENT) dropped = false;   /* personne ne le sait */
+            if (dropped) {   /* perte vue : re-armement, le DMA repart de 0, ce descripteur est perdu */
+                rx_stream_overrun(&s); rx_stream_reset(&s, CAP, node, RX_EVENT_QUEUE_DEPTH);
+                dropped = false; w = 0; ev_off = 0; in_node = 0;
+                continue;
+            }
             int te = 0;
             int n = rx_stream_event(&s, ring, work, ev_off, in_node, last, out, 79, &te);
             if (n >= 64) {
                 frames++;
+                if (n < RXC_FULL_BITS) g_short++;
                 out[n] = 0;
                 if (rx_confirm_push(&c, out, n, g_tend[i]) && !strncmp(out, bits, RXC_CMP_BITS)) confirmed++;
             }
@@ -183,6 +206,38 @@ static int listen_windows(const char *bits, size_t node, int *frames_out) {
     return confirmed;
 }
 
+/* ── Consommateur en retard (banc du relecteur de la PR #197) : avant de traiter l'evenement e, le
+ * DMA a deja ecrit jusqu'a l'evenement e + lag, et la moitie du suivant. lag ne depasse pas la
+ * profondeur de la file : au-dela, un evenement est perdu et tout est re-arme (cc1101.c). ── */
+static int listen_lag(const char *bits, size_t node, int lag, int *frames_out) {
+    static kq_sym_t ring[CAP], work[CAP];
+    static int ei[MAX_PULSES];
+    static size_t eo[MAX_PULSES];
+    rx_stream_t s; memset(&s, 0, sizeof s); rx_stream_reset(&s, CAP, node, RX_EVENT_QUEUE_DEPTH);
+    rx_confirm_t c; rx_confirm_reset(&c);
+    int confirmed = 0, frames = 0, ne = 0;
+    char out[80];
+    size_t w = 0, ev_off = 0, in_node = 0;
+    for (int i = 0; i < g_ns; i++) {
+        w = (w + 1) % CAP; in_node++;
+        if (in_node == node) { eo[ne] = ev_off; ei[ne] = i; ne++; ev_off = w; in_node = 0; }
+    }
+    int written = 0; w = 0;
+    for (int e = 0; e < ne; e++) {
+        int upto = (e + lag < ne) ? ei[e + lag] + (int)node / 2 : g_ns - 1;
+        if (upto >= g_ns) upto = g_ns - 1;
+        while (written <= upto) { ring[w] = g_sym[written]; w = (w + 1) % CAP; written++; }
+        int te = 0;
+        int n = rx_stream_event(&s, ring, work, eo[e], node, false, out, 79, &te);
+        if (n >= 64) {
+            frames++; out[n] = 0;
+            if (rx_confirm_push(&c, out, n, g_tend[ei[e]]) && !strncmp(out, bits, RXC_CMP_BITS)) confirmed++;
+        }
+    }
+    *frames_out = frames;
+    return confirmed;
+}
+
 static void random_bits(char *b) {
     for (int i = 0; i < 66; i++) b[i] = (rnd() & 1) ? '1' : '0';
     b[66] = 0;
@@ -208,7 +263,8 @@ static int capture_rate(listen_fn fn, size_t node, int n, uint32_t noise_hz, int
 int main(void) {
     printf("Banc rx_stream : appuis simules, decodeur et confirmation reels\n");
     static const uint32_t noise[] = { 0, 300, 1500 };
-    const size_t node = CAP / 16;   /* le decoupage de rx_dma.h aujourd'hui : 64 symboles */
+    const size_t node = NODE;   /* le decoupage compile (rx_dma.h) */
+    printf("  descripteurs de %u symboles, file de %u evenements\n", (unsigned)NODE, (unsigned)RX_EVENT_QUEUE_DEPTH);
     const int trials = 120;
     char name[200];
     int lost_windows = 0;
@@ -232,6 +288,25 @@ int main(void) {
         }
     }
     check(lost_windows > 0, "temoin : l'ecoute par fenetres perd des appuis (le defaut constate sur la carte)");
+    snprintf(name, sizeof name, "toute trame rendue par l'ecoute continue a ses %d bits (%d trame(s) courte(s))", RXC_FULL_BITS, g_short);
+    check(g_short == 0, name);
+
+    /* Consommateur en retard de 0 a RX_EVENT_QUEUE_DEPTH evenements, bruit 1500 imp/s, appui d'UNE
+     * trame apres que l'anneau a deja tourne : jamais confirme (#39), jamais rendu deux fois. */
+    for (int lag = 0; lag <= RX_EVENT_QUEUE_DEPTH; lag++) {
+        int conf = 0, twice = 0;
+        for (int k = 0; k < 100; k++) {
+            char bits[67]; random_bits(bits);
+            int64_t t0 = rnd_in(600000, 900000);
+            build_press(t0, 1, bits, 1500, t0 + 1500000);
+            to_symbols();
+            int frames = 0;
+            if (listen_lag(bits, node, lag, &frames) > 0) conf++;
+            if (frames > 1) twice++;
+        }
+        snprintf(name, sizeof name, "retard de %d evenement(s) : appui d'UNE trame confirme %d/100, rendu deux fois %d/100 (#39)", lag, conf, twice);
+        check(conf == 0 && twice == 0, name);
+    }
 
     /* Bouton tenu : 30 trames, l'anneau de 1024 symboles reboucle plusieurs fois. L'ecoute continue
      * doit rendre presque chaque trame (la premiere attend parfois la seconde pour se completer). */
@@ -254,7 +329,7 @@ int main(void) {
     /* File pleine au rebouclage : l'evenement du dernier descripteur est perdu, et signale. Le
      * suivant commence AVANT la position courante dans l'anneau : la position absolue doit le
      * suivre, sinon l'ecoute reste aveugle pendant presque un tour d'anneau. */
-    g_drop_wrap = true;
+    g_drop_wrap = DROP_SIGNALED;
     {
         int worst = 1000;
         for (int k = 0; k < 20; k++) {
@@ -269,7 +344,27 @@ int main(void) {
         snprintf(name, sizeof name, "file pleine au rebouclage, bouton tenu 30 trames : au moins 24 trames rendues (pire cas %d)", worst);
         check(worst >= 24, name);
     }
-    g_drop_wrap = false;
+    /* Perte NON signalee au rebouclage : rx_stream doit voir que l'evenement ne suit pas le
+     * precedent, repartir de lui, et ne jamais confirmer un appui d'une trame. */
+    g_drop_wrap = DROP_SILENT;
+    {
+        int worst = 1000, conf1 = 0;
+        for (int k = 0; k < 20; k++) {
+            char bits[67]; random_bits(bits);
+            int64_t t0 = rnd_in(20000, WINDOW_US + 20000);
+            build_press(t0, 30, bits, 300, t0 + 30 * 120000 + 600000);
+            to_symbols();
+            int frames = 0;
+            listen_continuous(bits, node, &frames);
+            if (frames < worst) worst = frames;
+            build_press(t0, 1, bits, 1500, t0 + 1500000);
+            to_symbols();
+            if (listen_continuous(bits, node, &frames) > 0) conf1++;
+        }
+        snprintf(name, sizeof name, "perte non signalee au rebouclage : au moins 24 trames sur 30 (pire cas %d), appui d'UNE trame jamais confirme (%d/20)", worst, conf1);
+        check(worst >= 24 && conf1 == 0, name);
+    }
+    g_drop_wrap = DROP_NONE;
     printf(g_fail ? "ECHEC : %d controle(s)\n" : "OK\n", g_fail);
     return g_fail ? 1 : 0;
 }
