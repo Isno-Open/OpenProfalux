@@ -7,7 +7,7 @@ Le banc (main/test_main.c) prouve la decision de rx_accept ; il ne voit ni radio
 Ce controle lit leurs sources, commentaires retires, et exige :
   W1 rx_task decide les trames KeeLoq par rx_accept, la paire directe ne servant qu'aux autres protocoles ;
   W2 rx_task livre les deux verdicts : RXA_CONFIRMED (la trame lue) et RXA_LONE (la trame en
-     attente, avec son RSSI) ;
+     attente, avec son RSSI), et retient pour chacun la radio qui l'a recue (s_rx_radio, ecran) ;
   W3 rx_task demande au rappel s_known si la telecommande de la trame est connue (serial, bits
      32..59) et passe sa reponse a rx_accept ;
   W4 radio_set_known_serial range le rappel dans s_known ;
@@ -72,6 +72,8 @@ args = [a.strip() for a in call.group(1).split(",")] if call else []
 check("deliver(bits, rssi)" in confirmed, "W2 RXA_CONFIRMED livre la trame lue")
 check(len(args) == 9 and "deliver(" + args[7] + ", " + args[8].lstrip("&") + ")" in lone,
       "W2 RXA_LONE livre la trame en attente et son RSSI, rendus par rx_accept")
+check(re.search(r"\bs_rx_radio\s*=\s*r\s*;", confirmed) is not None and re.search(r"\bs_rx_radio\s*=\s*r\s*;", lone) is not None,
+      "W2 les deux verdicts retiennent la radio de la trame (s_rx_radio)")
 
 # W3
 known = re.search(r"bool\s+known\s*=\s*([^;]*);", task)

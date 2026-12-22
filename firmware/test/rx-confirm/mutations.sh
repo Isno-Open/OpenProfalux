@@ -43,6 +43,10 @@ fresh; mutate "$m/radio.c" "        rx_confirm_t *c = (frame && !keeloq) ? &s_co
 expect_fail "trame KeeLoq poussee deux fois (paire directe en plus de rx_accept)"
 fresh; mutate "$m/radio.c" "                if (s_cb) deliver(lone_bits, lone_rssi);" ""
 expect_fail "trame isolee jamais livree par rx_task"
+fresh; mutate "$m/radio.c" "                s_rx_radio = r; delivered = true;
+                if (s_cb) deliver(lone_bits, lone_rssi);" "                delivered = true;
+                if (s_cb) deliver(lone_bits, lone_rssi);"
+expect_fail "trame isolee livree sans retenir sa radio (ecran)"
 fresh; mutate "$m/radio.c" "        const bool known = keeloq && known_fn && known_fn(lsb(bits, 32, 28));" "        const bool known = false; (void)known_fn;"
 expect_fail "rx_task sans demander si la telecommande est connue"
 fresh; mutate "$m/radio.c" "void radio_set_known_serial(radio_known_serial_fn_t fn) { s_known = fn; }" "void radio_set_known_serial(radio_known_serial_fn_t fn) { (void)fn; }"
@@ -61,14 +65,18 @@ fresh; mutate "$m/rx_confirm.c" "        bool same_remote = frame && memcmp(bits
 expect_fail "trame abimee livree quand la meme telecommande reparle"
 fresh; mutate "$m/rx_confirm.c" "        } else if (frame || age >= RXC_LONE_HOLD_US) {" "        } else {"
 expect_fail "trame isolee livree sans attendre de rester seule"
-fresh; mutate "$m/rx_confirm.c" "            if (age <= RXC_WINDOW_MAX_US) {" "            if (true) {"
+fresh; mutate "$m/rx_confirm.c" "    if (age <= RXC_WINDOW_MAX_US) {" "    if (true) {"
 expect_fail "trame en attente livree en retard apres une longue pause"
-fresh; mutate "$m/rx_confirm.c" "                r = RXA_LONE;
-            }
-            l->bits[0] = 0;" "                r = RXA_LONE;
-            }"
+fresh; mutate "$m/rx_confirm.c" "        r = RXA_LONE;
+    }
+    l->bits[0] = 0;" "        r = RXA_LONE;
+    }"
 expect_fail "trame isolee livree plusieurs fois"
 fresh; mutate "$m/rx_confirm.c" "    if (in_burst) { l->burst_us = now_us; return r; }" "    (void)in_burst;"
 expect_fail "copie abimee apres une paire livree comme un appui de plus"
+fresh; mutate "$m/rx_confirm.c" "            if (!repeat) {" "            if (false) {"
+expect_fail "deux trames differentes de la meme telecommande : la 2e livree seule (revue Codex)"
+fresh; mutate "$m/rx_confirm.c" "        if (same_remote && !repeat && age >= RXC_LONE_HOLD_US) {" "        if (false) {"
+expect_fail "appui echu pendant la fenetre efface par l'appui suivant (revue Codex)"
 
 exit "$fail"

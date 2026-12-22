@@ -51,20 +51,24 @@ puis passe `check_wiring.py`. Il rend 0 si tout passe, 1 sinon.
 | T8f | 64 bits, ou deux bits de bouton | Jamais livrée seule |
 | T8g | Écoute en pause plus de 4 s | La trame en attente est oubliée, jamais livrée en retard |
 | T8h | Paire confirmée puis 3e copie abîmée, puis un appui après une pause | La copie n'est jamais livrée, l'appui suivant l'est |
+| T8i | Deux trames seulement, la 2e abîmée (code tournant) | Aucune des deux n'est livrée (revue Codex de la PR #196) |
+| T8j | Échéance passée pendant la fenêtre d'écoute, puis un autre appui de la même murale | Le 1er appui est livré avant le 2e, puis le 2e ; avant l'échéance rien n'est livré ; une répétition identique tardive confirme une seule fois |
 
 ## Câblage
 
 `check_wiring.py` lit `radio.c` et `shutters.c`, commentaires retirés, et exige :
 
 - `rx_task` décide par `rx_accept`, sans appeler `rx_confirm_push` lui-même ;
-- `rx_task` livre les deux verdicts : la trame confirmée, et la trame isolée avec son RSSI ;
+- `rx_task` livre les deux verdicts : la trame confirmée, et la trame isolée avec son RSSI, et retient pour chacun la radio qui l'a reçue (`s_rx_radio`, pour l'écran) ;
 - `rx_task` demande au rappel `s_known` si la télécommande de la trame est connue, et passe la réponse à `rx_accept` ;
 - `radio_set_known_serial` range ce rappel ;
 - `shutters_init` l'enregistre avant `radio_start` ;
 - `known_remote_serial` exige une télécommande enregistrée et non ignorée.
 
-`mutations.sh` injecte 14 défauts, chacun dans une copie : chaque appel retiré
-(`rx_accept`, la livraison isolée, la question « connue », le rangement du
-rappel, son enregistrement, le filtre des télécommandes ignorées), et six
-défauts de la décision (plusieurs bits de bouton, télécommande inconnue, trame
-abîmée livrée, livraison sans attente, livraison en retard, livraison double).
+`mutations.sh` injecte 17 défauts, chacun dans une copie : chaque appel retiré
+(`rx_accept`, la livraison isolée, la radio retenue, la question « connue », le
+rangement du rappel, son enregistrement, le filtre des télécommandes ignorées),
+et des défauts de la décision (plusieurs bits de bouton, télécommande inconnue,
+trame abîmée livrée, livraison sans attente, livraison en retard, livraison
+double, copie abîmée après une paire, deux trames différentes, appui échu
+effacé par le suivant).

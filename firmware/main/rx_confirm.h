@@ -71,13 +71,17 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
  *
  * Une telecommande qui repete (Profalux) garde la garantie de #39 : sa 2e trame arrive ~125 ms
  * apres la 1re, bien avant RXC_LONE_HOLD_US. Identique, la paire confirme et la trame en attente
- * est oubliee ; differente (1re trame abimee), la trame en attente est jetee. Seule une trame
+ * est oubliee ; differente (l'une des deux abimee), aucune n'est livree. Seule une trame
  * restee seule est livree : environ RXC_LONE_HOLD_US de latence, pour les murales seulement.
+ * L'echeance est jugee a l'arrivee de la trame suivante, meme si elle tombe pendant la fenetre
+ * d'ecoute : une trame de la meme telecommande arrivee apres RXC_LONE_HOLD_US est un appui
+ * suivant, et la trame en attente est livree avant elle.
  *
- * Apres une paire confirmee, les trames suivantes de la meme telecommande, a moins de
- * RXC_LONE_HOLD_US l'une de l'autre, sont la suite de la meme rafale : jamais mises en attente.
- * Sans cela, une 3e copie abimee (code tournant faux) serait livree comme un appui de plus
- * (vu sur une murale Eveno, trois trames pour un appui). */
+ * Apres une paire confirmee, ou deux trames differentes de la meme telecommande, les trames
+ * suivantes d'elle, a moins de RXC_LONE_HOLD_US l'une de l'autre, sont la suite de la meme
+ * rafale : jamais mises en attente. Sans cela, une copie abimee (code tournant faux) serait
+ * livree comme un appui de plus (vu sur une murale Eveno, trois trames pour un appui ; revue
+ * Codex de la PR #196 pour deux trames). */
 
 /* Une trame dure ~125 ms : 300 ms couvrent la repetition suivante, meme si une est perdue. */
 #define RXC_LONE_HOLD_US   300000

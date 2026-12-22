@@ -477,7 +477,8 @@ static void rx_task(void *arg) {
         if (c && rx_confirm_push_window(c, bits, n, d->cmp_bits, d->frame_bits,
                                         d->fixed_code ? RXC_WINDOW_US : RXC_WINDOW_MAX_US, now_us)) {
             if (c->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
-            s_rx_radio = radio; delivered = true;
+            s_rx_radio = radio;
+            delivered = true;
             if (s_pcb) s_pcb(radio, dec, bits, rssi, c->series);
         }
         if (!delivered) vTaskDelay(pdMS_TO_TICKS(5));   /* cede la main entre 2 fenetres */

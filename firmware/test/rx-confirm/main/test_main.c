@@ -221,5 +221,46 @@ int main(void) {
     v = rx_accept(&c, &lone, NULL, -1, 0, false, 192000 + 3 * RXC_LONE_HOLD_US, out, &out_rssi);
     check(v == RXA_LONE && strcmp(out, flip(3)) == 0, "T8h appui suivant reste seul : livre");
 
+    /* T8i : seulement deux trames d'une telecommande connue, la 2e abimee (code tournant) : aucune
+     * des deux n'est livree, comme avant #195 (revue Codex de la PR #196). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    v = rx_accept(&c, &lone, BASE "00", 66, -82, true, 0, out, &out_rssi);
+    check(v == RXA_NONE, "T8i 1re trame : en attente");
+    v = rx_accept(&c, &lone, flip(7), 66, -84, true, 125000, out, &out_rssi);
+    check(v == RXA_NONE, "T8i 2e trame differente : rien tout de suite");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 125000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8i la 2e trame n'est pas livree seule (pas de code tournant faux)");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 125000 + 2 * RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8i ni plus tard");
+
+    /* T8j : echeance passee pendant la fenetre d'ecoute (fenetres de 250 ms) : un appui A reste
+     * seul, une fenetre vide a 250 ms le garde, l'appui B de la meme murale arrive a 400 ms. A est
+     * livre avant B, puis B a son tour (revue Codex de la PR #196). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    char press_b[67];
+    strcpy(press_b, flip(61));   /* autre bouton, meme serial */
+    press_b[63] = press_b[63] == '1' ? '0' : '1';   /* bouton 0001 -> 0100 */
+    rx_accept(&c, &lone, BASE "00", 66, -81, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 250000, out, &out_rssi);
+    check(v == RXA_NONE, "T8j fenetre vide avant l'echeance : toujours en attente");
+    out[0] = 0; out_rssi = 0;
+    v = rx_accept(&c, &lone, press_b, 66, -86, true, 400000, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, BASE "00") == 0 && out_rssi == -81,
+          "T8j appui B apres l'echeance : A est livre, pas efface");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 400000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, press_b) == 0, "T8j puis B, reste seul a son tour");
+    /* Avant l'echeance, une autre trame de la meme murale reste une rafale (T8c, T8i). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -81, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, press_b, 66, -86, true, RXC_LONE_HOLD_US - 1, out, &out_rssi);
+    check(v == RXA_NONE, "T8j juste avant l'echeance : rien n'est livre");
+    /* Repetition identique arrivee apres l'echeance (signal faible) : un seul appui, par la paire. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -81, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, BASE "01", 66, -83, true, 400000, out, &out_rssi);
+    check(v == RXA_CONFIRMED, "T8j repetition identique tardive : confirmee par la paire");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 400000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8j et pas livree une 2e fois seule");
+
     return g_fail ? 1 : 0;
 }
