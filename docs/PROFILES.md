@@ -29,6 +29,9 @@ françaises (`marque`, `mecanisme`, `flow`, `nom`) :
 | Profalux, Eveno, NeoSol, enrôlement | volet | `enrol-pfx` | 868 |
 | Somfy RTS | volet | `create-somfy` | 433 |
 
+Chaque entrée redit ses textes affichés en anglais dans un bloc `en` (`label`, `dpad`, `members_label`, `nom`,
+`description`), lu par l'interface (`ui/src/i18n/profiles.ts`) et par le plugin cloud.
+
 Lus nulle part : les `note`, `endpoint` de Somfy (l'adresse est en dur dans l'interface), et pour CAME
 `tx.encoder`, `short_us`, `long_us`, `repeats`, `gap_us`. Les notes du fichier sur `rx` et `repeats` disent l'inverse
 du code : `rx` part bien au firmware, `repeats` et `gap_us` non.

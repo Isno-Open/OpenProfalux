@@ -3,7 +3,7 @@
 // de Reseau.
 import { reactive } from 'vue';
 import { SECTION, TAB, type SectionId, type TabId } from './domain';
-import { TABS, type Tab } from './nav';
+import { allTabs, type Tab } from './nav';
 
 const ALIASES: Record<string, [TabId, SectionId]> = {
   [SECTION.wifi]: [TAB.network, SECTION.wifi],
@@ -20,8 +20,9 @@ function read(): void {
   let sectionId: string | undefined = parts[1];
   const alias = ALIASES[tabId];
   if (alias) [tabId, sectionId] = alias;
-  const fallback: Tab | undefined = TABS[0];
-  const tab = TABS.find(t => t.id === tabId) ?? fallback;
+  const tabs = allTabs();
+  const fallback: Tab | undefined = tabs[0];
+  const tab = tabs.find(x => x.id === tabId) ?? fallback;
   if (!tab) return;
   const sections = tab.sections ?? [];
   const section = sections.find(x => x.id === sectionId);

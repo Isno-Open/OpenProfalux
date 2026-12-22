@@ -137,6 +137,11 @@ jobs:
           (cd ui && npm test)
           python3 ui/test/enrol-follow/check_wiring.py
           ui/test/enrol-follow/mutations.sh
+      # L'anglais de l'interface : src/i18n/i18n.test.ts (lance par npm test ci-dessus) refuse un texte visible hors de
+      # t(), une entree du dictionnaire morte, une valeur {0} perdue, un texte de profiles.json ou un refus du firmware
+      # sans anglais. Chaque temoin injecte un de ces defauts dans une copie et exige que l'essai vise echoue.
+      - name: Traduction de l'interface, temoins
+        run: ui/test/i18n/mutations.sh
       - name: Poids de l'interface (gzip)
         run: |
           for f in ui/dist/*; do

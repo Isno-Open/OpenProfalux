@@ -130,7 +130,8 @@ On Mac, a tested procedure installs ESP-IDF v6.1 natively (no fiddly Docker USB)
 ## The web interface
 
 Served by the ESP32, no app needed: shutter control, adding devices, calibration, RF monitor and
-network settings (Wi-Fi, MQTT, Cloud). The interface itself is in French.
+network settings (Wi-Fi, MQTT, Cloud). It is available in
+English and French: it follows your browser, and can be changed in **System > Device > Language**.
 
 <table>
   <tr>
@@ -173,7 +174,7 @@ A MikroElektronika Click board plugged into the mikroBUS is recognised on its ow
 
 On the [Super board](https://www.isno.fr/en/projects/isno-super), a MikroElektronika **OLED C Click** screen (MIKROE-1585, [in the shop](https://www.isno.fr/en/shop/carte-click-oled-c-ecran-couleur-9696)) plugs into the mikroBUS port, through the [riser](https://www.isno.fr/en/shop/riser-mikrobus) or the corner. It shows the radio live (one curve per band and the last frame received), then the shutter moving, whether the box or its remote sent the command; an arrow tells where the command came from.
 
-It is an option, off by default: **Système > Carte Click > « OLED C Click (écran) »** (System > Click board; the interface is in French). Pinout and sources: [`firmware/test/display/README.md`](firmware/test/display/README.md). Other Click boards are presented on [the Super page](https://www.isno.fr/en/projects/isno-super#click-boards-through-the-riser-or-the-corner).
+It is an option, off by default: **System > Click board > “OLED C Click (screen)”**. Pinout and sources: [`firmware/test/display/README.md`](firmware/test/display/README.md). Other Click boards are presented on [the Super page](https://www.isno.fr/en/projects/isno-super#click-boards-through-the-riser-or-the-corner).
 
 ## Boards and build
 

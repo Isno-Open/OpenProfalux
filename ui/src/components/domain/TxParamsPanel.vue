@@ -17,6 +17,8 @@ import OpSelect from '#isno-ui/components/OpSelect.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
+import { t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 
 export type TxValues = Partial<Record<TxFieldName, number>>;
 const props = withDefaults(defineProps<{
@@ -26,7 +28,7 @@ const props = withDefaults(defineProps<{
   tune?: boolean;                                       // propose « Caler sur ma telecommande »
   onSave?: ((values: TxValues) => Promise<unknown>) | null;   // absent : l'ecran lit les valeurs (read)
   saveLabel?: string;
-}>(), { values: () => ({}), onSave: null, saveLabel: 'Enregistrer les réglages' });
+}>(), { values: () => ({}), onSave: null, saveLabel: '' });
 
 interface Message { tone: Tone; text: string; running?: boolean }
 const fields = computed(() => txFields(props.profile));
@@ -61,24 +63,24 @@ defineExpose({ read });
 
 function reset(): void {
   fill(true);
-  message.value = { tone: TONE.neutral, text: 'Valeurs du profil remises. Enregistre pour les appliquer.' };
+  message.value = { tone: TONE.neutral, text: t('Valeurs du profil remises. Enregistre pour les appliquer.') };
 }
 async function save(): Promise<void> {
   if (!props.onSave) return;
   message.value = null;
-  try { await props.onSave(read()); message.value = { tone: TONE.ok, text: 'Réglages enregistrés.' }; }
-  catch { message.value = { tone: TONE.danger, text: 'Échec de l\'enregistrement.' }; }
+  try { await props.onSave(read()); message.value = { tone: TONE.ok, text: t('Réglages enregistrés.') }; }
+  catch { message.value = { tone: TONE.danger, text: t('Échec de l\'enregistrement.') }; }
 }
 async function tuneToRemote(): Promise<void> {
-  tuning.value = { tone: TONE.neutral, text: 'Appuie et tiens un bouton de ta télécommande, à 1 ou 2 m du boîtier…', running: true };
+  tuning.value = { tone: TONE.neutral, text: t('Appuie et tiens un bouton de ta télécommande, à 1 ou 2 m du boîtier…'), running: true };
   try {
     const r = await withRadio(async () => api.tuneToRemote(await radioFor(props.profile?.band)));
     if (!(r && r.status === SWEEP_STATUS.found && r.center_khz)) throw FAILURE.nothing;
     numbers[TX_FIELD.frequency] = r.center_khz;
     opened.value = true;
-    tuning.value = { tone: TONE.ok, text: `Porteuse trouvée : ${mhz(r.center_khz)}, reportée dans les réglages avancés.` };
+    tuning.value = { tone: TONE.ok, text: t('Porteuse trouvée : {0}, reportée dans les réglages avancés.', mhz(r.center_khz)) };
   } catch (e) {
-    tuning.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: 'Rien trouvé. Rapproche la télécommande, tiens le bouton appuyé, recommence.' };
+    tuning.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: t('Rien trouvé. Rapproche la télécommande, tiens le bouton appuyé, recommence.') };
   }
 }
 const canTune = computed(() => props.tune && fields.value.some(f => f.name === TX_FIELD.frequency && !f.fixed));
@@ -87,24 +89,23 @@ const canTune = computed(() => props.tune && fields.value.some(f => f.name === T
 <template>
   <div v-if="profile && fields.length" class="tx-params">
     <div v-if="canTune" class="tuning">
-      <OpButton :icon="ICON.remote" :disabled="!!tuning?.running" @click="tuneToRemote">Caler sur ma télécommande</OpButton>
-      <OpProgress v-if="tuning?.running" label="Recherche de la porteuse" />
+      <OpButton :icon="ICON.remote" :disabled="!!tuning?.running" @click="tuneToRemote">{{ t('Caler sur ma télécommande') }}</OpButton>
+      <OpProgress v-if="tuning?.running" :label="t('Recherche de la porteuse')" />
       <OpStatline v-if="tuning" :tone="tuning.tone">{{ tuning.text }}</OpStatline>
     </div>
-    <OpDetails v-model:open="opened" :title="`Réglages avancés d'émission · ${profile.marque}`" :icon="ICON.system">
-      <p class="hint">Pré-réglé depuis le profil <b>{{ profile.marque }}</b> : {{ fields.map(defaultSummary).join(' · ') }}.
-        Une valeur changée ne vaut que pour cet appareil, même sur la même radio.</p>
+    <OpDetails v-model:open="opened" :title="t('Réglages avancés d\'émission · {0}', profile.marque)" :icon="ICON.system">
+      <p class="hint"><RichText :text="t('Pré-réglé depuis le profil <b>{0}</b> : {1}. Une valeur changée ne vaut que pour cet appareil, même sur la même radio.')" :args="[profile.marque, fields.map(defaultSummary).join(' · ')]" /></p>
       <div class="fields">
         <OpField v-for="f in fields" :key="f.name" :label="f.label" :hint="f.help || ''" :control="`${uid}-${f.name}`">
-          <p v-if="f.fixed" class="fixed"><b>{{ defaultSummary(f) }}</b> · fixe pour cette marque</p>
+          <p v-if="f.fixed" class="fixed"><RichText :text="t('<b>{0}</b> · fixe pour cette marque')" :args="[defaultSummary(f)]" /></p>
           <input v-else-if="f.kind === FIELD_KIND.number" :id="`${uid}-${f.name}`" v-model.number="numbers[f.name]" class="op-input mono" type="number" step="1">
-          <OpSwitch v-else-if="f.kind === FIELD_KIND.toggle" v-model="toggles[f.name]">{{ toggles[f.name] ? 'Activé' : 'Désactivé' }}</OpSwitch>
+          <OpSwitch v-else-if="f.kind === FIELD_KIND.toggle" v-model="toggles[f.name]">{{ toggles[f.name] ? t('Activé') : t('Désactivé') }}</OpSwitch>
           <OpSelect v-else-if="f.kind === FIELD_KIND.choice" :id="`${uid}-${f.name}`" :model-value="numbers[f.name]" :options="f.options ?? []" @update:model-value="(v) => (numbers[f.name] = Number(v))" />
         </OpField>
       </div>
       <div class="row">
-        <OpButton v-if="onSave" :variant="BUTTON.primary" @click="save">{{ saveLabel }}</OpButton>
-        <OpButton :variant="BUTTON.ghost" title="Remet les champs sur les valeurs du profil" @click="reset">↺ Valeurs du profil</OpButton>
+        <OpButton v-if="onSave" :variant="BUTTON.primary" @click="save">{{ saveLabel || t('Enregistrer les réglages') }}</OpButton>
+        <OpButton :variant="BUTTON.ghost" :title="t('Remet les champs sur les valeurs du profil')" @click="reset">{{ t('↺ Valeurs du profil') }}</OpButton>
       </div>
       <OpStatline v-if="message" :tone="message.tone">{{ message.text }}</OpStatline>
     </OpDetails>

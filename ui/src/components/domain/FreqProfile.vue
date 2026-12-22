@@ -8,25 +8,28 @@ import { RADIO_PROFILE } from '../../domain';
 import OpField from '#isno-ui/components/OpField.vue';
 import OpSelect from '#isno-ui/components/OpSelect.vue';
 import SweepControl from './SweepControl.vue';
+import { t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 const profile = defineModel<string | number>('profile', { default: RADIO_PROFILE.custom });
 const frequency = defineModel<number | ''>('frequency', { default: '' });
 const props = defineProps<{ radio: RadioDetail }>();
 const emit = defineEmits<{ apply: [khz: number] }>();
 const uid = useId();
-const PROFILE_NAMES: Record<string, string> = {
-  [RADIO_PROFILE.profalux]: 'Profalux (868,425 MHz)', [RADIO_PROFILE.eveno]: 'Eveno (868,330 MHz)', [RADIO_PROFILE.custom]: 'Fréquence personnalisée',
-};
-const options = computed(() => (props.radio.profiles.length ? props.radio.profiles : [RADIO_PROFILE.custom]).map(p => ({ value: p, label: PROFILE_NAMES[p] ?? p })));
+const profileNames = (): Record<string, string> => ({
+  [RADIO_PROFILE.profalux]: `Profalux (${mhz(868425)})`, [RADIO_PROFILE.eveno]: `Eveno (${mhz(868330)})`, [RADIO_PROFILE.custom]: t('Fréquence personnalisée'),
+});
+const options = computed(() => (props.radio.profiles.length ? props.radio.profiles : [RADIO_PROFILE.custom]).map(p => ({ value: p, label: profileNames()[p] ?? p })));
 </script>
 
 <template>
-  <OpField label="Fréquence d'écoute" :control="`${uid}-p`">
+  <OpField :label="t('Fréquence d\'écoute')" :control="`${uid}-p`">
     <OpSelect v-if="options.length > 1" :id="`${uid}-p`" v-model="profile" :options="options" />
     <input v-if="profile === RADIO_PROFILE.custom" v-model.number="frequency" class="op-input mono" type="number" step="1"
-           :min="radio.band_low_khz" :max="radio.band_high_khz" :aria-label="`Fréquence de la radio ${radio.band} MHz en kHz`">
+           :min="radio.band_low_khz" :max="radio.band_high_khz" :aria-label="t('Fréquence de la radio {0} MHz en kHz', radio.band)">
     <template #hint>
-      Active : <b>{{ mhz(radio.freq_khz) }}</b><template v-if="profile === RADIO_PROFILE.custom"> · saisie en kHz, entre {{ radio.band_low_khz }} et {{ radio.band_high_khz }}</template>.
-      Le boîtier écoute ici en permanence (suivi de position, capture). L'émission, elle, suit la fréquence de chaque appareil.
+      <RichText :text="profile === RADIO_PROFILE.custom ? t('Active : <b>{0}</b> · saisie en kHz, entre {1} et {2}.') : t('Active : <b>{0}</b>.')"
+                :args="[mhz(radio.freq_khz), radio.band_low_khz, radio.band_high_khz]" />
+      {{ t('Le boîtier écoute ici en permanence (suivi de position, capture). L\'émission, elle, suit la fréquence de chaque appareil.') }}
     </template>
   </OpField>
   <SweepControl :radio="radio.idx" @apply="khz => emit('apply', khz)" />

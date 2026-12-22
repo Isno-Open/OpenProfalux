@@ -1,12 +1,14 @@
 // L'etat partage de l'interface : la session, le statut du boitier (relu toutes les 3 s, comme aujourd'hui),
 // la table des profils et les messages. Les ecrans lisent ici et agissent par la couche api.
-import { reactive } from 'vue';
+import { computed, reactive } from 'vue';
 import api from './api/index';
 import { whenUnauthorized } from '#isno-ui/lib/http';
 import { toast } from '#isno-ui/toast';
 import type { Device, OtaStatus, Profiles, RadioDetail, RadioSummary, ShutterOrder, Status, TypeEntry } from './api/types';
 import { COMMAND, DEVICE_TYPE, FAILURE, HTTP_UNAUTHORIZED, isFlagOn, type Command } from './domain';
 import { updateAvailable } from './versions';
+import { localizedProfiles } from './i18n/profiles';
+import { firmwareText, i18n, t } from './i18n/index';
 
 const STATUS_PERIOD_MS = 3000;          // comme app.js
 const STATUS_TIMEOUT_MS = 4000;         // au-dela, la requete est abandonnee
@@ -34,6 +36,10 @@ export const state = reactive<AppState>({
   missingRadios: [], hasMikrobus: false,
   radioBusy: false, sending: null, updateAvailable: false,
 });
+
+/* profiles.json tel que l'interface le montre : ses textes dans la langue choisie. Les ecrans lisent toujours celui-ci,
+   jamais state.profiles, pour que deux lectures rendent les memes objets. */
+export const profilesDoc = computed<Profiles | null>(() => state.profiles && localizedProfiles(state.profiles, i18n.lang));
 
 let failures = 0, refreshing = false, launched = false;
 let loadingProfiles: Promise<void> | null = null;
@@ -70,7 +76,7 @@ export async function refresh(): Promise<void> {
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), STATUS_TIMEOUT_MS);
   try {
     const s = await api.status(controller.signal);
-    if (state.status && s.uptime < state.status.uptime) toast('Le boîtier a redémarré');
+    if (state.status && s.uptime < state.status.uptime) toast(t('Le boîtier a redémarré'));
     state.status = s;
     state.statusOkAt = Date.now();
     failures = 0;
@@ -170,14 +176,14 @@ export async function sendCommand(order: ShutterOrder): Promise<void> {
   state.sending = { id: order.id, cmd: order.cmd };
   try {
     const r = await api.sendShutter(order);
-    if (r && r.busy) toast('Émission déjà en cours sur une autre carte, réessaie');
-  } catch { toast('Radio occupée, réessaie dans un instant'); }
+    if (r && r.busy) toast(t('Émission déjà en cours sur une autre carte, réessaie'));
+  } catch { toast(t('Radio occupée, réessaie dans un instant')); }
   finally { state.radioBusy = false; state.sending = null; refresh(); }
 }
 
 /* Une operation radio longue (capture, enrolement, calage) : la radio est prise, le pilotage attend. */
 export async function withRadio<T>(operation: () => Promise<T>): Promise<T> {
-  if (state.radioBusy) { toast('Radio occupée, réessaie dans un instant'); throw FAILURE.busy; }
+  if (state.radioBusy) { toast(t('Radio occupée, réessaie dans un instant')); throw FAILURE.busy; }
   state.radioBusy = true;
   try { return await operation(); }
   finally { state.radioBusy = false; refresh(); }
@@ -198,21 +204,25 @@ export async function radioFor(band: string | undefined): Promise<number> {
 
 export async function saveOrder(ids: string[]): Promise<void> {
   state.status?.volets.forEach(d => { d.order = ids.indexOf(d.id); });
-  await api.saveDisplayOrder(ids).catch(() => toast('Ordre non enregistré'));
+  await api.saveDisplayOrder(ids).catch(() => toast(t('Ordre non enregistré')));
 }
 
 /* Renommer une telecommande : le boitier refuse ({"ok":0}, raison en texte) quand sa liste des telecommandes est
    pleine ; une erreur reseau ou HTTP n'est pas un refus. */
-export const renameFailureText = (e: unknown): string => (typeof e === 'string' ? 'Refusé : liste des télécommandes pleine, nom non enregistré' : 'Échec du renommage');
+export const renameFailureText = (e: unknown): string => (typeof e === 'string' ? t('Refusé : liste des télécommandes pleine, nom non enregistré') : t('Échec du renommage'));
+
+/* Un enregistrement refuse : la raison du boitier quand il en donne une. */
+export const saveFailureText = (e: unknown): string =>
+  (typeof e === 'string' ? t('Échec de l\'enregistrement : {0}', firmwareText(e)) : t('Échec de l\'enregistrement'));
 
 /* Nom a afficher pour un serial : nom de la telecommande, sinon le serial. */
 export const remoteName = (serial: string): string => state.status?.remotes[serial] || serial;
 
 /* Le type declare d'un appareil, lu dans profiles.json (source unique) : volet, portail... */
-const DEFAULT_TYPE: TypeEntry = { label: 'Volet', code: 0, dpad: { [COMMAND.up]: 'Montée', [COMMAND.stop]: 'Stop', [COMMAND.down]: 'Descente' } };
+const defaultType = (): TypeEntry => ({ label: t('Volet'), code: 0, dpad: { [COMMAND.up]: t('Montée'), [COMMAND.stop]: t('Stop'), [COMMAND.down]: t('Descente') } });
 export function typeOf(device: Pick<Device, 'type'> | null | undefined): TypeEntry & { key: string } {
-  const types = state.profiles?.types ?? {};
+  const types = profilesDoc.value?.types ?? {};
   const code = device?.type ?? 0;
   const key = Object.keys(types).find(k => types[k]?.code === code) ?? DEVICE_TYPE.shutter;
-  return { key, ...(types[key] ?? DEFAULT_TYPE) };
+  return { key, ...(types[key] ?? defaultType()) };
 }

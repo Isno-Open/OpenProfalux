@@ -11,6 +11,8 @@ import ChipPicker, { type ChipOption } from '../../components/domain/ChipPicker.
 import OpBadge from '#isno-ui/components/OpBadge.vue';
 import DeviceRow from '../../components/domain/DeviceRow.vue';
 import DeviceEdit from '../../components/domain/DeviceEdit.vue';
+import { t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 
 const ALL = '';
 const filter = ref<string | string[]>(ALL);
@@ -22,7 +24,7 @@ const presentTypes = computed(() => {
   const keys = new Set((state.status?.volets ?? []).filter(d => !d.central && !d.zone).map(d => typeKey(d)));
   return Object.entries(types()).filter(([key]) => keys.has(key));
 });
-const filters = computed<ChipOption[]>(() => [{ value: ALL, label: 'Tous' }, ...presentTypes.value.map(([key, t]) => ({ value: key, label: t.label, icon: typeIcon(key) }))]);
+const filters = computed<ChipOption[]>(() => [{ value: ALL, label: t('Tous') }, ...presentTypes.value.map(([key, t]) => ({ value: key, label: t.label, icon: typeIcon(key) }))]);
 /* Le type filtre n'a plus d'appareil (le dernier vient d'etre supprime) : retour a « Tous ». */
 watch(presentTypes, list => { if (filter.value !== ALL && !list.some(([key]) => key === filter.value)) filter.value = ALL; });
 /* Nombre d'appareils et plafond du firmware (profiles.json, devices_max). */
@@ -33,16 +35,16 @@ const toggle = (id: string): void => { open.value = open.value === id ? '' : id;
 </script>
 
 <template>
-  <OpCard title="Mes appareils" sub="Tes volets et télécommandes. Modifier règle l'émission (fréquence, TE, bit de répétition, RMT) propre à un appareil, ou le supprime.">
+  <OpCard :title="t('Mes appareils')" :sub="t('Tes volets et télécommandes. Modifier règle l\'émission (fréquence, TE, bit de répétition, RMT) propre à un appareil, ou le supprime.')">
     <template #actions><OpBadge v-if="max" :tone="total >= max ? TONE.danger : TONE.neutral">{{ total }} / {{ max }}</OpBadge></template>
     <div class="devices">
-      <ChipPicker v-if="presentTypes.length > 1" v-model="filter" :options="filters" label="Filtrer par type" @update:model-value="open = ''" />
+      <ChipPicker v-if="presentTypes.length > 1" v-model="filter" :options="filters" :label="t('Filtrer par type')" @update:model-value="open = ''" />
       <div v-for="d in list" :key="d.id" class="block">
         <DeviceRow :device="d" :open="open === d.id" @edit="toggle(d.id)" />
         <DeviceEdit v-if="open === d.id" :device="d" @renamed="n => (open = n)" @deleted="open = ''" />
       </div>
-      <p v-if="!list.length" class="hint">Aucun appareil de ce type. Va dans
-        <button type="button" class="back-link" @click="navigate(`${TAB.remotes}/${SECTION.add}`)">Ajouter un appareil</button></p>
+      <p v-if="!list.length" class="hint"><RichText :text="t('Aucun appareil de ce type. Va dans <link>Ajouter un appareil</link>')">
+        <template #link="{ text }"><button type="button" class="back-link" @click="navigate(`${TAB.remotes}/${SECTION.add}`)">{{ text }}</button></template></RichText></p>
     </div>
   </OpCard>
 </template>

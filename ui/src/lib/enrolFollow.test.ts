@@ -1,10 +1,17 @@
 // Essais de l'affichage de la telecommande d'origine a l'enrolement (enrolFollow.ts) et de la lecture des
 // commandes d'un pave (moves.ts). Les reponses sont celles du firmware (web_ui.c, follow_original_remote).
-import { describe, expect, it } from 'vitest';
-import { COMMAND, FLAG, FOLLOW, TONE } from '../domain';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { COMMAND, FLAG, FOLLOW, LANG, TONE } from '../domain';
 import type { PfxHeardRemote, PfxSaveReply } from '../api/types';
-import { DEVICE_SETTINGS_LABEL, attachedView, choiceLabel, followView, goneView, heardView, listeningOff } from './enrolFollow';
+import { setLang } from '../i18n/index';
+import { attachedView, choiceLabel, deviceSettingsLabel, followView, goneView, heardView, listeningOff } from './enrolFollow';
 import { movesOf, symbols } from './moves';
+
+/* Les attendus sont en francais, quelle que soit la langue du poste. */
+beforeAll(() => {
+  vi.stubGlobal('document', { documentElement: { lang: '' } });
+  setLang(LANG.fr);
+});
 
 const REMOTE = '0x054CA93', NEIGHBOUR = '0x0BEC235', DEVICE = 'Salon';
 const ALL = [COMMAND.up, COMMAND.stop, COMMAND.down].join(',');
@@ -40,17 +47,17 @@ describe('followView, apres l\'enregistrement', () => {
     const v = followView({ ok: 1, follow: FOLLOW.choose, candidates }, DEVICE, true);
     expect(v?.choices).toEqual(candidates);
     expect(v?.complete).toBeUndefined();
-    expect(v?.text).not.toContain(DEVICE_SETTINGS_LABEL);
+    expect(v?.text).not.toContain(deviceSettingsLabel());
   });
   it('une seule entendue, pas la captee : choix, et la porteuse mise en cause', () => {
     const v = followView({ ok: 1, follow: FOLLOW.choose, candidates: [heard(NEIGHBOUR, COMMAND.up, false)] }, DEVICE, true);
     expect(v?.choices?.length).toBe(1);
-    expect(v?.text).toContain(DEVICE_SETTINGS_LABEL);
+    expect(v?.text).toContain(deviceSettingsLabel());
   });
   it('aucune telecommande : dit ou l\'associer plus tard, et ou regler la radio', () => {
     const v = followView({ ok: 1, follow: FOLLOW.none }, DEVICE, true);
     expect(v?.text).toContain('Associer à un volet');
-    expect(v?.text).toContain(DEVICE_SETTINGS_LABEL);
+    expect(v?.text).toContain(deviceSettingsLabel());
     expect(v?.choices).toBeUndefined();
   });
   it('association refusee : la raison du boitier, et rien d\'invente sans elle', () => {
@@ -92,7 +99,7 @@ describe('heardView, pendant la session', () => {
   it('rien entendu par le suivi : la porteuse mise en cause', () => {
     const v = heardView(undefined);
     expect(v.tone).toBe(TONE.neutral);
-    expect(v.text).toContain(DEVICE_SETTINGS_LABEL);
+    expect(v.text).toContain(deviceSettingsLabel());
   });
   it('la captee, arret manquant : demande d\'appuyer sur ■', () => {
     const v = heardView([heard(REMOTE, UP_DOWN, true)]);

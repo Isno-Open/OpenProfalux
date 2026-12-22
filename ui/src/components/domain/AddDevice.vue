@@ -15,6 +15,7 @@ import OpSteps from '#isno-ui/components/OpSteps.vue';
 import OpBadge from '#isno-ui/components/OpBadge.vue';
 import ProfileChoice from './ProfileChoice.vue';
 import DetectProposal from './DetectProposal.vue';
+import { t } from '../../i18n/index';
 
 const ADD_ROUTE = `${TAB.remotes}/${SECTION.add}`;
 const bands = ref<Set<string> | null>(null);
@@ -33,8 +34,8 @@ const typeList = computed(() => Object.entries(types()).map(([key, t]) => ({
   key, label: t.label, count: available.value.filter(p => p.type === key).length,
   bands: [...new Set(profiles().filter(p => p.type === key && p.band).map(p => String(p.band)))],
 })));
-const typeHint = (t: { count: number; bands: string[] }): string => (t.count ? (t.count > 1 ? `${t.count} méthodes` : '1 méthode')
-  : t.bands.length ? `disponible en ${t.bands.map(bandLabel).join(' ou ')}` : 'bientôt');
+const typeHint = (x: { count: number; bands: string[] }): string => (x.count ? (x.count > 1 ? t('{0} méthodes', x.count) : t('1 méthode'))
+  : x.bands.length ? t('disponible en {0}', x.bands.map(bandLabel).join(` ${t('ou')} `)) : t('bientôt'));
 const brands = computed(() => {
   const list = available.value.filter(p => p.type === type.value);
   return [...new Set(list.map(p => p.marque))].map(name => ({ name, band: list.find(p => p.marque === name)?.band }));
@@ -52,31 +53,31 @@ const chooseMethod = (p: Profile): void => navigate(methodRoute(p));
 </script>
 
 <template>
-  <OpCard title="Ajouter un appareil" sub="Choisis le type d'appareil, puis la marque, puis la méthode. On te guide étape par étape.">
+  <OpCard :title="t('Ajouter un appareil')" :sub="t('Choisis le type d\'appareil, puis la marque, puis la méthode. On te guide étape par étape.')">
     <div class="pyramid">
       <DetectProposal v-if="detecting" :available="available" @cancel="detecting = false" @choose="chooseMethod" />
       <template v-else>
-        <OpSteps :steps="['Type', 'Marque', 'Méthode']" :current="step" />
-        <nav v-if="step > 0" class="trail" aria-label="Où tu en es">
-          <button type="button" class="back-link" @click="navigate(ADD_ROUTE)">‹ Recommencer</button>
+        <OpSteps :steps="[t('Type'), t('Marque'), t('Méthode')]" :current="step" />
+        <nav v-if="step > 0" class="trail" :aria-label="t('Où tu en es')">
+          <button type="button" class="back-link" @click="navigate(ADD_ROUTE)">{{ t('‹ Recommencer') }}</button>
           <span>· {{ typeLabel(type) }}</span><span v-if="brand">· {{ brand }}</span>
         </nav>
 
         <template v-if="step === 0">
-          <p class="question">Quel type d'appareil ?</p>
+          <p class="question">{{ t('Quel type d\'appareil ?') }}</p>
           <div class="tiles">
-            <button v-for="t in typeList" :key="t.key" type="button" class="tile" :disabled="!t.count" @click="navigate(`${ADD_ROUTE}/${enc(t.key)}`)">
-              <OpIcon :name="typeIcon(t.key)" size="2.6em" />
-              <b>{{ t.label }}</b>
-              <span class="hint">{{ typeHint(t) }}</span>
+            <button v-for="x in typeList" :key="x.key" type="button" class="tile" :disabled="!x.count" @click="navigate(`${ADD_ROUTE}/${enc(x.key)}`)">
+              <OpIcon :name="typeIcon(x.key)" size="2.6em" />
+              <b>{{ x.label }}</b>
+              <span class="hint">{{ typeHint(x) }}</span>
             </button>
           </div>
-          <p class="hint">Tu ne connais pas la marque ?
-            <button type="button" class="link" @click="detecting = true">Détecter en pressant la télécommande</button></p>
+          <p class="hint">{{ t('Tu ne connais pas la marque ?') }}
+            <button type="button" class="link" @click="detecting = true">{{ t('Détecter en pressant la télécommande') }}</button></p>
         </template>
 
         <template v-else-if="step === 1">
-          <p class="question">Quelle marque ?</p>
+          <p class="question">{{ t('Quelle marque ?') }}</p>
           <div class="tiles brands">
             <button v-for="b in brands" :key="b.name" type="button" class="tile brand" :style="b.band ? { '--band': bandColor(b.band) } : undefined"
                     @click="chooseBrand(b.name)">
@@ -87,7 +88,7 @@ const chooseMethod = (p: Profile): void => navigate(methodRoute(p));
         </template>
 
         <template v-else>
-          <p class="question">Comment l'ajouter ?</p>
+          <p class="question">{{ t('Comment l\'ajouter ?') }}</p>
           <div class="list">
             <ProfileChoice v-for="p in methods" :key="p.nom" :profile="p" @choose="chooseMethod" />
           </div>
