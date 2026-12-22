@@ -7,6 +7,7 @@ import type { Theme } from '../../domain';
 import AppLogo from './AppLogo.vue';
 import OpHeader from '#isno-ui/components/OpHeader.vue';
 import OpPill from '#isno-ui/components/OpPill.vue';
+import { t } from '../../i18n/index';
 
 defineProps<{ theme: Theme }>();
 const emit = defineEmits<{ 'toggle-theme': [] }>();
@@ -15,11 +16,11 @@ const wifi = computed(() => status.value?.wifi);
 </script>
 
 <template>
-  <OpHeader title="OpenProfalux" tagline="Volets Profalux 868" :theme="theme" :can-logout="state.isProtected"
+  <OpHeader title="OpenProfalux" :tagline="t('Volets Profalux 868')" :theme="theme" :can-logout="state.isProtected"
             @toggle-theme="emit('toggle-theme')" @logout="logout">
     <template #logo><AppLogo /></template>
     <template #title><span v-if="wifi?.fallback" class="fallback"
-        title="Le boîtier n'a pas pu rejoindre ton Wi-Fi. Il réessaie toutes les 30 s et redémarrera tout seul dès que le réseau répond.">(mode de secours)</span></template>
+        :title="t('Le boîtier n\'a pas pu rejoindre ton Wi-Fi. Il réessaie toutes les 30 s et redémarrera tout seul dès que le réseau répond.')">{{ t('(mode de secours)') }}</span></template>
     <template #indicators>
       <OpPill :on="!!wifi?.connected">Wi-Fi</OpPill>
       <OpPill :on="!!status?.mqtt">MQTT</OpPill>

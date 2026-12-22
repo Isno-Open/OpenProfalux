@@ -171,6 +171,15 @@ export type OtaSource = ValueOf<typeof OTA_SOURCE>;
 export const OTA_CONFIRM = { none: '', github: 'github', file: 'file', rollback: 'rollback' } as const;
 export type OtaConfirm = ValueOf<typeof OTA_CONFIRM>;
 
+/* Langues de l'interface, et la locale de chacune pour les dates. */
+export const LANG = { fr: 'fr', en: 'en' } as const;
+export type Lang = ValueOf<typeof LANG>;
+export const LOCALE = { [LANG.fr]: 'fr-FR', [LANG.en]: 'en-GB' } as const satisfies Record<Lang, string>;
+/* Langue d'une interface ouverte depuis un navigateur dans une autre langue. */
+export const FALLBACK_LANG: Lang = LANG.en;
+/* Cle de la langue choisie dans le navigateur. */
+export const LANG_STORAGE_KEY = 'opfx_lang';
+
 /* Cle du theme choisi dans le navigateur (THEME, attribut data-theme ; lue aussi par index.html). */
 export const THEME_STORAGE_KEY = 'opfx_theme';
 

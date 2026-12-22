@@ -10,6 +10,7 @@ import RadioSection from './system/RadioSection.vue';
 import BackupSection from './system/BackupSection.vue';
 import RfSection from './system/RfSection.vue';
 import LogView from '../components/domain/LogView.vue';
+import { t } from '../i18n/index';
 </script>
 
 <template>
@@ -18,8 +19,8 @@ import LogView from '../components/domain/LogView.vue';
   <RadioSection v-else-if="route.section === SECTION.radio" />
   <BackupSection v-else-if="route.section === SECTION.backup" />
   <RfSection v-else-if="route.section === SECTION.rf" />
-  <OpCard v-else-if="route.section === SECTION.log" title="Journal"
-          sub="Les derniers messages du firmware, les mêmes que sur le port série : pour comprendre un échec (mise à jour, MQTT, radio) sans câble USB.">
+  <OpCard v-else-if="route.section === SECTION.log" :title="t('Journal')"
+          :sub="t('Les derniers messages du firmware, les mêmes que sur le port série : pour comprendre un échec (mise à jour, MQTT, radio) sans câble USB.')">
     <LogView />
   </OpCard>
   <DeviceSection v-else />

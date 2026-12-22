@@ -84,8 +84,8 @@ export default {
     await wait(150);
     if (config.display || clickChoice === CLICK_CHOICE.none) return { choice: clickChoice, state: CLICK_STATE.off, values: [] };
     if (clickChoice === RELAY.id) return { choice: clickChoice, state: CLICK_STATE.running, ...RELAY, values: [
-      { label: 'Relais 1', value: relay.get(RELAY_ORDER.relay) ?? '', unit: '', order: RELAY_ORDER.relay, kind: CLICK_KIND.switch }, { label: 'Lampe', value: relay.get(RELAY_ORDER.lamp) ?? '', unit: '', order: RELAY_ORDER.lamp, kind: CLICK_KIND.light }] };
-    return { choice: clickChoice, state: CLICK_STATE.running, ...AMBIENT, values: [{ label: 'Luminosité', value: String(410 + Math.round(Math.random() * 20)), unit: 'lx' }] };
+      { label: 'Relais 1', label_en: 'Relay 1', value: relay.get(RELAY_ORDER.relay) ?? '', unit: '', order: RELAY_ORDER.relay, kind: CLICK_KIND.switch }, { label: 'Lampe', label_en: 'Lamp', value: relay.get(RELAY_ORDER.lamp) ?? '', unit: '', order: RELAY_ORDER.lamp, kind: CLICK_KIND.light }] };
+    return { choice: clickChoice, state: CLICK_STATE.running, ...AMBIENT, values: [{ label: 'Luminosité', label_en: 'Illuminance', value: String(410 + Math.round(Math.random() * 20)), unit: 'lx' }] };
   },
   async clickCatalog(): Promise<ClickCatalog> { await wait(900); return { clicks: [{ ...AMBIENT }, { ...RELAY }] }; },
   async orderClick(order: string, value: string): Promise<OkReply> {

@@ -10,6 +10,7 @@ import OpButton from '#isno-ui/components/OpButton.vue';
 import OpBadge from '#isno-ui/components/OpBadge.vue';
 import FreqProfile from './FreqProfile.vue';
 import RxGain from './RxGain.vue';
+import { t } from '../../i18n/index';
 const props = defineProps<{ radio: RadioDetail; several?: boolean }>();
 const emit = defineEmits<{ saved: [] }>();
 const HTTP_BAD_REQUEST = 400;
@@ -28,11 +29,11 @@ const radioBody = (fields: ConfigUpdate): ConfigUpdate => (props.radio.primary ?
 async function send(fields: ConfigUpdate, okText: string): Promise<boolean> {
   try {
     const res = await api.saveConfig(radioBody(fields));
-    toast(res && res.radio_applied === 0 ? 'Enregistré, mais la radio n\'a pas pris la nouvelle fréquence (voir Diagnostic)' : okText);
+    toast(res && res.radio_applied === 0 ? t('Enregistré, mais la radio n\'a pas pris la nouvelle fréquence (voir Diagnostic)') : okText);
     emit('saved');
     return true;
   } catch (e) {
-    toast(e === HTTP_BAD_REQUEST ? 'Refusé : profil radio ou fréquence invalide, rien n\'a été enregistré' : 'Échec de l\'enregistrement');
+    toast(e === HTTP_BAD_REQUEST ? t('Refusé : profil radio ou fréquence invalide, rien n\'a été enregistré') : t('Échec de l\'enregistrement'));
     return false;
   }
 }
@@ -40,24 +41,24 @@ async function save(): Promise<void> {
   const r = props.radio, fields: ConfigUpdate = { radio_profile: String(profile.value), rx_gain: Number(gain.value) };
   if (profile.value === RADIO_PROFILE.custom) {
     const f = Number(frequency.value);
-    if (!(f >= r.band_low_khz && f <= r.band_high_khz)) { toast(`Fréquence invalide : entre ${r.band_low_khz} et ${r.band_high_khz} kHz`); return; }
+    if (!(f >= r.band_low_khz && f <= r.band_high_khz)) { toast(t('Fréquence invalide : entre {0} et {1} kHz', r.band_low_khz, r.band_high_khz)); return; }
     fields.freq_khz = f;
   }
-  send(fields, `Radio ${r.band} MHz enregistrée`);
+  send(fields, t('Radio {0} MHz enregistrée', r.band));
 }
 /* Porteuse trouvee par le calage, ou gain trouve par la calibration : appliques tout de suite. */
 async function applyFrequency(khz: number): Promise<void> {
-  if (await send({ radio_profile: RADIO_PROFILE.custom, freq_khz: khz }, `Fréquence personnalisée : ${khz} kHz`)) { profile.value = RADIO_PROFILE.custom; frequency.value = khz; }
+  if (await send({ radio_profile: RADIO_PROFILE.custom, freq_khz: khz }, t('Fréquence personnalisée : {0} kHz', khz))) { profile.value = RADIO_PROFILE.custom; frequency.value = khz; }
 }
-const applyGain = (g: number): Promise<boolean> => send({ rx_gain: g }, 'Gain enregistré');
+const applyGain = (g: number): Promise<boolean> => send({ rx_gain: g }, t('Gain enregistré'));
 </script>
 
 <template>
   <section class="radio-card">
-    <header><h3 class="title">Radio {{ radio.band }} MHz</h3><OpBadge v-if="several" :tone="radio.primary ? TONE.accent : TONE.neutral">{{ radio.primary ? 'primaire' : 'secondaire' }}</OpBadge></header>
+    <header><h3 class="title">{{ t('Radio {0} MHz', radio.band) }}</h3><OpBadge v-if="several" :tone="radio.primary ? TONE.accent : TONE.neutral">{{ radio.primary ? t('primaire') : t('secondaire') }}</OpBadge></header>
     <FreqProfile v-model:profile="profile" v-model:frequency="frequency" :radio="radio" @apply="applyFrequency" />
     <RxGain v-model="gain" :radio="radio.idx" :save="applyGain" />
-    <div class="row end"><OpButton :variant="BUTTON.primary" small @click="save">Enregistrer cette radio</OpButton></div>
+    <div class="row end"><OpButton :variant="BUTTON.primary" small @click="save">{{ t('Enregistrer cette radio') }}</OpButton></div>
   </section>
 </template>
 

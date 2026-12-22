@@ -5,6 +5,7 @@ import api from '../../api/index';
 import type { Health } from '../../api/types';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import HealthPanel from '../../components/domain/HealthPanel.vue';
+import { t } from '../../i18n/index';
 const REFRESH_MS = 5000;
 const health = ref<Health | null>(null);
 let timer: ReturnType<typeof setInterval> | undefined;
@@ -14,9 +15,9 @@ onUnmounted(() => clearInterval(timer));
 </script>
 
 <template>
-  <OpCard title="État du boîtier">
+  <OpCard :title="t('État du boîtier')">
     <HealthPanel :health="health" />
-    <p class="hint note">« Au plus bas » : depuis le démarrage. « Plus gros bloc » : ce qu'obtient d'un seul tenant une connexion sécurisée (GitHub, MQTT TLS).</p>
+    <p class="hint note">{{ t('« Au plus bas » : depuis le démarrage. « Plus gros bloc » : ce qu\'obtient d\'un seul tenant une connexion sécurisée (GitHub, MQTT TLS).') }}</p>
   </OpCard>
 </template>
 

@@ -5,6 +5,8 @@ import { computed, ref } from 'vue';
 import { state, saveOrder } from '../store';
 import ShutterTile from '../components/domain/ShutterTile.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
+import { t } from '../i18n/index';
+import RichText from '../components/RichText.vue';
 
 const arranging = ref(false);
 /* Ordre choisi par l'utilisateur (champ order du firmware) ; -1 = jamais range, apres les autres. */
@@ -41,9 +43,9 @@ function onDragOver(e: DragEvent, id: string): void { if (dragged.value && dragg
 <template>
   <div class="shutters">
     <div v-if="sorted.length > 1" class="row end">
-      <OpButton @click="arranging = !arranging">{{ arranging ? '✓ Terminé' : '↕ Réorganiser' }}</OpButton>
+      <OpButton @click="arranging = !arranging">{{ arranging ? t('✓ Terminé') : t('↕ Réorganiser') }}</OpButton>
     </div>
-    <p v-if="arranging" class="hint"><b>Glisse une carte</b> à l'endroit voulu, ou utilise les flèches ▲▼ (pratique au doigt). Le pilotage est désactivé le temps du rangement.</p>
+    <p v-if="arranging" class="hint"><RichText :text="t('<b>Glisse une carte</b> à l\'endroit voulu, ou utilise les flèches ▲▼ (pratique au doigt). Le pilotage est désactivé le temps du rangement.')" /></p>
     <div class="grid two">
       <ShutterTile v-for="(d, i) in sorted" :key="d.id" :device="d" :arranging="arranging" :first="i === 0"
                    :last="i === sorted.length - 1" :hovered="target === d.id" :draggable="arranging" @move="step => move(i, step)"
@@ -53,7 +55,7 @@ function onDragOver(e: DragEvent, id: string): void { if (dragged.value && dragg
                    @dragleave="target === d.id && (target = null)"
                    @drop.prevent="drop(d.id); target = null" />
     </div>
-    <p v-if="state.status && !sorted.length" class="hint">Aucun appareil. Va dans <b>Appareils → Ajouter un appareil</b> pour en ajouter un.</p>
+    <p v-if="state.status && !sorted.length" class="hint"><RichText :text="t('Aucun appareil. Va dans <b>Appareils → Ajouter un appareil</b> pour en ajouter un.')" /></p>
   </div>
 </template>
 

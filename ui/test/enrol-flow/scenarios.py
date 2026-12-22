@@ -91,7 +91,9 @@ MUST_FAIL = {LEGACY: ["A", "D", "F", "H"]}   # ce que le temoin doit montrer : l
 def run(driver, name, steps):
     """Rend la liste des ecarts : panneau qui ne montre plus la saisie, ou emission differente de la saisie."""
     with sync_playwright() as p:
-        browser = p.chromium.launch(); page = browser.new_page()
+        browser = p.chromium.launch()
+        # Les textes cherches sont ceux du francais ; sans cela, le navigateur du banc est en anglais, et l'interface aussi.
+        page = browser.new_page(locale="fr-FR")
         start = len(get("/__log"))
         post("/api/pfx/forget", {})   # session d'avant close
         driver.open(page)

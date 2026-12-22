@@ -133,6 +133,8 @@ Sur Mac, une procédure testée installe ESP-IDF v6.1 en natif (pas de Docker US
 
 Servie par l'ESP32, sans aucune application : pilotage des volets, ajout des appareils,
 calibration, moniteur RF et réglages réseau (Wi-Fi, MQTT, Cloud).
+Elle existe en français et en anglais : elle suit la langue du navigateur, et se change dans **Système > Appareil > Langue**
+([docs/TRADUCTION.md](docs/TRADUCTION.md)).
 
 <table>
   <tr>

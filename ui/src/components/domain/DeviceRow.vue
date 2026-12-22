@@ -7,12 +7,13 @@ import { BUTTON, TONE } from '../../domain';
 import OpIcon from '#isno-ui/components/OpIcon.vue';
 import OpBadge from '#isno-ui/components/OpBadge.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
+import { t } from '../../i18n/index';
 const props = defineProps<{ device: Device; open?: boolean }>();
 defineEmits<{ edit: [] }>();
 const kind = computed(() => kindOf(props.device));
 const profile = computed(() => (kind.value.hasTx ? profileOf(props.device) : null));
 const detail = computed(() => (props.device.central || props.device.zone
-  ? (props.device.members || '').split(',').filter(Boolean).join(', ') || 'aucun volet'
+  ? (props.device.members || '').split(',').filter(Boolean).join(', ') || t('aucun volet')
   : (profile.value ? profile.value.nom : props.device.marque || '')));
 </script>
 
@@ -23,7 +24,7 @@ const detail = computed(() => (props.device.central || props.device.zone
       <span class="name"><b>{{ device.id }}</b><OpBadge :tone="device.central || device.zone ? TONE.accent : TONE.neutral">{{ kind.label }}</OpBadge></span>
       <span class="detail">{{ detail }}</span>
     </div>
-    <OpButton small :variant="open ? BUTTON.primary : BUTTON.normal" :aria-expanded="open" @click="$emit('edit')">{{ open ? 'Fermer' : 'Modifier' }}</OpButton>
+    <OpButton small :variant="open ? BUTTON.primary : BUTTON.normal" :aria-expanded="open" @click="$emit('edit')">{{ open ? t('Fermer') : t('Modifier') }}</OpButton>
   </div>
 </template>
 

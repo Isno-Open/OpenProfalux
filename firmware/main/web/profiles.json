@@ -1,5 +1,5 @@
 {
-  "_contract": "Table de profils : SOURCE UNIQUE de l'ecran unifie 'Ajouter un appareil'. PYRAMIDE type -> marque -> profil. ALIGNE sur le schema DEPLOYE (box de Pascal, feat/came) : bloc 'rx' (reglage RX de capture ; frame_symbols = symboles RMT, un haut puis un bas, de la trame la plus courte du profil : 78 pour KeeLoq, 12 de preambule et d'entete puis 66 bits ; la plus courte du catalogue fixe la taille des descripteurs DMA de l'ecoute, voir tools/gen_rx_frames.py), bloc 'tx' (encoder/short_us/long_us/repeats/gap_us pour le rejeu-encode CAME ; te_us/repeat_bit/rmt pour KeeLoq ; frame_bits pour Somfy). AJOUTS de la session connecteur (Noe) a integrer par Max : 'freq_khz' top-level par profil (la porteuse, deployee aujourd'hui dans tx.freq_khz -> a remonter), section 'params' par trait, profils Profalux/Somfy enrichis (freq + tx), profils Eveno et NeoSol (famille KeeLoq basse, 868330). Les constantes de protocole d'une marque (ex. timing sync Somfy) restent dans SON moteur (somfy_rts.h), pas ici. 'description' par profil : la phrase montree a l'utilisateur sous la methode, dans l'interface ; les 'note' restent des notes de developpeur.",
+  "_contract": "Table de profils : SOURCE UNIQUE de l'ecran unifie 'Ajouter un appareil'. PYRAMIDE type -> marque -> profil. ALIGNE sur le schema DEPLOYE (box de Pascal, feat/came) : bloc 'rx' (reglage RX de capture ; frame_symbols = symboles RMT, un haut puis un bas, de la trame la plus courte du profil : 78 pour KeeLoq, 12 de preambule et d'entete puis 66 bits ; la plus courte du catalogue fixe la taille des descripteurs DMA de l'ecoute, voir tools/gen_rx_frames.py), bloc 'tx' (encoder/short_us/long_us/repeats/gap_us pour le rejeu-encode CAME ; te_us/repeat_bit/rmt pour KeeLoq ; frame_bits pour Somfy). AJOUTS de la session connecteur (Noe) a integrer par Max : 'freq_khz' top-level par profil (la porteuse, deployee aujourd'hui dans tx.freq_khz -> a remonter), section 'params' par trait, profils Profalux/Somfy enrichis (freq + tx), profils Eveno et NeoSol (famille KeeLoq basse, 868330). Les constantes de protocole d'une marque (ex. timing sync Somfy) restent dans SON moteur (somfy_rts.h), pas ici. 'description' par profil : la phrase montree a l'utilisateur sous la methode, dans l'interface ; les 'note' restent des notes de developpeur. Tout texte affiche (label, members_label, dpad, nom, description) est redit en anglais dans le bloc 'en' de la meme entree, lu par l'interface (ui/src/i18n/profiles.ts) et par le plugin cloud ; ui/src/i18n/i18n.test.ts refuse un texte sans anglais. Une marque ne se traduit pas.",
   "devices_max": 24,
   "name_max": 23,
   "roles": {
@@ -36,17 +36,19 @@
     "volet":   { "label": "Volet",   "code": 0, "icon": "shutter", "positional": true, "dpad": { "up": "Montée", "stop": "Stop", "down": "Descente" },
                  "en": { "label": "Shutter", "dpad": { "up": "Up", "stop": "Stop", "down": "Down" } },
                  "travel_s": { "min": 1, "max": 180 },
-                 "capture": [ { "cmd": "up", "label": "Montée" }, { "cmd": "stop", "label": "Stop" }, { "cmd": "down", "label": "Descente" } ] },
+                 "capture": [ { "cmd": "up", "label": "Montée", "en": { "label": "Up" } }, { "cmd": "stop", "label": "Stop", "en": { "label": "Stop" } }, { "cmd": "down", "label": "Descente", "en": { "label": "Down" } } ] },
     "portail": { "label": "Portail", "code": 1, "icon": "gate", "dpad": { "up": "Ouvrir", "stop": "Stop", "down": "Fermer" },
                  "en": { "label": "Gate", "dpad": { "up": "Open", "stop": "Stop", "down": "Close" } },
                  "secure": [ "up", "stop", "down" ],
                  "_secure": "Commandes qui DONNENT ACCES aux lieux : le portail cloud exige un code avant de les envoyer pour un tiers (Google Home). Les trois, parce qu'un portail a bouton unique rejoue la meme trame pour Ouvrir, Stop et Fermer (shutters.c, rejeu_emit) : « fermer » un portail ferme l'ouvre.",
-                 "capture": [ { "cmd": "up", "label": "Bouton du portail" } ] }
+                 "capture": [ { "cmd": "up", "label": "Bouton du portail", "en": { "label": "Gate button" } } ] }
   },
   "profils": [
     {
       "type": "portail", "marque": "CAME", "nom": "Portail CAME (cloner la télécommande)",
       "description": "Le boîtier enregistre le signal de ta télécommande et le rejoue à l'identique. Un seul bouton suffit : le moteur du portail enchaîne la séquence.",
+      "en": { "nom": "CAME gate (clone the remote)",
+              "description": "The box records the signal of your remote and replays it as is. A single button is enough: the gate motor runs through the sequence." },
       "mecanisme": "rejeu", "modulation": "OOK", "code": "fixe", "band": "433",
       "flow": "rejeu",
       "freq_khz": 433920,
@@ -57,6 +59,8 @@
     {
       "type": "volet", "marque": "Profalux", "nom": "Cloner ma télécommande Profalux",
       "description": "Tu as la télécommande d'origine : le boîtier copie ses commandes, une capture par bouton.",
+      "en": { "nom": "Clone my Profalux remote",
+              "description": "You have the original remote: the box copies its commands, one capture per button." },
       "mecanisme": "cloner", "modulation": "OOK", "code": "roulant", "band": "868",
       "flow": "learn",
       "freq_khz": 868425,
@@ -67,6 +71,8 @@
     {
       "type": "volet", "marque": "Profalux", "nom": "Nouvelle télécommande Profalux",
       "description": "Le boîtier devient une nouvelle télécommande, que le moteur apprend. La télécommande d'origine sert au geste de validation.",
+      "en": { "nom": "New Profalux remote",
+              "description": "The box becomes a new remote, which the motor learns. The original remote is used for the validation gesture." },
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "868",
       "flow": "enrol-pfx",
       "freq_khz": 868425,
@@ -77,6 +83,8 @@
     {
       "type": "volet", "marque": "Eveno", "nom": "Nouvelle télécommande Eveno",
       "description": "Le boîtier devient une nouvelle télécommande, que le moteur Eveno apprend. La télécommande d'origine sert au geste de validation.",
+      "en": { "nom": "New Eveno remote",
+              "description": "The box becomes a new remote, which the Eveno motor learns. The original remote is used for the validation gesture." },
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "868",
       "flow": "enrol-pfx",
       "freq_khz": 868330,
@@ -87,6 +95,8 @@
     {
       "type": "volet", "marque": "NeoSol", "nom": "Nouveau volet Profalux NeoSol (solaire)",
       "description": "Le boîtier devient une nouvelle télécommande du volet solaire, que le moteur apprend. La télécommande d'origine sert au geste de validation.",
+      "en": { "nom": "New Profalux NeoSol shutter (solar)",
+              "description": "The box becomes a new remote of the solar shutter, which the motor learns. The original remote is used for the validation gesture." },
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "868",
       "flow": "enrol-pfx",
       "freq_khz": 868330,
@@ -97,6 +107,8 @@
     {
       "type": "volet", "marque": "Somfy RTS", "nom": "Nouveau volet Somfy",
       "description": "Pas besoin de télécommande d'origine : le boîtier choisit une adresse et le moteur l'apprend en mode appairage.",
+      "en": { "nom": "New Somfy shutter",
+              "description": "No original remote needed: the box picks an address and the motor learns it in pairing mode." },
       "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "433",
       "flow": "create-somfy", "endpoint": "/api/somfy/create",
       "freq_khz": 433420,

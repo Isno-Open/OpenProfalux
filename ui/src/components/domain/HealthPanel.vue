@@ -5,18 +5,20 @@ import { computed } from 'vue';
 import { state } from '../../store';
 import type { Health } from '../../api/types';
 import SignalBars from '#isno-ui/components/SignalBars.vue';
+import { t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 const props = withDefaults(defineProps<{ health?: Health | null }>(), { health: null });
 
-const WATCHDOG = 'chien de garde (blocage)';
-const RESET_REASONS = ['inconnue', 'mise sous tension', 'bouton reset', 'redémarrage logiciel (mise à jour, réglages, retour du Wi-Fi…)', 'plantage', WATCHDOG, WATCHDOG, WATCHDOG,
-  'réveil de veille', 'alimentation trop faible', 'SDIO', 'console USB', 'console USB', 'eFuse', 'coupure brève de l\'alimentation', 'plantage'];
+/* Dans l'ordre d'esp_reset_reason_t. */
+const resetReasons = (): string[] => [t('inconnue'), t('mise sous tension'), t('bouton reset'), t('redémarrage logiciel (mise à jour, réglages, retour du Wi-Fi…)'), t('plantage'), t('chien de garde (blocage)'), t('chien de garde (blocage)'), t('chien de garde (blocage)'),
+  t('réveil de veille'), t('alimentation trop faible'), 'SDIO', t('console USB'), t('console USB'), 'eFuse', t('coupure brève de l\'alimentation'), t('plantage')];
 const BAD_RESETS = [4, 5, 6, 7, 9, 14, 15];
 const LOW_HEAP_BYTES = 20480;
-const NVS_NAMESPACES: Record<string, string> = { shutters: 'volets', cfg: 'réglages', pfx_enrol: 'enrôlement', 'nvs.net80211': 'pile Wi-Fi', phy: 'calibration radio' };
-const kb = (bytes: number): string => `${Math.round(bytes / 1024)} Ko`;
+const nvsNamespaces = (): Record<string, string> => ({ shutters: t('volets'), cfg: t('réglages'), pfx_enrol: t('enrôlement'), 'nvs.net80211': t('pile Wi-Fi'), phy: t('calibration radio') });
+const kb = (bytes: number): string => t('{0} Ko', Math.round(bytes / 1024));
 const duration = (s: number): string => {
   const d = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60);
-  return d ? `${d} j ${h} h` : h ? `${h} h ${m} min` : `${m} min`;
+  return d ? t('{0} j {1} h', d, h) : h ? t('{0} h {1} min', h, m) : t('{0} min', m);
 };
 interface Line { key: string; value: string; warning?: boolean; gauge?: number; rssi?: number; backtrace?: string }
 const lines = computed<Line[]>(() => {
@@ -25,20 +27,23 @@ const lines = computed<Line[]>(() => {
   const usable = h.nvs_total - (h.nvs_free - h.nvs_avail);
   const pct = usable > 0 ? Math.round(100 * (1 - h.nvs_avail / usable)) : 0;
   const more = h.volets && h.volet_entries ? Math.floor((h.nvs_avail * h.volets) / h.volet_entries) : null;
-  const namespaces = Object.entries(h.nvs_ns ?? {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${NVS_NAMESPACES[k] ?? k} ${v}`).join(' · ');
+  const namespaces = Object.entries(h.nvs_ns ?? {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${nvsNamespaces()[k] ?? k} ${v}`).join(' · ');
+  /* Place restante, en volets : seulement si le firmware la donne. */
+  const room = more == null ? '' : more > 1 ? t('environ {0} volets de plus', more) : t('environ {0} volet de plus', more);
+  const nvsUse = [t('{0} % utilisés', pct), room].filter(Boolean).join(' · ');
   const result: Line[] = [
-    { key: 'Allumé depuis', value: s?.uptime != null ? duration(s.uptime) : '…' },
-    { key: 'Dernier redémarrage', value: RESET_REASONS[h.reset] ?? `code ${h.reset}`, warning: BAD_RESETS.includes(h.reset) },
-    { key: 'Mémoire', value: `${kb(h.heap)} libres · au plus bas ${kb(h.heap_min)} · plus gros bloc ${kb(h.heap_blk)}`, warning: h.heap_min < LOW_HEAP_BYTES },
-    { key: 'Réglages (NVS)', value: `${pct} % utilisés${more != null ? ` · environ ${more} volet${more > 1 ? 's' : ''} de plus` : ''}`, gauge: pct, warning: more != null && more < 2 },
-    { key: 'NVS par usage', value: `${namespaces} (entrées, sur ${usable} utilisables)` },
-    { key: 'Stockage', value: `${kb(h.spiffs_used)} sur ${kb(h.spiffs_total)}`, gauge: Math.round((100 * h.spiffs_used) / h.spiffs_total) },
-    { key: 'Wi-Fi', value: s?.wifi ? `« ${s.wifi.ssid} » · ${s.wifi.ip}` : 'non connecté', rssi: s?.wifi?.rssi },
-    { key: 'MQTT', value: s?.mqtt ? 'connecté' : 'déconnecté', warning: !s?.mqtt },
+    { key: t('Allumé depuis'), value: s?.uptime != null ? duration(s.uptime) : '…' },
+    { key: t('Dernier redémarrage'), value: resetReasons()[h.reset] ?? `code ${h.reset}`, warning: BAD_RESETS.includes(h.reset) },
+    { key: t('Mémoire'), value: t('{0} libres · au plus bas {1} · plus gros bloc {2}', kb(h.heap), kb(h.heap_min), kb(h.heap_blk)), warning: h.heap_min < LOW_HEAP_BYTES },
+    { key: t('Réglages (NVS)'), value: nvsUse, gauge: pct, warning: more != null && more < 2 },
+    { key: t('NVS par usage'), value: t('{0} (entrées, sur {1} utilisables)', namespaces, usable) },
+    { key: t('Stockage'), value: t('{0} sur {1}', kb(h.spiffs_used), kb(h.spiffs_total)), gauge: Math.round((100 * h.spiffs_used) / h.spiffs_total) },
+    { key: 'Wi-Fi', value: s?.wifi ? [t('« {0} »', s.wifi.ssid), s.wifi.ip].join(' · ') : t('non connecté'), rssi: s?.wifi?.rssi },
+    { key: 'MQTT', value: s?.mqtt ? t('connecté') : t('déconnecté'), warning: !s?.mqtt },
     { key: 'Firmware', value: `v${h.version} · partition ${h.part}` },
   ];
-  if (h.net_reboots) result.push({ key: 'Garde-fou réseau', value: `${h.net_reboots} redémarrage${h.net_reboots > 1 ? 's' : ''} (passerelle muette)`, warning: true });
-  if (h.crash) result.push({ key: 'Dernier plantage', value: `adresse ${h.crash.pc} · cause ${h.crash.cause}`, warning: true, backtrace: h.crash.bt });
+  if (h.net_reboots) result.push({ key: t('Garde-fou réseau'), value: h.net_reboots > 1 ? t('{0} redémarrages (passerelle muette)', h.net_reboots) : t('{0} redémarrage (passerelle muette)', h.net_reboots), warning: true });
+  if (h.crash) result.push({ key: t('Dernier plantage'), value: t('adresse {0} · cause {1}', h.crash.pc, h.crash.cause), warning: true, backtrace: h.crash.bt });
   return result;
 });
 </script>
@@ -51,11 +56,12 @@ const lines = computed<Line[]>(() => {
         <span>{{ l.value }}</span>
         <SignalBars v-if="l.rssi" :rssi="l.rssi" />
         <span v-if="l.gauge != null" class="gauge" :aria-label="`${l.gauge} %`"><i :style="{ width: `${l.gauge}%` }" /></span>
-        <span v-if="l.backtrace" class="backtrace">pile d'appels : <code>{{ l.backtrace }}</code><br>À traduire avec le .elf de cette version :
-          <code>xtensa-esp32-elf-addr2line -pfC -e openprofalux.elf</code> suivi des adresses.</span>
+        <span v-if="l.backtrace" class="backtrace">{{ t('pile d\'appels :') }} <code>{{ l.backtrace }}</code><br>
+          <RichText :text="t('À traduire avec le .elf de cette version : <cmd>xtensa-esp32-elf-addr2line -pfC -e openprofalux.elf</cmd> suivi des adresses.')">
+            <template #cmd="{ text }"><code>{{ text }}</code></template></RichText></span>
       </dd>
     </template>
-    <template v-if="!lines.length"><dt>Chargement…</dt><dd /></template>
+    <template v-if="!lines.length"><dt>{{ t('Chargement…') }}</dt><dd /></template>
   </dl>
 </template>
 

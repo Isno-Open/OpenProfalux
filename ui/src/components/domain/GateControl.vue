@@ -2,7 +2,8 @@
 // Le controle d'un portail CAME : une seule commande, rejouee telle quelle (code fixe), comme le bouton de la
 // telecommande d'origine. Le libelle vient du type « portail » de profiles.json.
 import { COMMAND, type Command } from '../../domain';
-withDefaults(defineProps<{ label?: string; sending?: boolean; disabled?: boolean }>(), { label: 'Bouton du portail' });
+import { t } from '../../i18n/index';
+withDefaults(defineProps<{ label?: string; sending?: boolean; disabled?: boolean }>(), { label: '' });
 defineEmits<{ command: [cmd: Command] }>();
 </script>
 
@@ -10,9 +11,9 @@ defineEmits<{ command: [cmd: Command] }>();
   <div class="gate">
     <button type="button" :class="{ sending }" :disabled="disabled && !sending" @click="$emit('command', COMMAND.up)">
       <svg viewBox="0 0 24 24" class="sym" aria-hidden="true"><path d="M7 5.5a7.5 7.5 0 1 0 10 0M12 3v8" /></svg>
-      Actionner le portail
+      {{ t('Actionner le portail') }}
     </button>
-    <p class="help">{{ label }} : une seule commande, comme la télécommande d'origine.</p>
+    <p class="help">{{ t('{0} : une seule commande, comme la télécommande d\'origine.', label || t('Bouton du portail')) }}</p>
   </div>
 </template>
 
