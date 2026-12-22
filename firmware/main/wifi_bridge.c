@@ -8,6 +8,7 @@
 #include <esp_log.h>
 #include <esp_mac.h>
 #include <esp_sntp.h>
+#include "click.h"
 #include <esp_timer.h>
 #include <esp_system.h>
 #include <nvs.h>
@@ -225,6 +226,7 @@ static void wifi_event_cb(void *arg, esp_event_base_t base, int32_t id, void *da
         /* Mode secours : le reseau repond ET a donne une adresse (une box qui redemarre
          * emet souvent son Wi-Fi avant de distribuer des adresses). L'appelant decide. */
         if (s_fallback && s_on_back) s_on_back();
+        click_network_ready();   /* la recherche d'une carte Click peut lire l'index des pilotes */
         /* Horloge reelle (SNTP) : date correctement les trames RF, meme apres reboot. Une seule init. */
         static bool s_sntp = false;
         if (!s_sntp) {

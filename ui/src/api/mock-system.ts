@@ -1,11 +1,11 @@
 // Fausses donnees des onglets Reseau, OTA, Systeme et Support : les memes champs que /api/config, /api/radios,
 // /api/health, /api/diag, /api/ota/status, /api/rf et /api/log du firmware. Les actions longues (verification
 // GitHub, mise a jour, calibration du gain, captures) reussissent apres un delai.
-import { BAND, CHECK_PHASE, FAILURE, FLAG, GRANT_STATE, NO_SERIAL, RADIO_PROFILE, SCAN_STATE, type CheckPhase, type DownloadKey } from '../domain';
+import { BAND, CHECK_PHASE, CLICK_CHOICE, CLICK_STATE, FAILURE, FLAG, GRANT_STATE, NO_SERIAL, RADIO_PROFILE, SCAN_STATE, type CheckPhase, type DownloadKey } from '../domain';
 import type realSystemApi from './real-system';
 import type { Progress } from './real-system';
 import type {
-  CaptureLast, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, DatasetFrame, Health, OkReply, OtaStatus, RadioDetail,
+  CaptureLast, ClickCatalog, ClickStatus, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, DatasetFrame, Health, OkReply, OtaStatus, RadioDetail,
   ReceptionTest, RfFrame, UndoInfo,
 } from './types';
 import { WRITABLE_CONFIG_FLAGS } from './types';
@@ -31,6 +31,8 @@ const ota: OtaStatus = {
   version: '0.2.15', part: 'ota_0', rb_auto: 1, img: 'valide', rb_possible: FLAG.on, precedente: '0.2.14',
   latest: '', latest_url: '', checks: 0, state: 0, written: 0, total: 0, msg: '',
 };
+const AMBIENT = { id: 'ambient6-click', name: 'Ambient 6 Click' };
+let clickChoice: string = CLICK_CHOICE.auto;
 let rejectNextImage = false;
 const SERIALS: [string, string][] = [['0x0A1B2C3', '2'], ['0x0A1B2D7', '8'], ['0x0B44A21', '4'], ['0x0A1B2E0', '2'], ['0x0D12E77', '2'], ['0x0B44A30', '8']];
 const frames: RfFrame[] = Array.from({ length: 64 }, (_, i) => {
@@ -73,11 +75,19 @@ export default {
     const primary = radios[0];
     return copy({ ...config, radio_profile: primary?.radio_profile, freq_khz: primary?.freq_khz, rx_gain: primary?.rx_gain });
   },
+  /* Une Click Ambient 6 est branchee : la lumiere varie un peu. */
+  async click(): Promise<ClickStatus> {
+    await wait(150);
+    if (config.display || clickChoice === CLICK_CHOICE.none) return { choice: clickChoice, state: CLICK_STATE.off, values: [] };
+    return { choice: clickChoice, state: CLICK_STATE.running, ...AMBIENT, values: [{ label: 'Luminosité', value: String(410 + Math.round(Math.random() * 20)), unit: 'lx' }] };
+  },
+  async clickCatalog(): Promise<ClickCatalog> { await wait(900); return { clicks: [{ ...AMBIENT }] }; },
   async saveConfig(body: ConfigUpdate): Promise<ConfigReply> {
     await wait(400);
     const { radio: n, ...rest } = body;
     /* Radio primaire : champs a plat ; secondaire : radio: N (comme le firmware). */
     const index = n != null ? n : rest.radio_profile !== undefined || rest.freq_khz !== undefined || rest.rx_gain !== undefined ? 0 : null;
+    if (rest.click) clickChoice = rest.click;
     const r = index != null ? radios[index] : undefined;
     if (r) {
       if (rest.radio_profile) r.radio_profile = rest.radio_profile;

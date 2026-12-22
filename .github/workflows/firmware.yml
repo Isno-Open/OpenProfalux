@@ -166,7 +166,10 @@ jobs:
       matrix:
         carte: ${{ fromJSON(needs.cartes.outputs.matrice) }}
     steps:
+      # click/ : OpenIsnoClick, les cartes du mikroBUS (sous-module git).
       - uses: actions/checkout@v7
+        with:
+          submodules: true
 
       # Construite par la tache interface : l'image ESP-IDF n'a pas Node.
       - uses: actions/download-artifact@v7
@@ -226,6 +229,17 @@ jobs:
         run: |
           bin=$(ls firmware/build-ci/*.bin | grep -vE 'bootloader|partition' | head -1)
           echo "::notice title=${{ matrix.carte.board }}::$(basename "$bin") = $(stat -c%s "$bin") octets"
+          # Le pilote d'une carte Click vit dans les 64 derniers Ko de la partition du firmware (click/openisnoclick,
+          # oic_store.h) : sur une carte a mikroBUS, l'image doit les laisser libres.
+          python3 - "boards/${{ matrix.carte.board }}.json" "$bin" <<'PY'
+          import csv, json, os, sys
+          if "mikrobus_link" in json.load(open(sys.argv[1])):
+              rows = [[c.strip() for c in r] for r in csv.reader(open("firmware/partitions.csv")) if r and not r[0].startswith("#")]
+              room = min(int(r[4], 0) for r in rows if r[1] == "app") - 0x10000 - os.path.getsize(sys.argv[2])
+              if room < 0:
+                  raise SystemExit("::error::l'image deborde de %d octets sur la place du pilote de la carte Click" % -room)
+              print("::notice::%d octets libres avant la place du pilote de la carte Click" % room)
+          PY
 
       - uses: actions/upload-artifact@v7
         with:
@@ -364,6 +378,16 @@ jobs:
              -I ../../main main/test_main.c ../../main/github_tag.c \
              -o github_tag_host_test
           ./github_tag_host_test
+
+  # Ce que la carte Click du mikroBUS annonce a Home Assistant (click_text.c), et ses temoins. Pur, gcc suffit.
+  banc-click:
+    name: Banc de test des annonces de la carte Click
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: click_text (gcc + AddressSanitizer), et ses temoins
+        run: firmware/test/click/run.sh
 
   # Le decodeur OOK HCS30x/KeeLoq (keeloq_decode.c) sur des trames en bouchon :
   # voir firmware/test/keeloq/README.md. Il est PUR, donc un simple gcc suffit,

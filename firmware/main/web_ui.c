@@ -2112,7 +2112,7 @@ static esp_err_t h_session(httpd_req_t *r) {
  * relever par table. Une route de trop n'est PAS enregistree (404) : depuis #42, 49 routes
  * protegees pour 48 places laissaient /api/central dehors. tools/check_routes.py (CI) compte les
  * reg(s, "...") et reg_open(s, "...") de ce fichier et echoue avant que ca se reproduise. */
-#define MAX_ROUTES      76
+#define MAX_ROUTES      82
 #define MAX_OPEN_ROUTES 16
 static esp_err_t (*s_route_h[MAX_ROUTES])(httpd_req_t *);
 static int s_nroutes = 0;
@@ -2349,6 +2349,16 @@ static esp_err_t h_click(httpd_req_t *r) {
     return e;
 }
 
+/* GET /api/click/catalog : les Click publiees pour cette carte. Lit GitHub : quelques secondes. */
+static esp_err_t h_click_catalog(httpd_req_t *r) {
+    char *js = click_catalog_json();
+    if (!js) { httpd_resp_set_status(r, "503 Service Unavailable"); return httpd_resp_sendstr(r, "index"); }
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = httpd_resp_sendstr(r, js);
+    free(js);
+    return e;
+}
+
 /* GET /api/display.png : copie d'ecran du mikroBUS (display_capture_png), envoyee en morceaux au fil
  * de l'encodage. Protegee comme toute l'API (reg). 404 sans ecran (carte sans mikroBUS, option
  * coupee), 503 tant que rien n'est affiche ou si la memoire du tampon manque. */
@@ -2468,6 +2478,7 @@ void web_ui_start(void) {
     reg(s, "/api/remote/unignore", HTTP_POST, h_remote_unignore);
     reg(s, "/api/config",    HTTP_GET,  h_config_get);
     reg(s, "/api/config",    HTTP_POST, h_config_post);
+    reg(s, "/api/click/catalog", HTTP_GET, h_click_catalog);
     reg(s, "/api/click", HTTP_GET, h_click);   /* carte Click du mikroBUS : etat et mesures */
     reg(s, "/api/display.png", HTTP_GET, h_display_png);   /* copie d'ecran du mikroBUS */
     reg(s, "/api/ota/status",   HTTP_GET,  h_ota_status);

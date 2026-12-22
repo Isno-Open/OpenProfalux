@@ -30,6 +30,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     if(NOT r EQUAL 0)
         message(FATAL_ERROR "gen_board.py a refuse ${BOARD_JSON}")
     endif()
+    # Le meme chemin, ecrit pareil, que celui donne a OpenIsnoClick (../CMakeLists.txt) : ninja refuse deux ecritures.
+    get_filename_component(BOARD_JSON "${BOARD_JSON}" ABSOLUTE)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BOARD_JSON}" "${DISPLAY_JSON}" "${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_board.py")
     # rx_frames.h : depuis le catalogue des protocoles et la carte, le plan de l'ecoute permanente
     # (decodeurs par radio, reglage d'ecoute) et la plus courte trame de la radio 0, dont rx_dma.h

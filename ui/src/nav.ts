@@ -43,6 +43,7 @@ export const TABS: Tab[] = [
     id: TAB.system, label: 'Système', icon: ICON.system,
     sections: [
       { id: SECTION.device, label: 'Appareil' },
+      { id: SECTION.click, label: 'Carte Click' },   // seulement si la carte a un mikroBUS (App.vue)
       { id: SECTION.health, label: 'État' },
       { id: SECTION.radio, label: 'Radio' },
       { id: SECTION.backup, label: 'Sauvegarde' },

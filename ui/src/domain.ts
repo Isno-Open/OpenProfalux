@@ -111,7 +111,7 @@ export const SECTION = {
   add: 'add', devices: 'devices', central: 'central', calibration: 'calib', captured: 'list',
   learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy',
   wifi: 'wifi', mqtt: 'mqtt', cloud: 'cloud',
-  device: 'device', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
+  device: 'device', click: 'click', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;
 export type SectionId = ValueOf<typeof SECTION>;
 /* Suite d'adresse qui ouvre la capture sur un appareil existant (#remotes/learn/-/<nom>). */
@@ -145,6 +145,13 @@ export type Flag = ValueOf<typeof FLAG>;
 export const isFlagOn = (flag: Flag | undefined, absent: boolean): boolean => (flag === undefined ? absent : flag !== FLAG.off);
 /* Tri-etat d'un reglage oui / non d'une fiche (tx_rpt, tx_rmt) : 0 = celui du profil. */
 export const TRISTATE = { inherit: 0, no: 1, yes: 2 } as const;
+
+/* La carte branchee sur le mikroBUS (/api/click, champ click de /api/config) : ce qu'on demande au boitier, ou l'id
+   d'une Click publiee. L'ecran n'est pas un choix du firmware (il a son option, display) : c'en est un de l'interface. */
+export const CLICK_CHOICE = { auto: 'auto', none: 'none', screen: 'screen' } as const;
+/* Ou en est le boitier avec elle (click.c, STATE_NAME). */
+export const CLICK_STATE = { off: 'off', missing: 'missing', waiting: 'waiting', noRoom: 'no_room', fetching: 'fetching', running: 'running' } as const;
+export type ClickState = (typeof CLICK_STATE)[keyof typeof CLICK_STATE];
 
 /* Fichiers telecharges (liens directs du boitier). */
 export const DOWNLOAD = { backup: 'backup', frames: 'frames', log: 'log' } as const;

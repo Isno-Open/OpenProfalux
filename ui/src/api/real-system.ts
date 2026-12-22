@@ -6,7 +6,7 @@ import {
 } from '../domain';
 import { json, post, wait, poll, requireOk } from '#isno-ui/lib/http';
 import type {
-  CaptureLast, CloudGrantPoll, CloudGrantReply, CloudPairReply, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, Diag,
+  CaptureLast, ClickCatalog, ClickStatus, CloudGrantPoll, CloudGrantReply, CloudPairReply, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, Diag,
   GainCalibration, Health, MqttDiscovery, MultiCaptureReply, OkReply, OtaInstallReply, OtaStatus, RadiosReply, ReceptionTest,
   ReportBody, ReportReply, RfPage, Status, UndoInfo,
 } from './types';
@@ -54,6 +54,9 @@ export default {
   /* Radio primaire : champs a plat (radio_profile, freq_khz, rx_gain) ; secondaire : { radio: N, ... }.
      400 = refuse (frequence hors de la plage de la radio, certificats trop volumineux...). */
   saveConfig: (body: ConfigUpdate) => post<ConfigReply>('/api/config', body),
+  click: () => json<ClickStatus>('/api/click'),
+  /* Le boitier lit la liste chez GitHub : quelques secondes. */
+  clickCatalog: () => json<ClickCatalog>('/api/click/catalog'),
   discoverMqtt: () => json<MqttDiscovery>('/api/mqtt/discover'),
   radioDetails: () => json<RadiosReply>('/api/radios'),
   /* Calibration du gain : le boitier essaie chaque gain pendant qu'on presse la telecommande. */
