@@ -197,6 +197,13 @@ uint16_t shutters_virt_counter_for_serial(uint32_t serial); /* compteur du volet
 sched_target_kind_t shutters_target_kind(const char *id);
 
 #endif
+/* ── Carte Click du mikroBUS (click.c) : elle publie par la connexion d'ici ── */
+void shutters_device_name(char *out, size_t cap);   /* nom du boitier dans les topics MQTT */
+/* Publie tout de suite, sur les connexions etablies. Ne pas appeler en tenant le verrou des volets. */
+void shutters_publish(const char *topic, const char *payload, bool retain);
+/* La Click est apparue, partie, ou a change : ses annonces partent, par la tache d'annonces. Ne bloque pas. */
+void shutters_click_changed(void);
+
 /* Publications perdues faute de place dans la file differee (voir PUB_DEFER_BUDGET). */
 uint32_t shutters_pub_dropped(void);
 uint32_t shutters_pub_bytes(void);   /* octets en attente dans la file differee (diagnostic) */

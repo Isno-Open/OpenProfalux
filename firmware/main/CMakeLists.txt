@@ -131,6 +131,8 @@ idf_component_register(
         "log_ring.c"
         "crash_trace.c"
         "cloud_grant.c"
+        "click.c"
+        "click_text.c"
         "display.c"
         "display_view.c"
         "display_png.c"
@@ -160,6 +162,7 @@ idf_component_register(
         esp_driver_rmt
         esp_driver_ledc   # LED d'etat RGB (status_led_target.c)
         esp_lcd              # ecran du mikroBUS : esp_lcd_panel_io_spi gere CS et D/C (display.c)
+        openisnoclick        # carte Click du mikroBUS (sous-module click/)
         esp_http_server
         app_update
         esp_https_ota

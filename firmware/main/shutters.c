@@ -8,6 +8,7 @@
 #include "tx_te.h"
 #include "cfg_store.h"
 #include "cfg_model.h"
+#include "click.h"          /* carte Click du mikroBUS : annonces HA */
 #include "remote_battery.h"
 #include "pfx_enrol.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
@@ -2811,6 +2812,7 @@ static void pub_bulk(const int *count, bulk_fn fn, bool cloud_only) {
  * tache a part (bulk_task), pendant que l'envoi vide la file au fil des lots. */
 static volatile bool s_announce_pending = false;
 static volatile bool s_resync_pending = false;
+static volatile bool s_click_pending = false;
 
 void shutters_mqtt_announce(const char *device) {
     LOCK();
@@ -2834,6 +2836,7 @@ static void announce_all(void) {
     s_sched_announced = SCHED_MAX;
     publish_sched(true, false);
     memstage("A-horaires");
+    s_click_pending = true;   /* -> announce_click, au tour suivant de sh_bulk */
     /* NB : plus de flush en masse du ring ici. Les frames/log/<slot> sont QoS1 RETAINED
      * (le broker les garde deja) + persistees en SPIFFS ; re-pousser tout le ring (jusqu'a
      * 1000 QoS1) SOUS LOCK dans la tache MQTT tenait le LOCK trop longtemps -> httpd/commandes
@@ -2844,6 +2847,20 @@ static void announce_all(void) {
 /* Connexion cloud (re)etablie : le portail n'a rien vu de ce qui s'est passe avant, et un appareil
  * qui ne bouge pas ne republie rien. On republie description et etat de chaque appareil. */
 void shutters_cloud_resync(void) { s_resync_pending = true; bulk_spawn(); }   /* -> resync_all, dans sh_bulk */
+
+void shutters_click_changed(void) { s_click_pending = true; bulk_spawn(); }   /* -> announce_click, dans sh_bulk */
+void shutters_device_name(char *out, size_t cap) { LOCK(); strlcpy(out, s_device, cap); UNLOCK(); }
+void shutters_publish(const char *topic, const char *payload, bool retain) {
+    LOCK(); pub_defer(topic, payload, 0, retain); UNLOCK();
+    pub_flush();
+}
+/* Avant la premiere connexion, s_device n'est pas connu : announce_all refera tout. */
+static void announce_click(void) {
+    if (!s_mqtt_ready) return;
+    char device[sizeof(s_device)];
+    shutters_device_name(device, sizeof(device));
+    click_publish_all(device, ha_device_label());
+}
 
 static void resync_all(void) {
     /* tout part vers le cloud seul, espace (voir pub_flush), par lots (voir pub_bulk) */
@@ -2887,10 +2904,11 @@ static void bulk_task(void *arg) {
         if (s_announce_pending) { s_announce_pending = false; announce_all(); }
         if (s_resync_pending)   { s_resync_pending = false; resync_all(); }
         if (s_sched_pending)    { s_sched_pending = false; publish_sched(true, false); }   /* horaires changes */
+        if (s_click_pending)    { s_click_pending = false; announce_click(); }   /* carte Click */
         /* fin decidee sous la meme section que la creation : une demande posee entre-temps
          * trouve soit cette tache encore la (elle boucle), soit la place libre (nouvelle tache) */
         taskENTER_CRITICAL(&s_bulk_mux);
-        bool more = s_announce_pending || s_resync_pending || s_sched_pending;
+        bool more = s_announce_pending || s_resync_pending || s_sched_pending || s_click_pending;
         if (!more) s_bulk_task = NULL;
         taskEXIT_CRITICAL(&s_bulk_mux);
         if (!more) break;
@@ -2903,7 +2921,7 @@ static void bulk_task(void *arg) {
 /* Lance la tache si une demande attend et qu'aucune ne tourne. Sans memoire, la demande reste
  * posee : tick_task rappelle cette fonction a chaque tour, la publication part des que possible. */
 static void bulk_spawn(void) {
-    if (!s_announce_pending && !s_resync_pending && !s_sched_pending) return;
+    if (!s_announce_pending && !s_resync_pending && !s_sched_pending && !s_click_pending) return;
     taskENTER_CRITICAL(&s_bulk_mux);
     bool busy = s_bulk_task != NULL;
     if (!busy) s_bulk_task = (TaskHandle_t)1;   /* reserve la place avant de creer, hors section */
