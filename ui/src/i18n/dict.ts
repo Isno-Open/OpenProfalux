@@ -989,6 +989,10 @@ export const FIRMWARE_TEXTS: Readonly<Record<string, Translation>> = {
   'programme {0} : {1}': ['program {0}: {1}'],
 };
 
+/* Les textes du firmware dont une valeur est elle-meme un texte du firmware (la raison du refus). Les autres valeurs, un
+   nom de volet par exemple, sont recopiees telles quelles. */
+export const FIRMWARE_NESTED: readonly string[] = ['programme {0} : {1}'];
+
 /* Les textes que les composants d'isno-ui ecrivent eux-memes (setUiTexts). */
 export const UI_TEXTS = {
   en: {

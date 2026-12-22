@@ -7,7 +7,7 @@
 import { setUiTexts, uiTexts, type UiTexts } from '#isno-ui/texts';
 import { FALLBACK_LANG, LANG, LANG_STORAGE_KEY, LOCALE, type Lang } from '../domain';
 import { createI18n } from './core';
-import { DICT, FIRMWARE_TEXTS, UI_TEXTS, type Message } from './dict';
+import { DICT, FIRMWARE_NESTED, FIRMWARE_TEXTS, UI_TEXTS, type Message } from './dict';
 
 export const LANGS: readonly Lang[] = Object.values(LANG);
 
@@ -23,6 +23,7 @@ export const { i18n, t, firmwareText, locale, setLang, startI18n } = createI18n<
   storageKey: LANG_STORAGE_KEY,
   dict: DICT,
   firmware: FIRMWARE_TEXTS,
+  nested: FIRMWARE_NESTED,
   onApply: lang => setUiTexts(lang === LANG.fr ? FRENCH_UI_TEXTS : UI_TEXTS[lang]),
 });
 

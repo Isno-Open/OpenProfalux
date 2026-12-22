@@ -19,6 +19,7 @@ export interface I18nOptions<Lang extends string, Source extends Lang, Key exten
   storageKey: string;                                          // le choix, garde dans le navigateur (localStorage)
   dict: Readonly<Record<Key, Row>>;
   firmware: Table;                                             // textes composes par l'appareil
+  nested: readonly string[];                                   // ceux dont une valeur est elle-meme un texte de l'appareil
   onApply?: (lang: Lang) => void;                              // ce qui suit la langue hors de t()
 }
 
@@ -29,9 +30,10 @@ export const fill = (text: string, args: readonly (string | number)[]): string =
 /* « programme {0} : heure invalide » -> l'expression qui le reconnait, et l'ordre de ses valeurs. */
 const PLACEHOLDER = /\{(\d+)\}/;
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function pattern(text: string, row: Row): { re: RegExp; order: number[]; row: Row } {
+function pattern(text: string, row: Row): { text: string; re: RegExp; order: number[]; row: Row } {
   const parts = text.split(PLACEHOLDER);   // texte, numero, texte, numero, texte...
   return {
+    text,
     re: new RegExp(`^${parts.map((part, i) => (i % 2 ? '(.+?)' : escapeRegExp(part))).join('')}$`),
     order: parts.filter((_, i) => i % 2).map(Number),
     row,
@@ -39,7 +41,7 @@ function pattern(text: string, row: Row): { re: RegExp; order: number[]; row: Ro
 }
 
 export function createI18n<Lang extends string, Source extends Lang, Key extends string>(options: I18nOptions<Lang, Source, Key>) {
-  const { source, langs, fallback, columns, locales, storageKey, dict, firmware, onApply } = options;
+  const { source, langs, fallback, columns, locales, storageKey, dict, firmware, nested, onApply } = options;
   const isLang = (value: string | null): value is Lang => value !== null && langs.some(l => l === value);
   const isTranslated = (lang: Lang): lang is Exclude<Lang, Source> => lang !== source;
   /* Le texte source, ou sa traduction dans la langue choisie. */
@@ -63,17 +65,18 @@ export function createI18n<Lang extends string, Source extends Lang, Key extends
   }
 
   /* Un texte compose par l'APPAREIL : il arrive dans la langue source, dans une chaine que la page ne choisit pas.
-     Connu, il est traduit ; inconnu, il est rendu tel quel. Un modele avec {0} reconnait la valeur, la traduit si elle
-     est elle-meme connue (« programme {0} : {1} »), et la recopie. */
+     Connu, il est traduit ; inconnu, il est rendu tel quel. Un modele avec {0} reconnait la valeur et la recopie : ce peut
+     etre un nom donne par l'utilisateur. Seuls les modeles de nested (« programme {0} : {1} ») traduisent aussi la leur. */
   const patterns = Object.entries(firmware).filter(([text]) => PLACEHOLDER.test(text)).map(([text, row]) => pattern(text, row));
   function firmwareText(text: string): string {
     if (i18n.lang === source) return text;
     if (Object.hasOwn(firmware, text)) return pick(text, firmware[text], i18n.lang);
-    for (const { re, order, row } of patterns) {
+    for (const { text: model, re, order, row } of patterns) {
       const found = text.match(re);
       if (!found) continue;
       const args: string[] = [];
-      order.forEach((n, i) => { args[n] = firmwareText(found[i + 1] ?? ''); });
+      const value = (raw: string): string => (nested.includes(model) ? firmwareText(raw) : raw);
+      order.forEach((n, i) => { args[n] = value(found[i + 1] ?? ''); });
       return fill(pick(text, row, i18n.lang), args);
     }
     return text;

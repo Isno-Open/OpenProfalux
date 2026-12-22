@@ -8,7 +8,7 @@ import { uiTexts } from '#isno-ui/texts';
 import type { Profiles } from '../api/types';
 import { FALLBACK_LANG, LANG, LANG_STORAGE_KEY } from '../domain';
 import { createI18n, type Row, type Table } from './core';
-import { DICT, FIRMWARE_TEXTS, UI_TEXTS } from './dict';
+import { DICT, FIRMWARE_NESTED, FIRMWARE_TEXTS, UI_TEXTS } from './dict';
 import { firmwareText, setLang, t } from './index';
 import { localizedProfiles } from './profiles';
 import { scan, sourceFiles } from './scan.testkit';
@@ -125,6 +125,9 @@ describe('les textes du firmware', () => {
     expect(refusals.length).toBeGreaterThan(40);
     expect([...new Set(refusals)].filter(text => !Object.hasOwn(table, text))).toEqual([]);
   });
+  it('designent des modeles connus dans FIRMWARE_NESTED', () => {
+    expect(FIRMWARE_NESTED.filter(text => !Object.hasOwn(table, text))).toEqual([]);
+  });
   it('existent encore dans ses sources', () => {
     const days = readFileSync(`${FIRMWARE}sched_text.c`, 'utf8');
     expect(Object.keys(table).filter(text => !refusals.includes(text) && !days.includes(`"${text}"`))).toEqual([]);
@@ -149,6 +152,7 @@ describe('le choix de la langue', () => {
     setLang(LANG.en);
     expect(firmwareText('volet inconnu')).toBe('unknown shutter');
     expect(firmwareText('utilisee par le volet Salon')).toBe('used by shutter Salon');
+    expect(firmwareText('utilisee par le volet mar.')).toBe('used by shutter mar.');   // un nom, pas un jour
     expect(firmwareText('programme 2 : aucun jour coché')).toBe('program 2: no day ticked');
     expect(firmwareText('programme 2 : heure invalide')).toBe('program 2: invalid time');
     expect(firmwareText('ESP_ERR_OTA_VALIDATE_FAILED')).toBe('ESP_ERR_OTA_VALIDATE_FAILED');
@@ -161,7 +165,7 @@ describe('le choix de la langue', () => {
       vi.stubGlobal('localStorage', { getItem: (key: string) => (key === LANG_STORAGE_KEY ? saved : null) });
       return createI18n({
         source: LANG.fr, langs: Object.values(LANG), fallback: FALLBACK_LANG, columns: { en: 0 }, locales: { fr: 'fr', en: 'en' },
-        storageKey: LANG_STORAGE_KEY, dict: DICT, firmware: {},
+        storageKey: LANG_STORAGE_KEY, dict: DICT, firmware: {}, nested: [],
       }).i18n.lang;
     };
     expect(start('fr-CA', null)).toBe(LANG.fr);

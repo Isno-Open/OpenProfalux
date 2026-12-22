@@ -24,6 +24,8 @@ type ElementNode = Extract<TemplateNode, { tag: string }>;
 type Prop = ElementNode['props'][number];
 /* Valeurs de l'arbre de Vue (NodeTypes), et la sorte de texte attendue a cet endroit. */
 const NODE = { element: 1, text: 2, interpolation: 5, attribute: 6, directive: 7 } as const;
+/* Directives de Vue, par leur nom dans l'arbre (v-for : « for »). */
+const DIRECTIVE = { on: 'on', if: 'if', elseIf: 'else-if', for: 'for', slot: 'slot', model: 'model', show: 'show', html: 'html' } as const;
 const PLACE = { visible: 'visible', code: 'code' } as const;
 type Place = (typeof PLACE)[keyof typeof PLACE];
 
@@ -33,7 +35,7 @@ const PLUMBING_ATTRS = new Set([
   'viewbox', 'viewBox', 'd', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'transform', 'aria-hidden', 'key', 'ref', 'tabindex', 'draggable',
   'min', 'max', 'step', 'rows', 'width', 'x', 'y', 'rx', 'name', 'src', 'for', 'value', 'model-value', 'route', 'icon', 'tone', 'variant',
 ]);
-const PLUMBING_DIRECTIVES = new Set(['on', 'if', 'else-if', 'for', 'slot', 'model', 'show', 'html']);
+const PLUMBING_DIRECTIVES = new Set<string>(Object.values(DIRECTIVE));
 const WORD = /\p{L}+/gu;
 /* Dans un script, ce qui a la forme d'une phrase ou d'un libelle : accent, deux mots, ou une majuscule en tete. */
 const LOOKS_WRITTEN = /[À-ÿœŒ«»…’]|\p{L}[,;:.!?]? +\p{L}|^\p{Lu}\p{Ll}+/u;
@@ -111,8 +113,8 @@ export function scan(root: string, files: readonly string[], options: ScanOption
     const name = p.arg && 'content' in p.arg ? p.arg.content : p.name;
     const plumbing = PLUMBING_DIRECTIVES.has(p.name) || PLUMBING_ATTRS.has(name);
     /* « item in list » et « { text } » ne sont pas des expressions : la boucle est lue par sa source seule. */
-    if (p.name === 'slot') return;
-    const code = p.name === 'for' ? p.exp.loc.source.replace(/^[\s\S]*?\s(?:in|of)\s/, '') : p.exp.loc.source;
+    if (p.name === DIRECTIVE.slot) return;
+    const code = p.name === DIRECTIVE.for ? p.exp.loc.source.replace(/^[\s\S]*?\s(?:in|of)\s/, '') : p.exp.loc.source;
     script(plumbing ? `(() => { return (${/^[^(]*;/.test(code) ? `() => { ${code} }` : code}); })` : code, file, p.exp.loc.start.line, plumbing ? PLACE.code : PLACE.visible);
   }
   function template(nodes: readonly TemplateNode[], file: string): void {
