@@ -233,9 +233,12 @@ jobs:
           # oic_store.h) : sur une carte a mikroBUS, l'image doit les laisser libres.
           python3 - "boards/${{ matrix.carte.board }}.json" "$bin" <<'PY'
           import csv, json, os, sys
-          if "mikrobus_link" in json.load(open(sys.argv[1])):
+          APP_PARTITION = "app"        # type des partitions de firmware (ESP-IDF, partitions.csv)
+          DRIVER_ROOM = 0x10000        # OIC_PLUGIN_MAX_SIZE (click/plugin/oic_plugin.h)
+          MIKROBUS_BLOCK = "mikrobus_link"
+          if MIKROBUS_BLOCK in json.load(open(sys.argv[1])):
               rows = [[c.strip() for c in r] for r in csv.reader(open("firmware/partitions.csv")) if r and not r[0].startswith("#")]
-              room = min(int(r[4], 0) for r in rows if r[1] == "app") - 0x10000 - os.path.getsize(sys.argv[2])
+              room = min(int(r[4], 0) for r in rows if r[1] == APP_PARTITION) - DRIVER_ROOM - os.path.getsize(sys.argv[2])
               if room < 0:
                   raise SystemExit("::error::l'image deborde de %d octets sur la place du pilote de la carte Click" % -room)
               print("::notice::%d octets libres avant la place du pilote de la carte Click" % room)
