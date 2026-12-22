@@ -296,7 +296,8 @@ export interface ReportReply extends OkReply { status?: number }   // status : r
 export interface IoSniffReply extends OkReply { len?: number; frame?: string; freq_khz?: number }
 export interface IoPairRequest {
   cmd: string;
-  enroll: string;
+  enroll?: string;   // le 0x30 du PROG, quand il a ete entendu
+  moved?: boolean;   // PROG non entendu, mais l'utilisateur a vu le volet bouger
   overlay: IoOverlay;
   freq_khz: number;
   index: number;

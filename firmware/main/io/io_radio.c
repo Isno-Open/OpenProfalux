@@ -1,6 +1,7 @@
 /* io_radio : voir io_radio.h. Config CC1101 io reprise de samr037/iohc-flipper (MIT). */
 #include "io_radio.h"
 #include "io_radio_regs.h"
+#include "io_pair.h"
 #include "cc1101_modem.h"
 #include "io_trace.h"
 #include "cc1101.h"
@@ -185,6 +186,11 @@ int io_radio_tx_packet(const uint8_t *buf, size_t len) {
     return io_radio_tx_packet_at(buf, len, 0, NULL);
 }
 
+/* Ce qu'une ecoute a entendu, trames ou pas : dit si un « RIEN capte » est un silence ou un signal illisible. */
+static io_rx_stats_t s_rx_stats;
+void io_radio_rx_stats_reset(void) { s_rx_stats = (io_rx_stats_t){ .peak_dbm = INT8_MIN, .frame_dbm = INT8_MIN }; }
+io_rx_stats_t io_radio_rx_stats(void) { return s_rx_stats; }
+
 /* Recoit UNE trame io et la rend DESASSEMBLEE (octets io, pas les octets FIFO encapsules UART).
  * Le CC1101 n'ecrit dans la RXFIFO qu'apres detection du sync 0x57FD (donc aligne sur l'octet) ;
  * on vide la FIFO par morceaux (burst borne a 31) et on alimente l'unframer, qui termine la trame
@@ -200,7 +206,12 @@ int io_radio_rx_packet(uint8_t *buf, size_t max, uint32_t timeout_ms) {
     int64_t end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     while (esp_timer_get_time() < end) {
         uint8_t avail = cc1101_read_reg(CC_STAT_RXBYTES | 0x40) & 0x7F;
-        if (avail == 0) { esp_rom_delay_us(1000); continue; }
+        if (avail == 0) {
+            const int8_t dbm = cc1101_get_rssi();
+            if (dbm > s_rx_stats.peak_dbm) s_rx_stats.peak_dbm = dbm;
+            esp_rom_delay_us(1000);
+            continue;
+        }
         uint8_t n = avail > 31 ? 31 : avail;   /* burst borne a 31 (max_transfer_sz) */
         uint8_t fifo[31];
         cc1101_read_burst(CC_RXFIFO, fifo, n);
@@ -213,12 +224,15 @@ int io_radio_rx_packet(uint8_t *buf, size_t max, uint32_t timeout_ms) {
                  * l'offset carte, qui sera rajoute au TX par io_radio_set_carrier_khz. Lu AVANT SIDLE. */
                 int8_t fq = (int8_t)cc1101_read_reg(CC_STAT_FREQEST | 0x40);
                 s_last_rx_carrier_khz = (uint32_t)((int32_t)s_base_carrier_khz + ((int32_t)fq * 1587 / 1000));
+                s_rx_stats.frame_dbm = cc1101_get_rssi();   /* avant SIDLE, comme FREQEST */
+                if (s_rx_stats.frame_dbm > s_rx_stats.peak_dbm) s_rx_stats.peak_dbm = s_rx_stats.frame_dbm;
                 size_t len = u.frame_pos < max ? u.frame_pos : max;
                 for (size_t k = 0; k < len; k++) buf[k] = u.frame[k];
                 cc1101_strobe_cmd(CC_SIDLE);
                 return (int)len;
             }
             if (r == IohcUnframerFramingError || r == IohcUnframerOverflow) {
+                s_rx_stats.broken++;
                 iohc_unframer_reset(&u);            /* bruit ou desync : on repart propre */
                 cc1101_strobe_cmd(CC_SIDLE);
                 cc1101_strobe_cmd(CC_SFRX);
@@ -235,8 +249,7 @@ int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_
                          int64_t *actual_start_us) {
     char hex[2 * 32 + 1];
     uint8_t m = n > 32 ? 32 : n;
-    for (uint8_t i = 0; i < m; i++) snprintf(hex + 2 * i, 3, "%02X", io_bytes[i]);
-    hex[2 * m] = '\0';
+    io_frame_hex_public(io_bytes, m, hex, sizeof hex);
     ESP_LOGW(TAG, "Trame io emise (%u octets) : %s", (unsigned)n, hex);
 
     uint8_t fifo[64];

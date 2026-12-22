@@ -5,6 +5,7 @@
  * il n'a jamais ete valide sur du materiel, et le porter en parallele du 1W brouillait le
  * diagnostic (#87). */
 #include "io_pair.h"
+#include <cstdio>
 #include <cstring>
 #include "iohome_crypto.h"
 #include "iohome_frame.h"
@@ -219,6 +220,35 @@ extern "C" int io_enroll_from_capture(const uint8_t *frame, int n, io_profile_t 
     out->man_id      = frame[OFFSET_PAIR_MAN_ID];                        /* man_id du REMOTE, capte pour INFO (panneau avance) ; notre emission utilise IO_ENROLL_MAN_ID, pas celui-ci */
     out->pair_status = frame[OFFSET_PAIR_STATUS];                        /* statut capte */
     return 0;
+}
+
+/* Enrolement SANS 0x30 entendu : l'utilisateur a vu le volet faire son va-et-vient, donc le moteur est en
+ * PROG. Journal de joe288 (22/12, #87) : 12 PROG sur 15 non entendus alors que le volet bougeait, et le
+ * 0x30 capte ne nous apprend que la destination et le statut, les memes sur toutes les captures. */
+extern "C" void io_enroll_defaults(io_profile_t *out) {
+    if (!out) return;
+    memcpy(out->enroll_target, IO_PAIR_BROADCAST, NODE_ID_SIZE);
+    out->man_id      = IO_ENROLL_MAN_ID;
+    out->pair_status = IO_PAIR_STATUS_DEFAULT;
+}
+
+extern "C" bool io_frame_crc_ok(const uint8_t *frame, int n) {
+    return frame && n > OFFSET_COMMAND_ID && n <= FRAME_MAX_SIZE && get_frame_length(frame[OFFSET_CTRL_BYTE_0]) == n
+        && crypto::verify_crc16(frame, n);
+}
+
+/* La cle d'un 0x30 n'est chiffree que par une cle de transfert publique : un journal partage la donnerait. */
+extern "C" void io_frame_hex_public(const uint8_t *frame, int n, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    if (!frame || n <= 0) return;
+    const bool key = io_frame_cmd(frame, n) == CMD_KEY_TRANSFER_1W;
+    size_t w = 0;
+    for (int i = 0; i < n && w + 3 <= cap; i++) {
+        const bool hidden = key && i >= OFFSET_DATA && i < OFFSET_DATA + AES_KEY_SIZE;
+        if (hidden) { out[w++] = '*'; out[w++] = '*'; out[w] = 0; }
+        else w += (size_t)snprintf(out + w, cap - w, "%02X", frame[i]);
+    }
 }
 
 extern "C" const char *io_marque_name(uint8_t fabricant) {

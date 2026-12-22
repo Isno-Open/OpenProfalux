@@ -62,6 +62,10 @@ int io_radio_tx_frame(const uint8_t *io_bytes, uint8_t n);
 int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_us,
                          int64_t *actual_start_us);
 int io_radio_rx_packet(uint8_t *buf, size_t max, uint32_t timeout_ms);
+/* Releve d'une ecoute : synchros suivies d'octets illisibles, niveau le plus fort, niveau de la derniere trame. */
+typedef struct { uint32_t broken; int8_t peak_dbm; int8_t frame_dbm; } io_rx_stats_t;
+void io_radio_rx_stats_reset(void);
+io_rx_stats_t io_radio_rx_stats(void);
 
 #ifdef __cplusplus
 }
