@@ -1,7 +1,7 @@
 // Fausses donnees des onglets Reseau, OTA, Systeme et Support : les memes champs que /api/config, /api/radios,
 // /api/health, /api/diag, /api/ota/status, /api/rf et /api/log du firmware. Les actions longues (verification
 // GitHub, mise a jour, calibration du gain, captures) reussissent apres un delai.
-import { BAND, CHECK_PHASE, CLICK_CHOICE, CLICK_STATE, FAILURE, FLAG, GRANT_STATE, NO_SERIAL, RADIO_PROFILE, SCAN_STATE, type CheckPhase, type DownloadKey } from '../domain';
+import { BAND, CHECK_PHASE, CLICK_CHOICE, CLICK_KIND, CLICK_STATE, FAILURE, FLAG, GRANT_STATE, NO_SERIAL, RADIO_PROFILE, SCAN_STATE, type CheckPhase, type DownloadKey } from '../domain';
 import type realSystemApi from './real-system';
 import type { Progress } from './real-system';
 import type {
@@ -31,6 +31,8 @@ const ota: OtaStatus = {
   version: '0.2.15', part: 'ota_0', rb_auto: 1, img: 'valide', rb_possible: FLAG.on, precedente: '0.2.14',
   latest: '', latest_url: '', checks: 0, state: 0, written: 0, total: 0, msg: '',
 };
+const RELAY = { id: 'relay-click', name: 'Relay Click' };
+const relay = { relay_1: 'OFF', lamp: '40' };
 const AMBIENT = { id: 'ambient6-click', name: 'Ambient 6 Click' };
 let clickChoice: string = CLICK_CHOICE.auto;
 let rejectNextImage = false;
@@ -79,9 +81,16 @@ export default {
   async click(): Promise<ClickStatus> {
     await wait(150);
     if (config.display || clickChoice === CLICK_CHOICE.none) return { choice: clickChoice, state: CLICK_STATE.off, values: [] };
+    if (clickChoice === RELAY.id) return { choice: clickChoice, state: CLICK_STATE.running, ...RELAY, values: [
+      { label: 'Relais 1', value: relay.relay_1, unit: '', order: 'relay_1', kind: CLICK_KIND.switch }, { label: 'Lampe', value: relay.lamp, unit: '', order: 'lamp', kind: CLICK_KIND.light }] };
     return { choice: clickChoice, state: CLICK_STATE.running, ...AMBIENT, values: [{ label: 'Luminosité', value: String(410 + Math.round(Math.random() * 20)), unit: 'lx' }] };
   },
-  async clickCatalog(): Promise<ClickCatalog> { await wait(900); return { clicks: [{ ...AMBIENT }] }; },
+  async clickCatalog(): Promise<ClickCatalog> { await wait(900); return { clicks: [{ ...AMBIENT }, { ...RELAY }] }; },
+  async orderClick(order: string, value: string): Promise<OkReply> {
+    await wait(150);
+    if (order === 'relay_1' || order === 'lamp') relay[order] = value;
+    return ok();
+  },
   async saveConfig(body: ConfigUpdate): Promise<ConfigReply> {
     await wait(400);
     const { radio: n, ...rest } = body;

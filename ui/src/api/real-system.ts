@@ -55,6 +55,7 @@ export default {
      400 = refuse (frequence hors de la plage de la radio, certificats trop volumineux...). */
   saveConfig: (body: ConfigUpdate) => post<ConfigReply>('/api/config', body),
   click: () => json<ClickStatus>('/api/click'),
+  orderClick: (order: string, value: string) => post('/api/click', { order, value }),
   /* Le boitier lit la liste chez GitHub : quelques secondes. */
   clickCatalog: () => json<ClickCatalog>('/api/click/catalog'),
   discoverMqtt: () => json<MqttDiscovery>('/api/mqtt/discover'),

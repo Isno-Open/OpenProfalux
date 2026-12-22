@@ -1,4 +1,5 @@
 #include "mqtt_bridge.h"
+#include "click.h"
 #include "mqtt_rx.h"
 #include "mqtt_subs.h"   /* abonnements regroupes en quelques paquets */
 #include "sched_text.h"
@@ -392,7 +393,10 @@ static const char *const SUBS_COMMON[] = {
  * SPIFFS (load_ring au boot). S'y abonner = l'ESP s'auto-inonde de ses propres trames retenues (jeu qui grossit
  * sans fin) au boot -> la tache MQTT traite ce flot en prenant le LOCK pendant que la discovery publie sous le
  * LOCK -> DEADLOCK au demarrage. */
-static const char *const SUBS_LOCAL_ONLY[] = { "counter/#", "busy/#" };
+static const char *const SUBS_LOCAL_ONLY[] = {
+    "counter/#", "busy/#",
+    "+/click/+/set",   /* ordres d'une carte Click ; ceux d'un autre boitier s'ecartent a la reception (oic_service.h) */
+};
 #define SUBS_LOCAL_ONLY_N ((int)(sizeof(SUBS_LOCAL_ONLY) / sizeof(SUBS_LOCAL_ONLY[0])))
 /* Portail seul : sauvegarde, retrait du compte, nom du boitier. */
 static const char *const SUBS_CLOUD_ONLY[] = { "backup/get", "cloud/forget", "cloud/name" };
@@ -471,6 +475,9 @@ static void mqtt_event_cb(void *arg, esp_event_base_t base, int32_t id, void *ev
                 esp_mqtt_client_publish(s_mqtt, s_avail_topic, PRESENCE_ONLINE, 0, 1, 1);
                 break;
             }
+            /* Un ordre pour la carte Click. Jamais un ordre RETENU : un relais ne doit pas se fermer tout seul parce que
+             * le boitier redemarre. */
+            if (!evt->retain && evt->total_data_len == evt->data_len && oic_service_message(evt->topic, evt->topic_len, evt->data, evt->data_len)) break;
             /* un message en morceaux (plus grand que le tampon d'esp-mqtt) est reassemble avant d'etre traite */
             switch (mqtt_rx_feed(&s_rx_local, evt->topic, evt->topic_len, evt->data, evt->data_len,
                                  evt->current_data_offset, evt->total_data_len, MQTT_RX_MAX)) {
