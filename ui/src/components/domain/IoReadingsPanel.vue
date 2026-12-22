@@ -3,7 +3,7 @@
 // captes a l'appairage. Visibles et modifiables (en hexadecimal) : on corrige un octet mal capte sans reappairer.
 // Le firmware n'applique l'edition que si les huit champs sont la (h_volet_txparams) ; la porteuse de la fiche
 // repart avec, sinon elle reviendrait a celle du profil.
-import { reactive, ref, useId, watch } from 'vue';
+import { computed, reactive, ref, useId, watch } from 'vue';
 import type { Device } from '../../api/types';
 import { BUTTON, IO_FIELD, TONE, type IoFieldName, type Tone } from '../../domain';
 import { ICON } from '../../icons';
@@ -11,19 +11,20 @@ import OpDetails from '#isno-ui/components/OpDetails.vue';
 import OpField from '#isno-ui/components/OpField.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
+import { t } from '../../i18n/index';
 
 const props = defineProps<{ device: Device; onSave: (values: Record<IoFieldName, string> & { freq_khz: number }) => Promise<unknown> }>();
 
-const LABELS: Record<IoFieldName, string> = {
-  [IO_FIELD.target]: 'Destination des commandes',
-  [IO_FIELD.enrolment]: 'Destination d\'enrôlement',
-  [IO_FIELD.payloadUp]: 'Charge utile Montée',
-  [IO_FIELD.payloadStop]: 'Charge utile Stop',
-  [IO_FIELD.payloadDown]: 'Charge utile Descente',
-  [IO_FIELD.lowPower]: 'Basse conso',
-  [IO_FIELD.manufacturer]: 'Fabricant (man_id)',
-  [IO_FIELD.pairStatus]: 'Statut d\'enrôlement',
-};
+const labels = computed<Record<IoFieldName, string>>(() => ({
+  [IO_FIELD.target]: t('Destination des commandes'),
+  [IO_FIELD.enrolment]: t('Destination d\'enrôlement'),
+  [IO_FIELD.payloadUp]: t('Charge utile Montée'),
+  [IO_FIELD.payloadStop]: t('Charge utile Stop'),
+  [IO_FIELD.payloadDown]: t('Charge utile Descente'),
+  [IO_FIELD.lowPower]: t('Basse conso'),
+  [IO_FIELD.manufacturer]: t('Fabricant (man_id)'),
+  [IO_FIELD.pairStatus]: t('Statut d\'enrôlement'),
+}));
 const NAMES = Object.values(IO_FIELD);
 const values = reactive<Record<IoFieldName, string>>({
   [IO_FIELD.target]: '', [IO_FIELD.enrolment]: '', [IO_FIELD.payloadUp]: '', [IO_FIELD.payloadStop]: '',
@@ -41,20 +42,20 @@ async function save(): Promise<void> {
   message.value = null;
   try {
     await props.onSave({ ...values, freq_khz: props.device.freq_khz ?? 0 });
-    message.value = { tone: TONE.ok, text: 'Relevés enregistrés.' };
-  } catch { message.value = { tone: TONE.danger, text: 'Refusé : un champ n\'est pas un hexadécimal de la bonne longueur.' }; }
+    message.value = { tone: TONE.ok, text: t('Relevés enregistrés.') };
+  } catch { message.value = { tone: TONE.danger, text: t('Refusé : un champ n\'est pas un hexadécimal de la bonne longueur.') }; }
 }
 </script>
 
 <template>
-  <OpDetails title="Relevés io captés" :icon="ICON.system">
-    <p class="hint">Captés de ta télécommande à l'appairage. Octets en hexadécimal, séparés par des espaces.</p>
+  <OpDetails :title="t('Relevés io captés')" :icon="ICON.system">
+    <p class="hint">{{ t('Captés de ta télécommande à l\'appairage. Octets en hexadécimal, séparés par des espaces.') }}</p>
     <div class="fields">
-      <OpField v-for="n in NAMES" :key="n" :label="LABELS[n]" :control="`${uid}-${n}`">
+      <OpField v-for="n in NAMES" :key="n" :label="labels[n]" :control="`${uid}-${n}`">
         <input :id="`${uid}-${n}`" v-model="values[n]" class="op-input mono" type="text" autocomplete="off" spellcheck="false">
       </OpField>
     </div>
-    <div class="row"><OpButton :variant="BUTTON.primary" @click="save">Enregistrer les relevés</OpButton></div>
+    <div class="row"><OpButton :variant="BUTTON.primary" @click="save">{{ t('Enregistrer les relevés') }}</OpButton></div>
     <OpStatline v-if="message" :tone="message.tone">{{ message.text }}</OpStatline>
   </OpDetails>
 </template>

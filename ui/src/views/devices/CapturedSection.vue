@@ -5,7 +5,8 @@ import { computed, reactive, ref, watch } from 'vue';
 import { state, refresh, toast, renameFailureText } from '../../store';
 import { hasComma, isSomfy, nameMax, nameTooLong, nameTooLongText, fitName } from '../../profiles';
 import api from '../../api/index';
-import { BUTTON, COMMAND, TONE, type MoveCommand } from '../../domain';
+import { BUTTON, MOVE_COMMANDS, TONE } from '../../domain';
+import { movesOf, symbols } from '../../lib/moves';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import OpBadge from '#isno-ui/components/OpBadge.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
@@ -14,6 +15,8 @@ import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpTagBox from '#isno-ui/components/OpTagBox.vue';
 import SignalBars from '#isno-ui/components/SignalBars.vue';
 import BatteryBadge from '../../components/domain/BatteryBadge.vue';
+import { firmwareText, t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 
 const DEFAULT_MAX = 16;
 const status = computed(() => state.status);
@@ -23,7 +26,7 @@ const full = computed(() => remotes.value.length >= max.value);
 const ignored = computed(() => status.value?.remotes_ignored ?? []);
 const rssiOf = (serial: string): number | null => status.value?.rf.find(x => x.serial === serial)?.rssi ?? null;
 const usedBy = (serial: string): string => status.value?.volets.find(d => d.serials.includes(serial))?.id ?? '';
-const describe = (serial: string, name: string): string => (name ? `« ${name} » (${serial})` : serial);
+const describe = (serial: string, name: string): string => (name ? t('« {0} » ({1})', name, serial) : serial);
 
 const creating = ref('');    // serial pour lequel on saisit le nom du volet
 const deviceName = ref('');
@@ -35,40 +38,32 @@ const enrolled = computed(() => (status.value?.volets ?? []).filter(d => d.virt 
 const attaching = ref('');   // serial pour lequel on choisit le volet
 const target = ref<string | number>('');
 function openAttachment(serial: string): void { creating.value = ''; attaching.value = serial; target.value = enrolled.value[0]?.value ?? ''; }
-const symbols = (list: MoveCommand[]): string => list.map(a => SYMBOL[a]).join(' ');
-/* Commandes trouvees dans le journal RF et commandes manquantes, dans l'ordre du pave. */
-function movesOf(reply: { learned?: string }): { learned: MoveCommand[]; missing: MoveCommand[] } {
-  const found = (reply.learned || '').split(',').filter(Boolean);
-  return { learned: MOVES.filter(m => found.includes(m)), missing: MOVES.filter(m => !found.includes(m)) };
-}
 /* Volet enrole qui suit deja cette telecommande, mais pas pour toutes ses commandes : le journal RF n'en portait
    qu'une partie a l'association. Le bouton reste alors offert, pour ranger les commandes captees depuis. */
 function incomplete(serial: string): string {
   const d = status.value?.volets.find(x => x.virt && !isSomfy(x) && x.serials.includes(serial));
-  return d && MOVES.some(m => !d.cmd[m]) ? d.id : '';
+  return d && MOVE_COMMANDS.some(m => !d.cmd[m]) ? d.id : '';
 }
 async function attach(serial: string, id: string): Promise<void> {
   if (!id) return;
   try {
-    const { learned, missing } = movesOf(await api.attachRemote(serial, id));
-    toast(`Télécommande associée à « ${id} » : ${symbols(learned)} suivis${missing.length ? ` · ${symbols(missing)} absents du journal, appuie dessus puis recommence` : ''}`);
+    const { found, missing } = movesOf((await api.attachRemote(serial, id)).learned);
+    toast([t('Télécommande associée à « {0} » : {1} suivis', id, symbols(found)), missing.length ? t('{0} absents du journal, appuie dessus puis recommence', symbols(missing)) : ''].filter(Boolean).join(' · '));
     if (attaching.value === serial) attaching.value = '';   // une autre association a pu s'ouvrir pendant l'attente
     refresh();
-  } catch (e) { toast(`Refusé : ${e}`); }
+  } catch (e) { toast(t('Refusé : {0}', firmwareText(String(e)))); }
 }
-const SYMBOL: Record<MoveCommand, string> = { [COMMAND.up]: '▲', [COMMAND.stop]: '■', [COMMAND.down]: '▼' };
-const MOVES: MoveCommand[] = [COMMAND.up, COMMAND.stop, COMMAND.down];
 async function createDevice(serial: string): Promise<void> {
   const n = deviceName.value.trim();
-  if (!n || hasComma(n)) { toast('Donne un nom au volet, sans virgule'); return; }
+  if (!n || hasComma(n)) { toast(t('Donne un nom au volet, sans virgule')); return; }
   if (nameTooLong(n)) { toast(nameTooLongText()); return; }
   try {
     const d = await api.deviceFromRemote(serial, n);   // creating est relu apres l'attente : peut-etre une autre telecommande
-    const { learned, missing } = movesOf(d);
-    toast(`Volet « ${n} » créé : ${symbols(learned)} appris${missing.length ? ` · ${symbols(missing)} à apprendre` : ''}`);
+    const { found, missing } = movesOf(d.learned);
+    toast([t('Volet « {0} » créé : {1} appris', n, symbols(found)), missing.length ? t('{0} à apprendre', symbols(missing)) : ''].filter(Boolean).join(' · '));
     if (creating.value === serial) creating.value = '';
     refresh();
-  } catch (e) { toast(`Refusé : ${e}`); }
+  } catch (e) { toast(t('Refusé : {0}', firmwareText(String(e)))); }
 }
 /* Le nom en cours de saisie, par telecommande : le statut relu toutes les 3 s ne l'ecrase pas. Une Map, pas un objet :
    aucune cle ne peut toucher a ses proprietes heritees. */
@@ -95,31 +90,31 @@ function onNameInput(serial: string, e: Event): void { if (e.target instanceof H
 function onNameChange(serial: string, e: Event): void { if (e.target instanceof HTMLInputElement) rename(serial, e.target.value); }
 /* Sans confirmation : une telecommande supprimee revient d'un appui, une ignoree d'un clic sur sa croix. */
 async function remove(serial: string, name: string): Promise<void> {
-  try { await api.remoteDelete(serial); toast(`${describe(serial, name)} supprimée`); } catch (e) { toast(`Refusé : ${e}`); }
+  try { await api.remoteDelete(serial); toast(t('{0} supprimée', describe(serial, name))); } catch (e) { toast(t('Refusé : {0}', firmwareText(String(e)))); }
   refresh();
 }
 async function ignore(serial: string, name: string): Promise<void> {
-  try { await api.remoteIgnore(serial); toast(`${describe(serial, name)} ignorée`); } catch (e) { toast(`Refusé : ${e}`); }
+  try { await api.remoteIgnore(serial); toast(t('{0} ignorée', describe(serial, name))); } catch (e) { toast(t('Refusé : {0}', firmwareText(String(e)))); }
   refresh();
 }
 async function addIgnored(serial: string): Promise<void> {
-  try { await api.remoteIgnore(serial.trim()); toast('Télécommande ignorée'); } catch (e) { toast(`Refusé : ${e}`); }
+  try { await api.remoteIgnore(serial.trim()); toast(t('Télécommande ignorée')); } catch (e) { toast(t('Refusé : {0}', firmwareText(String(e)))); }
   refresh();
 }
 async function unignore(serial: string): Promise<void> {
-  try { await api.remoteUnignore(serial); toast(`${serial} n'est plus ignorée`); } catch { toast(`Refusé : ${serial} reste ignorée`); }
+  try { await api.remoteUnignore(serial); toast(t('{0} n\'est plus ignorée', serial)); } catch { toast(t('Refusé : {0} reste ignorée', serial)); }
   refresh();
 }
 </script>
 
 <template>
-  <OpCard title="Télécommandes captées" sub="Toute télécommande captée par le boîtier, même celle d'un voisin, s'enregistre ici. Supprime celles qui ne servent pas : une télécommande supprimée revient si elle est de nouveau captée.">
+  <OpCard :title="t('Télécommandes captées')" :sub="t('Toute télécommande captée par le boîtier, même celle d\'un voisin, s\'enregistre ici. Supprime celles qui ne servent pas : une télécommande supprimée revient si elle est de nouveau captée.')">
     <template #actions><OpBadge :tone="full ? TONE.danger : TONE.neutral">{{ remotes.length }} / {{ max }}</OpBadge></template>
     <div class="captured">
-      <OpStatline v-if="full" :tone="TONE.danger"><b>Liste pleine :</b> une nouvelle télécommande ne pourra pas être enregistrée. Supprime une télécommande inutile.</OpStatline>
+      <OpStatline v-if="full" :tone="TONE.danger"><RichText :text="t('<b>Liste pleine :</b> une nouvelle télécommande ne pourra pas être enregistrée. Supprime une télécommande inutile.')" /></OpStatline>
       <div v-for="[serial, name] in remotes" :key="serial" class="remote">
         <code class="serial">{{ serial }}</code>
-        <input class="op-input name" :value="drafts.get(serial) ?? name" :maxlength="nameMax()" placeholder="nom…" :aria-label="`Nom de la télécommande ${serial}`"
+        <input class="op-input name" :value="drafts.get(serial) ?? name" :maxlength="nameMax()" :placeholder="t('nom…')" :aria-label="t('Nom de la télécommande {0}', serial)"
                @input="e => onNameInput(serial, e)" @change="e => onNameChange(serial, e)">
         <span class="state">
           <SignalBars v-if="rssiOf(serial) != null" :rssi="rssiOf(serial) ?? 0" />
@@ -128,34 +123,34 @@ async function unignore(serial: string): Promise<void> {
         <span class="usage">
           <span v-if="usedBy(serial)" class="row creation">
             <OpBadge :tone="TONE.accent">{{ usedBy(serial) }}</OpBadge>
-            <OpButton v-if="incomplete(serial)" small title="Appuie sur les boutons manquants de la télécommande, puis clique : le boîtier range leurs trames pour suivre la position"
-                      @click="attach(serial, incomplete(serial))">Compléter le suivi</OpButton>
+            <OpButton v-if="incomplete(serial)" small :title="t('Appuie sur les boutons manquants de la télécommande, puis clique : le boîtier range leurs trames pour suivre la position')"
+                      @click="attach(serial, incomplete(serial))">{{ t('Compléter le suivi') }}</OpButton>
           </span>
           <span v-else-if="creating === serial" class="row creation">
-            <input v-model="deviceName" class="op-input" placeholder="nom du volet" aria-label="Nom du volet à créer" :maxlength="nameMax()"
+            <input v-model="deviceName" class="op-input" :placeholder="t('nom du volet')" :aria-label="t('Nom du volet à créer')" :maxlength="nameMax()"
                    @keydown.enter="createDevice(serial)" @keydown.esc="creating = ''">
-            <OpButton small :variant="BUTTON.primary" @click="createDevice(serial)">Créer</OpButton>
+            <OpButton small :variant="BUTTON.primary" @click="createDevice(serial)">{{ t('Créer') }}</OpButton>
           </span>
           <span v-else-if="attaching === serial" class="row creation">
-            <OpSelect v-model="target" :options="enrolled" aria-label="Volet enrôlé à associer" />
-            <OpButton small :variant="BUTTON.primary" @click="attach(serial, String(target))">Associer</OpButton>
-            <OpButton small :variant="BUTTON.ghost" @click="attaching = ''">Annuler</OpButton>
+            <OpSelect v-model="target" :options="enrolled" :aria-label="t('Volet enrôlé à associer')" />
+            <OpButton small :variant="BUTTON.primary" @click="attach(serial, String(target))">{{ t('Associer') }}</OpButton>
+            <OpButton small :variant="BUTTON.ghost" @click="attaching = ''">{{ t('Annuler') }}</OpButton>
           </span>
           <span v-else class="row creation">
-            <OpButton small title="Créer un volet avec les dernières trames de cette télécommande dans le journal RF" @click="openCreation(serial, name)">+ Créer le volet</OpButton>
-            <OpButton v-if="enrolled.length" small title="Suivre la position d'un volet enrôlé quand il est manœuvré avec cette télécommande" @click="openAttachment(serial)">Associer à un volet</OpButton>
+            <OpButton small :title="t('Créer un volet avec les dernières trames de cette télécommande dans le journal RF')" @click="openCreation(serial, name)">{{ t('+ Créer le volet') }}</OpButton>
+            <OpButton v-if="enrolled.length" small :title="t('Suivre la position d\'un volet enrôlé quand il est manœuvré avec cette télécommande')" @click="openAttachment(serial)">{{ t('Associer à un volet') }}</OpButton>
           </span>
         </span>
         <span class="actions">
-          <OpButton small :variant="BUTTON.ghost" title="Ne plus l'enregistrer quand elle est captée" @click="ignore(serial, name)">Ignorer</OpButton>
-          <OpButton small :variant="BUTTON.danger" @click="remove(serial, name)">Supprimer</OpButton>
+          <OpButton small :variant="BUTTON.ghost" :title="t('Ne plus l\'enregistrer quand elle est captée')" @click="ignore(serial, name)">{{ t('Ignorer') }}</OpButton>
+          <OpButton small :variant="BUTTON.danger" @click="remove(serial, name)">{{ t('Supprimer') }}</OpButton>
         </span>
       </div>
-      <p v-if="!remotes.length" class="hint">Aucune télécommande enregistrée.</p>
+      <p v-if="!remotes.length" class="hint">{{ t('Aucune télécommande enregistrée.') }}</p>
 
-      <h3 class="section-title">Télécommandes ignorées</h3>
-      <p class="hint">Le boîtier ne les enregistre plus quand il les capte (celle d'un voisin, par exemple). Retire-en une avec sa croix, ou ajoute un serial à la main.</p>
-      <OpTagBox :tags="ignored" mono placeholder="0x… puis Entrée" @add="addIgnored" @remove="unignore" />
+      <h3 class="section-title">{{ t('Télécommandes ignorées') }}</h3>
+      <p class="hint">{{ t('Le boîtier ne les enregistre plus quand il les capte (celle d\'un voisin, par exemple). Retire-en une avec sa croix, ou ajoute un serial à la main.') }}</p>
+      <OpTagBox :tags="ignored" mono :placeholder="t('0x… puis Entrée')" @add="addIgnored" @remove="unignore" />
     </div>
   </OpCard>
 </template>

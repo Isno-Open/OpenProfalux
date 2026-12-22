@@ -1,7 +1,7 @@
 // Les contrats echanges avec le firmware (web_ui.c, shutters.c, ota.c...) : un type par reponse ou par corps
 // envoye. Les noms de champs sont ceux du JSON du firmware (des donnees, pas des identifiants : ils restent tels
 // quels). Les fausses donnees (mock*.ts) sont verifiees contre ces memes types.
-import type { Command, Flag, IoFieldName, MoveCommand, SchedAction, TargetKind, TxFieldName } from '../domain';
+import type { ClickKind, ClickState, Command, Flag, Follow, IoFieldName, MoveCommand, RxDecoder, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
 import type { OkReply } from '#isno-ui/lib/http';
@@ -42,7 +42,7 @@ export interface Device extends IoReadings {
   travel_down_ms?: number;
 }
 
-export interface RfFrame { serial: string; button: string; rssi: number; hop?: string; t?: number }
+export interface RfFrame { serial: string; button: string; rssi: number; hop?: string; t?: number; proto?: RxDecoder; radio?: number }
 export interface WifiStatus { connected: boolean; ssid: string; rssi?: number; ip: string; fallback: boolean }
 export interface BatteryState { low: boolean }
 
@@ -98,7 +98,8 @@ export interface TypeEntry {
   positional?: boolean;
   dpad?: Partial<Record<Command, string>>;
   travel_s?: { min: number; max: number };
-  capture?: { cmd: string; label: string }[];
+  capture?: { cmd: string; label: string; en?: { label: string } }[];
+  en?: { label: string; dpad?: Partial<Record<Command, string>> };   // les memes textes, en anglais
 }
 export interface ProfileTx { te_us?: number; repeat_bit?: boolean; rmt?: boolean; frame_bits?: number }
 /* Octets d'action poses sur la commande captee, par commande : des paires [decalage, "0xHH"]. Typees comme le JSON
@@ -109,6 +110,7 @@ export type IoOverlay = Record<MoveCommand, (number | string)[][]>;
 export interface ProfileIo {
   learn?: string;
   appaire_note?: string;
+  en?: { learn?: string; appaire_note?: string };
   cmd?: IoOverlay;
 }
 export interface Profile {
@@ -120,11 +122,12 @@ export interface Profile {
   band: string;
   freq_khz?: number;
   description?: string;
-  rx?: { datarate_baud?: number; bandwidth_khz?: number };
+  rx?: { datarate_baud?: number; bandwidth_khz?: number; frame_symbols?: number; decoder?: string };
   tx?: ProfileTx;
   io?: ProfileIo;
+  en?: { nom: string; description?: string };
 }
-export interface RoleEntry { label?: string; icon?: string; members_label?: string; members?: string[]; positional_only?: boolean; list_first?: boolean }
+export interface RoleEntry { label?: string; icon?: string; members_label?: string; members?: string[]; positional_only?: boolean; list_first?: boolean; en?: { label?: string; members_label?: string } }
 export interface Profiles {
   types: Record<string, TypeEntry>;   // cles : DEVICE_TYPE, et celles qu'une version future ajoutera
   profils: Profile[];
@@ -175,6 +178,21 @@ export interface PfxState {
   model?: number;
   marque?: string;                                      // marque de la session (celle de la derniere capture)
   tx?: Partial<Record<TxFieldName, number>>;            // reglages d'emission de la session (0 = heriter du profil)
+  heard?: PfxHeardRemote[];                             // telecommandes entendues depuis la capture (session ouverte)
+}
+/* Une telecommande entendue pendant l'enrolement : les commandes vues ("up,stop,down"), et si c'est celle de la
+   capture. */
+export interface PfxHeardRemote { serial: string; moves: string; captured: Flag }
+/* Enregistrement du volet enrole : ce que le boitier a fait de la telecommande d'origine (follow). attached : remote
+   associee, learned = commandes rangees ; choose : candidates, a l'utilisateur de choisir ; failed : remote, why. */
+export interface PfxSaveReply extends OkReply {
+  id?: string;                                          // identifiant du volet tel que le boitier l'a cree
+  listen_s?: number;                                    // ecoute gardee pour « Completer le suivi », en secondes
+  follow?: Follow;
+  remote?: string;
+  learned?: string;
+  why?: string;
+  candidates?: PfxHeardRemote[];
 }
 export interface PfxCaptureReply { done: boolean | number; rc: number; new: boolean | number; serial: string; remote: string }
 export interface PfxRenewReply extends OkReply { serial?: string; rc?: number }
@@ -200,6 +218,8 @@ export interface Config {
   debug: Flag;
   ui_auth: Flag;
   update_auto?: Flag;    // absent sur un firmware d'avant : oui
+  display?: Flag;              // ecran du mikroBUS (option) ; absent sur un firmware d'avant : coupe
+  display_available?: Flag;    // la carte a un mikroBUS ; absent sur un firmware d'avant : non
   radio_profile?: string;
   freq_khz?: number;
   rx_gain?: number;
@@ -208,8 +228,8 @@ export interface Config {
 /* /api/config (ecriture) : seuls les champs envoyes changent ; radio: N pour une radio secondaire. Les drapeaux
    s'ecrivent en booleen ; ui_auth ne s'ecrit pas (ui_pass). */
 type ConfigLength = 'mqtt_pass_len' | 'mqtt_ca_len' | 'mqtt_cert_len' | 'mqtt_key_len';
-type ConfigFlag = 'mqtt_obey' | 'log_frames' | 'debug' | 'ui_auth' | 'update_auto';
-export const WRITABLE_CONFIG_FLAGS = ['mqtt_obey', 'log_frames', 'debug', 'update_auto'] as const satisfies readonly ConfigFlag[];
+type ConfigFlag = 'mqtt_obey' | 'log_frames' | 'debug' | 'ui_auth' | 'update_auto' | 'display' | 'display_available';
+export const WRITABLE_CONFIG_FLAGS = ['mqtt_obey', 'log_frames', 'debug', 'update_auto', 'display'] as const satisfies readonly ConfigFlag[];
 export type ConfigUpdate = Partial<Omit<Config, ConfigLength | ConfigFlag>>
   & Partial<Record<(typeof WRITABLE_CONFIG_FLAGS)[number], boolean>> & {
   radio?: number;
@@ -219,10 +239,17 @@ export type ConfigUpdate = Partial<Omit<Config, ConfigLength | ConfigFlag>>
   mqtt_cert?: string;
   mqtt_key?: string;
   ui_pass?: string;
+  click?: string;
   reboot?: boolean;
 };
 export interface ConfigReply extends OkReply { radio_applied?: number }
 export interface MqttDiscovery { uri?: string }
+
+/* /api/click et /api/click/catalog : la carte du mikroBUS. choice : un CLICK_CHOICE, ou l'id d'une Click. */
+/* label_en : le pilote de la carte nomme ses mesures dans les deux langues (absent d'un firmware d'avant). */
+export interface ClickValue { label: string; label_en?: string; value: string; unit: string; order?: string; kind?: ClickKind }
+export interface ClickStatus { choice: string; state: ClickState; id?: string; name?: string; values: ClickValue[] }
+export interface ClickCatalog { clicks: { id: string; name: string }[] }
 
 /* Cloud ISNO. */
 export interface CloudStatus { paired: boolean; enabled: boolean; connected: boolean; name: string; device_id: string }

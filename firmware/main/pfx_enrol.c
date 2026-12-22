@@ -400,11 +400,8 @@ int pfx_enrol_emit_learn(void) {
 
 int pfx_enrol_cmd(const char *cmd) {
     if (!s_id.active || !cmd) return -1;
-    uint8_t b;
-    if      (!strcmp(cmd, "up"))   b = PFX_BTN_UP;
-    else if (!strcmp(cmd, "stop")) b = PFX_BTN_STOP;
-    else if (!strcmp(cmd, "down")) b = PFX_BTN_DOWN;
-    else return -1;
+    uint8_t b = pfx_move_button(cmd);   /* une seule table des commandes : pfx_buttons.c */
+    if (!b) return -1;
     /* Réserve-puis-émets : on persiste le PROCHAIN compteur AVANT d'émettre (jamais de rejeu
      * au reboot ; au pire un compteur sauté, toléré par la fenêtre KeeLoq du moteur). */
     uint16_t cnt = s_id.counter;

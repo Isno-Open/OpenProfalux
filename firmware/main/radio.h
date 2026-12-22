@@ -22,6 +22,13 @@ typedef void (*radio_frame_cb_t)(const char *bits, uint32_t serial, uint8_t butt
 
 void radio_init(void);                 /* cree le mutex (idempotent) */
 void radio_start(radio_frame_cb_t cb); /* demarre la tache RX (en veille tant que listening OFF) */
+/* Trame confirmee d'un protocole autre que KeeLoq (Somfy RTS, CAME : rx_decoders.h), recue par
+ * l'ecoute permanente. bits : la trame telle que son decodeur la rend ; series : numero de l'appui
+ * (change a chaque nouvel appui, utile a un code fixe). */
+typedef void (*radio_proto_cb_t)(int radio, int decoder, const char *bits, int8_t rssi, uint32_t series);
+void radio_set_proto_cb(radio_proto_cb_t cb);
+/* Radio (index de la carte) de la derniere trame confirmee par l'ecoute permanente. */
+int radio_last_rx_radio(void);
 void radio_tx(const char *bits, int repeats);   /* rejoue une trame `repeats` fois en UNE rafale TX (mutex-garde) */
 /* Parametres d'emission d'UN appareil (etage 2 de la pyramide, issue #111) : la porteuse, le TE, et
  * les deux options bit de repetition / RMT, PAR APPAREIL et non plus en global. Deux marques sur la
@@ -44,6 +51,9 @@ int  radio_listen_confirmed_on(int idx, uint32_t timeout_ms, char *buf, int max,
 int  radio_listen_confirmed_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, char *buf, int max, bool full); /* idem, cale idx sur freq_khz (0 = garder) : capture a la frequence du profil de marque */
 int  radio_capture_raw_on(int idx, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out); /* capture OOK brute sur la radio idx (issue #95) */
 int  radio_capture_raw_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, uint8_t *levels, uint16_t *us, int max, int8_t *rssi_out); /* idem, cale idx sur freq_khz (0 = garder) */
+/* Index de la radio (cc1101) qui a fait la derniere emission (la reception : radio_last_rx_radio,
+ * plus haut). Pour l'ecran du mikroBUS ; 0 avant la premiere. */
+int  radio_last_tx_radio(void);
 void radio_pause_rx(bool pause);       /* pause TEMPORAIRE pendant nos TX (stream maintien) */
 void radio_set_listening(bool on);     /* interrupteur MAITRE : l'ecoute permanente (case UI "capture") */
 

@@ -41,6 +41,14 @@
     #define LED_PIN                   (-1)
     #define LED_ACTIVE_HIGH           1
     #define LED_IS_WS2812             0
+    #define LED_RGB_KIND              STATUS_LED_KIND_NONE
+    #define LED_PIN_RED               (-1)
+    #define LED_PIN_GREEN             (-1)
+    #define LED_PIN_BLUE              (-1)
+    #define LED_BRIGHTNESS_RED_PCT    0
+    #define LED_BRIGHTNESS_GREEN_PCT  0
+    #define LED_BRIGHTNESS_BLUE_PCT   0
+    #define BOARD_HAS_MIKROBUS        0
 
 #else
 

@@ -21,8 +21,10 @@ import OpStatline from '#isno-ui/components/OpStatline.vue';
 import ChipPicker from '../../components/domain/ChipPicker.vue';
 import CaptureSlots, { type CaptureAction } from '../../components/domain/CaptureSlots.vue';
 import TxParamsPanel from '../../components/domain/TxParamsPanel.vue';
+import { t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 
-const SHUTTER_ACTIONS: CaptureAction[] = [{ cmd: COMMAND.up, label: 'Montée' }, { cmd: COMMAND.stop, label: 'Stop' }, { cmd: COMMAND.down, label: 'Descente' }];
+const shutterActions = (): CaptureAction[] => [{ cmd: COMMAND.up, label: t('Montée') }, { cmd: COMMAND.stop, label: t('Stop') }, { cmd: COMMAND.down, label: t('Descente') }];
 
 /* Profil porte par l'adresse ; null = gestion d'un appareil existant. L'adresse est lue une fois : l'ecran est
    reconstruit a chaque adresse (DevicesView), et quitter l'onglet pendant une capture ne doit pas lui retirer son
@@ -46,7 +48,7 @@ const id = computed(() => (choiceId.value === NEW_DEVICE ? name.value.trim() : c
 const device = computed(() => devices.value.find(d => d.id === id.value) ?? null);
 const options = computed(() => compatible.value.map(d => ({ value: d.id, label: d.id, icon: deviceIcon(d) })));
 const typeKeyOf = computed(() => (profile.value ? profile.value.type : device.value ? typeKey(device.value) : DEVICE_TYPE.shutter));
-const newLabel = computed(() => `+ Nouveau ${(types()[typeKeyOf.value]?.label ?? 'volet').toLowerCase()}`);
+const newLabel = computed(() => t('+ Nouveau {0}', (types()[typeKeyOf.value]?.label ?? t('Volet')).toLowerCase()));
 
 const replay = computed(() => (profile.value ? profile.value.flow === FLOW.replay : !!device.value?.rejeu));
 const virtual = computed(() => !!device.value?.virt);
@@ -56,7 +58,7 @@ const effectiveProfile = computed(() => profile.value ?? (device.value ? profile
 const actions = computed<CaptureAction[]>(() => {
   if (somfy.value) return [];
   const declared = types()[typeKeyOf.value]?.capture;
-  if (!declared) return SHUTTER_ACTIONS;
+  if (!declared) return shutterActions();
   return declared.flatMap(a => (isCommand(a.cmd) ? [{ cmd: a.cmd, label: a.label }] : []));
 });
 
@@ -85,7 +87,7 @@ async function renameRemote(): Promise<void> {
   const typed = remoteNameDraft.value, sent = fitName(typed);
   try {
     await api.remoteRename(remoteSerial.value, sent);
-    toast('Télécommande renommée');
+    toast(t('Télécommande renommée'));
     if (remoteNameDraft.value === typed) remoteNameDraft.value = sent;   // le nom garde, sauf nouvelle saisie entre-temps
   } catch (e) { toast(renameFailureText(e)); }
   refresh();
@@ -112,11 +114,11 @@ const enrolment = computed(() => {
 
 async function capture(cmd: Command): Promise<void> {
   nameError.value = ''; failed.value = '';
-  if (!id.value) { nameError.value = profile.value ? 'Donne d\'abord un nom à l\'appareil.' : 'Choisis d\'abord un appareil.'; return; }
+  if (!id.value) { nameError.value = profile.value ? t('Donne d\'abord un nom à l\'appareil.') : t('Choisis d\'abord un appareil.'); return; }
   if (choiceId.value === NEW_DEVICE) {
-    if (hasComma(id.value)) { nameError.value = 'La virgule n\'est pas permise dans un nom de volet.'; return; }
+    if (hasComma(id.value)) { nameError.value = t('La virgule n\'est pas permise dans un nom de volet.'); return; }
     if (nameTooLong(id.value)) { nameError.value = nameTooLongText(); return; }
-    if (device.value && !compatible.value.includes(device.value)) { nameError.value = 'Ce nom est déjà pris par un autre appareil.'; return; }
+    if (device.value && !compatible.value.includes(device.value)) { nameError.value = t('Ce nom est déjà pris par un autre appareil.'); return; }
   }
   const label = actions.value.find(a => a.cmd === cmd)?.label ?? cmd;
   /* Tout ce que la capture utilise est fige ICI, avant la premiere attente : choisir un autre appareil, toucher aux
@@ -140,13 +142,15 @@ async function capture(cmd: Command): Promise<void> {
       if (p?.marque) body.marque = p.marque;
       if (Object.keys(body).length > 1) await api.saveTxParams(body).catch(() => {});
     }
-    toast('n' in r ? `✓ ${label} captée (${r.n} impulsions)`
-      : `✓ ${label} apprise (0x${r.button}, ${r.rssi} dBm)${r.remoteNameRefused ? ' · nom de la télécommande non enregistré : liste des télécommandes pleine' : ''}`);
+    toast('n' in r ? t('✓ {0} captée ({1} impulsions)', label, r.n) : [
+      t('✓ {0} apprise (0x{1}, {2} dBm)', label, r.button ?? '', r.rssi ?? ''),
+      r.remoteNameRefused ? t('nom de la télécommande non enregistré : liste des télécommandes pleine') : '',
+    ].filter(Boolean).join(' · '));
     if (isNew && choiceId.value === NEW_DEVICE) choice.value = target;
     await refresh();
   } catch (e) {
-    if (isOtherRemote(e)) toast(`Pas la bonne télécommande : trame de ${e.otherRemote}, le volet utilise ${targetSerial}`);
-    else if (e === FAILURE.refused) toast(`Refusé par le boîtier : « ${label} » n'est pas enregistrée (liste des appareils pleine ?)`);
+    if (isOtherRemote(e)) toast(t('Pas la bonne télécommande : trame de {0}, le volet utilise {1}', e.otherRemote, targetSerial));
+    else if (e === FAILURE.refused) toast(t('Refusé par le boîtier : « {0} » n\'est pas enregistrée (liste des appareils pleine ?)', label));
     else if (e !== FAILURE.busy) failed.value = label;
   } finally { busy.value = ''; }
 }
@@ -154,34 +158,37 @@ async function moveCapture(from: Command, to: Command): Promise<void> {
   if (busy.value) return;   // capture en cours : sa trame ecraserait celle que l'on deplace
   try {
     await api.moveCapture({ id: id.value, from, to });
-    toast(`Commande déplacée vers ${actions.value.find(a => a.cmd === to)?.label ?? to}`);
-  } catch { toast('Refusé : commande non déplacée'); }
+    toast(t('Commande déplacée vers {0}', actions.value.find(a => a.cmd === to)?.label ?? to));
+  } catch { toast(t('Refusé : commande non déplacée')); }
   refresh();
 }
 
-const title = computed(() => (profile.value ? profile.value.nom : 'Cloner une télécommande'));
+const title = computed(() => (profile.value ? profile.value.nom : t('Cloner une télécommande')));
 const sub = computed(() => (!profile.value
-  ? 'Tu as ta télécommande d\'origine : choisis un volet (ou crée-le), puis capture chaque commande en appuyant dessus.'
+  ? t('Tu as ta télécommande d\'origine : choisis un volet (ou crée-le), puis capture chaque commande en appuyant dessus.')
   : replay.value
-    ? 'Donne un nom, puis capture en appuyant sur ta télécommande. Pour un portail, un seul bouton suffit (le moteur enchaîne la séquence).'
-    : 'Donne un nom, puis capture chaque commande en appuyant sur ta télécommande. Une capture par commande suffit.'));
+    ? t('Donne un nom, puis capture en appuyant sur ta télécommande. Pour un portail, un seul bouton suffit (le moteur enchaîne la séquence).')
+    : t('Donne un nom, puis capture chaque commande en appuyant sur ta télécommande. Une capture par commande suffit.')));
 const instruction = computed(() => {
-  if (!id.value) return 'Choisis un volet ci-dessus (ou crée-en un) pour activer la capture.';
-  if (somfy.value) return `Volet Somfy « ${id.value} » : rien à capturer, il se pilote depuis l'onglet Volets.`;
-  if (virtual.value) return `Volet enrôlé « ${id.value} » : pour suivre la position, clique Capturer puis appuie sur sa télécommande d'origine en tenant le bouton une seconde (moins d'un mètre du boîtier). Facultatif.`;
-  return 'Clique Capturer, puis appuie sur le bouton de ta télécommande en le tenant une seconde (moins d\'un mètre du boîtier).';
+  if (!id.value) return t('Choisis un volet ci-dessus (ou crée-en un) pour activer la capture.');
+  if (somfy.value) return t('Volet Somfy « {0} » : rien à capturer, il se pilote depuis l\'onglet Volets.', id.value);
+  if (virtual.value) return t('Volet enrôlé « {0} » : pour suivre la position, clique Capturer puis appuie sur sa télécommande d\'origine en tenant le bouton une seconde (moins d\'un mètre du boîtier). Facultatif.', id.value);
+  return t('Clique Capturer, puis appuie sur le bouton de ta télécommande en le tenant une seconde (moins d\'un mètre du boîtier).');
 });
 const serialsLine = computed<{ tone: Tone; text: string } | null>(() => {
   const d = device.value;
   if (!d) return null;
   const s = d.serials;
-  if (d.virt) return { tone: TONE.neutral, text: `Identité virtuelle : ${remoteName(d.virt_serial ?? '')}${s.length ? ` · Télécommandes : ${s.map(remoteName).join(', ')}` : ''}` };
-  if (s.length > 1) return { tone: TONE.warning, text: `Commandes de plusieurs télécommandes : ${s.join(', ')}` };
-  return s.length ? { tone: TONE.neutral, text: `Télécommande : ${s[0]}` } : null;
+  if (d.virt) {
+    const identity = t('Identité virtuelle : {0}', remoteName(d.virt_serial ?? ''));
+    return { tone: TONE.neutral, text: s.length ? [identity, t('Télécommandes : {0}', s.map(remoteName).join(', '))].join(' · ') : identity };
+  }
+  if (s.length > 1) return { tone: TONE.warning, text: t('Commandes de plusieurs télécommandes : {0}', s.join(', ')) };
+  return s.length ? { tone: TONE.neutral, text: t('Télécommande : {0}', s[0] ?? '') } : null;
 });
 const back = computed(() => (profile.value
-  ? { route: `${TAB.remotes}/${SECTION.add}/${profile.value.type}`, text: '‹ Ajouter un appareil' }
-  : { route: `${TAB.remotes}/${SECTION.devices}`, text: '‹ Mes appareils' }));
+  ? { route: `${TAB.remotes}/${SECTION.add}/${profile.value.type}`, text: t('‹ Ajouter un appareil') }
+  : { route: `${TAB.remotes}/${SECTION.devices}`, text: t('‹ Mes appareils') }));
 const enrolmentRoute = (p: Profile): string => `${TAB.remotes}/${SECTION.enrol}/${profiles().indexOf(p)}`;
 </script>
 
@@ -189,46 +196,44 @@ const enrolmentRoute = (p: Profile): string => `${TAB.remotes}/${SECTION.enrol}/
   <OpCard :title="title" :sub="sub">
     <template #before><button type="button" class="back-link" @click="navigate(back.route)">{{ back.text }}</button></template>
     <div class="flow">
-      <OpStatline v-if="!replay && frequency" :tone="TONE.neutral">Capture sur la fréquence de <b>{{ profile ? (profile.marque || profile.nom) : (id || 'cet appareil') }}</b> :
-        <b>{{ mhz(frequency) }}</b>.<template v-if="profile"> Ajuste-la en bas (Réglages avancés, ou « Caler sur ma télécommande »).</template></OpStatline>
-      <OpField :label="profile ? `${types()[typeKeyOf]?.label ?? 'Appareil'} à compléter` : 'Volet'" :hint="profile ? 'Un appareil déjà commencé, ou un nouveau.' : ''">
-        <ChipPicker v-model="choice" :options="options" :add="profile ? newLabel : ''" :disabled="!!busy" label="Appareil" empty="Aucun appareil pour l'instant." />
+      <OpStatline v-if="!replay && frequency" :tone="TONE.neutral"><RichText :text="t('Capture sur la fréquence de <b>{0}</b> : <b>{1}</b>.')" :args="[profile ? (profile.marque || profile.nom) : (id || t('cet appareil')), mhz(frequency)]" /><template v-if="profile">{{ ' ' }}{{ t('Ajuste-la en bas (Réglages avancés, ou « Caler sur ma télécommande »).') }}</template></OpStatline>
+      <OpField :label="profile ? t('{0} à compléter', types()[typeKeyOf]?.label ?? t('Appareil')) : t('Volet')" :hint="profile ? t('Un appareil déjà commencé, ou un nouveau.') : ''">
+        <ChipPicker v-model="choice" :options="options" :add="profile ? newLabel : ''" :disabled="!!busy" :label="t('Appareil')" :empty="t('Aucun appareil pour l\'instant.')" />
       </OpField>
-      <OpField v-if="choiceId === NEW_DEVICE" label="Nom de l'appareil" control="cap-name" hint="Il sert d'identifiant (centrales, zones, Home Assistant). Pas de virgule.">
-        <input id="cap-name" v-model="name" class="op-input" :disabled="!!busy" :placeholder="replay ? 'ex : Portail entrée' : 'ex : Salon'"
+      <OpField v-if="choiceId === NEW_DEVICE" :label="t('Nom de l\'appareil')" control="cap-name" :hint="t('Il sert d\'identifiant (centrales, zones, Home Assistant). Pas de virgule.')">
+        <input id="cap-name" v-model="name" class="op-input" :disabled="!!busy" :placeholder="replay ? t('ex : Portail entrée') : t('ex : Salon')"
                :maxlength="nameMax()" autocomplete="off">
       </OpField>
-      <OpField v-if="!replay && !somfy" label="Nom de la télécommande" control="cap-remote" :hint="remoteSerial ? '' : 'Facultatif : pour la reconnaître dans Captées.'">
+      <OpField v-if="!replay && !somfy" :label="t('Nom de la télécommande')" control="cap-remote" :hint="remoteSerial ? '' : t('Facultatif : pour la reconnaître dans Captées.')">
         <div class="row line">
-          <input id="cap-remote" v-model="remoteNameDraft" class="op-input" :maxlength="nameMax()" :placeholder="remoteSerial ? 'Nom de cette télécommande' : 'ex : Murale chambre parents'" autocomplete="off">
-          <OpButton v-if="remoteSerial" @click="renameRemote">Renommer</OpButton>
+          <input id="cap-remote" v-model="remoteNameDraft" class="op-input" :maxlength="nameMax()" :placeholder="remoteSerial ? t('Nom de cette télécommande') : t('ex : Murale chambre parents')" autocomplete="off">
+          <OpButton v-if="remoteSerial" @click="renameRemote">{{ t('Renommer') }}</OpButton>
         </div>
       </OpField>
       <OpStatline v-if="nameError" :tone="TONE.danger">{{ nameError }}</OpStatline>
       <OpStatline v-if="serialsLine" :tone="serialsLine.tone">{{ serialsLine.text }}</OpStatline>
-      <OpStatline v-if="somfy" :tone="TONE.ok"><b>Volet Somfy RTS (télécommande virtuelle).</b> Il est piloté par son adresse et son code roulant : pas de télécommande à capturer.</OpStatline>
-      <OpStatline v-else-if="virtual" :tone="TONE.ok"><b>Volet enrôlé (télécommande virtuelle).</b> Il est piloté par génération, pas besoin de cloner. En option,
-        apprends ci-dessous sa <b>télécommande d'origine</b> : le boîtier suivra alors la position quand tu l'utilises.</OpStatline>
+      <OpStatline v-if="somfy" :tone="TONE.ok"><RichText :text="t('<b>Volet Somfy RTS (télécommande virtuelle).</b> Il est piloté par son adresse et son code roulant : pas de télécommande à capturer.')" /></OpStatline>
+      <OpStatline v-else-if="virtual" :tone="TONE.ok"><RichText :text="t('<b>Volet enrôlé (télécommande virtuelle).</b> Il est piloté par génération, pas besoin de cloner. En option, apprends ci-dessous sa <b>télécommande d\'origine</b> : le boîtier suivra alors la position quand tu l\'utilises.')" /></OpStatline>
 
       <TxParamsPanel v-if="profile" ref="panel" :profile="profile" tune />
 
       <template v-if="actions.length">
-        <h3 class="section-title">Capturer les commandes</h3>
+        <h3 class="section-title">{{ t('Capturer les commandes') }}</h3>
         <p class="hint">{{ instruction }}</p>
         <CaptureSlots :actions="actions" :learned="learned" :busy="busy" :replay="replay" :disabled="state.radioBusy || !id"
                       @capture="capture" @move="moveCapture" />
       </template>
       <p v-else class="hint">{{ instruction }}</p>
-      <OpStatline v-if="failed" :tone="TONE.danger"><b>Rien capté pour « {{ failed }} ».</b> Rapproche la télécommande à moins d'un mètre, tiens le bouton une seconde,
-        et réessaie. Toujours rien ? La fréquence n'est peut-être pas la bonne : essaie <b>Caler sur ma télécommande</b>, ou vérifie le profil radio dans
-        <button type="button" class="link" @click="navigate(`${TAB.system}/${SECTION.device}`)">Système › Appareil</button>.</OpStatline>
-      <OpStatline v-if="complete && !virtual" :tone="TONE.ok"><b>Tout est capturé.</b> Teste depuis l'onglet Volets : le pavé
-        {{ replay ? 'rejoue tes trames' : 'pilote le volet' }}.
-        <OpButton small :variant="BUTTON.ghost" @click="navigate(TAB.control)">Aller aux Volets</OpButton></OpStatline>
+      <OpStatline v-if="failed" :tone="TONE.danger"><RichText :args="[failed]"
+        :text="t('<b>Rien capté pour « {0} ».</b> Rapproche la télécommande à moins d\'un mètre, tiens le bouton une seconde, et réessaie. Toujours rien ? La fréquence n\'est peut-être pas la bonne : essaie <b>Caler sur ma télécommande</b>, ou vérifie le profil radio dans <link>Système › Appareil</link>.')">
+        <template #link="{ text }"><button type="button" class="link" @click="navigate(`${TAB.system}/${SECTION.device}`)">{{ text }}</button></template></RichText></OpStatline>
+      <OpStatline v-if="complete && !virtual" :tone="TONE.ok"><RichText :text="replay ? t('<b>Tout est capturé.</b> Teste depuis l\'onglet Volets : le pavé rejoue tes trames.')
+        : t('<b>Tout est capturé.</b> Teste depuis l\'onglet Volets : le pavé pilote le volet.')" />{{ ' ' }}
+        <OpButton small :variant="BUTTON.ghost" @click="navigate(TAB.control)">{{ t('Aller aux Volets') }}</OpButton></OpStatline>
 
-      <OpStatline v-if="enrolment" :tone="TONE.neutral"><b>Le clonage ne pilote pas ton moteur ?</b> Certains moteurs refusent le rejeu (code roulant strict).
-        Dans ce cas, <button type="button" class="link" @click="navigate(enrolmentRoute(enrolment))">crée une télécommande virtuelle</button> :
-        ça nécessite aussi ta télécommande d'origine.</OpStatline>
+      <OpStatline v-if="enrolment" :tone="TONE.neutral"><RichText
+        :text="t('<b>Le clonage ne pilote pas ton moteur ?</b> Certains moteurs refusent le rejeu (code roulant strict). Dans ce cas, <link>crée une télécommande virtuelle</link> : ça nécessite aussi ta télécommande d\'origine.')">
+        <template #link="{ text }"><button type="button" class="link" @click="navigate(enrolmentRoute(enrolment))">{{ text }}</button></template></RichText></OpStatline>
     </div>
   </OpCard>
 </template>

@@ -85,7 +85,8 @@ fausses données ne sont jamais dans la vraie interface.
   `OpCard` par exemple, est une erreur. `fallthroughAttributes` l'accompagne : les attributs transmis à l'élément
   racine du composant (`title`, `aria-label`, `@click` sur `OpButton`) sont typés d'après cet élément, et restent
   permis. Sans lui, `strictTemplates` refusait 120 de ces usages légitimes, et `checkUnknownProps` seul 16.
-- Identifiants, fichiers et classes CSS en anglais ; textes affichés et commentaires en français. Les champs JSON
+- Identifiants, fichiers et classes CSS en anglais ; textes affichés écrits en français par `t()`, qui les
+  traduit ([docs/TRADUCTION.md](../docs/TRADUCTION.md)) ; commentaires en français. Les champs JSON
   du firmware (`volets`, `marque`...) et les ancres d'adresse (`#reseau/wifi`) restent tels quels : ce sont des
   données.
 - Aucune boîte du navigateur (`alert`, `confirm`, `prompt`) : on confirme dans la page. `tools/check_web_dialogs.py`

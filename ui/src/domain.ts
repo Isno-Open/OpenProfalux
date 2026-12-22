@@ -13,6 +13,10 @@ export type MoveCommand = (typeof MOVE_COMMANDS)[number];
 const COMMAND_VALUES: readonly string[] = Object.values(COMMAND);
 /* Une commande lue dans profiles.json (types[].capture) : verifiee avant d'etre envoyee. */
 export const isCommand = (value: string): value is Command => COMMAND_VALUES.includes(value);
+/* Ce que l'enregistrement d'un volet enrole a fait de la telecommande d'origine (reponse de /api/pfx/save_volet,
+   er_follow_name dans firmware/main/enrol_remote.c) : le boitier decide, l'interface affiche. */
+export const FOLLOW = { attached: 'attached', choose: 'choose', none: 'none', failed: 'failed' } as const;
+export type Follow = ValueOf<typeof FOLLOW>;
 /* Serial vide d'une telecommande (aucune trame, aucune identite) dans les reponses du firmware. */
 export const NO_SERIAL = '0x0000000';
 /* Choix « nouvel appareil » d'une liste de puces (valeur interne, jamais un nom d'appareil valide). */
@@ -44,6 +48,15 @@ export type Role = ValueOf<typeof ROLE>;
 
 /* Bandes radio (champ band des radios et des profils). */
 export const BAND = { mhz868: '868', mhz433: '433' } as const;
+
+/* Decodeur de l'ecoute permanente qui a lu une trame (profiles.json « rx.decoder », champ « proto » de
+   /api/rf et du statut, noms de firmware/main/rx_decoders.c). Seules les trames KeeLoq se rejouent et se
+   rattachent a une telecommande apprise. */
+export const RX_DECODER = { keeloq: 'keeloq', somfyRts: 'somfy-rts', cameTop432: 'came-top432' } as const;
+export type RxDecoder = ValueOf<typeof RX_DECODER>;
+export const RX_DECODER_LABEL = {
+  [RX_DECODER.keeloq]: 'KeeLoq', [RX_DECODER.somfyRts]: 'Somfy RTS', [RX_DECODER.cameTop432]: 'CAME',
+} as const satisfies Record<RxDecoder, string>;
 
 /* Profils de reception d'une radio (champ radio_profile). */
 export const RADIO_PROFILE = { profalux: 'profalux', eveno: 'eveno', custom: 'custom' } as const;
@@ -98,7 +111,7 @@ export const SECTION = {
   add: 'add', devices: 'devices', central: 'central', calibration: 'calib', captured: 'list',
   learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy', io: 'io',
   wifi: 'wifi', mqtt: 'mqtt', cloud: 'cloud',
-  device: 'device', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
+  device: 'device', click: 'click', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;
 export type SectionId = ValueOf<typeof SECTION>;
 /* Suite d'adresse qui ouvre la capture sur un appareil existant (#remotes/learn/-/<nom>). */
@@ -149,6 +162,16 @@ export type IoFieldName = ValueOf<typeof IO_FIELD>;
 export const IO_OFFSET_KHZ = { min: -100, max: 100 } as const;
 /* Reperes de phase que l'on pose dans le journal avant un geste (/api/io/banner?label=). */
 export const IO_BANNER = { remoteProg: 'PROG telecommande', gateway: 'passerelle' } as const;
+/* La carte branchee sur le mikroBUS (/api/click, champ click de /api/config) : ce qu'on demande au boitier, ou l'id
+   d'une Click publiee. L'ecran n'est pas un choix du firmware (il a son option, display) : c'en est un de l'interface. */
+export const CLICK_CHOICE = { auto: 'auto', none: 'none', screen: 'screen' } as const;
+/* Ou en est le boitier avec elle (click.c, STATE_NAME). */
+export const CLICK_STATE = { off: 'off', missing: 'missing', waiting: 'waiting', noRoom: 'no_room', fetching: 'fetching', running: 'running' } as const;
+export type ClickState = (typeof CLICK_STATE)[keyof typeof CLICK_STATE];
+/* Une entite qui se commande : sa nature (celle de Home Assistant, oic_ha.c) et les ordres d'une marche-arret. */
+export const CLICK_KIND = { switch: 'switch', light: 'light', number: 'number' } as const;
+export type ClickKind = (typeof CLICK_KIND)[keyof typeof CLICK_KIND];
+export const CLICK_ORDER = { on: 'ON', off: 'OFF' } as const;
 
 /* Fichiers telecharges (liens directs du boitier). */
 export const DOWNLOAD = { backup: 'backup', frames: 'frames', log: 'log' } as const;
@@ -163,6 +186,15 @@ export const OTA_SOURCE = { github: 'github', file: 'file' } as const;
 export type OtaSource = ValueOf<typeof OTA_SOURCE>;
 export const OTA_CONFIRM = { none: '', github: 'github', file: 'file', rollback: 'rollback' } as const;
 export type OtaConfirm = ValueOf<typeof OTA_CONFIRM>;
+
+/* Langues de l'interface, et la locale de chacune pour les dates. */
+export const LANG = { fr: 'fr', en: 'en' } as const;
+export type Lang = ValueOf<typeof LANG>;
+export const LOCALE = { [LANG.fr]: 'fr-FR', [LANG.en]: 'en-GB' } as const satisfies Record<Lang, string>;
+/* Langue d'une interface ouverte depuis un navigateur dans une autre langue. */
+export const FALLBACK_LANG: Lang = LANG.en;
+/* Cle de la langue choisie dans le navigateur. */
+export const LANG_STORAGE_KEY = 'opfx_lang';
 
 /* Cle du theme choisi dans le navigateur (THEME, attribut data-theme ; lue aussi par index.html). */
 export const THEME_STORAGE_KEY = 'opfx_theme';

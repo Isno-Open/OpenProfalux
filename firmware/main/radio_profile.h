@@ -43,3 +43,5 @@ bool radio_profile_resolve(int profile, uint32_t custom_khz, uint32_t lo_khz, ui
 /* Mot de frequence du CC1101 (FREQ2:FREQ1:FREQ0, 24 bits) pour un quartz de 26 MHz :
  * f * 2^16 / 26 MHz, arrondi au plus proche. 868330 kHz -> 0x2165B6. */
 uint32_t radio_cc1101_freq_word(uint32_t khz);
+/* Inverse : la porteuse (kHz) d'un mot FREQ2/FREQ1/FREQ0 relu sur la puce (diagnostic). */
+uint32_t radio_cc1101_word_khz(uint32_t word);

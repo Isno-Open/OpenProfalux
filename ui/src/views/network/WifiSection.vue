@@ -11,6 +11,8 @@ import OpSwitch from '#isno-ui/components/OpSwitch.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
 import SignalBars from '#isno-ui/components/SignalBars.vue';
+import { t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 
 const DEFAULT_HOST = 'openprofalux';
 const DEFAULT_NAMES = [DEFAULT_HOST, 'volet_test'];
@@ -36,45 +38,48 @@ const host = computed(() => {
   const isDefault = !d || DEFAULT_NAMES.includes(d.toLowerCase());
   return (!isDefault && sanitize(d)) || config.value?.mdns_default || config.value?.mdns_host || DEFAULT_HOST;
 });
+/* Textes avec « // » : hors du gabarit, vue-tsc lit mal un « // » dans un attribut. */
+const offlineText = (): string => t('<b>Non connecté</b> : le boîtier est en point d\'accès de configuration. Une fois sur ton Wi-Fi, il sera à l\'adresse <b>http://{0}.local</b>');
+const addressHint = (): string => t('Donne aussi son adresse sur ton réseau : <code>http://{0}.local</code>');
 const wifi = computed(() => state.status?.wifi);
 /* Le point d'acces de configuration disparait au redemarrage : dire ou retrouver le boitier. */
 async function save(): Promise<void> {
   const network = ssid.value.trim(), address = `http://${host.value}.local`;
   const ok = await api.saveConfig({ wifi_ssid: network, ...(pass.value ? { wifi_pass: pass.value } : {}), device: name.value.trim(), reboot: reboot.value })
     .then(() => true, () => false);
-  if (!ok) { toast('Échec de l\'enregistrement'); return; }
+  if (!ok) { toast(t('Échec de l\'enregistrement')); return; }
   pass.value = '';
-  if (!reboot.value) { done.value = null; toast('Enregistré'); return; }
-  toast('Wi-Fi enregistré, redémarrage…');
+  if (!reboot.value) { done.value = null; toast(t('Enregistré')); return; }
+  toast(t('Wi-Fi enregistré, redémarrage…'));
   done.value = { network, address };
 }
 </script>
 
 <template>
-  <OpCard title="Wi-Fi" sub="Connexion du boîtier à ton réseau (2,4 GHz : l'ESP32 ne voit pas le 5 GHz).">
+  <OpCard title="Wi-Fi" :sub="t('Connexion du boîtier à ton réseau (2,4 GHz : l\'ESP32 ne voit pas le 5 GHz).')">
     <div class="form">
-      <OpStatline v-if="wifi?.connected" :tone="TONE.ok"><b>Connecté</b> à « {{ wifi.ssid }} » <SignalBars v-if="wifi.rssi != null" :rssi="wifi.rssi" /> · <code>{{ wifi.ip }}</code></OpStatline>
-      <OpStatline v-else :tone="TONE.danger"><b>Non connecté</b> : le boîtier est en point d'accès de configuration. Une fois sur ton Wi-Fi, il sera à
-        l'adresse <b>http://{{ host }}.local</b></OpStatline>
+      <OpStatline v-if="wifi?.connected" :tone="TONE.ok"><RichText :text="t('<b>Connecté</b> à « {0} »')" :args="[wifi.ssid]" />{{ ' ' }}<SignalBars v-if="wifi.rssi != null" :rssi="wifi.rssi" /> · <code>{{ wifi.ip }}</code></OpStatline>
+      <OpStatline v-else :tone="TONE.danger"><RichText :text="offlineText()" :args="[host]" /></OpStatline>
       <div class="grid two">
-        <OpField label="Nom du réseau (SSID)" control="wifi-ssid"><input id="wifi-ssid" v-model="ssid" class="op-input" autocomplete="off"></OpField>
-        <OpField label="Mot de passe" control="wifi-pass">
-          <input id="wifi-pass" v-model="pass" class="op-input" type="password" placeholder="•••••••• (inchangé si vide)" autocomplete="new-password">
+        <OpField :label="t('Nom du réseau (SSID)')" control="wifi-ssid"><input id="wifi-ssid" v-model="ssid" class="op-input" autocomplete="off"></OpField>
+        <OpField :label="t('Mot de passe')" control="wifi-pass">
+          <input id="wifi-pass" v-model="pass" class="op-input" type="password" :placeholder="t('•••••••• (inchangé si vide)')" autocomplete="new-password">
         </OpField>
       </div>
-      <OpField label="Nom du boîtier (facultatif)" control="wifi-name">
+      <OpField :label="t('Nom du boîtier (facultatif)')" control="wifi-name">
         <input id="wifi-name" v-model="name" class="op-input" :placeholder="config?.mdns_default || DEFAULT_HOST">
-        <template #hint>Donne aussi son adresse sur ton réseau : <code>http://{{ host }}.local</code></template>
+        <template #hint><RichText :text="addressHint()" :args="[host]" /></template>
       </OpField>
       <div class="option">
-        <OpSwitch v-model="reboot">Redémarrer après enregistrement</OpSwitch>
-        <p class="hint">Nécessaire pour rejoindre un nouveau réseau.</p>
+        <OpSwitch v-model="reboot">{{ t('Redémarrer après enregistrement') }}</OpSwitch>
+        <p class="hint">{{ t('Nécessaire pour rejoindre un nouveau réseau.') }}</p>
       </div>
-      <OpStatline v-if="failed" :tone="TONE.danger"><b>Configuration non lue</b> : rien ne peut être enregistré pour l'instant.
-        <OpButton small @click="load">Réessayer</OpButton></OpStatline>
-      <div class="row end"><OpButton :variant="BUTTON.primary" :disabled="!config" @click="save">Enregistrer le Wi-Fi</OpButton></div>
-      <OpStatline v-if="done" :tone="TONE.ok">Après le redémarrage, reconnecte-toi à « {{ done.network }} » et ouvre <a :href="`${done.address}/`">{{ done.address }}</a>.
-        Sur Android, si l'adresse ne répond pas, utilise l'adresse IP du boîtier indiquée par ta box internet.</OpStatline>
+      <OpStatline v-if="failed" :tone="TONE.danger"><RichText :text="t('<b>Configuration non lue</b> : rien ne peut être enregistré pour l\'instant.')" />{{ ' ' }}
+        <OpButton small @click="load">{{ t('Réessayer') }}</OpButton></OpStatline>
+      <div class="row end"><OpButton :variant="BUTTON.primary" :disabled="!config" @click="save">{{ t('Enregistrer le Wi-Fi') }}</OpButton></div>
+      <OpStatline v-if="done" :tone="TONE.ok"><RichText :args="[done.network, done.address]"
+        :text="t('Après le redémarrage, reconnecte-toi à « {0} » et ouvre <link>{1}</link>. Sur Android, si l\'adresse ne répond pas, utilise l\'adresse IP du boîtier indiquée par ta box internet.')">
+        <template #link="{ text }"><a :href="`${done.address}/`">{{ text }}</a></template></RichText></OpStatline>
     </div>
   </OpCard>
 </template>

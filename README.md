@@ -133,6 +133,8 @@ Sur Mac, une procédure testée installe ESP-IDF v6.1 en natif (pas de Docker US
 
 Servie par l'ESP32, sans aucune application : pilotage des volets, ajout des appareils,
 calibration, moniteur RF et réglages réseau (Wi-Fi, MQTT, Cloud).
+Elle existe en français et en anglais : elle suit la langue du navigateur, et se change dans **Système > Appareil > Langue**
+([docs/TRADUCTION.md](docs/TRADUCTION.md)).
 
 <table>
   <tr>
@@ -164,6 +166,18 @@ calibration, moniteur RF et réglages réseau (Wi-Fi, MQTT, Cloud).
 | Antenne 868 MHz | fil 8,6 cm quart d'onde, ou hélicoïdale SMA | ~2 € |
 
 **CC1101 = 3,3 V max, jamais 5 V.** Fréquence selon la génération du volet (voir Compatibilité).
+
+### Capteur sur le mikroBUS (Super)
+
+Une carte Click de MikroElektronika branchée sur le mikroBUS se reconnaît toute seule : le boîtier télécharge son pilote, vérifie sa signature, et ses mesures arrivent dans Home Assistant, dans un appareil à part rattaché au boîtier. L'état et le choix de la carte sont dans **Système > Carte Click**. Première Click prise en charge : l'Ambient 6 (luminosité, MIKROE-3444), **pas encore essayée sur une vraie carte**. Une Click s'ajoute sans changer ce firmware, par un seul fichier dans [OpenIsnoClick](https://github.com/Isno-Open/OpenIsnoClick).
+
+### Écran sur le mikroBUS (Super)
+
+![L'écran OLED C Click sur la Super : la radio en direct, puis le volet qui bouge](https://www.isno.fr/projets/images/super-oled-volet.gif)
+
+Sur la [carte Super](https://www.isno.fr/projets/isno-super), un écran **OLED C Click** de MikroElektronika (MIKROE-1585, [dans la boutique](https://www.isno.fr/boutique/carte-click-oled-c-ecran-couleur-9696)) se branche sur le port mikroBUS, par le [riser](https://www.isno.fr/boutique/riser-mikrobus) ou le corner. Il montre la radio en direct (une courbe par bande et la dernière trame reçue), puis le volet qui bouge, qu'il soit commandé par le boîtier ou par sa télécommande ; une flèche indique d'où vient l'ordre.
+
+C'est une option coupée par défaut : **Système > Carte Click > « OLED C Click (écran) »**. Brochage et sources : [`firmware/test/display/README.md`](firmware/test/display/README.md). D'autres cartes Click sont présentées sur [la page de la Super](https://www.isno.fr/projets/isno-super#les-cartes-click-par-le-riser-ou-le-corner).
 
 ## Cartes et construction
 

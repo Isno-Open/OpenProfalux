@@ -43,6 +43,8 @@ import OpField from '#isno-ui/components/OpField.vue';
 import OpSelect from '#isno-ui/components/OpSelect.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
+import { decimal, t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 
 const DEFAULT_TRAVEL_S = { min: 1, max: 180 };
 const TICK_MS = 100;
@@ -113,8 +115,8 @@ function start(direction: Direction): void {
     toast(text);
   };
   api.sendShutter({ id: run.id, cmd: direction }).then(
-    r => { if (!r || r.ok === 0) abort(r?.busy ? 'Émission déjà en cours sur une autre carte, réessaie' : 'Refusé : le volet n\'est pas parti'); },
-    () => abort('Radio occupée, réessaie dans un instant'));
+    r => { if (!r || r.ok === 0) abort(r?.busy ? t('Émission déjà en cours sur une autre carte, réessaie') : t('Refusé : le volet n\'est pas parti')); },
+    () => abort(t('Radio occupée, réessaie dans un instant')));
 }
 function arrived(): void {
   clearInterval(timer);
@@ -130,51 +132,51 @@ const valid = computed(() => Number(upTime.value) > 0 && Number(downTime.value) 
 async function save(): Promise<void> {
   const { min, max } = bounds.value;
   const target = String(id.value), up = upTime.value, down = downTime.value;
-  if ([up, down].some(t => Number(t) < min || Number(t) > max)) { toast(`Temps de course entre ${min} et ${max} s`); return; }
+  if ([up, down].some(t => Number(t) < min || Number(t) > max)) { toast(t('Temps de course entre {0} et {1} s', min, max)); return; }
   try {
     await api.calibrate({ id: target, travel_up_ms: toMs(up), travel_down_ms: toMs(down) });
-    toast('Calibration enregistrée');
-  } catch { toast('Refusé : calibration non enregistrée'); refresh(); return; }
+    toast(t('Calibration enregistrée'));
+  } catch { toast(t('Refusé : calibration non enregistrée')); refresh(); return; }
   pending.set(target, { up, down });
   refresh();   // la relecture qui rapporte ces temps efface le brouillon (reconcile)
 }
-const seconds = (x: number): string => `${x.toFixed(1).replace('.', ',')} s`;
-const STOPWATCHES: { direction: Direction; symbol: string; go: string; stop: string }[] = [
-  { direction: COMMAND.down, symbol: '▼', go: 'Démarrer la descente', stop: 'Arrivé en bas' },
-  { direction: COMMAND.up, symbol: '▲', go: 'Démarrer la montée', stop: 'Arrivé en haut' },
-];
+const seconds = (x: number): string => `${decimal(x.toFixed(1))} s`;
+const stopwatches = computed<{ direction: Direction; symbol: string; go: string; stop: string }[]>(() => [
+  { direction: COMMAND.down, symbol: '▼', go: t('Démarrer la descente'), stop: t('Arrivé en bas') },
+  { direction: COMMAND.up, symbol: '▲', go: t('Démarrer la montée'), stop: t('Arrivé en haut') },
+]);
 const shown = (direction: Direction): string => (stopwatch.value?.direction === direction ? seconds(elapsed.value)
-  : (timeOf(direction) ? `${timeOf(direction).replace('.', ',')} s` : '0,0 s'));
+  : (timeOf(direction) ? `${decimal(timeOf(direction))} s` : seconds(0)));
 </script>
 
 <template>
-  <OpCard title="Calibrer la position" sub="Le moteur ne renvoie pas sa position : on mesure le temps de course pour estimer le pourcentage.">
+  <OpCard :title="t('Calibrer la position')" :sub="t('Le moteur ne renvoie pas sa position : on mesure le temps de course pour estimer le pourcentage.')">
     <div class="calibration">
-      <OpStatline v-if="state.status && !state.status.listening" :tone="TONE.warning"><b>Suivi de position inactif.</b> Active « Écoute RF permanente »
-        dans <button type="button" class="back-link" @click="navigate(`${TAB.system}/${SECTION.device}`)">Système › Appareil</button> : sans elle, la calibration ne sert à rien.</OpStatline>
-      <OpField label="Volet" control="calib-shutter">
+      <OpStatline v-if="state.status && !state.status.listening" :tone="TONE.warning"><RichText :text="t('<b>Suivi de position inactif.</b> Active « Écoute RF permanente » dans <link>Système › Appareil</link> : sans elle, la calibration ne sert à rien.')">
+        <template #link="{ text }"><button type="button" class="back-link" @click="navigate(`${TAB.system}/${SECTION.device}`)">{{ text }}</button></template></RichText></OpStatline>
+      <OpField :label="t('Volet')" control="calib-shutter">
         <OpSelect id="calib-shutter" v-model="id" :options="shutters.map(x => ({ value: x.id, label: x.id }))" :disabled="!!stopwatch" />
       </OpField>
       <ol class="steps">
-        <li>Volet en <b>butée haute</b> : <b>Démarrer la descente</b>, puis <b>Arrivé en bas</b> quand il s'arrête.</li>
-        <li>Pareil pour la montée, depuis la butée basse.</li>
+        <li><RichText :text="t('Volet en <b>butée haute</b> : <b>Démarrer la descente</b>, puis <b>Arrivé en bas</b> quand il s\'arrête.')" /></li>
+        <li>{{ t('Pareil pour la montée, depuis la butée basse.') }}</li>
       </ol>
       <div class="stopwatches">
-        <div v-for="c in STOPWATCHES" :key="c.direction" class="stopwatch" :class="{ running: stopwatch?.direction === c.direction }">
+        <div v-for="c in stopwatches" :key="c.direction" class="stopwatch" :class="{ running: stopwatch?.direction === c.direction }">
           <OpButton :disabled="!!stopwatch || state.radioBusy || !shutter" @click="start(c.direction)">{{ c.symbol }} {{ c.go }}</OpButton>
           <OpButton :variant="stopwatch?.direction === c.direction ? BUTTON.primary : BUTTON.normal" :disabled="stopwatch?.direction !== c.direction" @click="arrived">
             {{ c.stop }} · <b class="mono">{{ shown(c.direction) }}</b></OpButton>
         </div>
       </div>
-      <OpField label="Ou saisis les temps à la main (secondes)">
+      <OpField :label="t('Ou saisis les temps à la main (secondes)')">
         <div class="grid two">
-          <input :value="upTime" class="op-input mono" type="number" step="0.1" min="0" placeholder="Montée (s)" aria-label="Temps de montée en secondes"
+          <input :value="upTime" class="op-input mono" type="number" step="0.1" min="0" :placeholder="t('Montée (s)')" :aria-label="t('Temps de montée en secondes')"
                  @input="e => onTimeInput(COMMAND.up, e)">
-          <input :value="downTime" class="op-input mono" type="number" step="0.1" min="0" placeholder="Descente (s)" aria-label="Temps de descente en secondes"
+          <input :value="downTime" class="op-input mono" type="number" step="0.1" min="0" :placeholder="t('Descente (s)')" :aria-label="t('Temps de descente en secondes')"
                  @input="e => onTimeInput(COMMAND.down, e)">
         </div>
       </OpField>
-      <div class="row end"><OpButton :variant="BUTTON.primary" :disabled="!valid || !!stopwatch" @click="save">Enregistrer la calibration</OpButton></div>
+      <div class="row end"><OpButton :variant="BUTTON.primary" :disabled="!valid || !!stopwatch" @click="save">{{ t('Enregistrer la calibration') }}</OpButton></div>
     </div>
   </OpCard>
 </template>

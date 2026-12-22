@@ -8,11 +8,13 @@
 #include <esp_log.h>
 #include <esp_mac.h>
 #include <esp_sntp.h>
+#include "click.h"
 #include <esp_timer.h>
 #include <esp_system.h>
 #include <nvs.h>
 #include "captive_dns.h"
 #include "net_watch.h"
+#include "status_led_target.h"   /* la LED d'etat suit le lien (status_led.h) */
 #include "ping/ping_sock.h"
 #include <freertos/semphr.h>
 #include <esp_attr.h>
@@ -182,6 +184,7 @@ static void eth_event_cb(void *arg, esp_event_base_t base, int32_t id, void *dat
     } else if (id == ETHERNET_EVENT_DISCONNECTED) {
         ESP_LOGW(TAG, "Ethernet : cable debranche");
         xEventGroupClearBits(s_wifi_events, WIFI_CONNECTED_BIT);
+        status_led_set_wifi(STATUS_LINK_CONNECTING);
     }
 }
 #endif
@@ -191,6 +194,7 @@ static void wifi_event_cb(void *arg, esp_event_base_t base, int32_t id, void *da
         esp_wifi_connect();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_wifi_events, WIFI_CONNECTED_BIT);
+        status_led_set_wifi(STATUS_LINK_CONNECTING);   /* lien perdu, qui se retente */
         if (s_fallback && s_retry_timer) {
             /* Mode secours : essais espaces ; la raison n'est ecrite que quand elle change
              * (le journal de l'interface ne fait que 8 Ko). ASSOC_LEAVE = notre propre
@@ -218,9 +222,11 @@ static void wifi_event_cb(void *arg, esp_event_base_t base, int32_t id, void *da
         ip_event_got_ip_t *evt = (ip_event_got_ip_t *)data;
         ESP_LOGI(TAG, "Got IP: " IPSTR, IP2STR(&evt->ip_info.ip));
         xEventGroupSetBits(s_wifi_events, WIFI_CONNECTED_BIT);
+        status_led_set_wifi(STATUS_LINK_CONNECTED);
         /* Mode secours : le reseau repond ET a donne une adresse (une box qui redemarre
          * emet souvent son Wi-Fi avant de distribuer des adresses). L'appelant decide. */
         if (s_fallback && s_on_back) s_on_back();
+        oic_network_ready();   /* la recherche d'une carte Click peut lire l'index des pilotes */
         /* Horloge reelle (SNTP) : date correctement les trames RF, meme apres reboot. Une seule init. */
         static bool s_sntp = false;
         if (!s_sntp) {
@@ -334,6 +340,7 @@ int wifi_bridge_start_sta(const char *ssid, const char *pass) {
     strncpy((char*)cfg.sta.ssid, ssid, sizeof(cfg.sta.ssid));
     strncpy((char*)cfg.sta.password, pass, sizeof(cfg.sta.password));
     strncpy(s_sta_ssid, ssid, sizeof(s_sta_ssid) - 1);
+    status_led_set_wifi(STATUS_LINK_CONNECTING);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
@@ -374,6 +381,8 @@ int wifi_bridge_start_softap(const char *ssid, const char *pass) {
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
     captive_start(ap);
+    /* Point d'acces de CONFIGURATION : le boitier n'a aucun reseau et attend le client. */
+    status_led_set_wifi(STATUS_LINK_SETUP_AP);
     ESP_LOGI(TAG, "SoftAP started, SSID=%s", ssid);
     return 0;
 }
@@ -398,6 +407,10 @@ int wifi_bridge_start_fallback(const char *ap_ssid, void (*on_back)(void)) {
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &cfg));
     ESP_ERROR_CHECK(esp_wifi_start());   /* STA_START -> premier essai aussitot */
     captive_start(ap);
+    /* Mode secours : le reseau est configure et le client le cherche encore. Bleu clignotant,
+     * comme le launcher pour un lien perdu qui se retente ; le point d'acces leve a cote est un
+     * recours, pas l'etat a montrer (voir status_led.h). */
+    status_led_set_wifi(STATUS_LINK_CONNECTING);
     esp_wifi_set_ps(WIFI_PS_NONE);       /* apres chaque start (voir wifi_bridge_start_sta) */
     ESP_LOGW(TAG, "mode secours : point d'acces '%s' (ouvert) + recherche de '%s'", ap_ssid, s_sta_ssid);
     return 0;

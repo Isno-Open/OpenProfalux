@@ -1,0 +1,263 @@
+# Ce qu'OpenProfalux met à disposition : ses entités, dans le vocabulaire d'OpenIsnoClick.
+#
+# Un écran (YAML) les affiche, une carte Click ou un autre module les utilise, sans connaître le firmware.
+# Format et règles : https://github.com/Isno-Open/OpenIsnoClick (schema/entities.schema.json).
+#
+# Déclarer une entité ne la publie nulle part : Home Assistant et le portail ne changent pas.
+# Volontairement absents : les secrets (mots de passe, clés, codes d'accès, graine de la simulation de
+# présence) et les réglages, qui se changent dans l'interface.
+#
+# Un nom à {…} a plusieurs exemplaires : un par radio que la carte déclare (board.radios), ou un par appareil,
+# télécommande ou horaire enregistré, connu seulement à l'exécution (runtime).
+#
+# Un volet s'exprime ici en pourcentage d'OUVERTURE (0 = fermé, 100 = ouvert), comme dans Home Assistant et
+# sur l'écran. En interne, le firmware compte à l'envers (pourcentage de fermeture) : à lui de convertir.
+firmware: openprofalux
+provides:
+  # Chaque radio de la carte.
+  - name: radio.{band}.rssi
+    kind: number
+    class: signal_strength
+    instances: board.radios
+    label: { fr: Niveau reçu, en: Received level }
+  - name: radio.{band}.ready
+    kind: binary
+    class: connectivity
+    instances: board.radios
+    category: diagnostic
+    label: { fr: Radio détectée, en: Radio detected }
+  - name: radio.{band}.frequency
+    kind: number
+    class: frequency
+    precision: 3
+    instances: board.radios
+    category: diagnostic
+    label: { fr: Fréquence, en: Frequency }
+  - name: radio.listening
+    kind: binary
+    class: running
+    label: { fr: Écoute permanente, en: Continuous listening }
+
+  # La dernière trame reçue, toutes radios confondues.
+  - name: rx.last.time
+    kind: timestamp
+    label: { fr: Dernière trame, en: Last frame }
+  - name: rx.last.band
+    kind: text
+    label: { fr: Bande, en: Band }
+  - name: rx.last.protocol
+    kind: enum
+    values: [none, keeloq, somfy_rts, came_top432]
+    label: { fr: Protocole, en: Protocol }
+  - name: rx.last.shutter
+    kind: text
+    label: { fr: Volet reconnu, en: Matched shutter }
+  - name: rx.last.serial
+    kind: text
+    label: { fr: Numéro de la télécommande, en: Remote serial }
+  - name: rx.last.action
+    kind: enum
+    values: [none, open, close, stop, position]
+    label: { fr: Bouton, en: Button }
+  - name: rx.last.button
+    kind: number
+    label: { fr: Code du bouton, en: Button code }
+  - name: rx.last.code
+    kind: text
+    category: diagnostic
+    label: { fr: Code de la trame, en: Frame code }
+  - name: rx.last.rssi
+    kind: number
+    class: signal_strength
+    label: { fr: Niveau de la trame, en: Frame level }
+
+  # Le dernier ordre, envoyé par la carte ou par une télécommande associée.
+  - name: order.time
+    kind: timestamp
+    label: { fr: Dernier ordre, en: Last command }
+  - name: order.shutter
+    kind: text
+    label: { fr: Volet, en: Shutter }
+  - name: order.action
+    kind: enum
+    values: [none, open, close, stop, position]
+    label: { fr: Ordre, en: Command }
+  - name: order.origin
+    kind: enum
+    values: [none, sent, remote]
+    label: { fr: Origine, en: Origin }
+  - name: order.band
+    kind: text
+    label: { fr: "Bande de l'ordre", en: Command band }
+  - name: order.opening
+    kind: number
+    unit: "%"
+    label: { fr: Ouverture, en: Opening }
+  - name: order.move
+    kind: enum
+    values: [still, opening, closing]
+    label: { fr: Mouvement, en: Movement }
+
+  # Chaque volet ou portail enregistré.
+  - name: shutter.{id}.name
+    kind: text
+    instances: runtime
+    label: { fr: Nom, en: Name }
+  - name: shutter.{id}.type
+    kind: enum
+    values: [shutter, gate]
+    instances: runtime
+    label: { fr: Type, en: Type }
+  - name: shutter.{id}.role
+    kind: enum
+    values: [simple, central, zone]
+    instances: runtime
+    label: { fr: Rôle, en: Role }
+  - name: shutter.{id}.opening
+    kind: number
+    unit: "%"
+    instances: runtime
+    label: { fr: Ouverture, en: Opening }
+  - name: shutter.{id}.move
+    kind: enum
+    values: [still, opening, closing]
+    instances: runtime
+    label: { fr: Mouvement, en: Movement }
+  - name: shutter.{id}.brand
+    kind: text
+    instances: runtime
+    category: diagnostic
+    label: { fr: Marque, en: Brand }
+  - name: shutter.{id}.orientation
+    kind: number
+    unit: "°"
+    instances: runtime
+    label: { fr: Orientation de la façade, en: Facade orientation }
+  - name: shutter.{id}.travel_up
+    kind: number
+    class: duration
+    precision: 1
+    instances: runtime
+    category: diagnostic
+    label: { fr: Temps de montée, en: Opening time }
+  - name: shutter.{id}.travel_down
+    kind: number
+    class: duration
+    precision: 1
+    instances: runtime
+    category: diagnostic
+    label: { fr: Temps de descente, en: Closing time }
+  - name: shutter.count
+    kind: number
+    category: diagnostic
+    label: { fr: "Nombre d'appareils", en: Device count }
+
+  # Chaque télécommande connue.
+  - name: remote.{id}.name
+    kind: text
+    instances: runtime
+    label: { fr: Télécommande, en: Remote }
+  - name: remote.{id}.battery_low
+    kind: binary
+    class: battery
+    instances: runtime
+    label: { fr: Pile faible, en: Low battery }
+  - name: remote.count
+    kind: number
+    category: diagnostic
+    label: { fr: Nombre de télécommandes, en: Remote count }
+
+  # Les horaires.
+  - name: schedule.next.time
+    kind: timestamp
+    label: { fr: Prochain horaire, en: Next schedule }
+  - name: schedule.next.shutter
+    kind: text
+    label: { fr: Volet du prochain horaire, en: Next schedule shutter }
+  - name: schedule.next.action
+    kind: enum
+    values: [none, open, close, stop, position]
+    label: { fr: Ordre du prochain horaire, en: Next schedule command }
+  - name: schedule.{id}.enabled
+    kind: binary
+    class: running
+    instances: runtime
+    label: { fr: Horaire actif, en: Schedule enabled }
+  - name: schedule.presence
+    kind: binary
+    class: running
+    label: { fr: Simulation de présence, en: Presence simulation }
+
+  # Le réseau et les liaisons.
+  - name: network.state
+    kind: enum
+    values: [setup, searching, connected, fallback]
+    label: { fr: Réseau, en: Network }
+  - name: network.ssid
+    kind: text
+    category: diagnostic
+    label: { fr: Nom du Wi-Fi, en: Wi-Fi name }
+  - name: network.address
+    kind: text
+    label: { fr: Adresse, en: Address }
+  - name: network.host
+    kind: text
+    category: diagnostic
+    label: { fr: Nom sur le réseau, en: Host name }
+  - name: network.rssi
+    kind: number
+    class: signal_strength
+    category: diagnostic
+    label: { fr: Signal Wi-Fi, en: Wi-Fi signal }
+  - name: mqtt.connected
+    kind: binary
+    class: connectivity
+    label: { fr: Liaison MQTT, en: MQTT link }
+  - name: cloud.connected
+    kind: binary
+    class: connectivity
+    label: { fr: Liaison cloud, en: Cloud link }
+
+  # Le boîtier.
+  - name: device.version
+    kind: text
+    category: diagnostic
+    label: { fr: Version, en: Version }
+  - name: device.update_available
+    kind: binary
+    class: update
+    label: { fr: Mise à jour disponible, en: Update available }
+  - name: device.latest_version
+    kind: text
+    category: diagnostic
+    label: { fr: Dernière version, en: Latest version }
+  - name: device.uptime
+    kind: number
+    class: duration
+    state_class: total_increasing
+    category: diagnostic
+    label: { fr: Allumé depuis, en: Uptime }
+  - name: device.heap_free
+    kind: number
+    class: data_size
+    category: diagnostic
+    label: { fr: Mémoire libre, en: Free memory }
+  - name: device.heap_min
+    kind: number
+    class: data_size
+    category: diagnostic
+    label: { fr: Mémoire libre au plus bas, en: Lowest free memory }
+  - name: device.network_restarts
+    kind: number
+    state_class: total_increasing
+    category: diagnostic
+    label: { fr: Redémarrages pour cause de réseau, en: Network restarts }
+
+# Ce que le firmware saura utiliser. Jamais branché d'office : l'utilisateur choisit dans les réglages.
+consumes:
+  - name: sunlight
+    class: illuminance
+    label: { fr: "Lumière du soleil, pour fermer les volets", en: "Sunlight, to close the shutters" }
+  - name: outdoor_temperature
+    class: temperature
+    label: { fr: "Température extérieure, pour garder la fraîcheur", en: "Outdoor temperature, to keep the house cool" }

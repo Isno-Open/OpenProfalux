@@ -22,6 +22,7 @@
 #include "radio_profile.h"
 #include "wifi_bridge.h"
 #include "launcher_wifi.h"
+#include "status_led_target.h"
 #include "mqtt_bridge.h"
 #include "mqtt_tls_policy.h"   /* mqtt_uri_is_tls */
 #include "tls_pool.h"
@@ -31,6 +32,8 @@
 #include "web_ui.h"
 #include "ota.h"
 #include "sched_task.h"
+#include "click.h"
+#include "display.h"
 #include <esp_timer.h>
 #include <esp_mac.h>
 #include "mdns.h"
@@ -64,6 +67,8 @@ static const char *TAG = "main";
 static bool s_log_frames = false;   /* option UI "capture toutes les trames" (namespace cfg) */
 static bool s_mqtt_obey  = true;    /* obeir aux ordres cover MQTT (namespace cfg) ; defaut oui */
 static bool s_debug      = false;   /* switch UI "debug console" : logge chaque capture RX */
+static char s_click[OIC_ID_MAX] = OIC_AUTO;   /* carte Click du mikroBUS (click.h) */
+static bool s_display    = false;   /* ecran du mikroBUS (option, coupee par defaut : voir display.h) */
 static bool s_upd_auto   = true;    /* verification de mise a jour automatique (toutes les 6 h) */
 static bool s_tx_rpt     = false;   /* option UI : bit de repetition comme la telecommande */
 static bool s_tx_rmt     = false;   /* option UI : emission par le RMT (timing materiel) */
@@ -103,6 +108,8 @@ static void load_config(void) {
     uint8_t mo = 1; nvs_get_u8(h, "mqtt_obey", &mo); s_mqtt_obey = mo;   /* absent = oui */
     uint8_t db = 0; nvs_get_u8(h, "debug", &db); s_debug = db;
     uint8_t ua = 1; nvs_get_u8(h, "upd_auto", &ua); s_upd_auto = ua;   /* absent = active */
+    uint8_t dp = 0; nvs_get_u8(h, DISPLAY_NVS_KEY, &dp); s_display = dp;   /* absent = coupe */
+    sz = sizeof(s_click);       nvs_get_str(h, CLICK_NVS_KEY, s_click, &sz);   /* absent = automatique */
     uint8_t rp = 0; nvs_get_u8(h, "tx_rpt", &rp); s_tx_rpt = rp;
     uint8_t rm = 0; nvs_get_u8(h, "tx_rmt", &rm); s_tx_rmt = rm;
     uint8_t rg = 0; if (nvs_get_u8(h, "rx_gain", &rg) == ESP_OK && rg) s_rx_gain = rg;
@@ -228,6 +235,10 @@ static void on_wifi_back(void) {   /* appele depuis la tache d'evenements : on n
 /* ────── App entry ────── */
 
 void app_main(void) {
+    /* LED d'etat : prise des la premiere ligne, eteinte. Avant, seul le materiel parle (sur la
+     * Super, R92 allume le rouge, qui veut dire « aucun logiciel ») : chaque instant de plus le
+     * laisse dire faux. Rien sur une carte qui ne declare pas de LED RGB. */
+    status_led_init();
     log_ring_init();   /* journal de l'interface web : avant le premier message */
     memprobe("boot-debut");
 #if CONFIG_HEAP_TASK_TRACKING
@@ -303,6 +314,11 @@ void app_main(void) {
     if (launcher_wifi_adopt(s_wifi_ssid, s_wifi_pass)) {
         ESP_LOGI(TAG, "reseau repris du launcher ISNO");
     }
+    /* La LED parle des que le reseau est connu, APRES la reprise du launcher : un reseau repris
+     * se montre « connexion en cours », pas « non configure ». Le Wi-Fi demarre plus bas, apres la
+     * radio ; wifi_bridge.c prend ensuite la main sur chaque changement du lien. */
+    status_led_set_wifi(s_wifi_ssid[0] ? STATUS_LINK_CONNECTING : STATUS_LINK_UNCONFIGURED);
+    status_led_start();
     ESP_LOGI(TAG, "device=%s wifi_ssid=%s mqtt=%s",
              s_device_name, s_wifi_ssid, s_mqtt_uri);
 
@@ -362,7 +378,11 @@ void app_main(void) {
             uint32_t lo = 0, hi = 0, carrier = 0;
             cc1101_radio_info(i, NULL, &carrier, NULL, &lo, &hi, NULL, NULL);
             uint32_t khz;
-            if (!radio_profile_resolve(prof, fcustom, lo, hi, &khz)) khz = carrier ? carrier : lo;
+            /* Pas de porteuse reglee par l'utilisateur : celle d'ecoute par defaut du catalogue (Somfy sur
+             * la 433, rx.listen_default), sinon celle que declare la carte. */
+            const uint32_t ld = cc1101_listen_default_khz(i);
+            if (!radio_profile_resolve(prof, fcustom, lo, hi, &khz))
+                khz = (ld && ld >= lo && ld <= hi) ? ld : (carrier ? carrier : lo);
             int rpt_i = rpt, rmt_i = rmt;
             radio_apply(i, &khz, &rxg, &te, &rpt_i, &rmt_i);
         }
@@ -388,6 +408,11 @@ void app_main(void) {
     /* 5. Reseau : Ethernet filaire d'abord (si la carte en declare), sinon Wi-Fi. */
     memprobe("boot-avant-wifi");
     wifi_bridge_init();
+    /* Ecran du mikroBUS, seulement si l'option est activee : sans elle, aucune broche du mikroBUS
+     * n'est touchee. Apres wifi_bridge_init (l'ecran lit les interfaces reseau), avant l'attente du
+     * Wi-Fi : il montre la recherche, puis l'adresse obtenue. */
+    if (s_display) display_set_enabled(true);
+    click_apply(s_click, s_display);
 #if BOARD_HAS_ETHERNET
     wifi_bridge_start_eth();
     /* Laisse le lien physique monter et le DHCP repondre (jusqu'a ~15 s). */
