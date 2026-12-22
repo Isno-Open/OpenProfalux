@@ -5,7 +5,7 @@ import api from './api/index';
 import { whenUnauthorized } from '#isno-ui/lib/http';
 import { toast } from '#isno-ui/toast';
 import type { Device, OtaStatus, Profiles, RadioDetail, RadioSummary, ShutterOrder, Status, TypeEntry } from './api/types';
-import { COMMAND, DEVICE_TYPE, FAILURE, HTTP_UNAUTHORIZED, type Command } from './domain';
+import { COMMAND, DEVICE_TYPE, FAILURE, HTTP_UNAUTHORIZED, isFlagOn, type Command } from './domain';
 import { updateAvailable } from './versions';
 
 const STATUS_PERIOD_MS = 3000;          // comme app.js
@@ -23,6 +23,7 @@ interface AppState {
   loggedIn: boolean;
   offline: boolean;                     // le boitier ne repond plus
   missingRadios: RadioDetail[];         // radios declarees par la carte qui ne repondent pas (module absent ou mal cable)
+  hasMikrobus: boolean;                 // la carte a un mikroBUS : Systeme > Carte Click
   radioBusy: boolean;                   // une emission ou une capture est en cours : la radio est une ressource unique
   sending: { id: string; cmd: Command } | null;   // commande en cours, pour l'animer
   updateAvailable: boolean;             // une version plus recente attend sur GitHub : pastille sur l'onglet OTA
@@ -30,7 +31,7 @@ interface AppState {
 
 export const state = reactive<AppState>({
   ready: false, status: null, statusOkAt: null, profiles: null, isProtected: false, loggedIn: false, offline: false,
-  missingRadios: [],
+  missingRadios: [], hasMikrobus: false,
   radioBusy: false, sending: null, updateAvailable: false,
 });
 
@@ -76,6 +77,7 @@ export async function refresh(): Promise<void> {
     state.offline = false;
     if (!state.profiles) loadProfiles();
     checkRadios();
+    checkMikrobus();
   } catch (e) {
     if (e !== HTTP_UNAUTHORIZED && ++failures >= OFFLINE_AFTER_FAILURES) state.offline = true;
   } finally {
@@ -97,6 +99,18 @@ async function checkRadios(): Promise<void> {
     radiosChecked = true;
   } catch { /* relu a la prochaine relecture du statut */ }
   finally { checkingRadios = false; }
+}
+
+/* La carte a-t-elle un mikroBUS ? Comme les radios : lu une fois, repris tant que la lecture echoue. */
+let mikrobusChecked = false, checkingMikrobus = false;
+async function checkMikrobus(): Promise<void> {
+  if (mikrobusChecked || checkingMikrobus) return;
+  checkingMikrobus = true;
+  try {
+    state.hasMikrobus = isFlagOn((await api.config()).display_available, false);
+    mikrobusChecked = true;
+  } catch { /* relu a la prochaine relecture du statut */ }
+  finally { checkingMikrobus = false; }
 }
 
 export async function checkUpdate(): Promise<OtaStatus | null> {

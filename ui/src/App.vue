@@ -31,7 +31,7 @@ function chooseTheme(t: Theme): void { theme.value = t; html.dataset.theme = t; 
 
 const tab = computed(() => TABS.find(t => t.id === route.tab));
 const sections = computed(() => tab.value?.sections ?? []);
-const visibleSections = computed(() => sections.value.filter(s => !s.hidden));
+const visibleSections = computed(() => sections.value.filter(s => !s.hidden && (s.id !== SECTION.click || state.hasMikrobus)));
 /* Un parcours d'ajout (learn, enrol...) allume le sous-onglet dont il part. */
 const activeSection = computed<SectionId | null>(() => {
   const s = sections.value.find(x => x.id === route.section);

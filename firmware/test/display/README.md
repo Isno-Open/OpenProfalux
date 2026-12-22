@@ -2,7 +2,7 @@
 
 Sur une carte qui a un mikroBUS (la Super), OpenProfalux peut afficher son état sur un écran
 **OLED C Click** de MikroElektronika (SSD1351, 96 x 96, SPI). C'est une **option coupée par défaut**
-(Système > Appareil > « Écran sur le mikroBUS ») : le SSD1351 ne se relit pas en SPI, rien ne dit
+(Système > Carte Click > « OLED C Click (écran) ») : le SSD1351 ne se relit pas en SPI, rien ne dit
 qu'il est branché, et sans l'option aucune broche du mikroBUS n'est touchée.
 
 L'écran a trois vues. Le choix entre elles est fait par `display_pick_screen` (`display_view.c`),

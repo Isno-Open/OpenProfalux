@@ -1,7 +1,7 @@
 // Les contrats echanges avec le firmware (web_ui.c, shutters.c, ota.c...) : un type par reponse ou par corps
 // envoye. Les noms de champs sont ceux du JSON du firmware (des donnees, pas des identifiants : ils restent tels
 // quels). Les fausses donnees (mock*.ts) sont verifiees contre ces memes types.
-import type { Command, Flag, Follow, RxDecoder, SchedAction, TargetKind, TxFieldName } from '../domain';
+import type { ClickState, Command, Flag, Follow, RxDecoder, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
 import type { OkReply } from '#isno-ui/lib/http';
@@ -222,10 +222,16 @@ export type ConfigUpdate = Partial<Omit<Config, ConfigLength | ConfigFlag>>
   mqtt_cert?: string;
   mqtt_key?: string;
   ui_pass?: string;
+  click?: string;
   reboot?: boolean;
 };
 export interface ConfigReply extends OkReply { radio_applied?: number }
 export interface MqttDiscovery { uri?: string }
+
+/* /api/click et /api/click/catalog : la carte du mikroBUS. choice : un CLICK_CHOICE, ou l'id d'une Click. */
+export interface ClickValue { label: string; value: string; unit: string }
+export interface ClickStatus { choice: string; state: ClickState; id?: string; name?: string; values: ClickValue[] }
+export interface ClickCatalog { clicks: { id: string; name: string }[] }
 
 /* Cloud ISNO. */
 export interface CloudStatus { paired: boolean; enabled: boolean; connected: boolean; name: string; device_id: string }

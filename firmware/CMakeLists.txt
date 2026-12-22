@@ -36,7 +36,15 @@ if(EXISTS "${BOARD_DECL}")
   endif()
   list(INSERT SDKCONFIG_DEFAULTS 1 "${BOARD_SDKCONFIG}")
 endif()
+# Les cartes Click du mikroBUS : composant d'OpenIsnoClick (sous-module), a qui on dit nos entites et la carte.
+if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/../click/openisnoclick/CMakeLists.txt")
+  message(FATAL_ERROR "sous-module click/ absent : git submodule update --init")
+endif()
+set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../click/openisnoclick")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+get_filename_component(OIC_BOARD_ABS "${BOARD_DECL}" ABSOLUTE)
+idf_build_set_property(OIC_ENTITIES "${CMAKE_CURRENT_LIST_DIR}/../entities.yaml")
+idf_build_set_property(OIC_BOARD "${OIC_BOARD_ABS}")
 # Versions des composants du registre (mdns, mqtt, cjson, lan87xx) figees dans un fichier
 # COMMIS par puce : deux builds du meme commit embarquent les memes composants. Un seul
 # fichier ne suffit pas : lan87xx n'existe que pour esp32, et chaque changement de puce le
