@@ -184,17 +184,54 @@ int main(void) {
     v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_LONE_HOLD_US, out, &out_rssi);
     check(v == RXA_NONE, "T8d telecommande inconnue : trame isolee jamais livree");
 
-    /* T8e : une autre telecommande parle : la trame en attente est restee seule, livree tout de
-     * suite ; la nouvelle attend son tour. */
+    /* T8e : une autre telecommande parle : chacune a son attente, qui court jusqu'a son echeance
+     * (revue Codex de la PR #196) ; les deux sont livrees, une par appel. */
     char other[67]; strcpy(other, flip(40));
     rx_confirm_reset(&c); rx_lone_reset(&lone);
     rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
-    out[0] = 0;
     v = rx_accept(&c, &lone, other, 66, -80, true, 100000, out, &out_rssi);
-    check(v == RXA_LONE && strcmp(out, BASE "00") == 0, "T8e autre telecommande : la 1re est livree");
+    check(v == RXA_NONE, "T8e autre telecommande : la 1re n'est pas livree avant son echeance");
+    out[0] = 0;
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, BASE "00") == 0 && out_rssi == -90, "T8e la 1re, restee seule, livree a son echeance");
     out[0] = 0;
     v = rx_accept(&c, &lone, NULL, -1, 0, false, 100000 + RXC_LONE_HOLD_US, out, &out_rssi);
     check(v == RXA_LONE && strcmp(out, other) == 0 && out_rssi == -80, "T8e puis la 2e, restee seule a son tour");
+    /* Deux attentes echues ensemble : une par appel, aucune perdue. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
+    rx_accept(&c, &lone, other, 66, -80, true, 100000, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 1000000, out, &out_rssi);
+    rx_accept_t v2 = rx_accept(&c, &lone, NULL, -1, 0, false, 1000001, out, &out_rssi);
+    rx_accept_t v3 = rx_accept(&c, &lone, NULL, -1, 0, false, 1000002, out, &out_rssi);
+    check(v == RXA_LONE && v2 == RXA_LONE && v3 == RXA_NONE, "T8e deux attentes echues ensemble : livrees l'une apres l'autre");
+
+    /* T8l : murale A recue avec un bit de code tournant faux, puis B, puis la bonne repetition de A :
+     * la copie abimee de A n'est jamais livree (revue Codex de la PR #196). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    char a_hurt[67]; strcpy(a_hurt, flip(9));
+    rx_accept(&c, &lone, a_hurt, 66, -90, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, other, 66, -80, true, 150000, out, &out_rssi);
+    check(v == RXA_NONE, "T8l B parle : A abimee n'est pas livree pour autant");
+    v = rx_accept(&c, &lone, BASE "00", 66, -90, true, 250000, out, &out_rssi);
+    check(v == RXA_NONE, "T8l bonne repetition de A : rien de livre tout de suite");
+    bool a_hurt_out = false;
+    for (int64_t t = 300000; t <= 300000 + 3 * RXC_LONE_HOLD_US; t += 100000) {
+        out[0] = 0;
+        if (rx_accept(&c, &lone, NULL, -1, 0, false, t, out, &out_rssi) == RXA_LONE && strcmp(out, a_hurt) == 0) a_hurt_out = true;
+    }
+    check(!a_hurt_out, "T8l la copie abimee de A n'est jamais livree");
+
+    /* T8m : la carte emet (un STOP depuis HA) pendant qu'un appui attend : l'appui, plus ancien que
+     * l'ordre, est abandonne (revue Codex de la PR #196). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
+    rx_lone_drop_held(&lone);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8m appui anterieur a un ordre de la carte : jamais livre");
+    rx_accept(&c, &lone, next_hop(), 66, -90, true, 2 * RXC_LONE_HOLD_US, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 3 * RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, next_hop()) == 0, "T8m un appui suivant, apres l'ordre, est livre");
 
     /* T8f : trame isolee incomplete ou a deux boutons : jamais livree. */
     rx_confirm_reset(&c); rx_lone_reset(&lone);

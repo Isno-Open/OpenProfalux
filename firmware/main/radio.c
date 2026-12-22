@@ -36,6 +36,7 @@ static volatile bool     s_listen  = false;  /* interrupteur maitre (case UI "ca
 /* Radio de la derniere emission : l'ecran du mikroBUS dit sur quelle bande elle est passee. Ecrite
  * sous s_mtx, lue sans verrou (un int). s_rx_radio et radio_last_rx_radio : plus haut. */
 static volatile int      s_tx_radio = 0;
+static volatile uint32_t s_take_gen = 0;   /* +1 a chaque radio_take : la carte a pris la main (TX...) */
 
 int radio_last_tx_radio(void) { return s_tx_radio; }
 
@@ -46,6 +47,7 @@ int radio_last_tx_radio(void) { return s_tx_radio; }
 static void radio_take(void) {
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     cc1101_rx_listen_stop();
+    s_take_gen++;   /* rx_task abandonne ses trames isolees en attente, plus anciennes (revue PR #196) */
 }
 
 /* Lecture LSB-first d'un champ de la trame (ordre du fil). */
@@ -430,6 +432,7 @@ static void rx_task(void *arg) {
     static rx_lone_t lone[CC1101_COUNT];   /* trame isolee KeeLoq en attente, par radio (issue #195) */
     char lone_bits[RXC_FULL_BITS + 1];
     for (int r = 0; r < CC1101_COUNT; r++) rx_lone_reset(&lone[r]);
+    uint32_t seen_gen = s_take_gen;
     while (s_run) {
         if (!s_listen || s_paused) {   /* veille tant que capture OFF ou TX en cours */
             /* Ecoute coupee depuis l'interface : la puce ne reste pas en RX pour rien. En pause, celui
@@ -446,6 +449,12 @@ static void rx_task(void *arg) {
         int8_t rssi = frame ? cc1101_get_rssi_radio(radio) : 0;
         xSemaphoreGive(s_mtx);
         if (frame) bits[n] = 0;
+        /* La carte a pris la main depuis (un ordre, un STOP depuis HA...) : un appui en attente est
+         * plus ancien que cet ordre, le livrer relancerait le suivi a tort. Abandonne. */
+        if (s_take_gen != seen_gen) {
+            seen_gen = s_take_gen;
+            for (int r = 0; r < CC1101_COUNT; r++) rx_lone_drop_held(&lone[r]);
+        }
         bool delivered = false;
         /* KeeLoq : la decision de chaque radio (rx_accept, rx_confirm.h). Confirmee = identique a la
          * precedente de la meme radio : la 1re trame d'un appui attend la 2e, les suivantes de la rafale

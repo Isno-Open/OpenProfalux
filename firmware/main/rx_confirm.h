@@ -68,6 +68,10 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
  *  - elle est complete (66 bits), d'une telecommande deja enregistree et non ignoree (`known`),
  *    et porte un bouton simple (un seul bit parmi 60..63) : rx_confirm_single ;
  *  - elle RESTE seule : aucune autre trame de la meme telecommande pendant RXC_LONE_HOLD_US.
+ *    Une autre telecommande qui parle ne prouve rien : chaque telecommande a sa propre attente
+ *    (RXC_LONE_REMOTES a la fois), qui court jusqu'a l'echeance (revue Codex de la PR #196) ;
+ *  - la carte n'a rien emis depuis : un ordre de la carte (STOP depuis HA, par exemple) est plus
+ *    recent que l'appui en attente, qui est abandonne (rx_lone_drop_held, revue Codex de la PR #196).
  *
  * Une telecommande qui repete (Profalux) garde la garantie de #39 : sa 2e trame arrive ~125 ms
  * apres la 1re, bien avant RXC_LONE_HOLD_US. Identique, la paire confirme et la trame en attente
@@ -91,13 +95,21 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
 #define RXC_LONE_HOLD_US   300000
 /* Copie abimee d'une rafale : au plus 4 bits du code tournant differents (vu : 2 sur le terrain). */
 #define RXC_COPY_MAX_FLIPS 4
+/* Telecommandes suivies a la fois (attente et rafale), par radio. Au-dela, la plus ancienne
+ * sans trame en attente cede sa place. */
+#define RXC_LONE_REMOTES   4
 
 typedef struct {
+    char    serial[28 + 1];            /* bits 32..59 de la telecommande ("" = place libre) */
     char    bits[RXC_FULL_BITS + 1];   /* trame isolee en attente ("" = aucune) */
     int64_t since_us;                  /* sa reception */
     int8_t  rssi;                      /* son RSSI, livre avec elle */
-    char    burst[RXC_CMP_BITS + 1];   /* derniere trame confirmee : sa rafale ("" = aucune) */
+    char    burst[RXC_CMP_BITS + 1];   /* derniere trame de sa rafale ("" = aucune) */
     int64_t burst_us;                  /* derniere trame vue de cette rafale */
+} rx_remote_t;
+
+typedef struct {
+    rx_remote_t remote[RXC_LONE_REMOTES];
 } rx_lone_t;
 
 typedef enum {
@@ -107,6 +119,8 @@ typedef enum {
 } rx_accept_t;
 
 void rx_lone_reset(rx_lone_t *l);
+/* La carte va emettre : les trames en attente, plus anciennes que son ordre, sont abandonnees. */
+void rx_lone_drop_held(rx_lone_t *l);
 
 /* Regle de la trame isolee : 66 bits, telecommande connue, un seul bit de bouton. */
 bool rx_confirm_single(const char *bits, int n, bool known_serial);
@@ -115,6 +129,7 @@ bool rx_confirm_single(const char *bits, int n, bool known_serial);
  * ou n < 64 : aucune trame). `known` dit si la telecommande de cette trame est connue (ignore
  * sans trame). Rend RXA_CONFIRMED : livrer la trame presentee ; RXA_LONE : livrer lone_out
  * (RXC_FULL_BITS + 1 octets) et *lone_rssi. Une trame en attente plus vieille que
- * RXC_WINDOW_MAX_US (ecoute en pause) est oubliee, jamais livree en retard. */
+ * RXC_WINDOW_MAX_US (ecoute en pause) est oubliee, jamais livree en retard. Une seule livraison
+ * par appel : si deux attentes echoient ensemble, la seconde part a l'appel suivant. */
 rx_accept_t rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_t rssi,
                       bool known, int64_t now_us, char *lone_out, int8_t *lone_rssi);

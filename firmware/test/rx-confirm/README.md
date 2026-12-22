@@ -47,13 +47,15 @@ puis passe `check_wiring.py`. Il rend 0 si tout passe, 1 sinon.
 | T8b | Télécommande qui répète | La paire confirme ; aucune livraison isolée en plus |
 | T8c | 1re trame abîmée, puis les bonnes | L'abîmée n'est jamais livrée ; les bonnes confirment |
 | T8d | Télécommande inconnue | Jamais livrée seule (#39 entière) |
-| T8e | Une autre télécommande parle | La trame en attente est livrée tout de suite, la nouvelle attend son tour |
+| T8e | Une autre télécommande parle | Chacune a son attente : la 1re est livrée à son échéance, pas avant, puis la 2e ; deux attentes échues ensemble partent l'une après l'autre |
 | T8f | 64 bits, ou deux bits de bouton | Jamais livrée seule |
 | T8g | Écoute en pause plus de 4 s | La trame en attente est oubliée, jamais livrée en retard |
 | T8h | Paire confirmée puis 3e copie abîmée, puis un appui après une pause | La copie n'est jamais livrée, l'appui suivant l'est |
 | T8i | Deux trames seulement, la 2e abîmée (code tournant) | Aucune des deux n'est livrée (revue Codex de la PR #196) |
 | T8j | Échéance passée pendant la fenêtre d'écoute, puis un autre appui de la même murale | Le 1er appui est livré avant le 2e, puis le 2e ; avant l'échéance rien n'est livré ; une répétition identique tardive confirme une seule fois |
 | T8k | Réception clairsemée : paire, puis copie abîmée à 625 ms, puis un vrai appui à 1,5 s | La copie (2 bits du code tournant) n'est jamais livrée, l'appui l'est ; 5 bits différents comptent comme un appui |
+| T8l | Murale A abîmée, puis B, puis la bonne répétition de A | La copie abîmée de A n'est jamais livrée (revue Codex de la PR #196) |
+| T8m | La carte émet (STOP depuis HA) pendant qu'un appui attend | L'appui, plus ancien que l'ordre, est abandonné ; un appui suivant est livré |
 
 ## Câblage
 
@@ -64,12 +66,13 @@ puis passe `check_wiring.py`. Il rend 0 si tout passe, 1 sinon.
 - `rx_task` demande au rappel `s_known` si la télécommande de la trame est connue, et passe la réponse à `rx_accept` ;
 - `radio_set_known_serial` range ce rappel ;
 - `shutters_init` l'enregistre avant `radio_start` ;
-- `known_remote_serial` exige une télécommande enregistrée et non ignorée.
+- `known_remote_serial` exige une télécommande enregistrée et non ignorée ;
+- `radio_take` compte chaque prise de la radio, et `rx_task` abandonne alors les trames en attente de toutes ses radios (`rx_lone_drop_held`), avant `rx_accept`.
 
-`mutations.sh` injecte 20 défauts, chacun dans une copie : chaque appel retiré
+`mutations.sh` injecte 25 défauts, chacun dans une copie : chaque appel retiré
 (`rx_accept`, la livraison isolée, la radio retenue, la question « connue », le
 rangement du rappel, son enregistrement, le filtre des télécommandes ignorées),
 et des défauts de la décision (plusieurs bits de bouton, télécommande inconnue,
 trame abîmée livrée, livraison sans attente, livraison en retard, livraison
 double, copie abîmée après une paire, deux trames différentes, appui échu
-effacé par le suivant, copie abîmée tardive, seuil de copie).
+effacé par le suivant, copie abîmée tardive, seuil de copie, attente libérée par une autre télécommande, attente jamais livrée sans trame, trame en attente gardée après un ordre de la carte).

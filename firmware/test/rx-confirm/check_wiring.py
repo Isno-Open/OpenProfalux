@@ -12,7 +12,9 @@ Ce controle lit leurs sources, commentaires retires, et exige :
      32..59) et passe sa reponse a rx_accept ;
   W4 radio_set_known_serial range le rappel dans s_known ;
   W5 shutters_init enregistre known_remote_serial avant radio_start ;
-  W6 known_remote_serial exige une telecommande enregistree et non ignoree.
+  W6 known_remote_serial exige une telecommande enregistree et non ignoree ;
+  W7 radio_take compte chaque prise de la radio (s_take_gen) et rx_task, a chaque changement,
+     abandonne les trames en attente de toutes ses radios (rx_lone_drop_held) avant rx_accept.
 Rend 1 au premier ecart.
 """
 import os
@@ -95,5 +97,13 @@ check(0 <= reg < start, "W5 shutters_init enregistre known_remote_serial avant r
 kr = body(shutters, "static bool known_remote_serial(uint32_t serial)")
 check(re.search(r"!\s*ignored\(shex\)\s*&&\s*shutters_heard_serial_used\(serial\)", kr) is not None,
       "W6 known_remote_serial : telecommande enregistree et non ignoree")
+
+# W7
+take = body(radio, "static void radio_take(void)")
+drop = re.search(r"if\s*\(\s*s_take_gen\s*!=\s*seen_gen\s*\)\s*\{\s*seen_gen\s*=\s*s_take_gen\s*;\s*"
+                 r"for\s*\(\s*int\s+r\s*=\s*0\s*;\s*r\s*<\s*CC1101_COUNT\s*;\s*r\+\+\s*\)\s*rx_lone_drop_held\(&lone\[r\]\)\s*;", task)
+check(re.search(r"s_take_gen\s*\+\+", take) is not None and drop is not None
+      and drop.start() < task.find("rx_accept(") and "seen_gen = s_take_gen;" in task[:drop.start()],
+      "W7 une prise de la radio abandonne les trames en attente, avant rx_accept")
 
 sys.exit(1 if fails else 0)
