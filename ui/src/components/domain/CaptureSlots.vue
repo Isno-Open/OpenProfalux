@@ -6,6 +6,7 @@ import OpButton from '#isno-ui/components/OpButton.vue';
 import OpSelect, { type SelectOption } from '#isno-ui/components/OpSelect.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
 import { BUTTON, COMMAND, isCommand, type Command } from '../../domain';
+import { t } from '../../i18n/index';
 
 export interface CaptureAction { cmd: Command; label: string }
 const props = withDefaults(defineProps<{
@@ -18,7 +19,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ capture: [cmd: Command]; move: [from: Command, to: Command] }>();
 const SYMBOL: Partial<Record<Command, string>> = { [COMMAND.up]: '▲', [COMMAND.stop]: '■', [COMMAND.down]: '▼' };
 const moveTargets = (cmd: Command): SelectOption[] =>
-  [{ value: '', label: 'Déplacer vers…' }, ...props.actions.filter(x => x.cmd !== cmd).map(x => ({ value: x.cmd, label: `→ ${x.label}` }))];
+  [{ value: '', label: t('Déplacer vers…') }, ...props.actions.filter(x => x.cmd !== cmd).map(x => ({ value: x.cmd, label: `→ ${x.label}` }))];
 /* Pas de deplacement pendant une capture : la trame attendue irait sur la commande deplacee, et l'autre serait perdue. */
 function onMove(from: Command, value: string | number): void {
   if (!props.disabled && typeof value === 'string' && isCommand(value)) emit('move', from, value);
@@ -31,16 +32,16 @@ function onMove(from: Command, value: string | number): void {
       <span class="sym" aria-hidden="true">{{ SYMBOL[a.cmd] || '●' }}</span>
       <div class="text">
         <b>{{ a.label }}</b>
-        <span v-if="busy === a.cmd" class="state">Appuie maintenant sur « {{ a.label }} » de ta télécommande, à moins d'un mètre…</span>
-        <span v-else-if="learned[a.cmd]" class="state ok">✓ {{ replay ? 'captée' : 'apprise' }}<template v-if="learned[a.cmd] !== true"> · <code>{{ learned[a.cmd] }}</code></template></span>
-        <span v-else class="state">à capturer</span>
-        <OpProgress v-if="busy === a.cmd" label="Capture en cours" />
+        <span v-if="busy === a.cmd" class="state">{{ t('Appuie maintenant sur « {0} » de ta télécommande, à moins d\'un mètre…', a.label) }}</span>
+        <span v-else-if="learned[a.cmd]" class="state ok">✓ {{ replay ? t('captée') : t('apprise') }}<template v-if="learned[a.cmd] !== true"> · <code>{{ learned[a.cmd] }}</code></template></span>
+        <span v-else class="state">{{ t('à capturer') }}</span>
+        <OpProgress v-if="busy === a.cmd" :label="t('Capture en cours')" />
       </div>
       <div class="actions">
         <OpSelect v-if="!replay && learned[a.cmd] && actions.length > 1" :model-value="''" :options="moveTargets(a.cmd)" class="move"
-                  :disabled="disabled" :aria-label="`Déplacer la trame de ${a.label}`" @update:model-value="value => onMove(a.cmd, value)" />
+                  :disabled="disabled" :aria-label="t('Déplacer la trame de {0}', a.label)" @update:model-value="value => onMove(a.cmd, value)" />
         <OpButton :variant="learned[a.cmd] ? BUTTON.normal : BUTTON.primary" small :disabled="disabled" @click="emit('capture', a.cmd)">
-          {{ learned[a.cmd] ? 'Recapturer' : 'Capturer' }}</OpButton>
+          {{ learned[a.cmd] ? t('Recapturer') : t('Capturer') }}</OpButton>
       </div>
     </div>
   </div>

@@ -30,5 +30,9 @@
   "include": [
     "src/**/*.ts",
     "src/**/*.vue"
+  ],
+  "exclude": [
+    "src/i18n/*.test.ts",
+    "src/i18n/*.testkit.ts"
   ]
 }

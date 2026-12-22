@@ -18,15 +18,22 @@ import OpSwitch from '#isno-ui/components/OpSwitch.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpChip from '#isno-ui/components/OpChip.vue';
+import { firmwareText, locale, t } from '../i18n/index';
 
-const DAY_LETTERS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
-const DAY_NAMES = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
-const ACTION_CHOICES: { value: SchedAction; label: string }[] = [
-  { value: SCHED_ACTION.up, label: 'Ouvrir' },
-  { value: SCHED_ACTION.down, label: 'Fermer' },
-  { value: SCHED_ACTION.stop, label: 'Stop' },
-  { value: SCHED_ACTION.position, label: 'Position' },
-];
+/* Les jours, du lundi au dimanche, dans la langue choisie : « L » et « lundi ». Le 1er janvier 2024 est un lundi. */
+const MONDAY = Date.UTC(2024, 0, 1), DAY_MS = 86400000;
+const dayNames = (weekday: 'narrow' | 'long'): string[] => {
+  const format = new Intl.DateTimeFormat(locale(), { weekday, timeZone: 'UTC' });
+  return [0, 1, 2, 3, 4, 5, 6].map(d => format.format(MONDAY + d * DAY_MS));
+};
+const dayLetters = computed(() => dayNames('narrow'));
+const dayTitles = computed(() => dayNames('long'));
+const actionChoices = computed<{ value: SchedAction; label: string }[]>(() => [
+  { value: SCHED_ACTION.up, label: t('Ouvrir') },
+  { value: SCHED_ACTION.down, label: t('Fermer') },
+  { value: SCHED_ACTION.stop, label: t('Stop') },
+  { value: SCHED_ACTION.position, label: t('Position') },
+]);
 /* Une position par defaut, pour un nouveau programme (utilisee seulement si on choisit Position). */
 const DEFAULT_POSITION = 50;
 /* Relecture de l'etat des horaires : l'heure du boitier, le prochain declenchement et « fait » avancent seuls. */
@@ -65,9 +72,9 @@ const byId = computed(() => new Map(devices.value.map(d => [d.id, d])));
 const targetKind = (id: string): TargetKind => targetKindOf(i => byId.value.get(i), id);
 const PROGRAMMABLE: readonly TargetKind[] = [TARGET_KIND.shutter, TARGET_KIND.central, TARGET_KIND.zone];
 const groups = computed(() => [
-  { label: 'Volets', kind: TARGET_KIND.shutter },
-  { label: 'Centrales', kind: TARGET_KIND.central },
-  { label: 'Zones', kind: TARGET_KIND.zone },
+  { label: t('Volets'), kind: TARGET_KIND.shutter },
+  { label: t('Centrales'), kind: TARGET_KIND.central },
+  { label: t('Zones'), kind: TARGET_KIND.zone },
 ].map(g => ({ label: g.label, ids: devices.value.filter(d => targetKind(d.id) === g.kind).map(d => d.id) }))
   .filter(g => g.ids.length));
 const isValidTarget = (id: string): boolean => PROGRAMMABLE.includes(targetKind(id));
@@ -92,7 +99,7 @@ async function read(withDraft: boolean): Promise<void> {
   const d = await api.schedules().catch(() => null);
   if (ticket < applied) return;
   if (!d) {
-    if (!loaded.value) refusal.value = 'Lecture des horaires impossible : le boîtier répond-il ?';
+    if (!loaded.value) refusal.value = t('Lecture des horaires impossible : le boîtier répond-il ?');
     else stale.value = true;
     return;
   }
@@ -117,13 +124,15 @@ onUnmounted(() => clearInterval(refreshTimer));
 
 const header = computed<{ tone: Tone; text: string }>(() => {
   const d = info.value;
-  if (!d) return { tone: TONE.neutral, text: 'Lecture des horaires…' };
-  if (!d.synchro) return { tone: TONE.danger, text: 'Heure inconnue : rien ne s\'exécute tant que le boîtier n\'a pas pris l\'heure sur Internet.' };
+  if (!d) return { tone: TONE.neutral, text: t('Lecture des horaires…') };
+  if (!d.synchro) return { tone: TONE.danger, text: t('Heure inconnue : rien ne s\'exécute tant que le boîtier n\'a pas pris l\'heure sur Internet.') };
   const next = d.prochain;
-  const when = next ? (next.dans_jours === 0 ? 'aujourd\'hui' : next.dans_jours === 1 ? 'demain' : next.jour) : '';
-  const text = `Heure du boîtier : ${d.maintenant}` + (next ? ` · prochain : programme ${next.programme}, ${when} à ${next.heure}` : ' · aucun programme à venir');
+  const when = next ? (next.dans_jours === 0 ? t('aujourd\'hui') : next.dans_jours === 1 ? t('demain') : firmwareText(next.jour)) : '';
+  /* « jeu. 14:32 » : le jour abrege vient du firmware. */
+  const clock = (d.maintenant ?? '').split(' ').map(word => firmwareText(word)).join(' ');
+  const text = [t('Heure du boîtier : {0}', clock), next ? t('prochain : programme {0}, {1} à {2}', next.programme, when, next.heure) : t('aucun programme à venir')].join(' · ');
   /* Relecture ratee : l'heure et le prochain declenchement datent de la derniere lecture reussie, on le dit. */
-  return stale.value ? { tone: TONE.warning, text: `${text} · boîtier injoignable, état peut-être dépassé` } : { tone: TONE.ok, text };
+  return stale.value ? { tone: TONE.warning, text: t('{0} · boîtier injoignable, état peut-être dépassé', text) } : { tone: TONE.ok, text };
 });
 
 /* L'etat du jour d'un programme du brouillon : ce que le boitier fait aujourd'hui avec la liste enregistree, relu
@@ -143,17 +152,17 @@ function programHint(p: SchedProgram, i: number): Hint | null {
   const kind = targetKind(p.cible);
   const isPosition = p.action === SCHED_ACTION.position;
   const today = todayOf(i);
-  const todayText = today?.aujourdhui ? `Aujourd'hui à ${today.aujourdhui}${today.fait ? ' · fait' : ''}` : '';
+  const todayText = !today?.aujourdhui ? '' : today.fait ? t('Aujourd\'hui à {0} · fait', today.aujourdhui) : t('Aujourd\'hui à {0}', today.aujourdhui);
   if (!statusKnown.value) return todayText ? { alert: false, text: todayText } : null;   // cibles pas encore connues
-  if (kind === TARGET_KIND.none) return { alert: true, text: 'Cible introuvable (volet renommé ou supprimé ?) : choisis-en une autre.' };
-  if (kind === TARGET_KIND.notShutter) return { alert: true, text: 'Un portail ne se programme pas : choisis un volet, une centrale ou une zone.' };
-  if (kind === TARGET_KIND.centralMixed) return { alert: true, text: 'Cette centrale contient un portail : elle ne se programme pas.' };
-  if (kind === TARGET_KIND.zoneMixed) return { alert: true, text: 'Cette zone fait suivre un portail : elle ne se programme pas.' };
-  if (isPosition && kind === TARGET_KIND.central) return { alert: true, text: 'Position impossible vers une centrale.' };
-  if (isPosition && kind === TARGET_KIND.zone) return { alert: true, text: 'Position impossible vers une zone.' };
+  if (kind === TARGET_KIND.none) return { alert: true, text: t('Cible introuvable (volet renommé ou supprimé ?) : choisis-en une autre.') };
+  if (kind === TARGET_KIND.notShutter) return { alert: true, text: t('Un portail ne se programme pas : choisis un volet, une centrale ou une zone.') };
+  if (kind === TARGET_KIND.centralMixed) return { alert: true, text: t('Cette centrale contient un portail : elle ne se programme pas.') };
+  if (kind === TARGET_KIND.zoneMixed) return { alert: true, text: t('Cette zone fait suivre un portail : elle ne se programme pas.') };
+  if (isPosition && kind === TARGET_KIND.central) return { alert: true, text: t('Position impossible vers une centrale.') };
+  if (isPosition && kind === TARGET_KIND.zone) return { alert: true, text: t('Position impossible vers une zone.') };
   const parts: string[] = [];
   if (todayText) parts.push(todayText);
-  if (isPosition && !isCalibrated(p.cible)) parts.push('position approximative : volet non calibré');
+  if (isPosition && !isCalibrated(p.cible)) parts.push(t('position approximative : volet non calibré'));
   return parts.length ? { alert: false, text: parts.join(' · ') } : null;
 }
 const hints = computed(() => programs.value.map((p, i) => programHint(p, i)));
@@ -161,7 +170,7 @@ const hints = computed(() => programs.value.map((p, i) => programHint(p, i)));
 function toggleDay(p: SchedProgram, bit: number): void { p.jours ^= 1 << bit; }
 function addProgram(): void {
   const max = limits.value.programs;
-  if (programs.value.length >= max) { toast(`${max} programmes au plus`); return; }
+  if (programs.value.length >= max) { toast(t('{0} programmes au plus', max)); return; }
   const first = groups.value[0];
   /* « heure variable » cochee d'office seulement si la simulation est active. */
   programs.value.push({
@@ -172,17 +181,17 @@ function addProgram(): void {
 /* Une valeur hors bornes (isIntIn, comme sched_int_in) est signalee, avec le texte du boitier, et rien ne part. */
 function inputProblem(): string {
   const l = limits.value;
-  if (!isIntIn(jitter.value, l.jitterMin, l.jitterMax)) return `écart de présence absent ou hors de ${l.jitterMin} à ${l.jitterMax} min`;
+  if (!isIntIn(jitter.value, l.jitterMin, l.jitterMax)) return t('écart de présence absent ou hors de {0} à {1} min', l.jitterMin, l.jitterMax);
   for (const [i, p] of programs.value.entries()) {
-    if (p.action === SCHED_ACTION.position && !isIntIn(p.position, 0, l.positionMax)) return `programme ${i + 1} : position hors de 0 à ${l.positionMax} %`;
+    if (p.action === SCHED_ACTION.position && !isIntIn(p.position, 0, l.positionMax)) return t('programme {0} : position hors de 0 à {1} %', i + 1, l.positionMax);
   }
   return '';
 }
 async function save(): Promise<void> {
   refusal.value = '';
   const problem = inputProblem();
-  if (problem) { refusal.value = `À corriger : ${problem}`; return; }
-  if (draftGeneration.value === null) { refusal.value = 'Horaires du boîtier pas encore lus : rien à enregistrer.'; return; }
+  if (problem) { refusal.value = t('À corriger : {0}', problem); return; }
+  if (draftGeneration.value === null) { refusal.value = t('Horaires du boîtier pas encore lus : rien à enregistrer.'); return; }
   const body: SchedUpdate = {
     generation: draftGeneration.value,
     presence: presence.value,
@@ -196,65 +205,64 @@ async function save(): Promise<void> {
   /* Le formulaire est grise pendant l'envoi et la relecture qui suit : une saisie faite entre-temps serait effacee
      par cette relecture. */
   sending.value = true;
-  try { await api.saveSchedules(body); toast('Programmations enregistrées'); await load(); }
-  catch (e) { refusal.value = `Refusé : ${e}`; }
+  try { await api.saveSchedules(body); toast(t('Programmations enregistrées')); await load(); }
+  catch (e) { refusal.value = t('Refusé : {0}', firmwareText(String(e))); }
   finally { sending.value = false; }
 }
 </script>
 
 <template>
-  <OpCard title="Programmations" sub="Le boîtier ouvre et ferme tout seul, même sans Home Assistant (ou quand il est en panne).">
+  <OpCard :title="t('Programmations')" :sub="t('Le boîtier ouvre et ferme tout seul, même sans Home Assistant (ou quand il est en panne).')">
     <fieldset class="stack" :disabled="sending || !loaded">
       <OpStatline :tone="header.tone"><b>{{ header.text }}</b></OpStatline>
 
       <div class="option">
-        <OpSwitch v-model="presence">Simulation de présence</OpSwitch>
-        <p class="hint">Quand tu pars : l'heure des programmes à « heure variable » change chaque jour au hasard dans l'écart choisi.
-          Les autres gardent leur heure exacte.</p>
+        <OpSwitch v-model="presence">{{ t('Simulation de présence') }}</OpSwitch>
+        <p class="hint">{{ t('Quand tu pars : l\'heure des programmes à « heure variable » change chaque jour au hasard dans l\'écart choisi. Les autres gardent leur heure exacte.') }}</p>
       </div>
-      <OpField :label="`Écart de la simulation, en minutes avant ou après l'heure (${limits.jitterMin} à ${limits.jitterMax})`" control="sched-jitter">
+      <OpField :label="t('Écart de la simulation, en minutes avant ou après l\'heure ({0} à {1})', limits.jitterMin, limits.jitterMax)" control="sched-jitter">
         <input id="sched-jitter" v-model.number="jitter" class="op-input narrow" type="number" :min="limits.jitterMin" :max="limits.jitterMax">
       </OpField>
 
-      <h3 class="section-title">Programmes <span class="count">{{ programs.length }} / {{ limits.programs }}</span></h3>
-      <p v-if="loaded && !programs.length" class="hint">Aucun programme pour l'instant.</p>
+      <h3 class="section-title">{{ t('Programmes') }} <span class="count">{{ programs.length }} / {{ limits.programs }}</span></h3>
+      <p v-if="loaded && !programs.length" class="hint">{{ t('Aucun programme pour l\'instant.') }}</p>
       <div v-for="(p, i) in programs" :key="i" class="program" :class="{ off: !p.actif }">
         <div class="line">
           <span class="num" aria-hidden="true">{{ i + 1 }}</span>
-          <OpSwitch v-model="p.actif" :title="p.actif ? 'Programme actif' : 'Programme en pause'"><span class="sr-only">Programme {{ i + 1 }} actif</span></OpSwitch>
-          <input v-model="p.heure" type="time" class="op-input time" :aria-label="`Heure du programme ${i + 1}`">
-          <span class="days" role="group" :aria-label="`Jours du programme ${i + 1}`">
-            <OpChip v-for="(letter, bit) in DAY_LETTERS" :key="bit" :on="!!((p.jours >> bit) & 1)" :title="DAY_NAMES[bit]" :aria-label="DAY_NAMES[bit]" @click="toggleDay(p, bit)">{{ letter }}</OpChip>
+          <OpSwitch v-model="p.actif" :title="p.actif ? t('Programme actif') : t('Programme en pause')"><span class="sr-only">{{ t('Programme {0} actif', i + 1) }}</span></OpSwitch>
+          <input v-model="p.heure" type="time" class="op-input time" :aria-label="t('Heure du programme {0}', i + 1)">
+          <span class="days" role="group" :aria-label="t('Jours du programme {0}', i + 1)">
+            <OpChip v-for="(letter, bit) in dayLetters" :key="bit" :on="!!((p.jours >> bit) & 1)" :title="dayTitles[bit]" :aria-label="dayTitles[bit]" @click="toggleDay(p, bit)">{{ letter }}</OpChip>
           </span>
-          <OpButton small :variant="BUTTON.ghost" class="remove" :title="`Supprimer le programme ${i + 1}`" @click="programs.splice(i, 1)">Supprimer</OpButton>
+          <OpButton small :variant="BUTTON.ghost" class="remove" :title="t('Supprimer le programme {0}', i + 1)" @click="programs.splice(i, 1)">{{ t('Supprimer') }}</OpButton>
         </div>
         <div class="line">
-          <select v-model="p.cible" class="op-input op-select target" :aria-label="`Cible du programme ${i + 1}`">
-            <option v-if="!statusKnown || !isValidTarget(p.cible)" :value="p.cible">{{ statusKnown ? '⚠️ ' : '' }}{{ p.cible || '(aucune)' }}</option>
+          <select v-model="p.cible" class="op-input op-select target" :aria-label="t('Cible du programme {0}', i + 1)">
+            <option v-if="!statusKnown || !isValidTarget(p.cible)" :value="p.cible">{{ statusKnown ? '⚠️ ' : '' }}{{ p.cible || t('(aucune)') }}</option>
             <optgroup v-for="g in groups" :key="g.label" :label="g.label">
               <option v-for="id in g.ids" :key="id" :value="id">{{ id }}</option>
             </optgroup>
           </select>
-          <select v-model="p.action" class="op-input op-select action" :aria-label="`Action du programme ${i + 1}`">
-            <option v-for="a in ACTION_CHOICES" :key="a.value" :value="a.value">{{ a.label }}</option>
+          <select v-model="p.action" class="op-input op-select action" :aria-label="t('Action du programme {0}', i + 1)">
+            <option v-for="a in actionChoices" :key="a.value" :value="a.value">{{ a.label }}</option>
           </select>
           <label v-if="p.action === SCHED_ACTION.position" class="position">
-            <input v-model.number="p.position" type="number" min="0" :max="limits.positionMax" class="op-input narrow" :aria-label="`Position du programme ${i + 1}, en % de fermeture`"> % fermé
+            <input v-model.number="p.position" type="number" min="0" :max="limits.positionMax" class="op-input narrow" :aria-label="t('Position du programme {0}, en % de fermeture', i + 1)"> {{ t('% fermé') }}
           </label>
-          <label class="vary" :class="{ dimmed: !presence }" :title="presence ? 'Chaque jour, l\'heure change au hasard dans l\'écart choisi' : 'Active d\'abord la simulation de présence'">
-            <input v-model="p.varier" type="checkbox" :disabled="!presence"> heure variable en simulation de présence
+          <label class="vary" :class="{ dimmed: !presence }" :title="presence ? t('Chaque jour, l\'heure change au hasard dans l\'écart choisi') : t('Active d\'abord la simulation de présence')">
+            <input v-model="p.varier" type="checkbox" :disabled="!presence"> {{ t('heure variable en simulation de présence') }}
           </label>
         </div>
         <p v-if="hints[i]" class="hint" :class="{ alert: hints[i]?.alert }">{{ hints[i]?.text }}</p>
       </div>
 
       <div class="row">
-        <OpButton :disabled="!loaded || programs.length >= limits.programs" @click="addProgram">+ Ajouter un programme</OpButton>
-        <OpButton :variant="BUTTON.primary" :disabled="!loaded || sending" @click="save">Enregistrer</OpButton>
+        <OpButton :disabled="!loaded || programs.length >= limits.programs" @click="addProgram">{{ t('+ Ajouter un programme') }}</OpButton>
+        <OpButton :variant="BUTTON.primary" :disabled="!loaded || sending" @click="save">{{ t('Enregistrer') }}</OpButton>
       </div>
     </fieldset>
     <!-- Hors du formulaire grise : « Réessayer » reste actif tant que les horaires ne sont pas lus. -->
-    <OpStatline v-if="refusal" class="refusal" :tone="TONE.danger">{{ refusal }}<OpButton v-if="!loaded" small @click="load">Réessayer</OpButton></OpStatline>
+    <OpStatline v-if="refusal" class="refusal" :tone="TONE.danger">{{ refusal }}<OpButton v-if="!loaded" small @click="load">{{ t('Réessayer') }}</OpButton></OpStatline>
   </OpCard>
 </template>
 

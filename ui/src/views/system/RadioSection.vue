@@ -15,6 +15,7 @@ import OpProgress from '#isno-ui/components/OpProgress.vue';
 import RadioList from '../../components/domain/RadioList.vue';
 import CapturePanel from '../../components/domain/CapturePanel.vue';
 import IoTools from '../../components/domain/IoTools.vue';
+import { t } from '../../i18n/index';
 
 /* Valeurs de /api/diag : PARTNUM du CC1101, VERSION absente (0 ou 255), TX et GDO0 (1 = bon, 0 = en defaut). */
 const CC1101_PARTNUM = 0, NO_VERSION = [0, 255], OK = 1, FAULT = 0;
@@ -34,19 +35,21 @@ onMounted(() => {
 const hex = (n: number): string => `0x${Number(n).toString(16).toUpperCase().padStart(2, '0')}`;
 const verdict = computed<Message>(() => {
   const x = diag.value;
-  if (!x) return diagFailed.value ? { tone: TONE.danger, text: 'Diagnostic non lu : le boîtier n\'a pas répondu. Rouvre cette section pour réessayer.' } : { tone: TONE.neutral, text: 'Chargement…' };
-  if (!(x.partnum === CC1101_PARTNUM && !NO_VERSION.includes(x.version))) return { tone: TONE.danger, text: `Module non détecté (câblage, SPI). VERSION ${hex(x.version)}` };
-  if (x.spi_fails > 0) return { tone: TONE.danger, text: 'Réglages radio non pris par le module : coupe l\'alimentation puis redémarre.' };
-  if (x.tx_ok !== OK) return { tone: TONE.danger, text: 'Détecté, mais l\'émission ne marche pas.' };
-  if (x.gdo0 === FAULT) return { tone: TONE.danger, text: 'GDO0 tenu par un autre composant : l\'émission n\'atteint pas le module.' };
-  return { tone: TONE.ok, text: 'Module OK : détecté, et l\'émission marche.' };
+  if (!x) return diagFailed.value ? { tone: TONE.danger, text: t('Diagnostic non lu : le boîtier n\'a pas répondu. Rouvre cette section pour réessayer.') } : { tone: TONE.neutral, text: t('Chargement…') };
+  if (!(x.partnum === CC1101_PARTNUM && !NO_VERSION.includes(x.version))) return { tone: TONE.danger, text: t('Module non détecté (câblage, SPI). VERSION {0}', hex(x.version)) };
+  if (x.spi_fails > 0) return { tone: TONE.danger, text: t('Réglages radio non pris par le module : coupe l\'alimentation puis redémarre.') };
+  if (x.tx_ok !== OK) return { tone: TONE.danger, text: t('Détecté, mais l\'émission ne marche pas.') };
+  if (x.gdo0 === FAULT) return { tone: TONE.danger, text: t('GDO0 tenu par un autre composant : l\'émission n\'atteint pas le module.') };
+  return { tone: TONE.ok, text: t('Module OK : détecté, et l\'émission marche.') };
 });
 const summary = computed(() => {
   const x = diag.value;
   if (!x) return '';
-  return `PARTNUM ${hex(x.partnum)} · VERSION ${hex(x.version)} · TX ${x.tx_ok === OK ? 'OK' : x.tx_ok === FAULT ? 'HS' : 'non testé'}`
-    + (x.gdo0 === OK ? ' · GDO0 libre' : x.gdo0 === FAULT ? ` · GDO0 bloqué à ${x.gdo0_lvl}` : '')
-    + (x.spi_retries || x.spi_fails ? ` · SPI : ${x.spi_retries} reprise(s), ${x.spi_fails} échec(s)` : '');
+  return [
+    `PARTNUM ${hex(x.partnum)}`, `VERSION ${hex(x.version)}`, `TX ${x.tx_ok === OK ? 'OK' : x.tx_ok === FAULT ? t('HS') : t('non testé')}`,
+    x.gdo0 === OK ? t('GDO0 libre') : x.gdo0 === FAULT ? t('GDO0 bloqué à {0}', x.gdo0_lvl ?? '') : '',
+    x.spi_retries || x.spi_fails ? t('SPI : {0} reprise(s), {1} échec(s)', x.spi_retries, x.spi_fails) : '',
+  ].filter(Boolean).join(' · ');
 });
 async function retestTx(): Promise<void> {
   testingTx.value = true;
@@ -55,37 +58,36 @@ async function retestTx(): Promise<void> {
   testingTx.value = false;
 }
 async function testRx(r: RadioDetail): Promise<void> {
-  rx.value = { tone: TONE.neutral, text: `Presse ta télécommande ${r.band} MHz maintenant (15 s au plus)…`, running: true };
+  rx.value = { tone: TONE.neutral, text: t('Presse ta télécommande {0} MHz maintenant (15 s au plus)…', r.band), running: true };
   try {
     const p = await withRadio(() => api.testReception(r.idx));
-    rx.value = { tone: TONE.ok, text: `Réception OK sur la radio ${r.band} MHz : serial ${p.serial}, bouton 0x${p.button}, ${p.rssi} dBm.` };
+    rx.value = { tone: TONE.ok, text: t('Réception OK sur la radio {0} MHz : serial {1}, bouton 0x{2}, {3} dBm.', r.band, p.serial, p.button, p.rssi) };
   } catch (e) {
-    rx.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: `Rien capté en 15 s sur la radio ${r.band} MHz. Ce test lit les télécommandes Profalux / KeeLoq : une Somfy ou un portail CAME ne s'y voient pas, même reçus. Sinon : antenne, distance, gain.` };
+    rx.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: t('Rien capté en 15 s sur la radio {0} MHz. Ce test lit les télécommandes Profalux / KeeLoq : une Somfy ou un portail CAME ne s\'y voient pas, même reçus. Sinon : antenne, distance, gain.', r.band) };
   }
 }
 </script>
 
 <template>
   <div class="grid">
-    <OpCard title="Diagnostic radio">
+    <OpCard :title="t('Diagnostic radio')">
       <div class="diag">
         <RadioList v-if="radios.length > 1" :radios="radios" />
         <OpStatline :tone="verdict.tone"><b>{{ verdict.text }}</b></OpStatline>
         <p class="hint mono">{{ summary }}</p>
         <div class="row">
-          <OpButton :disabled="testingTx" @click="retestTx">{{ testingTx ? 'Test d\'émission…' : 'Re-tester l\'émission' }}</OpButton>
-          <OpButton v-for="r in radios" :key="r.idx" :icon="ICON.remote" :disabled="!!rx?.running" @click="testRx(r)">Tester la réception {{ r.band }} MHz</OpButton>
+          <OpButton :disabled="testingTx" @click="retestTx">{{ testingTx ? t('Test d\'émission…') : t('Re-tester l\'émission') }}</OpButton>
+          <OpButton v-for="r in radios" :key="r.idx" :icon="ICON.remote" :disabled="!!rx?.running" @click="testRx(r)">{{ t('Tester la réception {0} MHz', r.band) }}</OpButton>
         </div>
-        <OpProgress v-if="rx?.running" label="Test de réception" />
+        <OpProgress v-if="rx?.running" :label="t('Test de réception')" />
         <OpStatline v-if="rx" :tone="rx.tone">{{ rx.text }}</OpStatline>
-        <p class="hint">La réception se teste radio par radio : chaque bouton écoute sa propre puce. Une télécommande Profalux ne se capte pas ? Vérifie la
-          bande (868), l'antenne, et le gain dans Système › Appareil.</p>
+        <p class="hint">{{ t('La réception se teste radio par radio : chaque bouton écoute sa propre puce. Une télécommande Profalux ne se capte pas ? Vérifie la bande (868), l\'antenne, et le gain dans Système › Appareil.') }}</p>
       </div>
     </OpCard>
-    <OpCard title="Capture brute et rejeu" sub="Enregistre le signal d'une télécommande à code fixe que le firmware ne décode pas (portail, capteur), et le rejoue à l'identique. Les codes tournants (Somfy, Profalux) ne se rejouent pas ainsi.">
+    <OpCard :title="t('Capture brute et rejeu')" :sub="t('Enregistre le signal d\'une télécommande à code fixe que le firmware ne décode pas (portail, capteur), et le rejoue à l\'identique. Les codes tournants (Somfy, Profalux) ne se rejouent pas ainsi.')">
       <CapturePanel replay />
     </OpCard>
-    <OpCard v-if="hasIo" title="io-homecontrol (Somfy io, Velux io) : diagnostic">
+    <OpCard v-if="hasIo" :title="t('io-homecontrol (Somfy io, Velux io) : diagnostic')">
       <IoTools />
     </OpCard>
   </div>

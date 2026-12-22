@@ -19,6 +19,10 @@
 /* Liste de fronts (niveau,duree) de-glitchee, partagee par le decodeur. */
 static uint16_t s_ed_dur[2 * (KEELOQ_CAP_SYMBOLS + 2)];
 static uint8_t  s_ed_lvl[2 * (KEELOQ_CAP_SYMBOLS + 2)];
+/* Symbole d'origine (index dans raw) ou commence chaque front : keeloq_decode_tail en deduit ou
+ * reprendre une repetition incomplete. */
+static uint16_t s_ed_src[2 * (KEELOQ_CAP_SYMBOLS + 2)];
+_Static_assert(KEELOQ_CAP_SYMBOLS <= 65535, "s_ed_src tient un index de symbole sur 16 bits");
 
 /* Aplatit les symboles RMT en fronts, JETTE les slivers de bruit (<GLITCH_US) et FUSIONNE
  * les fronts de meme niveau qui deviennent adjacents (recolle une impulsion coupee par un
@@ -35,14 +39,16 @@ static size_t deglitch_edges(const kq_sym_t *in, size_t n) {
                 uint32_t s = (uint32_t)s_ed_dur[w - 1] + d[k];
                 s_ed_dur[w - 1] = s > 65535 ? 65535 : (uint16_t)s;
             } else if (w < EMAX) {
-                s_ed_dur[w] = d[k] > 65535 ? 65535 : (uint16_t)d[k]; s_ed_lvl[w] = l[k]; w++;
+                s_ed_dur[w] = d[k] > 65535 ? 65535 : (uint16_t)d[k]; s_ed_lvl[w] = l[k];
+                s_ed_src[w] = (uint16_t)i; w++;
             }
         }
     }
     return w;
 }
 
-/* Decode UNE repetition a partir d'une entete (LOW long a l'index hdr). Apparie HIGH/LOW,
+/* Decode UNE repetition a partir d'une entete (LOW long a l'index hdr). *ran_out : elle s'est
+ * arretee faute de donnees (et non sur un silence ou un front hors gabarit). Apparie HIGH/LOW,
  * classe le bit par la duree du HAUT (court ~1Te = '1', long ~2Te = '0'). Une impulsion
  * hors gabarit ARRETE cette repetition (le scan des entetes suivantes re-synchronise,
  * on n'abandonne jamais la capture). Rend nb bits ; *out_te = periode de bit moyenne / 3.
@@ -58,18 +64,20 @@ static size_t deglitch_edges(const kq_sym_t *in, size_t n) {
  * du CC1101 etire les HAUT (~+16 us) et raccourcit d'autant les BAS, ce qui biaisait le TE
  * d'environ +2 % (458 us mesure pour 448 reels, verifie au RTL-SDR, cf issue #37). Le decalage
  * se compense sur la periode. Bits comptes : ceux dont le BAS est dans la trame (pas le 66e). */
-static int decode_word(size_t hdr, size_t w, char *out, int *out_te) {
+static int decode_word(size_t hdr, size_t w, char *out, int *out_te, bool *ran_out) {
     int nb = 0; uint32_t sum = 0; int cnt = 0;
+    *ran_out = false;
     const uint32_t te = s_ed_dur[hdr] / 10;                   /* Te de cette repetition */
     uint32_t hi_min = te * 45 / 100; if (hi_min < GLITCH_US) hi_min = GLITCH_US;
     const uint32_t hi_max = te * 28 / 10, hi_split = te * 3 / 2, lo_max = te * 37 / 10;
-    for (size_t i = hdr + 1; i < w && nb < 66; i += 2) {
+    size_t i = hdr + 1;
+    for (; i < w && nb < 66; i += 2) {
         /* 66e bit : son BAS se confond avec la garde qui suit la trame. Quand ce silence
          * termine la reception (toujours sur ESP32, seuil idle 8 ms), la capture finit sur
          * ce HAUT sans BAS apres : on le garde, le bit se lisant sur le HAUT seul. Une
          * repetition coupee plus tot (last && nb!=65) s'arrete comme avant. (fix @Akkeoss) */
         bool last = i + 1 >= w;
-        if (last && nb != 65) break;
+        if (last && nb != 65) { *ran_out = true; break; }   /* plus de donnees : peut-etre en cours */
         if (s_ed_lvl[i] != 1 || (!last && s_ed_lvl[i + 1] != 0)) break;   /* alternance HIGH/LOW attendue */
         uint32_t hi = s_ed_dur[i], lo = last ? 0 : s_ed_dur[i + 1];
         if (hi < hi_min || hi > hi_max) break;                 /* HAUT hors gabarit */
@@ -77,6 +85,9 @@ static int decode_word(size_t hdr, size_t w, char *out, int *out_te) {
         if (lo > lo_max) break;                                /* BAS trop long = garde/entete suivante */
         if (!last) { sum += hi + lo; cnt++; }                  /* periode de ce bit (= 3 Te) */
     }
+    /* Fronts epuises avant le 66e bit, sans silence ni gabarit rompu : la repetition continue
+     * peut-etre dans des symboles pas encore recus (ecoute continue, keeloq_decode_tail). */
+    if (nb < 66 && i >= w) *ran_out = true;
     out[nb] = 0;
     if (out_te && cnt) *out_te = (int)((sum + 3u * cnt / 2) / (3u * cnt));   /* arrondi */
     return nb;
@@ -86,18 +97,28 @@ static int decode_word(size_t hdr, size_t w, char *out, int *out_te) {
  * sans jamais abandonner ; 3) VOTE MAJORITAIRE bit a bit sur les repetitions >=16 bits (un
  * glitch tombe a des positions differentes selon la repet, le vote le corrige). */
 int keeloq_decode(const kq_sym_t *raw, size_t raw_n, char *out, int max_bits, int *out_te) {
+    return keeloq_decode_tail(raw, raw_n, out, max_bits, out_te, true, NULL);
+}
+
+int keeloq_decode_tail(const kq_sym_t *raw, size_t raw_n, char *out, int max_bits, int *out_te,
+                       bool final, size_t *keep_from) {
     (void)max_bits;
     size_t w = deglitch_edges(raw, raw_n);
     static char words[VOTE_MAXW][67];
     int nwords = 0, best = -4, te_any = 0;
     char tmp[80], bestpart[80]; bestpart[0] = 0;
+    if (keep_from) *keep_from = raw_n;
     for (size_t i = 0; i < w; i++) {
         /* On ancre UNIQUEMENT sur le vrai en-tete HCS (10 Te). Les gardes et dropouts
          * (>= 10 ms) sont suivis du PREAMBULE, pas du bit 0 : s'y ancrer decalerait les
          * fragments et polluerait le vote. On les exclut donc. */
         if (!(s_ed_lvl[i] == 0 && s_ed_dur[i] > HDR_MIN_US && s_ed_dur[i] < HDR_MAX_US)) continue;
         int te = 0;
-        int nb = decode_word(i, w, tmp, &te);
+        bool ran_out = false;
+        int nb = decode_word(i, w, tmp, &te, &ran_out);
+        /* Repetition en cours (flux non termine) : seule la derniere peut l'etre. Elle ne compte pas,
+         * et l'appelant la reprendra quand ses bits seront arrives. */
+        if (!final && ran_out) { if (keep_from) *keep_from = s_ed_src[i]; continue; }
         if (nb > best) { best = nb; memcpy(bestpart, tmp, (size_t)nb + 1); }
         if (nb >= VOTE_MINBITS && nwords < VOTE_MAXW) {
             memcpy(words[nwords], tmp, (size_t)nb + 1); nwords++;

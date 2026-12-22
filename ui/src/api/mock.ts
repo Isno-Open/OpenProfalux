@@ -5,14 +5,14 @@
 // appuyait bien sur la telecommande.
 import profilesTable from '../../../firmware/main/web/profiles.json';   // la vraie table, source unique
 import {
-  ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, FLOW, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
+  ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, FLOW, FOLLOW, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
   TX_FIELD, type Command, type IoSniffKind, type TargetKind,
 } from '../domain';
 import { isIntIn, targetKindOf } from '../schedules';
 import type realApi from './real';
 import type { CaptureRequest, CaptureResult } from './real';
 import type {
-  Device, IoPairRequest, LearnedCommand, OkReply, PfxState, Profiles, RadioSummary, RfFrame, SchedNext, SchedProgram, SchedStatus, SchedUpdate,
+  Device, IoPairRequest, LearnedCommand, OkReply, PfxSaveReply, PfxState, Profiles, RadioSummary, RfFrame, SchedNext, SchedProgram, SchedStatus, SchedUpdate,
   Session, ShutterOrder, Status,
 } from './types';
 
@@ -23,14 +23,16 @@ const startedAt = Date.now();
 /* Reglages d'emission d'une fiche : 0 = heriter du profil (tri-etat 0 / 1 non / 2 oui pour tx_rpt, tx_rmt). */
 const TX_INHERIT = { freq_khz: 0, te_us: 0, tx_rpt: 0, tx_rmt: 0, frame_bits: 0 };
 const BUTTON_CODE: Partial<Record<Command, number>> = { [COMMAND.up]: 2, [COMMAND.stop]: 4, [COMMAND.down]: 8 };
-const threeCommands = (s: string): Device['cmd'] => ({ up: { b: 2, s }, stop: { b: 4, s }, down: { b: 8, s } });
+/* Boutons Profalux des trames (PFX_BTN_* de firmware/main/pfx_buttons.h ; tools/check_wire_vocab.py refuse l'ecart). */
+const PFX_BUTTON = { up: 2, stop: 4, down: 8 } as const;
+const threeCommands = (s: string): Device['cmd'] => ({ up: { b: PFX_BUTTON.up, s }, stop: { b: PFX_BUTTON.stop, s }, down: { b: PFX_BUTTON.down, s } });
 
 const devices: Device[] = [
   { id: 'Général', central: true, members: 'Salon,Cuisine,Chambre,Bureau', order: 0, serials: ['0x0A1B2E0'], cmd: {} },
   { id: 'Salon', type: 0, marque: 'Profalux', ...TX_INHERIT, position: 0, order: 1, orientation: 180, serials: ['0x0A1B2C3'], cmd: threeCommands('0x0A1B2C3'), travel_up_ms: 21000, travel_down_ms: 19500 },
   { id: 'Cuisine', type: 0, marque: 'Profalux', ...TX_INHERIT, position: 65, order: 2, orientation: 90, serials: ['0x0A1B2D7'], cmd: threeCommands('0x0A1B2D7'), travel_up_ms: 18000, travel_down_ms: 17000 },
   { id: 'Chambre', type: 0, marque: 'Profalux', ...TX_INHERIT, te_us: 400, tx_rpt: 2, position: 100, order: 3, orientation: -1, virt: true, proto: 'profalux', virt_serial: '0x0670012', serials: ['0x0B44A10'], cmd: {}, travel_up_ms: 20000, travel_down_ms: 19000 },
-  { id: 'Bureau', type: 0, marque: 'Profalux', ...TX_INHERIT, freq_khz: 868330, position: 40, order: 4, orientation: -1, serials: ['0x0B44A21'], cmd: { up: { b: 2, s: '0x0B44A21' }, down: { b: 8, s: '0x0B44A21' } }, travel_up_ms: 16000, travel_down_ms: 15000 },
+  { id: 'Bureau', type: 0, marque: 'Profalux', ...TX_INHERIT, freq_khz: 868330, position: 40, order: 4, orientation: -1, serials: ['0x0B44A21'], cmd: { up: { b: PFX_BUTTON.up, s: '0x0B44A21' }, down: { b: PFX_BUTTON.down, s: '0x0B44A21' } }, travel_up_ms: 16000, travel_down_ms: 15000 },
   { id: 'Étage', type: 0, zone: true, members: 'Chambre,Bureau', order: 5, serials: ['0x0B44A30'], cmd: {} },
   { id: 'Portail entrée', type: 1, marque: 'CAME', ...TX_INHERIT, freq_khz: 433920, rejeu: true, rejeu_cmds: { up: true }, order: 6, serials: [], cmd: {} },
 ];
@@ -122,6 +124,8 @@ function newDevice(fields: Partial<Device> & { id: string }): Device {
 
 const copy = <T>(o: T): T => JSON.parse(JSON.stringify(o));
 const ok = (): OkReply => ({ ok: 1 });
+const MOCK_HEARD_MOVES = `${COMMAND.up},${COMMAND.down}`;   // commandes de la telecommande d'origine entendues a l'enrolement
+const MOCK_FOLLOW_UP_S = 300;                              // ecoute de complement apres l'enregistrement (ER_FOLLOW_UP_MS)
 const okWith = <T extends object>(extra: T): OkReply & T => ({ ok: 1, ...extra });
 /* La table est verifiee contre le contrat : un champ de profiles.json qui s'en ecarte casse la verification. */
 const PROFILES: Profiles = profilesTable;
@@ -292,7 +296,11 @@ export default {
   },
 
   /* Telecommande virtuelle (enrolement) */
-  async pfxState(): Promise<PfxState> { return { models: PFX_MODELS, active: pfx ? FLAG.on : FLAG.off, learn_ok: pfx ? FLAG.on : FLAG.off, ...(pfx || {}), marque: pfxBrand, tx: pfxTx }; },
+  /* La telecommande captee a ete entendue en montee et en descente (les gestes), pas en arret. */
+  async pfxState(): Promise<PfxState> {
+    return { models: PFX_MODELS, active: pfx ? FLAG.on : FLAG.off, learn_ok: pfx ? FLAG.on : FLAG.off, ...(pfx || {}), marque: pfxBrand, tx: pfxTx,
+      heard: pfx ? [{ serial: pfx.remote, moves: MOCK_HEARD_MOVES, captured: FLAG.on }] : undefined };
+  },
   async pfxCapture(body: Record<string, unknown>) {
     const { model, marque } = body;
     readSessionTx(body);
@@ -310,9 +318,12 @@ export default {
   async pfxSave(id: string) {
     await wait(300);
     if (find(id)) throw 'exists';
-    newDevice({ id, virt: true, proto: PROTOCOL.profalux, virt_serial: pfx?.serial, marque: pfx?.marque || BRAND.profalux });
+    const remote = pfx?.remote;
+    newDevice({ id, virt: true, proto: PROTOCOL.profalux, virt_serial: pfx?.serial, marque: pfx?.marque || BRAND.profalux,
+      serials: remote ? [remote] : [], cmd: remote ? { up: { b: PFX_BUTTON.up, s: remote }, down: { b: PFX_BUTTON.down, s: remote } } : {} });
     pfx = null; clearSessionTx();
-    return ok();
+    const reply: PfxSaveReply = remote ? okWith({ id, listen_s: MOCK_FOLLOW_UP_S, follow: FOLLOW.attached, remote, learned: MOCK_HEARD_MOVES }) : okWith({ id, follow: FOLLOW.none });
+    return reply;
   },
   async pfxForget() { pfx = null; clearSessionTx(); return ok(); },
 
@@ -370,7 +381,7 @@ export default {
   async deviceFromRemote(serial: string, name: string) {
     await wait(400);
     if (find(name)) throw 'exists';
-    newDevice({ id: name, marque: BRAND.profalux, serials: [serial], cmd: { up: { b: 2, s: serial }, down: { b: 8, s: serial } } });
+    newDevice({ id: name, marque: BRAND.profalux, serials: [serial], cmd: { up: { b: PFX_BUTTON.up, s: serial }, down: { b: PFX_BUTTON.down, s: serial } } });
     return { learned: 'up,down' };
   },
   /* Associer une telecommande captee a un volet enrole : memes trames du journal, rangees pour le suivi. */

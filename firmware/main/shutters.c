@@ -4,9 +4,11 @@
  * dataset de trames et le ring RF vivent en SPIFFS (partition "storage").
  */
 #include "shutters.h"
+#include "display.h"   /* display_note_command : l'ecran du mikroBUS montre le dernier ordre */
 #include "tx_te.h"
 #include "cfg_store.h"
 #include "cfg_model.h"
+#include "click.h"          /* carte Click du mikroBUS : annonces HA */
 #include "remote_battery.h"
 #include "pfx_enrol.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
@@ -19,6 +21,7 @@
 #include "json_out.h"       /* JSON_OUT_BAD : textes des horaires ecrits au fil de l'eau */
 #include "cloud_topic.h"    /* OPF_ROOT, la racine des topics du boitier */
 #include "cover_attrs.h"    /* description d'un appareil pour le portail cloud (attrs) */
+#include "status_led_target.h"   /* eclat de reception sur la LED d'etat (bleu fixe) */
 #include <string.h>
 #include <ctype.h>
 #include <strings.h>
@@ -39,6 +42,9 @@
 #include "cc1101.h"
 #include "radio.h"
 #include "io/io_send.h"
+#include "rx_decoders.h"
+#include "somfy_rts.h"   /* boutons Somfy par defaut du suivi de position */
+#include "esp_random.h"   /* base des appuis CAME (shutters_on_rx_proto) */
 #include "somfy_tx.h"
 #include "hardware_config.h"
 #include "mqtt_bridge.h"
@@ -58,7 +64,9 @@ static const char *TAG = "shutters";
 #define SH_HOPS_MIN   32   /* plancher : de quoi reconnaitre une telecommande meme a court de RAM */
 
 /* volet_t et remote_t : definis dans cfg_model.h (modele persistant + serialisation). */
-typedef struct { uint32_t t; char serial[SH_SERIAL_LEN]; uint8_t button; uint32_t hop; int8_t rssi; } rfrec_t;
+/* proto : decodeur qui a lu la trame (rx_decoder_t, 0 = KeeLoq) ; radio : index de la radio de la
+ * carte. Seules les trames KeeLoq se rejouent, s'adoptent et nourrissent les telecommandes. */
+typedef struct { uint32_t t; char serial[SH_SERIAL_LEN]; uint8_t button; uint32_t hop; int8_t rssi; uint8_t proto, radio; } rfrec_t;
 /* LEGER (pas de bits stockes) : les 66 bits sont RECONSTRUITS a la demande depuis serial+bouton+hop
  * (build_frame_bits) pour le rejeu et l'adoption -> permet un ring de 1000 sans exploser la RAM. */
 
@@ -416,7 +424,7 @@ static void build_frame_bits(char *out, uint32_t serial, uint8_t button, uint32_
 
 /* Persistance BORNEE du ring RF en NVS : on ne stocke que les METADONNEES {serial,bouton,hop,t,rssi}
  * (16 o/trame) et on RECONSTRUIT les bits au boot -> les trames restent REJOUABLES apres reboot/flash. */
-typedef struct { uint32_t serial, hop, t; uint8_t button; int8_t rssi; uint16_t _pad; } ringrec_t;
+typedef struct { uint32_t serial, hop, t; uint8_t button; int8_t rssi; uint8_t proto, radio; } ringrec_t;   /* proto/radio : l'ancien bourrage (0, 0 = KeeLoq, radio 0) */
 #define RING_FILE "/spiffs/rfring.bin"
 /* Conversion par blocs de RING_CHUNK, meme format de fichier qu'avant (int head, puis
  * s_rf_n enregistrements) : un tampon du ring entier immobilisait 16 Ko de RAM pour
@@ -431,11 +439,12 @@ static void spiffs_mount(void) {   /* la NVS (16 Ko) ne tient pas le ring 300 ->
 }
 /* Le (serial, hop) est-il deja dans le ring ? (dedup : une pression = ~10 repetitions du meme hop).
  * Le hop encode le bouton -> (serial, hop) identique => meme bouton. Caller detient le LOCK (ou boot). */
-static bool ring_contains(const char *shex, uint32_t hop) {
+static bool ring_contains_proto(const char *shex, uint32_t hop, uint8_t proto) {
     for (int k = 0; k < s_rf_n; k++)
-        if (s_rf[k].serial[0] && s_rf[k].hop == hop && !strcmp(s_rf[k].serial, shex)) return true;
+        if (s_rf[k].serial[0] && s_rf[k].hop == hop && s_rf[k].proto == proto && !strcmp(s_rf[k].serial, shex)) return true;
     return false;
 }
+static bool ring_contains(const char *shex, uint32_t hop) { return ring_contains_proto(shex, hop, RX_DEC_KEELOQ); }
 static void save_ring(void) {
     /* Avant le calcul, le ring ne tient que les trames du demarrage : l'ecrire effacerait celles
      * de la flash, qui n'ont pas encore ete rechargees. */
@@ -456,7 +465,7 @@ static void save_ring(void) {
             rfrec_t *r = &s_rf[i0 + j];
             ringrec_t *o = &s_ringchunk[j];
             o->serial = r->serial[0] ? (uint32_t)strtoul(r->serial, NULL, 16) : 0;
-            o->hop = r->hop; o->t = r->t; o->button = r->button; o->rssi = r->rssi; o->_pad = 0;
+            o->hop = r->hop; o->t = r->t; o->button = r->button; o->rssi = r->rssi; o->proto = r->proto; o->radio = r->radio;
         }
         UNLOCK();
         w += fwrite(s_ringchunk, 1, (size_t)m * sizeof(ringrec_t), f);
@@ -480,10 +489,11 @@ static void load_ring(void) {   /* boot : restaure le ring + reconstruit les bit
             ringrec_t *c = &s_ringchunk[j];
             if (!c->serial && !c->hop) continue;
             char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)c->serial);
-            if (ring_contains(shex, c->hop)) continue;   /* dedup (serial, hop) */
+            if (ring_contains_proto(shex, c->hop, c->proto)) continue;   /* dedup (serial, hop, protocole) */
             rfrec_t *rr = &s_rf[loaded];
             strlcpy(rr->serial, shex, SH_SERIAL_LEN);
             rr->hop = c->hop; rr->t = c->t; rr->button = c->button; rr->rssi = c->rssi;
+            rr->proto = c->proto; rr->radio = c->radio;
             loaded++;
         }
         if (got < want) break;
@@ -664,7 +674,7 @@ int shutters_replay_frame(const char *serial, uint32_t hop) {
     LOCK();
     for (int k = 0; k < s_rf_n; k++) {
         rfrec_t *r = &s_rf[k];
-        if (r->serial[0] && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits a la demande */
+        if (r->serial[0] && r->proto == RX_DEC_KEELOQ && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits a la demande */
             build_frame_bits(bits, (uint32_t)strtoul(serial, NULL, 16), r->button, hop); break;
         }
     }
@@ -711,6 +721,7 @@ int shutters_rf_page(int offset, int limit, shutters_rf_item_t *out, int *nout) 
         rfrec_t *r = &s_rf[keys[i].idx];
         strlcpy(out[c].serial, r->serial, sizeof(out[c].serial));
         out[c].button = r->button; out[c].hop = r->hop; out[c].t = r->t; out[c].rssi = r->rssi;
+        out[c].proto = r->proto; out[c].radio = r->radio;
     }
     UNLOCK();
     free(keys);
@@ -871,6 +882,23 @@ static bool do_stop(volet_t *v) {
     }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
     return sent;
+}
+/* Fin d'un ordre (shutters_cmd), rafales parties : l'ecoute permanente reprend, sauf si un STOP doit
+ * partir a l'heure. start_move la coupe pour que nos rafales ne l'attendent pas ; elle restait coupee
+ * jusqu'a la butee, soit toute la course (19 s), et pendant ce temps ni telecommande suivie ni niveau
+ * pour les courbes de l'ecran (trou constate sur la Super le 2026-12-21). Seul un mouvement vers une
+ * position INTERMEDIAIRE a un STOP chronometre (do_stop depuis tick_task) : une fenetre d'ecoute
+ * en cours le retarderait (RX_WINDOW_MS) et le volet s'arreterait trop loin. Il garde donc la pause.
+ * Sous LOCK. */
+static bool timed_stop_pending(void) {
+    for (int i = 0; i < s_nvolets; i++) {
+        const volet_t *w = &s_volets[i];
+        if (w->own_move && w->dir && w->target > 0 && w->target < 100) return true;
+    }
+    return false;
+}
+static void resume_listen_after_cmd(void) {
+    if (!timed_stop_pending()) radio_pause_rx(false);
 }
 /* Sync depuis une commande EXTERNE (vraie telecommande) : suit sans emettre.
  * Le moteur part vers la butee (target) ; l'arret intermediaire vient du STOP (freeze). */
@@ -1194,6 +1222,7 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         else { v->target = value; v->dir = 0; }
     }
     int rc = (v->proto == VOLET_PROTO_IO && !sent) ? -1 : 0;
+    resume_listen_after_cmd();   /* rafales parties : l'ecoute reprend, sauf STOP chronometre en attente */
     publish_volet_state(v);
     UNLOCK();
     pub_flush();
@@ -1248,6 +1277,7 @@ int shutters_cmd_synced(const char *id, const char *cmd, int value) {
     memprobe("volet-avant-cmd");
     int rc = shutters_cmd(id, cmd, value);               /* prend le LOCK, emet, avance virt_counter */
     memprobe("volet-apres-cmd");
+    if (rc == 0) display_note_command(id, cmd, value);   /* ecran du mikroBUS : dernier ordre envoye */
     if (idx >= 0) {
         uint16_t cnt = 0;
         LOCK(); if (idx < s_nvolets && s_volets[idx].virt) cnt = s_volets[idx].virt_counter; UNLOCK();
@@ -1410,6 +1440,14 @@ bool shutters_heard_serial_used(uint32_t serial) {
     for (int i = 0; i < s_nremotes; i++)
         if ((uint32_t)strtoul(s_remotes[i].serial, NULL, 16) == serial) return true;
     return false;
+}
+/* true si l'utilisateur a ignore cette telecommande (celle d'un voisin, le plus souvent). */
+bool shutters_remote_ignored(uint32_t serial) {
+    char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)serial);
+    LOCK();
+    bool on = ignored(shex);
+    UNLOCK();
+    return on;
 }
 bool shutters_virt_name_for_serial(uint32_t serial, char *out, size_t cap) {
     if (cap) out[0] = 0;
@@ -1710,7 +1748,7 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
     LOCK();
     for (int k = 0; k < s_rf_n; k++) {
         rfrec_t *r = &s_rf[k];
-        if (r->serial[0] && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits */
+        if (r->serial[0] && r->proto == RX_DEC_KEELOQ && !strcmp(r->serial, serial) && r->hop == hop) {   /* reconstruit les 66 bits */
             build_frame_bits(bits, (uint32_t)strtoul(serial, NULL, 16), r->button, hop); break;
         }
     }
@@ -1724,24 +1762,22 @@ int shutters_adopt(const char *id, const char *action, const char *serial, uint3
  * apprendre. *learned recoit "up,stop,down" (celles trouvees). Coeur commun de la creation et de
  * l'association : une seule lecture du journal. */
 static int assign_from_journal(const char *id, const char *serial, char *learned, size_t cap, const char **why) {
-    static const struct { const char *action; uint8_t btn; } CMD[] = {
-        { "up", PFX_BTN_UP }, { "stop", PFX_BTN_STOP }, { "down", PFX_BTN_DOWN } };
-    char bits[3][SH_BITS_LEN] = {{0}};
+    char bits[PFX_MOVE_COUNT][SH_BITS_LEN] = {{0}};
     LOCK();
     /* du plus recent au plus ancien : s_rfhead est la prochaine place libre de l'anneau */
     for (int k = 1; k <= s_rf_n; k++) {
         rfrec_t *r = &s_rf[(s_rfhead - k + s_rf_n) % s_rf_n];
-        if (!r->serial[0] || strcmp(r->serial, serial)) continue;
-        for (int c = 0; c < 3; c++)
-            if (!bits[c][0] && r->button == CMD[c].btn)
+        if (!r->serial[0] || r->proto != RX_DEC_KEELOQ || strcmp(r->serial, serial)) continue;
+        for (int c = 0; c < PFX_MOVE_COUNT; c++)
+            if (!bits[c][0] && r->button == PFX_MOVES[c].button)
                 build_frame_bits(bits[c], (uint32_t)strtoul(serial, NULL, 16), r->button, r->hop);
     }
     UNLOCK();
     if (!bits[0][0] && !bits[1][0] && !bits[2][0]) { *why = "aucune trame ▲ ■ ▼ de cette telecommande dans le journal RF"; return -1; }
-    for (int c = 0; c < 3; c++) {
+    for (int c = 0; c < PFX_MOVE_COUNT; c++) {
         if (!bits[c][0]) continue;
-        if (shutters_learn_assign(id, CMD[c].action, bits[c]) != 0) { *why = "affectation au volet impossible"; return -1; }
-        if (cap) { if (learned[0]) strlcat(learned, ",", cap); strlcat(learned, CMD[c].action, cap); }
+        if (shutters_learn_assign(id, PFX_MOVES[c].action, bits[c]) != 0) { *why = "affectation au volet impossible"; return -1; }
+        if (cap) { if (learned[0]) strlcat(learned, ",", cap); strlcat(learned, PFX_MOVES[c].action, cap); }
     }
     return 0;
 }
@@ -2070,30 +2106,82 @@ static void dataset_log_frame(const char *shex, uint8_t button, uint32_t hop, in
 
 /* ══ FONCTION 2 : Suivi de position via telecommandes ENREGISTREES ══
  * Independante de l'option MQTT : des qu'un volet a appris ce serial+bouton, on suit
- * sa position quand la VRAIE telecommande l'actionne. Appele sous LOCK. */
-static void track_shutter_position(const char *shex, uint8_t button) {
+ * sa position quand la VRAIE telecommande l'actionne. Appele sous LOCK.
+ * def_up/def_down/def_stop : les boutons du PROTOCOLE de la trame (Somfy : SOMFY_RTS_CMD_*), pris quand
+ * le volet ne declare pas les siens ; 0 = aucun (KeeLoq : les boutons appris sur le volet seulement).
+ * moved : le volet que l'appui a mis en mouvement, pour l'ecran du mikroBUS (id vide si aucun ;
+ * action DISPLAY_ACTION_OPEN ou _CLOSE). Une telecommande GENERALE en bouge plusieurs : regle
+ * simple, l'ecran montre le PREMIER mis en mouvement, dans l'ordre de la configuration. */
+typedef struct { char id[SH_ID_LEN]; display_action_t action; } moved_t;
+static void note_moved(moved_t *moved, const volet_t *v, display_action_t action) {
+    if (moved->id[0]) return;   /* le premier garde l'ecran */
+    strlcpy(moved->id, v->id, sizeof moved->id);
+    moved->action = action;
+}
+static void track_shutter_position(const char *shex, uint8_t button, uint8_t def_up, uint8_t def_down, uint8_t def_stop,
+                                   moved_t *moved) {
     for (int i = 0; i < s_nvolets; i++) {
         volet_t *v = &s_volets[i];
         bool mine = false;
         for (int j = 0; j < v->n_serials; j++) if (!strcmp(v->serials[j], shex)) { mine = true; break; }
         if (!mine) continue;
+        const uint8_t up_btn = v->up_btn ? v->up_btn : def_up;
+        const uint8_t down_btn = v->down_btn ? v->down_btn : def_down;
+        const uint8_t stop_btn = v->stop_btn ? v->stop_btn : def_stop;
         /* Profalux = appui + stop : ▲/▼ lance le moteur vers la butee, STOP le fige.
          * On demarre le suivi au 1er appui (repetitions du burst ignorees), on fige au STOP. */
-        if (v->stop_btn && button == v->stop_btn) {
+        if (stop_btn && button == stop_btn) {
             /* Toujours, meme si la zone est deja a l'arret : un suiveur plus lent qu'elle roule
              * encore quand elle a atteint sa butee estimee, et le STOP de la piece l'arrete aussi.
              * zone_follow ne fige que les suiveurs en mouvement : les repetitions sont sans effet. */
             zone_follow(v, 0);
             freeze(v);
-        } else if (v->up_btn && button == v->up_btn) {
-            if (!v->own_move && v->dir != +1) { track_move(v, +1); zone_follow(v, +1); }
-        } else if (v->down_btn && button == v->down_btn) {
-            if (!v->own_move && v->dir != -1) { track_move(v, -1); zone_follow(v, -1); }
+        } else if (up_btn && button == up_btn) {
+            if (!v->own_move && v->dir != +1) { track_move(v, +1); zone_follow(v, +1); note_moved(moved, v, DISPLAY_ACTION_OPEN); }
+        } else if (down_btn && button == down_btn) {
+            if (!v->own_move && v->dir != -1) { track_move(v, -1); zone_follow(v, -1); note_moved(moved, v, DISPLAY_ACTION_CLOSE); }
         }
         /* v->own_move : notre propre echo (meme serial rejoue) -> ignore.
          * PAS de break : un meme serial (telecommande GENERALE) peut piloter plusieurs volets
          * -> on met a jour l'etat de TOUS les volets qui portent ce serial (sync HA correcte). */
     }
+}
+
+/* Ce que l'ecran du mikroBUS dit d'une trame recue. Le nom du volet et le sens du bouton ne se
+ * savent que si un volet appris porte cette telecommande : le premier trouve, dans l'ordre de la
+ * configuration, les donne (meme regle que track_shutter_position). La marque ne sert que si
+ * aucun volet ne la porte : elle reste alors vide, et l'ecran dit le protocole. Sous LOCK. */
+static void frame_for_display(const char *shex, uint8_t button, int8_t rssi, display_proto_t proto, display_frame_t *f) {
+    memset(f, 0, sizeof *f);
+    f->has = true;
+    f->radio = (uint8_t)radio_last_rx_radio();
+    f->proto = proto;
+    f->button = button;
+    f->rssi_dbm = rssi;
+    for (int i = 0; i < s_nvolets; i++) {
+        const volet_t *v = &s_volets[i];
+        bool mine = false;
+        for (int j = 0; j < v->n_serials && !mine; j++) mine = !strcmp(v->serials[j], shex);
+        if (!mine) continue;
+        strlcpy(f->name, v->id, sizeof f->name);
+        if (v->up_btn && button == v->up_btn)          f->action = DISPLAY_ACTION_OPEN;
+        else if (v->down_btn && button == v->down_btn) f->action = DISPLAY_ACTION_CLOSE;
+        else if (v->stop_btn && button == v->stop_btn) f->action = DISPLAY_ACTION_STOP;
+        return;
+    }
+}
+
+int shutters_motion(const char *id, int *closed_pct, int *dir) {
+    if (!id) return -1;
+    LOCK();
+    volet_t *v = find_volet(id);
+    if (v) {
+        /* Une centrale ou une zone n'a pas de position propre (elle bouge un groupe) */
+        if (closed_pct) *closed_pct = (v->central || is_zone(v)) ? -1 : (int)(v->position + 0.5f);
+        if (dir) *dir = v->dir;
+    }
+    UNLOCK();
+    return v ? 0 : -1;
 }
 
 /* ── RX : chaque trame recue -> journal + les 2 fonctions ci-dessus ── */
@@ -2109,11 +2197,16 @@ void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rs
      * le bit 64 (VLOW, pile faible) est exploite, une fois par appui, ci-dessous. */
     /* DEDUP : meme (serial, hop) deja vu -> repetition d'un meme appui, on n'ajoute rien (ni ring ni MQTT). */
     if (!ring_contains(shex, hop)) {
+        /* Nouvel appui confirme : un bref creux de la LED d'etat le montre sans ecran (bleu fixe
+         * seulement, une fois par fenetre de garde ; status_led.h). Non bloquant : un drapeau
+         * atomique, la tache de la LED decide. Aucun effet sur une carte sans LED RGB. */
+        status_led_rx_flash();
         int slot = s_rfhead;   /* emplacement -> topic MQTT recuperable frames/log/<slot> */
         rfrec_t *r = &s_rf[s_rfhead];
         time_t now = time(NULL);
         uint32_t t = (now > 1600000000) ? (uint32_t)now : 0;   /* epoch si SNTP synchro, sinon 0 */
         r->t = t; r->button = button; r->hop = hop; r->rssi = rssi;
+        r->proto = RX_DEC_KEELOQ; r->radio = (uint8_t)radio_last_rx_radio();
         strlcpy(r->serial, shex, SH_SERIAL_LEN);
         s_rfhead = (s_rfhead + 1) % s_rf_n;
         s_ring_dirty = true;
@@ -2139,8 +2232,14 @@ void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rs
             pub_slot = slot; do_pub = true;
         }
     }
-    track_shutter_position(shex, button);   /* toujours (idempotent sur les repetitions) */
+    moved_t moved = { .id = "" };
+    track_shutter_position(shex, button, 0, 0, 0, &moved);   /* toujours (idempotent sur les repetitions) */
+    display_frame_t df;
+    frame_for_display(shex, button, rssi, DISPLAY_PROTO_KEELOQ, &df);
     UNLOCK();
+    display_note_frame(&df);   /* ecran du mikroBUS : derniere trame recue (hors du LOCK) */
+    /* Un volet mis en mouvement par sa telecommande : l'ecran le montre comme apres un ordre */
+    if (moved.id[0]) display_note_remote(moved.id, moved.action);
     pub_flush();   /* etat pile eventuel (empile sous LOCK) */
     /* DEADLOCK FIX : ne JAMAIS publier en MQTT sous le LOCK. Un publish QoS1 retained peut
      * bloquer (outbox pleine pendant une rafale d'apprentissage) ; or l'ESP est abonne a
@@ -2294,6 +2393,9 @@ static cJSON *status_rf_json(const rfrec_t *r) {
     char hx[10]; snprintf(hx, sizeof(hx), "%X", r->button); cJSON_AddStringToObject(f, "button", hx);
     snprintf(hx, sizeof(hx), "%08X", (unsigned)r->hop); cJSON_AddStringToObject(f, "hop", hx);
     cJSON_AddNumberToObject(f, "rssi", r->rssi);
+    const rx_decoder_desc_t *d = rx_decoder(r->proto);   /* nom du catalogue (rx.decoder) */
+    cJSON_AddStringToObject(f, "proto", d ? d->name : "");
+    cJSON_AddNumberToObject(f, "radio", r->radio);
     return f;
 }
 
@@ -2796,6 +2898,7 @@ static void pub_bulk(const int *count, bulk_fn fn, bool cloud_only) {
  * tache a part (bulk_task), pendant que l'envoi vide la file au fil des lots. */
 static volatile bool s_announce_pending = false;
 static volatile bool s_resync_pending = false;
+static volatile bool s_click_pending = false;
 
 void shutters_mqtt_announce(const char *device) {
     LOCK();
@@ -2819,6 +2922,7 @@ static void announce_all(void) {
     s_sched_announced = SCHED_MAX;
     publish_sched(true, false);
     memstage("A-horaires");
+    s_click_pending = true;   /* -> oic_service_announce, au tour suivant de sh_bulk */
     /* NB : plus de flush en masse du ring ici. Les frames/log/<slot> sont QoS1 RETAINED
      * (le broker les garde deja) + persistees en SPIFFS ; re-pousser tout le ring (jusqu'a
      * 1000 QoS1) SOUS LOCK dans la tache MQTT tenait le LOCK trop longtemps -> httpd/commandes
@@ -2830,6 +2934,19 @@ static void announce_all(void) {
  * qui ne bouge pas ne republie rien. On republie description et etat de chaque appareil. */
 void shutters_cloud_resync(void) { s_resync_pending = true; bulk_spawn(); }   /* -> resync_all, dans sh_bulk */
 
+void shutters_click_changed(void) { s_click_pending = true; bulk_spawn(); }   /* -> oic_service_announce, dans sh_bulk */
+bool shutters_mqtt_names(char *device, size_t cap, char *label, size_t label_cap) {
+    if (!s_mqtt_ready) return false;
+    LOCK(); strlcpy(device, s_device, cap); UNLOCK();
+    strlcpy(label, ha_device_label(), label_cap);
+    return true;
+}
+bool shutters_publish(const char *topic, const char *payload, bool retain) {
+    if (!s_mqtt_ready) return false;
+    LOCK(); const bool kept = pub_defer(topic, payload, 0, retain); UNLOCK();
+    pub_flush();
+    return kept;
+}
 static void resync_all(void) {
     /* tout part vers le cloud seul, espace (voir pub_flush), par lots (voir pub_bulk) */
     pub_bulk(&s_nvolets, resync_volet_at, true);
@@ -2872,10 +2989,11 @@ static void bulk_task(void *arg) {
         if (s_announce_pending) { s_announce_pending = false; announce_all(); }
         if (s_resync_pending)   { s_resync_pending = false; resync_all(); }
         if (s_sched_pending)    { s_sched_pending = false; publish_sched(true, false); }   /* horaires changes */
+        if (s_click_pending)    { s_click_pending = false; oic_service_announce(); }   /* carte Click */
         /* fin decidee sous la meme section que la creation : une demande posee entre-temps
          * trouve soit cette tache encore la (elle boucle), soit la place libre (nouvelle tache) */
         taskENTER_CRITICAL(&s_bulk_mux);
-        bool more = s_announce_pending || s_resync_pending || s_sched_pending;
+        bool more = s_announce_pending || s_resync_pending || s_sched_pending || s_click_pending;
         if (!more) s_bulk_task = NULL;
         taskEXIT_CRITICAL(&s_bulk_mux);
         if (!more) break;
@@ -2888,7 +3006,7 @@ static void bulk_task(void *arg) {
 /* Lance la tache si une demande attend et qu'aucune ne tourne. Sans memoire, la demande reste
  * posee : tick_task rappelle cette fonction a chaque tour, la publication part des que possible. */
 static void bulk_spawn(void) {
-    if (!s_announce_pending && !s_resync_pending && !s_sched_pending) return;
+    if (!s_announce_pending && !s_resync_pending && !s_sched_pending && !s_click_pending) return;
     taskENTER_CRITICAL(&s_bulk_mux);
     bool busy = s_bulk_task != NULL;
     if (!busy) s_bulk_task = (TaskHandle_t)1;   /* reserve la place avant de creer, hors section */
@@ -3136,12 +3254,23 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
  *  - suivre la position via une vraie telecommande  -> des qu'au moins un volet est appris,
  *  - collecter le dataset slide                      -> si l'option "capture" est ON.
  * On ecoute donc si l'une OU l'autre est vraie. */
+/* Observateur des trames recues (shutters_observe_air) : non NULL pendant une session qui a besoin
+ * d'entendre l'air, comme un enrolement qui retient la telecommande d'origine. */
+static volatile shutters_air_observer_t s_air_observer = NULL;
+
 static void update_listening(void) {
     /* Ecoute permanente = uniquement si l'option est activee. Evite la saturation
      * (boucle RMT sur le bruit OOK) en usage normal. L'apprentissage et le rejeu
      * n'en dependent pas ; seuls le RF debug live, le suivi de position via la vraie
-     * telecommande et le dataset MQTT necessitent cette ecoute. */
-    radio_set_listening(s_log_frames);
+     * telecommande et le dataset MQTT necessitent cette ecoute. Un observateur la demande aussi, le
+     * temps de sa session : sans elle, les gestes faits a la telecommande pendant un enrolement ne
+     * seraient pas entendus. */
+    radio_set_listening(s_log_frames || s_air_observer != NULL);
+}
+
+void shutters_observe_air(shutters_air_observer_t observer) {
+    s_air_observer = observer;
+    update_listening();
 }
 
 void shutters_set_log_frames(bool on) {
@@ -3160,9 +3289,75 @@ void shutters_set_log_frames(bool on) {
 void shutters_set_mqtt_obey(bool on) { s_mqtt_obey = on; ESP_LOGI(TAG, "mqtt_obey=%d", on); }
 bool shutters_mqtt_obey(void) { return s_mqtt_obey; }
 
+/* Trame confirmee d'un autre protocole que KeeLoq (Somfy RTS, CAME), recue par l'ecoute permanente :
+ * le journal RF (« Trames en direct ») et, si la capture est active, MQTT, comme une trame KeeLoq.
+ * Rien d'autre : ni liste des telecommandes, ni pile, ni suivi de position, qui sont KeeLoq. Le code
+ * tournant distingue deux appuis ; un code fixe prend le numero de serie de la confirmation. */
+void shutters_on_rx_proto(int radio, int decoder, const char *bits, int8_t rssi, uint32_t series) {
+    uint32_t id = 0, rolling = 0; uint8_t button = 0; bool has_rolling = false;
+    const rx_decoder_desc_t *d = rx_decoder(decoder);
+    if (!d || !rx_decoder_fields(decoder, bits, &id, &button, &rolling, &has_rolling)) return;
+    /* Code fixe : le numero de serie de la confirmation repart de 1 a chaque demarrage, et le journal RF
+     * restaure ses anciennes entrees : decale d'une base tiree au demarrage, sans quoi un nouvel appui
+     * passerait pour un doublon d'une entree restauree (revue Codex de la PR #200). */
+    static uint32_t s_series_base = 0;
+    if (!s_series_base) s_series_base = esp_random() | 1u;
+    const uint32_t hop = has_rolling ? rolling : s_series_base + series;
+    ESP_LOGI(TAG, "RX %s radio=%d id=0x%07X bouton=0x%X code=0x%08X rssi=%d dBm",
+             d->name, radio, (unsigned)id, button, (unsigned)hop, rssi);
+    bool do_pub = false; int pub_slot = -1; char pub_lf[160];
+    char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)id);
+    LOCK();
+    if (!ring_contains_proto(shex, hop, (uint8_t)decoder)) {
+        int slot = s_rfhead;
+        rfrec_t *r = &s_rf[s_rfhead];
+        time_t now = time(NULL);
+        uint32_t t = (now > 1600000000) ? (uint32_t)now : 0;
+        r->t = t; r->button = button; r->hop = hop; r->rssi = rssi;
+        r->proto = (uint8_t)decoder; r->radio = (uint8_t)radio;
+        strlcpy(r->serial, shex, SH_SERIAL_LEN);
+        s_rfhead = (s_rfhead + 1) % s_rf_n;
+        s_ring_dirty = true;
+        if (s_log_frames && s_mqtt_ready) {
+            snprintf(pub_lf, sizeof(pub_lf), "{\"proto\":\"%s\",\"radio\":%d,\"serial\":\"%s\",\"button\":\"0x%X\",\"hop\":\"0x%08X\",\"rssi\":%d,\"t\":%u}",
+                     d->name, radio, shex, button, (unsigned)hop, rssi, (unsigned)t);
+            pub_slot = slot; do_pub = true;
+        }
+    }
+    /* Une telecommande 433 associee a un volet le suit comme une Profalux : la fonction de suivi commune,
+     * avec les boutons declares sur le volet, ou a defaut ceux du protocole (Somfy RTS). Un code fixe
+     * (CAME) n'a que les boutons declares. Toujours, comme shutters_on_rx : idempotent sur les repetitions. */
+    moved_t moved = { .id = "" };
+    if (decoder == RX_DEC_SOMFY_RTS) track_shutter_position(shex, button, SOMFY_RTS_CMD_UP, SOMFY_RTS_CMD_DOWN, SOMFY_RTS_CMD_MY, &moved);
+    else track_shutter_position(shex, button, 0, 0, 0, &moved);
+    /* Ecran du mikroBUS : la trame 433 comme une KeeLoq (protocole, volet associe, commande, niveau).
+     * Une commande Somfy se lit par l'enumeration du moteur quand aucun volet ne declare ses boutons. */
+    static const display_proto_t PROTO_OF[RX_DEC_COUNT] = {
+        [RX_DEC_KEELOQ] = DISPLAY_PROTO_KEELOQ, [RX_DEC_SOMFY_RTS] = DISPLAY_PROTO_SOMFY_RTS,
+        [RX_DEC_CAME_TOP432] = DISPLAY_PROTO_CAME_TOP432,
+    };
+    display_frame_t df;
+    frame_for_display(shex, button, rssi, PROTO_OF[decoder], &df);
+    if (decoder == RX_DEC_SOMFY_RTS && df.action == DISPLAY_ACTION_NONE) {
+        if (button == SOMFY_RTS_CMD_UP) df.action = DISPLAY_ACTION_OPEN;
+        else if (button == SOMFY_RTS_CMD_DOWN) df.action = DISPLAY_ACTION_CLOSE;
+        else if (button == SOMFY_RTS_CMD_MY) df.action = DISPLAY_ACTION_STOP;
+    }
+    UNLOCK();
+    display_note_frame(&df);   /* hors du LOCK, comme shutters_on_rx */
+    if (moved.id[0]) display_note_remote(moved.id, moved.action);   /* le volet que la telecommande 433 bouge */
+    if (do_pub) {   /* hors du LOCK, comme shutters_on_rx */
+        mqtt_pub_raw("openprofalux/frames/last", pub_lf, 0, 1);
+        char lt[48]; snprintf(lt, sizeof(lt), "openprofalux/frames/log/%d", pub_slot);
+        mqtt_pub_raw(lt, pub_lf, 1, 1);
+    }
+}
+
 /* Dispatch d'une trame recue par la tache radio -> sync position + frame-log. */
 static void on_air(const char *bits, uint32_t serial, uint8_t button, uint32_t hop, int8_t rssi) {
     shutters_on_rx(bits, serial, button, rssi, hop);
+    shutters_air_observer_t observer = s_air_observer;   /* lu une fois : il peut se retirer entre-temps */
+    if (observer) observer(serial, button);
 }
 
 /* Verifie GitHub au demarrage puis toutes les 6 h (si la verification automatique est
@@ -3333,7 +3528,7 @@ void shutters_size_from_ram(void) {
     /* puis celles recues depuis le demarrage, des plus anciennes aux plus recentes, sans doublon */
     for (int k = 0; old && k < oldn; k++) {
         rfrec_t *r = &old[(oldhead + k) % oldn];
-        if (!r->serial[0] || ring_contains(r->serial, r->hop)) continue;
+        if (!r->serial[0] || ring_contains_proto(r->serial, r->hop, r->proto)) continue;
         s_rf[s_rfhead] = *r;
         s_rfhead = (s_rfhead + 1) % s_rf_n;
         s_ring_dirty = true;
@@ -3379,6 +3574,7 @@ void shutters_init(void) {
         else ESP_LOGE(TAG, "verification MAJ : minuterie non creee");
     }
     radio_init();
+    radio_set_proto_cb(shutters_on_rx_proto);   /* Somfy RTS, CAME : journal RF */
     radio_start(on_air);   /* tache radio prete (arbitre TX) */
     update_listening();    /* ecoute si des volets sont deja appris (suivi position) ou si capture ON */
     ESP_LOGI(TAG, "init : %d volets, %d telecommandes, ecoute permanente=%s", s_nvolets, s_nremotes, s_log_frames ? "ON" : "OFF");

@@ -6,10 +6,11 @@ import {
 } from '../domain';
 import { json, post, wait, poll, requireOk } from '#isno-ui/lib/http';
 import type {
-  CaptureLast, CloudGrantPoll, CloudGrantReply, CloudPairReply, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, Diag,
+  CaptureLast, ClickCatalog, ClickStatus, CloudGrantPoll, CloudGrantReply, CloudPairReply, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, Diag,
   GainCalibration, Health, MqttDiscovery, MultiCaptureReply, OkReply, OtaInstallReply, OtaStatus, RadiosReply, ReceptionTest,
   ReportBody, ReportReply, RfPage, Status, UndoInfo,
 } from './types';
+import { firmwareText, t } from '../i18n/index';
 
 /* Avancement d'une mise a jour : fraction (null = inconnue) et message. */
 export type Progress = (fraction: number | null, text: string) => void;
@@ -36,13 +37,13 @@ async function jsonWithin<T>(url: string): Promise<T | null> {
 }
 
 /* L'avancement affiche d'un envoi ou d'un telechargement : « envoi 512 / 1316 Ko ». */
-const progressText = (action: string, done: number, total: number): string => `${action} ${Math.round(done / 1024)} / ${Math.round(total / 1024)} Ko`;
+const kb = (bytes: number): number => Math.round(bytes / 1024);
 
 /* La raison d'un refus du boitier ({ ok: 0, err }), sinon le code HTTP. */
 function refusalReason(x: XMLHttpRequest): string {
   try {
     const d: unknown = JSON.parse(x.responseText);
-    if (typeof d === 'object' && d !== null && 'err' in d && typeof d.err === 'string' && d.err) return d.err;
+    if (typeof d === 'object' && d !== null && 'err' in d && typeof d.err === 'string' && d.err) return firmwareText(d.err);
   } catch { /* corps vide ou texte : le code HTTP suffit */ }
   return `HTTP ${x.status}`;
 }
@@ -54,6 +55,10 @@ export default {
   /* Radio primaire : champs a plat (radio_profile, freq_khz, rx_gain) ; secondaire : { radio: N, ... }.
      400 = refuse (frequence hors de la plage de la radio, certificats trop volumineux...). */
   saveConfig: (body: ConfigUpdate) => post<ConfigReply>('/api/config', body),
+  click: () => json<ClickStatus>('/api/click'),
+  orderClick: (order: string, value: string) => post('/api/click', { order, value }),
+  /* Le boitier lit la liste chez GitHub : quelques secondes. */
+  clickCatalog: () => json<ClickCatalog>('/api/click/catalog'),
   discoverMqtt: () => json<MqttDiscovery>('/api/mqtt/discover'),
   radioDetails: () => json<RadiosReply>('/api/radios'),
   /* Calibration du gain : le boitier essaie chaque gain pendant qu'on presse la telecommande. */
@@ -123,15 +128,15 @@ export default {
        jour deja en cours, dont la raison vient dans err) : rien ne demarre, le suivi attendrait sans fin. Sans
        reponse, on suit l'etat comme avant. */
     const r = await post('/api/ota/pull', { url }).catch(() => null);
-    if (r && r.ok === 0) return Promise.reject(r.err || 'le boîtier n\'a pas pu lancer le téléchargement');
+    if (r && r.ok === 0) return Promise.reject(r.err ? firmwareText(r.err) : t('le boîtier n\'a pas pu lancer le téléchargement'));
     let missed = 0;
     for (;;) {
       await wait(800);
       const s = await jsonWithin<OtaStatus>('/api/ota/status');
       if (!s) { if (++missed >= 3) return { rebooting: true }; continue; }
       missed = 0;
-      if (s.total) onProgress(s.written / s.total, progressText('téléchargement', s.written, s.total));
-      if (s.state === OTA_STATE.failed) return Promise.reject(s.msg || 'voir le journal');
+      if (s.total) onProgress(s.written / s.total, t('téléchargement {0} / {1} Ko', kb(s.written), kb(s.total)));
+      if (s.state === OTA_STATE.failed) return Promise.reject(s.msg ? firmwareText(s.msg) : t('voir le journal'));
       if (s.state === OTA_STATE.rebooting) return { rebooting: true };
     }
   },
@@ -140,9 +145,9 @@ export default {
   otaUpload: (file: File, onProgress: Progress) => new Promise<OkReply>((resolve, reject) => {
     const x = new XMLHttpRequest();
     x.open('POST', '/api/ota/upload');
-    x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total, progressText('envoi', e.loaded, e.total)); };
+    x.upload.onprogress = e => { if (e.lengthComputable) onProgress(e.loaded / e.total, t('envoi {0} / {1} Ko', kb(e.loaded), kb(e.total))); };
     x.onload = () => (x.status >= 200 && x.status < 300 ? resolve({ ok: 1 }) : reject(refusalReason(x)));
-    x.onerror = () => reject('lien coupé ?');
+    x.onerror = () => reject(t('lien coupé ?'));
     file.arrayBuffer().then(b => x.send(b));
   }),
   otaRollback: () => post('/api/ota/rollback'),
@@ -160,7 +165,7 @@ export default {
       await wait(1000);
       const s = await jsonWithin<OtaStatus>('/api/ota/status');
       if (!s) { down = true; continue; }
-      if (s.state === OTA_STATE.failed) return Promise.reject(`image refusée à la vérification (${s.msg || 'voir le journal'})`);
+      if (s.state === OTA_STATE.failed) return Promise.reject(t('image refusée à la vérification ({0})', s.msg ? firmwareText(s.msg) : t('voir le journal')));
       if (s.state !== OTA_STATE.idle) continue;
       if (bootBefore === null) { if (down) return s; continue; }
       const st = await jsonWithin<Status>('/api/status');

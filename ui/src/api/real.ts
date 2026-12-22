@@ -3,7 +3,7 @@
 import { FAILURE, HTTP_UNAUTHORIZED, SCAN_STATE, type Command, type IoSniffKind } from '../domain';
 import { json, post, postWithReason, requireOk, poll } from '#isno-ui/lib/http';
 import type {
-  CaptureLast, DeviceFromRemoteReply, IoEraseReply, IoListenReply, IoPairReply, IoPairRequest, IoSniffReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxState, Profiles, RadioSummary,
+  CaptureLast, DeviceFromRemoteReply, IoEraseReply, IoListenReply, IoPairReply, IoPairRequest, IoSniffReply, LearnPoll, OkReply, PfxCaptureReply, PfxRenewReply, PfxSaveReply, PfxState, Profiles, RadioSummary,
   ReplayCaptureReply, SchedStatus, SchedUpdate, Session, ShutterOrder, ShutterReply, Status, Sweep,
 } from './types';
 
@@ -115,7 +115,7 @@ export default {
   pfxRenew: () => post<PfxRenewReply>('/api/pfx/renew'),
   pfxLearn: (body: Record<string, unknown>) => post('/api/pfx/learn', body),
   pfxCommand: (cmd: Command) => requireOk(post('/api/pfx/cmd', { cmd })),
-  pfxSave: (id: string) => requireOk(post('/api/pfx/save_volet', { id })),
+  pfxSave: (id: string) => requireOk(post<PfxSaveReply>('/api/pfx/save_volet', { id })),
   pfxForget: () => post('/api/pfx/forget'),
 
   /* io-homecontrol (1W) : capture d'une trame (rejet FAILURE.nothing si rien n'est capte), appairage (rejet : le

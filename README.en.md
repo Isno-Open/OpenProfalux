@@ -130,7 +130,8 @@ On Mac, a tested procedure installs ESP-IDF v6.1 natively (no fiddly Docker USB)
 ## The web interface
 
 Served by the ESP32, no app needed: shutter control, adding devices, calibration, RF monitor and
-network settings (Wi-Fi, MQTT, Cloud). The interface itself is in French.
+network settings (Wi-Fi, MQTT, Cloud). It is available in
+English and French: it follows your browser, and can be changed in **System > Device > Language**.
 
 <table>
   <tr>
@@ -162,6 +163,18 @@ network settings (Wi-Fi, MQTT, Cloud). The interface itself is in French.
 | 868 MHz antenna | 8.6 cm quarter-wave wire, or SMA helical | ~€2 |
 
 **CC1101 = 3.3 V max, never 5 V.** Frequency depends on the shutter generation (see Compatibility).
+
+### Sensor on the mikroBUS (Super)
+
+A MikroElektronika Click board plugged into the mikroBUS is recognised on its own: the box downloads its driver, checks its signature, and its readings show up in Home Assistant, as a separate device attached to the box. State and choice are in **Système > Carte Click** (System > Click board). First supported Click: the Ambient 6 (illuminance, MIKROE-3444), **not yet tested on real hardware**. Adding a Click does not change this firmware: it takes a single file in [OpenIsnoClick](https://github.com/Isno-Open/OpenIsnoClick).
+
+### Screen on the mikroBUS (Super)
+
+![The OLED C Click screen on the Super: live radio, then the moving shutter](https://www.isno.fr/projets/images/super-oled-volet.gif)
+
+On the [Super board](https://www.isno.fr/en/projects/isno-super), a MikroElektronika **OLED C Click** screen (MIKROE-1585, [in the shop](https://www.isno.fr/en/shop/carte-click-oled-c-ecran-couleur-9696)) plugs into the mikroBUS port, through the [riser](https://www.isno.fr/en/shop/riser-mikrobus) or the corner. It shows the radio live (one curve per band and the last frame received), then the shutter moving, whether the box or its remote sent the command; an arrow tells where the command came from.
+
+It is an option, off by default: **System > Click board > “OLED C Click (screen)”**. Pinout and sources: [`firmware/test/display/README.md`](firmware/test/display/README.md). Other Click boards are presented on [the Super page](https://www.isno.fr/en/projects/isno-super#click-boards-through-the-riser-or-the-corner).
 
 ## Boards and build
 

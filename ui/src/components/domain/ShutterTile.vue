@@ -15,6 +15,7 @@ import GateControl from './GateControl.vue';
 import PositionBar from './PositionBar.vue';
 import BatteryBadge from './BatteryBadge.vue';
 import SignalBars from '#isno-ui/components/SignalBars.vue';
+import { t } from '../../i18n/index';
 
 const props = defineProps<{
   device: Device;
@@ -37,7 +38,7 @@ const icon = computed<IconName>(() => (isCentral.value ? ICON.central : isZone.v
 const positional = computed(() => (!!status.value?.listening || isIo(props.device)) && !!type.value.positional && !isCentral.value && !isZone.value);
 const sending = computed<Command | ''>(() => (state.sending && state.sending.id === props.device.id ? state.sending.cmd : ''));
 const busy = computed(() => state.radioBusy || !!props.arranging);
-const listOf = (members: string | undefined): string => (members ? members.split(',').join(', ') : 'aucun');
+const listOf = (members: string | undefined): string => (members ? members.split(',').join(', ') : t('aucun'));
 const capturedCount = computed(() => Object.keys(props.device.rejeu_cmds ?? {}).length);
 const signal = computed(() => {
   for (const f of status.value?.rf ?? []) if (props.device.serials.includes(f.serial)) return f.rssi;
@@ -52,16 +53,16 @@ const send = (cmd: Command, value?: number): Promise<void> =>
   <article class="tile" :class="{ arranging, hovered }">
     <header class="top">
       <span class="name">
-        <span v-if="arranging" class="grip" title="Glisser pour déplacer" aria-hidden="true">⠿</span>
+        <span v-if="arranging" class="grip" :title="t('Glisser pour déplacer')" aria-hidden="true">⠿</span>
         <OpIcon :name="icon" size="1.35em" />
         <span class="text">{{ device.id }}</span>
-        <OpBadge v-if="isCentral" :tone="TONE.accent">centrale</OpBadge>
-        <OpBadge v-else-if="isZone" :tone="TONE.accent">zone</OpBadge>
-        <OpBadge v-else-if="isGate">{{ device.marque || 'portail' }}</OpBadge>
+        <OpBadge v-if="isCentral" :tone="TONE.accent">{{ t('centrale') }}</OpBadge>
+        <OpBadge v-else-if="isZone" :tone="TONE.accent">{{ t('zone') }}</OpBadge>
+        <OpBadge v-else-if="isGate">{{ device.marque || t('portail') }}</OpBadge>
       </span>
       <span v-if="arranging" class="arrows">
-        <button type="button" :disabled="first" aria-label="Monter" title="Monter" @click="$emit('move', -1)">▲</button>
-        <button type="button" :disabled="last" aria-label="Descendre" title="Descendre" @click="$emit('move', 1)">▼</button>
+        <button type="button" :disabled="first" :aria-label="t('Monter')" :title="t('Monter')" @click="$emit('move', -1)">▲</button>
+        <button type="button" :disabled="last" :aria-label="t('Descendre')" :title="t('Descendre')" @click="$emit('move', 1)">▼</button>
       </span>
     </header>
 
@@ -71,16 +72,17 @@ const send = (cmd: Command, value?: number): Promise<void> =>
     <PositionBar v-if="positional" :position="device.position" :disabled="busy" @choose="p => send(COMMAND.position, p)" />
 
     <footer class="details">
-      <template v-if="isCentral">volets : {{ listOf(device.members) }}</template>
-      <template v-else-if="isGate">rejeu de la télécommande d'origine · {{ capturedCount }} commande{{ capturedCount > 1 ? 's' : '' }} captée{{ capturedCount > 1 ? 's' : '' }}</template>
+      <template v-if="isCentral">{{ t('volets : {0}', listOf(device.members)) }}</template>
+      <template v-else-if="isGate">{{ capturedCount > 1
+        ? t('rejeu de la télécommande d\'origine · {0} commandes captées', capturedCount) : t('rejeu de la télécommande d\'origine · {0} commande captée', capturedCount) }}</template>
       <template v-else>
-        <span v-if="device.virt">identité <code>{{ remoteName(device.virt_serial ?? '') }}</code><template v-if="device.serials.length"> · télécommandes :</template></span>
+        <span v-if="device.virt">{{ t('identité') }} <code>{{ remoteName(device.virt_serial ?? '') }}</code><template v-if="device.serials.length">{{ ' ' }}{{ t('· télécommandes :') }}</template></span>
         <span v-for="s in device.serials" :key="s" class="remote"><code>{{ remoteName(s) }}</code><BatteryBadge :battery="status?.remote_battery?.[s] ?? null" /></span>
-        <span v-if="!device.serials.length && !device.virt">aucune télécommande</span>
+        <span v-if="!device.serials.length && !device.virt">{{ t('aucune télécommande') }}</span>
       </template>
-      <span v-if="signal != null" class="received">reçu <SignalBars :rssi="signal" /></span>
-      <span v-if="isZone" class="line">suiveurs : {{ listOf(device.members) }}</span>
-      <span v-else-if="device.follows?.length" class="line">suit : {{ device.follows.join(', ') }}</span>
+      <span v-if="signal != null" class="received">{{ t('reçu') }} <SignalBars :rssi="signal" /></span>
+      <span v-if="isZone" class="line">{{ t('suiveurs : {0}', listOf(device.members)) }}</span>
+      <span v-else-if="device.follows?.length" class="line">{{ t('suit : {0}', device.follows.join(', ')) }}</span>
     </footer>
   </article>
 </template>

@@ -7,9 +7,10 @@
   "scripts": {
     "dev": "vite",
     "dev:mock": "vite --mode mock",
-    "typecheck": "vue-tsc --noEmit -p tsconfig.json && vue-tsc --noEmit -p tsconfig.node.json",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json && vue-tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.test.json",
     "build": "npm run typecheck && vite build",
-    "build:mock": "npm run typecheck && vite build --mode mock"
+    "build:mock": "npm run typecheck && vite build --mode mock",
+    "test": "vitest run --dir src"
   },
   "dependencies": {
     "qrcode-generator": "2.0.4",
@@ -20,6 +21,7 @@
     "@vitejs/plugin-vue": "6.0.10",
     "typescript": "6.0.3",
     "vite": "8.3.5",
+    "vitest": "5.1.2",
     "vue-tsc": "3.3.14"
   },
   "imports": {

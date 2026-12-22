@@ -101,8 +101,19 @@ int  shutters_set_rank(const char *id, int rank);
 /* Nommage d'une telecommande (serial -> nom). */
 int  shutters_remote_name(const char *serial, const char *name);
 
+/* Observateur des trames confirmees de l'ecoute permanente, appele apres shutters_on_rx depuis la tache
+ * radio (sans le verrou des volets) : il doit etre court. Tant qu'un observateur est pose, l'ecoute
+ * permanente reste allumee, meme option « capture » coupee. NULL le retire et rend l'ecoute a l'option. */
+typedef void (*shutters_air_observer_t)(uint32_t serial, uint8_t button);
+void shutters_observe_air(shutters_air_observer_t observer);
+/* Pour l'ecran du mikroBUS : position (% de fermeture, -1 pour une centrale ou une zone, qui n'en
+ * ont pas) et sens (+1 monte, -1 descend, 0 arret) du volet id. Prend le LOCK un instant. 0, ou -1
+ * si le volet n'existe pas. Pointeurs NULL acceptes. */
+int  shutters_motion(const char *id, int *closed_pct, int *dir);
 /* Appele par le sniff RX : met a jour la position si une commande externe bouge un volet. */
 void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rssi, uint32_t hop);
+/* Trame confirmee d'un autre protocole (Somfy RTS, CAME) : journal RF et MQTT (voir radio_proto_cb_t). */
+void shutters_on_rx_proto(int radio, int decoder, const char *bits, int8_t rssi, uint32_t series);
 /* Adopte une trame vue dans le journal RF (identifiee par serial+hop) et l'affecte a une action. */
 int  shutters_adopt(const char *id, const char *action, const char *serial, uint32_t hop);
 /* Volet cree depuis une telecommande du journal RF (derniere trame ▲ ■ ▼) ; learned = "up,stop,down". */
@@ -113,7 +124,7 @@ int  shutters_replay_frame(const char *serial, uint32_t hop);
 /* Journal RF pour /api/rf : la page [offset, offset + limit) des trames triees par date
  * (recentes d'abord), copiee dans out (limit places). Renvoie le nombre total de trames
  * (-1 si plus de memoire) ; *nout recoit le nombre copie. */
-typedef struct { char serial[SH_SERIAL_LEN]; uint32_t hop, t; uint8_t button; int8_t rssi; } shutters_rf_item_t;
+typedef struct { char serial[SH_SERIAL_LEN]; uint32_t hop, t; uint8_t button; int8_t rssi; uint8_t proto, radio; } shutters_rf_item_t;   /* proto : rx_decoder_t */
 int  shutters_rf_page(int offset, int limit, shutters_rf_item_t *out, int *nout);
 
 /* Une construction JSON peut tomber pendant un pic de memoire passager : la verification GitHub
@@ -184,6 +195,7 @@ bool shutters_prev_cfg_time(time_t *t);
 /* ── Identités virtuelles PFX (anti-conflit + resync compteur pour l'enrôlement) ── */
 bool     shutters_virt_serial_used(uint32_t serial);        /* serial 0x067 déjà pris par un volet ? */
 bool     shutters_heard_serial_used(uint32_t serial);       /* serial déjà entendu sur l'air (télécommande tierce) ? */
+bool     shutters_remote_ignored(uint32_t serial);          /* télécommande ignorée par l'utilisateur ? */
 bool     shutters_virt_name_for_serial(uint32_t serial, char *out, size_t cap); /* volet virtuel de ce serial */
 uint16_t shutters_virt_counter_for_serial(uint32_t serial); /* compteur du volet de ce serial (0 si aucun) */
 /* Nature d'une cible de la programmation horaire (voir sched_target_kind_t).
@@ -191,6 +203,15 @@ uint16_t shutters_virt_counter_for_serial(uint32_t serial); /* compteur du volet
 sched_target_kind_t shutters_target_kind(const char *id);
 
 #endif
+/* ── Carte Click du mikroBUS (click.c) : elle publie par la connexion d'ici ── */
+/* Nom du boitier dans les topics MQTT, et son nom affiche dans HA. Faux avant la premiere connexion. */
+bool shutters_mqtt_names(char *device, size_t cap, char *label, size_t label_cap);
+/* Publie tout de suite. Faux si le message est perdu (jamais connecte, memoire). Ne pas appeler en tenant le verrou
+ * des volets. */
+bool shutters_publish(const char *topic, const char *payload, bool retain);
+/* La Click est apparue, partie, ou a change : ses annonces partent, par la tache d'annonces. Ne bloque pas. */
+void shutters_click_changed(void);
+
 /* Publications perdues faute de place dans la file differee (voir PUB_DEFER_BUDGET). */
 uint32_t shutters_pub_dropped(void);
 uint32_t shutters_pub_bytes(void);   /* octets en attente dans la file differee (diagnostic) */

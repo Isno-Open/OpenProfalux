@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 # Version affichee au boot, dans l'UI (header) et en MQTT. A BUMPER a chaque release.
 # Alimente esp_app_get_description()->version (app descriptor).
-set(PROJECT_VER "0.2.21")
+set(PROJECT_VER "0.2.23")
 # Build de test : la variable d'environnement OPF_VERSION (ex. "0.2.12-test9") surcharge la
 # version sans toucher ce fichier, pour que le testeur VOIE dans l'UI qu'il est bien sur la
 # build de test (sinon tout s'annonce 0.2.11 et personne ne peut verifier son flash). Les
@@ -36,7 +36,15 @@ if(EXISTS "${BOARD_DECL}")
   endif()
   list(INSERT SDKCONFIG_DEFAULTS 1 "${BOARD_SDKCONFIG}")
 endif()
+# Les cartes Click du mikroBUS : composant d'OpenIsnoClick (sous-module), a qui on dit nos entites et la carte.
+if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/../click/openisnoclick/CMakeLists.txt")
+  message(FATAL_ERROR "sous-module click/ absent : git submodule update --init")
+endif()
+set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../click/openisnoclick")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+get_filename_component(OIC_BOARD_ABS "${BOARD_DECL}" ABSOLUTE)
+idf_build_set_property(OIC_ENTITIES "${CMAKE_CURRENT_LIST_DIR}/../entities.yaml")
+idf_build_set_property(OIC_BOARD "${OIC_BOARD_ABS}")
 # Versions des composants du registre (mdns, mqtt, cjson, lan87xx) figees dans un fichier
 # COMMIS par puce : deux builds du meme commit embarquent les memes composants. Un seul
 # fichier ne suffit pas : lan87xx n'existe que pour esp32, et chaque changement de puce le
