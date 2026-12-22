@@ -53,6 +53,7 @@ puis passe `check_wiring.py`. Il rend 0 si tout passe, 1 sinon.
 | T8h | Paire confirmée puis 3e copie abîmée, puis un appui après une pause | La copie n'est jamais livrée, l'appui suivant l'est |
 | T8i | Deux trames seulement, la 2e abîmée (code tournant) | Aucune des deux n'est livrée (revue Codex de la PR #196) |
 | T8j | Échéance passée pendant la fenêtre d'écoute, puis un autre appui de la même murale | Le 1er appui est livré avant le 2e, puis le 2e ; avant l'échéance rien n'est livré ; une répétition identique tardive confirme une seule fois |
+| T8k | Réception clairsemée : paire, puis copie abîmée à 625 ms, puis un vrai appui à 1,5 s | La copie (2 bits du code tournant) n'est jamais livrée, l'appui l'est ; 5 bits différents comptent comme un appui |
 
 ## Câblage
 
@@ -65,10 +66,10 @@ puis passe `check_wiring.py`. Il rend 0 si tout passe, 1 sinon.
 - `shutters_init` l'enregistre avant `radio_start` ;
 - `known_remote_serial` exige une télécommande enregistrée et non ignorée.
 
-`mutations.sh` injecte 17 défauts, chacun dans une copie : chaque appel retiré
+`mutations.sh` injecte 20 défauts, chacun dans une copie : chaque appel retiré
 (`rx_accept`, la livraison isolée, la radio retenue, la question « connue », le
 rangement du rappel, son enregistrement, le filtre des télécommandes ignorées),
 et des défauts de la décision (plusieurs bits de bouton, télécommande inconnue,
 trame abîmée livrée, livraison sans attente, livraison en retard, livraison
 double, copie abîmée après une paire, deux trames différentes, appui échu
-effacé par le suivant).
+effacé par le suivant, copie abîmée tardive, seuil de copie).

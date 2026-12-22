@@ -53,6 +53,13 @@ bool rx_confirm_single(const char *bits, int n, bool known_serial) {
 #define SERIAL_FROM 32
 #define SERIAL_BITS 28
 
+/* Bits du code tournant (0..31) qui different entre deux trames. */
+static int hop_flips(const char *a, const char *b) {
+    int d = 0;
+    for (int i = 0; i < 32; i++) d += a[i] != b[i];
+    return d;
+}
+
 /* Trame en attente restee seule : livree (66 bits et RSSI), sauf trop vieille (ecoute en pause). */
 static rx_accept_t release_lone(rx_lone_t *l, int64_t age, char *lone_out, int8_t *lone_rssi) {
     rx_accept_t r = RXA_NONE;
@@ -101,10 +108,15 @@ rx_accept_t rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, in
         return RXA_CONFIRMED;
     }
     /* Suite d'une rafale (paire confirmee, ou deux trames differentes de la meme telecommande),
-     * sans pause : pas un nouvel appui. */
-    bool in_burst = l->burst[0] && now_us - l->burst_us <= RXC_LONE_HOLD_US
-                 && memcmp(bits + SERIAL_FROM, l->burst + SERIAL_FROM, SERIAL_BITS) == 0;
-    if (in_burst) { l->burst_us = now_us; return r; }
+     * sans pause : pas un nouvel appui. Plus tard (reception clairsemee, jusqu'a RXC_WINDOW_MAX_US),
+     * une trame dont le code tournant ne differe que de quelques bits est une copie abimee : un
+     * nouvel appui chiffre en change une quinzaine en moyenne. */
+    bool same_burst_remote = l->burst[0] && memcmp(bits + SERIAL_FROM, l->burst + SERIAL_FROM, SERIAL_BITS) == 0;
+    int64_t burst_age = now_us - l->burst_us;
+    bool in_burst = same_burst_remote && burst_age <= RXC_LONE_HOLD_US;
+    bool late_copy = same_burst_remote && burst_age <= RXC_WINDOW_MAX_US
+                  && hop_flips(bits, l->burst) <= RXC_COPY_MAX_FLIPS;
+    if (in_burst || late_copy) { l->burst_us = now_us; return r; }
     if (rx_confirm_single(bits, n, known)) {
         memcpy(l->bits, bits, RXC_FULL_BITS); l->bits[RXC_FULL_BITS] = 0;
         l->since_us = now_us; l->rssi = rssi;

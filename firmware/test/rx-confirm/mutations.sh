@@ -72,11 +72,17 @@ fresh; mutate "$m/rx_confirm.c" "        r = RXA_LONE;
     l->bits[0] = 0;" "        r = RXA_LONE;
     }"
 expect_fail "trame isolee livree plusieurs fois"
-fresh; mutate "$m/rx_confirm.c" "    if (in_burst) { l->burst_us = now_us; return r; }" "    (void)in_burst;"
+fresh; mutate "$m/rx_confirm.c" "    bool in_burst = same_burst_remote && burst_age <= RXC_LONE_HOLD_US;" "    bool in_burst = false;"
 expect_fail "copie abimee apres une paire livree comme un appui de plus"
 fresh; mutate "$m/rx_confirm.c" "            if (!repeat) {" "            if (false) {"
 expect_fail "deux trames differentes de la meme telecommande : la 2e livree seule (revue Codex)"
 fresh; mutate "$m/rx_confirm.c" "        if (same_remote && !repeat && age >= RXC_LONE_HOLD_US) {" "        if (false) {"
 expect_fail "appui echu pendant la fenetre efface par l'appui suivant (revue Codex)"
+fresh; mutate "$m/rx_confirm.c" "    if (in_burst || late_copy) { l->burst_us = now_us; return r; }" "    if (in_burst) { (void)late_copy; l->burst_us = now_us; return r; }"
+expect_fail "copie abimee tardive (reception clairsemee) livree comme un appui (revue Codex)"
+fresh; mutate "$m/rx_confirm.h" "#define RXC_COPY_MAX_FLIPS 4" "#define RXC_COPY_MAX_FLIPS 5"
+expect_fail "seuil de copie abimee elargi (un vrai appui pris pour une copie)"
+fresh; mutate "$m/rx_confirm.c" "                  && hop_flips(bits, l->burst) <= RXC_COPY_MAX_FLIPS;" "                  ;"
+expect_fail "toute trame tardive de la meme telecommande prise pour une copie"
 
 exit "$fail"

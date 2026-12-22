@@ -23,6 +23,14 @@ static const char *flip(int i) {
     return b;
 }
 
+/* Appui suivant de la meme telecommande : code tournant chiffre, ici 16 bits sur 32 changes. */
+static const char *next_hop(void) {
+    static char b[67];
+    strcpy(b, BASE "00");
+    for (int i = 0; i < 32; i += 2) b[i] = b[i] == '1' ? '0' : '1';
+    return b;
+}
+
 int main(void) {
     rx_confirm_t c;
     printf("Banc rx_confirm\n");
@@ -212,14 +220,17 @@ int main(void) {
     rx_accept(&c, &lone, BASE "00", 66, -82, true, 0, out, &out_rssi);
     v = rx_accept(&c, &lone, BASE "01", 66, -82, true, 105000, out, &out_rssi);
     check(v == RXA_CONFIRMED, "T8h la paire confirme");
-    v = rx_accept(&c, &lone, flip(5), 66, -88, true, 192000, out, &out_rssi);
+    char hurt6[67];   /* 3e copie tres abimee : 6 bits du code tournant, au-dela d'une copie tardive */
+    strcpy(hurt6, BASE "00");
+    for (int i = 1; i < 12; i += 2) hurt6[i] = hurt6[i] == '1' ? '0' : '1';
+    v = rx_accept(&c, &lone, hurt6, 66, -88, true, 192000, out, &out_rssi);
     check(v == RXA_NONE, "T8h 3e copie abimee : rien tout de suite");
     v = rx_accept(&c, &lone, NULL, -1, 0, false, 192000 + RXC_LONE_HOLD_US, out, &out_rssi);
     check(v == RXA_NONE, "T8h 3e copie abimee : jamais livree");
-    v = rx_accept(&c, &lone, flip(3), 66, -88, true, 192000 + 2 * RXC_LONE_HOLD_US, out, &out_rssi);
+    v = rx_accept(&c, &lone, next_hop(), 66, -88, true, 192000 + 2 * RXC_LONE_HOLD_US, out, &out_rssi);
     check(v == RXA_NONE, "T8h appui suivant, apres une pause : en attente");
     v = rx_accept(&c, &lone, NULL, -1, 0, false, 192000 + 3 * RXC_LONE_HOLD_US, out, &out_rssi);
-    check(v == RXA_LONE && strcmp(out, flip(3)) == 0, "T8h appui suivant reste seul : livre");
+    check(v == RXA_LONE && strcmp(out, next_hop()) == 0, "T8h appui suivant reste seul : livre");
 
     /* T8i : seulement deux trames d'une telecommande connue, la 2e abimee (code tournant) : aucune
      * des deux n'est livree, comme avant #195 (revue Codex de la PR #196). */
@@ -261,6 +272,35 @@ int main(void) {
     check(v == RXA_CONFIRMED, "T8j repetition identique tardive : confirmee par la paire");
     v = rx_accept(&c, &lone, NULL, -1, 0, false, 400000 + RXC_LONE_HOLD_US, out, &out_rssi);
     check(v == RXA_NONE, "T8j et pas livree une 2e fois seule");
+
+    /* T8k : reception clairsemee : paire a 0/125 ms, repetitions perdues, copie abimee (code
+     * tournant, 2 bits) a 625 ms : jamais livree. Un vrai nouvel appui (code tournant tout autre)
+     * a 1,5 s l'est (revue Codex de la PR #196). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -95, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, BASE "01", 66, -95, true, 125000, out, &out_rssi);
+    check(v == RXA_CONFIRMED, "T8k la paire confirme");
+    char late[67];
+    strcpy(late, flip(4)); late[20] = late[20] == '1' ? '0' : '1';
+    v = rx_accept(&c, &lone, late, 66, -97, true, 625000, out, &out_rssi);
+    check(v == RXA_NONE, "T8k copie abimee tardive : rien tout de suite");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 625000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8k copie abimee tardive : jamais livree");
+    char next_press[67];
+    strcpy(next_press, next_hop());
+    v = rx_accept(&c, &lone, next_press, 66, -95, true, 1500000, out, &out_rssi);
+    check(v == RXA_NONE, "T8k nouvel appui : en attente");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 1500000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, next_press) == 0, "T8k nouvel appui reste seul : livre");
+    /* A la limite : 5 bits differents, ce n'est plus une copie (seuil RXC_COPY_MAX_FLIPS). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -95, true, 0, out, &out_rssi);
+    rx_accept(&c, &lone, BASE "00", 66, -95, true, 125000, out, &out_rssi);
+    strcpy(late, BASE "00");
+    for (int i = 0; i < 5; i++) late[3 * i] = late[3 * i] == '1' ? '0' : '1';
+    rx_accept(&c, &lone, late, 66, -95, true, 625000, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 625000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE, "T8k 5 bits differents du code tournant : un appui, livre");
 
     return g_fail ? 1 : 0;
 }

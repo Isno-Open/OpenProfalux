@@ -81,10 +81,16 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
  * suivantes d'elle, a moins de RXC_LONE_HOLD_US l'une de l'autre, sont la suite de la meme
  * rafale : jamais mises en attente. Sans cela, une copie abimee (code tournant faux) serait
  * livree comme un appui de plus (vu sur une murale Eveno, trois trames pour un appui ; revue
- * Codex de la PR #196 pour deux trames). */
+ * Codex de la PR #196 pour deux trames). Plus tard, jusqu'a RXC_WINDOW_MAX_US (reception
+ * clairsemee, repetitions perdues), une trame de la meme telecommande dont le code tournant ne
+ * differe que de RXC_COPY_MAX_FLIPS bits au plus est aussi une copie abimee : le code tournant
+ * d'un nouvel appui est chiffre, il en change ~16 sur 32 ; en tomber a 4 ou moins arrive
+ * environ une fois sur 100 000 (somme des C(32,k), k <= 4, sur 2^32). */
 
 /* Une trame dure ~125 ms : 300 ms couvrent la repetition suivante, meme si une est perdue. */
 #define RXC_LONE_HOLD_US   300000
+/* Copie abimee d'une rafale : au plus 4 bits du code tournant differents (vu : 2 sur le terrain). */
+#define RXC_COPY_MAX_FLIPS 4
 
 typedef struct {
     char    bits[RXC_FULL_BITS + 1];   /* trame isolee en attente ("" = aucune) */
