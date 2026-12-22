@@ -152,6 +152,10 @@ export const CLICK_CHOICE = { auto: 'auto', none: 'none', screen: 'screen' } as 
 /* Ou en est le boitier avec elle (click.c, STATE_NAME). */
 export const CLICK_STATE = { off: 'off', missing: 'missing', waiting: 'waiting', noRoom: 'no_room', fetching: 'fetching', running: 'running' } as const;
 export type ClickState = (typeof CLICK_STATE)[keyof typeof CLICK_STATE];
+/* Une entite qui se commande : sa nature (celle de Home Assistant, oic_ha.c) et les ordres d'une marche-arret. */
+export const CLICK_KIND = { switch: 'switch', light: 'light', number: 'number' } as const;
+export type ClickKind = (typeof CLICK_KIND)[keyof typeof CLICK_KIND];
+export const CLICK_ORDER = { on: 'ON', off: 'OFF' } as const;
 
 /* Fichiers telecharges (liens directs du boitier). */
 export const DOWNLOAD = { backup: 'backup', frames: 'frames', log: 'log' } as const;

@@ -2349,6 +2349,18 @@ static esp_err_t h_click(httpd_req_t *r) {
     return e;
 }
 
+/* POST /api/click {"order","value"} : commande une entite de la carte Click (relais, lumiere). */
+static esp_err_t h_click_order(httpd_req_t *r) {
+    char *body = read_body_max(r, 128);
+    if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    cJSON *j = cJSON_Parse(body); free(body);
+    const cJSON *o = cJSON_GetObjectItem(j, "order"), *v = cJSON_GetObjectItem(j, "value");
+    const bool ok = cJSON_IsString(o) && cJSON_IsString(v) && oic_service_order(o->valuestring, v->valuestring);
+    cJSON_Delete(j);
+    if (!ok) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "order");
+    return httpd_resp_sendstr(r, "{\"ok\":1}");
+}
+
 /* GET /api/click/catalog : les Click publiees pour cette carte. Lit GitHub : quelques secondes. */
 static esp_err_t h_click_catalog(httpd_req_t *r) {
     char *js = oic_service_catalog_json();
@@ -2479,6 +2491,7 @@ void web_ui_start(void) {
     reg(s, "/api/config",    HTTP_GET,  h_config_get);
     reg(s, "/api/config",    HTTP_POST, h_config_post);
     reg(s, "/api/click/catalog", HTTP_GET, h_click_catalog);
+    reg(s, "/api/click", HTTP_POST, h_click_order);
     reg(s, "/api/click", HTTP_GET, h_click);   /* carte Click du mikroBUS : etat et mesures */
     reg(s, "/api/display.png", HTTP_GET, h_display_png);   /* copie d'ecran du mikroBUS */
     reg(s, "/api/ota/status",   HTTP_GET,  h_ota_status);

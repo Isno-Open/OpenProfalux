@@ -5,15 +5,17 @@ import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useConfig } from '../../config';
 import { toast } from '../../store';
 import api from '../../api/index';
-import type { ClickStatus } from '../../api/types';
-import { BUTTON, CLICK_CHOICE, CLICK_STATE, TONE, isFlagOn, type ClickState } from '../../domain';
+import type { ClickStatus, ClickValue } from '../../api/types';
+import { BUTTON, CLICK_CHOICE, CLICK_KIND, CLICK_ORDER, CLICK_STATE, TONE, isFlagOn, type ClickState } from '../../domain';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import OpField from '#isno-ui/components/OpField.vue';
 import OpSelect, { type SelectOption } from '#isno-ui/components/OpSelect.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
+import OpSwitch from '#isno-ui/components/OpSwitch.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
 
 const REFRESH_MS = 5000;
+const ORDER_SETTLE_MS = 400;
 const choice = ref<string | number>(CLICK_CHOICE.auto);   // le type d'OpSelect
 const saved = ref<string>(CLICK_CHOICE.auto);
 const status = ref<ClickStatus | null>(null);
@@ -52,6 +54,20 @@ async function readStatus(): Promise<void> {
   if (choice.value === saved.value) choice.value = now;   /* un choix pas encore enregistre n'est pas ecrase */
   saved.value = now;
 }
+/* Ce qui se lit, et ce qui se commande (relais, lumiere, niveau). */
+const readings = computed(() => (status.value?.values ?? []).filter(v => !v.order));
+const controls = computed(() => (status.value?.values ?? []).filter(v => v.order));
+const ordering = ref(false);
+const levelOf = (e: Event): string => (e.target instanceof HTMLInputElement ? e.target.value : '0');
+async function order(v: ClickValue, value: string): Promise<void> {
+  if (!v.order) return;
+  ordering.value = true;
+  try { await api.orderClick(v.order, value); } catch { toast('Ordre refusé'); }
+  /* L'ordre s'execute dans la tache de la carte : l'etat relu est celui qu'elle annonce, pas celui qu'on espere. */
+  await new Promise(resolve => setTimeout(resolve, ORDER_SETTLE_MS));
+  ordering.value = false;
+  await readStatus();
+}
 async function readList(): Promise<void> {
   listFailed.value = false;
   try { published.value = (await api.clickCatalog()).clicks.map(c => ({ value: c.id, label: c.name })); }
@@ -75,7 +91,7 @@ onUnmounted(() => clearInterval(timer));
           sub="Une carte Click de MikroElektronika. Ses mesures arrivent aussi dans Home Assistant.">
     <div class="form">
       <OpField label="Carte" control="sys-click"
-               hint="Automatique : le boîtier reconnaît la carte et télécharge son pilote. L'écran ne se reconnaît pas : choisis-le s'il est branché.">
+               hint="Automatique : le boîtier reconnaît un capteur et télécharge son pilote. Un écran, un relais ou une lumière se choisit ici.">
         <OpSelect id="sys-click" v-model="choice" :options="options" />
       </OpField>
       <OpStatline v-if="listFailed" :tone="TONE.warning">La liste des cartes n'a pas pu être lue.
@@ -83,7 +99,14 @@ onUnmounted(() => clearInterval(timer));
       <OpStatline v-if="screenOn" :tone="TONE.ok"><b>Écran activé</b> : Wi-Fi, adresse et dernier ordre de volet.</OpStatline>
       <template v-else-if="status">
         <OpStatline v-if="status.state === CLICK_STATE.running" :tone="TONE.ok"><b>{{ status.name }}</b>
-          <span v-for="v in status.values" :key="v.label" class="value">{{ v.label }} : {{ v.value }} {{ v.unit }}</span></OpStatline>
+          <span v-for="v in readings" :key="v.label" class="value">{{ v.label }} : {{ v.value }} {{ v.unit }}</span></OpStatline>
+        <template v-if="status.state === CLICK_STATE.running">
+          <div v-for="v in controls" :key="v.order" class="control">
+            <OpSwitch v-if="v.kind === CLICK_KIND.switch" :model-value="v.value === CLICK_ORDER.on" :disabled="ordering" @update:model-value="on => order(v, on ? CLICK_ORDER.on : CLICK_ORDER.off)">{{ v.label }}</OpSwitch>
+            <label v-else class="level"><span>{{ v.label }} : {{ v.value }} %</span>
+              <input type="range" min="0" max="100" step="5" :value="Number(v.value) || 0" :disabled="ordering" @change="e => order(v, levelOf(e))"></label>
+          </div>
+        </template>
         <OpStatline v-else>{{ STATE_TEXT[status.state] }}</OpStatline>
       </template>
       <div class="row end">
@@ -96,4 +119,6 @@ onUnmounted(() => clearInterval(timer));
 <style scoped>
 .form{display:grid;gap:14px}
 .value{margin-left:12px;white-space:nowrap}
+.level{display:grid;gap:4px;font-size:.9rem}
+.level input{width:100%;accent-color:var(--accent)}
 </style>
