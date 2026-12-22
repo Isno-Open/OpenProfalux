@@ -85,7 +85,7 @@ async function captureProg(): Promise<void> {
     progMissed.value = false;
     pairMsg.value = { tone: TONE.ok, text: 'PROG capturé. Clique maintenant sur Appairer pour présenter la nouvelle identité.' };
   } catch (e) {
-    pairMsg.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: 'PROG non entendu. Relance l\'écoute puis refais le PROG. Si le volet a fait un petit va-et-vient, tu peux appairer quand même, ci-dessous.' };
+    pairMsg.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: 'PROG non entendu. Relance l\'écoute puis refais le PROG. Si le volet a fait un petit va-et-vient, tu peux appairer quand même avec le bouton ci-dessus.' };
     if (e !== FAILURE.busy) progMissed.value = true;
   }
 }
