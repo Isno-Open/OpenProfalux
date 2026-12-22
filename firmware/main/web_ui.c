@@ -796,10 +796,10 @@ static esp_err_t h_config_post(httpd_req_t *r) {
             display_set_enabled(on);   /* prise en compte immediate : l'ecran s'allume ou s'eteint */
         }
         cJSON *ckj = cJSON_GetObjectItem(j, CLICK_NVS_KEY);
-        const bool click_given = cJSON_IsString(ckj) && click_choice_ok(ckj->valuestring);
+        const bool click_given = cJSON_IsString(ckj) && oic_choice_ok(ckj->valuestring);
         if (click_given) nvs_set_str(h, CLICK_NVS_KEY, ckj->valuestring);
         if (click_given || dpj) {   /* l'ecran et une Click se partagent la meme place : les deux reglages ensemble */
-            char choice[CLICK_CHOICE_MAX] = CLICK_CHOICE_AUTO; size_t csz = sizeof(choice);
+            char choice[OIC_ID_MAX] = OIC_AUTO; size_t csz = sizeof(choice);
             uint8_t disp = 0;
             nvs_get_str(h, CLICK_NVS_KEY, choice, &csz);
             nvs_get_u8(h, DISPLAY_NVS_KEY, &disp);
@@ -2341,7 +2341,7 @@ static esp_err_t h_cloud_forget(httpd_req_t *r) {
 
 /* GET /api/click : la carte Click du mikroBUS (click.c). */
 static esp_err_t h_click(httpd_req_t *r) {
-    char *js = click_status_json();
+    char *js = oic_service_status_json();
     if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "mem");
     httpd_resp_set_type(r, "application/json");
     esp_err_t e = httpd_resp_sendstr(r, js);
@@ -2351,7 +2351,7 @@ static esp_err_t h_click(httpd_req_t *r) {
 
 /* GET /api/click/catalog : les Click publiees pour cette carte. Lit GitHub : quelques secondes. */
 static esp_err_t h_click_catalog(httpd_req_t *r) {
-    char *js = click_catalog_json();
+    char *js = oic_service_catalog_json();
     if (!js) { httpd_resp_set_status(r, "503 Service Unavailable"); return httpd_resp_sendstr(r, "index"); }
     httpd_resp_set_type(r, "application/json");
     esp_err_t e = httpd_resp_sendstr(r, js);

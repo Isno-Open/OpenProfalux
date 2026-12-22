@@ -379,16 +379,6 @@ jobs:
              -o github_tag_host_test
           ./github_tag_host_test
 
-  # Ce que la carte Click du mikroBUS annonce a Home Assistant (click_text.c), et ses temoins. Pur, gcc suffit.
-  banc-click:
-    name: Banc de test des annonces de la carte Click
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-      - name: click_text (gcc + AddressSanitizer), et ses temoins
-        run: firmware/test/click/run.sh
-
   # Le decodeur OOK HCS30x/KeeLoq (keeloq_decode.c) sur des trames en bouchon :
   # voir firmware/test/keeloq/README.md. Il est PUR, donc un simple gcc suffit,
   # sans l'image IDF : quelques secondes, et il rend 1 au premier echec.

@@ -44,8 +44,9 @@ const options = computed<SelectOption[]>(() => {
 });
 
 async function readStatus(): Promise<void> {
+  if (!config.value) { load(); return; }   /* premiere lecture ratee : on la refait, elle rappelle readStatus */
   const s = await api.click().catch(() => null);
-  if (!s || !config.value) return;
+  if (!s) return;
   status.value = s;
   const now = isFlagOn(config.value.display, false) ? CLICK_CHOICE.screen : s.choice;
   if (choice.value === saved.value) choice.value = now;   /* un choix pas encore enregistre n'est pas ecrase */

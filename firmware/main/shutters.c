@@ -2836,7 +2836,7 @@ static void announce_all(void) {
     s_sched_announced = SCHED_MAX;
     publish_sched(true, false);
     memstage("A-horaires");
-    s_click_pending = true;   /* -> announce_click, au tour suivant de sh_bulk */
+    s_click_pending = true;   /* -> oic_service_announce, au tour suivant de sh_bulk */
     /* NB : plus de flush en masse du ring ici. Les frames/log/<slot> sont QoS1 RETAINED
      * (le broker les garde deja) + persistees en SPIFFS ; re-pousser tout le ring (jusqu'a
      * 1000 QoS1) SOUS LOCK dans la tache MQTT tenait le LOCK trop longtemps -> httpd/commandes
@@ -2848,20 +2848,19 @@ static void announce_all(void) {
  * qui ne bouge pas ne republie rien. On republie description et etat de chaque appareil. */
 void shutters_cloud_resync(void) { s_resync_pending = true; bulk_spawn(); }   /* -> resync_all, dans sh_bulk */
 
-void shutters_click_changed(void) { s_click_pending = true; bulk_spawn(); }   /* -> announce_click, dans sh_bulk */
-void shutters_device_name(char *out, size_t cap) { LOCK(); strlcpy(out, s_device, cap); UNLOCK(); }
-void shutters_publish(const char *topic, const char *payload, bool retain) {
-    LOCK(); pub_defer(topic, payload, 0, retain); UNLOCK();
+void shutters_click_changed(void) { s_click_pending = true; bulk_spawn(); }   /* -> oic_service_announce, dans sh_bulk */
+bool shutters_mqtt_names(char *device, size_t cap, char *label, size_t label_cap) {
+    if (!s_mqtt_ready) return false;
+    LOCK(); strlcpy(device, s_device, cap); UNLOCK();
+    strlcpy(label, ha_device_label(), label_cap);
+    return true;
+}
+bool shutters_publish(const char *topic, const char *payload, bool retain) {
+    if (!s_mqtt_ready) return false;
+    LOCK(); const bool kept = pub_defer(topic, payload, 0, retain); UNLOCK();
     pub_flush();
+    return kept;
 }
-/* Avant la premiere connexion, s_device n'est pas connu : announce_all refera tout. */
-static void announce_click(void) {
-    if (!s_mqtt_ready) return;
-    char device[sizeof(s_device)];
-    shutters_device_name(device, sizeof(device));
-    click_publish_all(device, ha_device_label());
-}
-
 static void resync_all(void) {
     /* tout part vers le cloud seul, espace (voir pub_flush), par lots (voir pub_bulk) */
     pub_bulk(&s_nvolets, resync_volet_at, true);
@@ -2904,7 +2903,7 @@ static void bulk_task(void *arg) {
         if (s_announce_pending) { s_announce_pending = false; announce_all(); }
         if (s_resync_pending)   { s_resync_pending = false; resync_all(); }
         if (s_sched_pending)    { s_sched_pending = false; publish_sched(true, false); }   /* horaires changes */
-        if (s_click_pending)    { s_click_pending = false; announce_click(); }   /* carte Click */
+        if (s_click_pending)    { s_click_pending = false; oic_service_announce(); }   /* carte Click */
         /* fin decidee sous la meme section que la creation : une demande posee entre-temps
          * trouve soit cette tache encore la (elle boucle), soit la place libre (nouvelle tache) */
         taskENTER_CRITICAL(&s_bulk_mux);
