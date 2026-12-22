@@ -45,7 +45,9 @@ const pairMsg = ref<Message | null>(null);
 const renameMsg = ref<Message | null>(null);
 const traceTail = ref('');
 
-const step = computed(() => (!commandFrame.value ? 0 : !enrolFrame.value ? 1 : !pairedId.value ? 2 : 3));
+const progMissed = ref(false);     // une ecoute du PROG n'a rien donne : l'appairage sans elle est propose
+
+const step = computed(() => (pairedId.value ? 3 : !commandFrame.value ? 0 : !enrolFrame.value ? 1 : 2));
 const dpad = computed(() => typeOf({ type: DEVICE_TYPE_CODE.shutter }).dpad ?? {});
 const sending = computed<Command | ''>(() => (state.sending && state.sending.id === pairedId.value ? state.sending.cmd : ''));
 
@@ -80,19 +82,22 @@ async function captureProg(): Promise<void> {
   try {
     const d = await withRadio(() => api.ioSniff(IO_SNIFF.enrolment, carrierKhz.value));
     enrolFrame.value = d.frame ?? '';
+    progMissed.value = false;
     pairMsg.value = { tone: TONE.ok, text: 'PROG capturé. Clique maintenant sur Appairer pour présenter la nouvelle identité.' };
   } catch (e) {
-    pairMsg.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: 'Aucun 0x30 capturé. Relance l\'écoute puis refais le PROG.' };
+    pairMsg.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: 'PROG non entendu. Relance l\'écoute puis refais le PROG. Si le volet a fait un petit va-et-vient, tu peux appairer quand même, ci-dessous.' };
+    if (e !== FAILURE.busy) progMissed.value = true;
   }
 }
 
-/* Geste 3 : clic distinct ; le 0x30 deja capture sert, notre identite part tout de suite. */
-async function pair(): Promise<void> {
+/* Geste 3 : clic distinct ; le 0x30 deja capture sert, notre identite part tout de suite. `moved` : le PROG n'a pas
+   ete entendu, mais le va-et-vient du volet prouve que le moteur est en apprentissage. */
+async function pair(moved = false): Promise<void> {
   const overlay = profile.value?.io?.cmd;
   if (!overlay) { toast('Profil sans codes de commande (io.cmd) : impossible de générer les ordres'); return; }
   pairMsg.value = { tone: TONE.neutral, text: 'Émission de la nouvelle identité…', running: true };
   try {
-    const d = await withRadio(() => api.ioPair({ cmd: commandFrame.value, enroll: enrolFrame.value, overlay, freq_khz: carrierKhz.value, index: 0, tx: 1 }));
+    const d = await withRadio(() => api.ioPair({ cmd: commandFrame.value, ...(moved ? { moved } : { enroll: enrolFrame.value }), overlay, freq_khz: carrierKhz.value, index: 0, tx: 1 }));
     pairedId.value = d.id;
     name.value = d.id;
     pairMsg.value = { tone: TONE.ok, text: `Trame d'appairage envoyée (${d.id}). L'io ne renvoie pas d'accusé : regarde si le volet fait un petit va-et-vient, puis teste les flèches ci-dessous.` };
@@ -153,7 +158,12 @@ async function rename(): Promise<void> {
         <h3 class="section-title">3. Appairer la nouvelle identité</h3>
         <p class="hint">Quand la capture du PROG est terminée, clique sur Appairer : l'émission part à ce clic. Le boîtier tire une identité
           libre et calcule une clé fraîche ; une identité enregistrée n'est jamais réutilisée.</p>
-        <div class="row"><OpButton :variant="BUTTON.primary" :disabled="!commandFrame || !enrolFrame || state.radioBusy" @click="pair">Appairer</OpButton></div>
+        <div class="row"><OpButton :variant="BUTTON.primary" :disabled="!commandFrame || !enrolFrame || state.radioBusy" @click="pair()">Appairer</OpButton></div>
+        <template v-if="progMissed && !enrolFrame && !pairedId">
+          <p class="hint"><b>Le volet a fait un petit va-et-vient ?</b> Il est en apprentissage, même si le boîtier n'a pas entendu la
+            télécommande. Refais le PROG, puis clique ici dès que le volet a bougé.</p>
+          <div class="row"><OpButton :disabled="state.radioBusy" @click="pair(true)">Le volet a bougé, appairer quand même</OpButton></div>
+        </template>
         <OpProgress v-if="pairMsg?.running" label="Radio io" />
         <OpStatline v-if="pairMsg" :tone="pairMsg.tone">{{ pairMsg.text }}</OpStatline>
         <p class="hint">Chaque geste (capture, émission, échec) est enregistré dans une trace conservée sur le boîtier, même après un

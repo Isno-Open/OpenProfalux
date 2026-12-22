@@ -205,8 +205,60 @@ static void test_command_capture() {
     assert(io_capture_command(out, 32, 10, fake_rx, fake_clock, fake_carrier, nullptr) == -1);
 }
 
+/* PROG non entendu mais volet qui a bouge (journal de joe288, 22/12, #87), et cle masquee des journaux. */
+static void test_missed_prog() {
+    const uint8_t velux[31] = {0xFC,0x20,0x00,0x00,0x3F,0x0E,0xC2,0xC3,0x30,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,0x01,0x01,0x22,0xEC,0,0};
+    uint8_t f[31]; memcpy(f, velux, sizeof f);
+    uint16_t c = crypto::compute_crc16(f, 29); f[29] = (uint8_t)c; f[30] = (uint8_t)(c >> 8);
+    // Les valeurs habituelles valent celles qu'un vrai PROG Velux aurait apprises.
+    io_profile_t heard, blind; memset(&heard, 0, sizeof heard); memset(&blind, 0, sizeof blind);
+    assert(io_enroll_from_capture(f, sizeof f, &heard) == 0);
+    io_enroll_defaults(&blind);
+    assert(memcmp(heard.enroll_target, blind.enroll_target, 3) == 0);
+    assert(heard.pair_status == blind.pair_status && heard.man_id == blind.man_id);
+    // Le journal garde tout sauf la cle.
+    char hex[2 * 32 + 1];
+    io_frame_hex_public(f, sizeof f, hex, sizeof hex);
+    assert(strncmp(hex, "FC2000003F0EC2C330********************************010122EC", 58) == 0 && strlen(hex) == 62);
+    // Une commande n'a pas de cle : montree entiere. Tampon trop court : jamais depasse.
+    auto cmd = mkcmd(IO_PAIR_BROADCAST, {0x01,0x61,0xD2,0x00,0x00,0x00}, 0x22E4);
+    io_frame_hex_public(cmd.data(), (int)cmd.size(), hex, sizeof hex);
+    assert(strchr(hex, '*') == nullptr && strlen(hex) == 2 * cmd.size());
+    char tiny[6]; io_frame_hex_public(f, sizeof f, tiny, sizeof tiny); assert(strcmp(tiny, "FC20") == 0);
+    // CRC : juste, faux, tronquee.
+    assert(io_frame_crc_ok(f, sizeof f));
+    assert(!io_frame_crc_ok(f, 30));
+    f[12] ^= 1; assert(!io_frame_crc_ok(f, sizeof f));
+}
+
+/* Un masque que personne n'appelle ne protege rien : les journaux n'ecrivent aucune trame io par eux-memes. */
+static std::string source_of(const char *path) {
+    FILE *in = fopen(path, "r"); assert(in);
+    std::string src; char chunk[4096]; size_t k;
+    while ((k = fread(chunk, 1, sizeof chunk, in)) > 0) src.append(chunk, k);
+    fclose(in);
+    return src;
+}
+static int count_of(const std::string &src, const char *needle) {
+    int n = 0;
+    for (size_t at = src.find(needle); at != std::string::npos; at = src.find(needle, at + 1)) n++;
+    return n;
+}
+static void test_logs_use_mask() {
+    const std::string radio = source_of("../../main/radio.c"), io = source_of("../../main/io/io_radio.c"), web = source_of("../../main/web_ui.c");
+    assert(count_of(radio, "io_frame_hex_public(") == 3);   // entendu au PROG, notre 0x30, ecoute permanente
+    assert(count_of(io, "io_frame_hex_public(io_bytes, m, hex, sizeof hex);") == 1);
+    assert(count_of(web, "io_frame_hex_public(") == 2);      // capture d'un geste, 0x30 de l'ancien flux
+    assert(count_of(web, "io_radio_last_carrier_khz(), hex);") == 0);
+    assert(count_of(web, "io_radio_last_carrier_khz(), shown);") == 2);
+    for (const char *raw : {"ourframe[i]", "iob[i]"}) assert(count_of(radio, raw) == 0);
+    assert(count_of(web, "io_enroll_defaults(&profile);") == 1);
+}
+
 int main() {
     test_command_capture();
+    test_missed_prog();
+    test_logs_use_mask();
     const uint8_t cmd_dst[3]    = {0x00, 0x01, 0xBF};    // dest des commandes (Somfy)
     const uint8_t enroll_dst[3] = {0x00, 0x00, 0x3F};    // dest d'enrolement (capte du 0x30)
     // Trois commandes 0x00 reelles d'un Somfy secteur (ctrl1 = 0x00) : seules [2] (bouton) et [5] different.

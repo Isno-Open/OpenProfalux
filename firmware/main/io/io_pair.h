@@ -33,6 +33,12 @@ int io_capture_command(uint8_t *buf, int max, uint32_t timeout_ms, io_rx_packet_
 /* Apprend l'enrolement depuis le 0x30 de la vraie telecommande capte pendant sa fenetre PROG :
  * enroll_target, low_power, man_id et pair_status de *out. Rien n'est suppose. Rend 0 si 0x30 valide. */
 int io_enroll_from_capture(const uint8_t *frame, int n, io_profile_t *out);
+/* PROG non entendu mais volet qui a bouge : destination de diffusion et statut constates partout. */
+void io_enroll_defaults(io_profile_t *out);
+/* Longueur annoncee et CRC justes, quelle que soit la commande. */
+bool io_frame_crc_ok(const uint8_t *frame, int n);
+/* Trame en hexadecimal pour un JOURNAL : la cle d'un 0x30 y est masquee (**). `cap` >= 2 * n + 1. */
+void io_frame_hex_public(const uint8_t *frame, int n, char *out, size_t cap);
 /* Nom de marque d'apres l'octet fabricant d'une commande 0x00 (payload[1]) : "Somfy" (0x43) /
  * "Velux" (0x61) / NULL si inconnu. */
 const char *io_marque_name(uint8_t fabricant);

@@ -245,6 +245,9 @@ void radio_set_io_listening(bool on) {
 }
 bool radio_is_io_listening(void) { return s_io_listen; }
 
+/* Lignes « entendu » d'une meme ecoute : une ceremonie tient dedans, un voisin bavard ne noie pas la trace. */
+#define IO_HEARD_LINES_MAX 24
+
 int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t kind, uint32_t freq_khz) {
     if (!s_mtx || !buf || max <= 0) return -1;
     bool was = s_paused; s_paused = true;
@@ -271,11 +274,24 @@ int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t k
                                io_radio_last_carrier_khz, &khz);
         if (n > 0) io_radio_set_last_carrier_khz(khz);   /* la porteuse de la trame retenue, pas de la derniere entendue */
     } else {
+        int heard = 0, bad_crc = 0;
+        io_radio_rx_stats_reset();
         while (esp_timer_get_time() < end) {
             int64_t left_us = end - esp_timer_get_time();
             if (left_us <= 0) break;
             int k = io_radio_rx_packet(buf, (size_t)max, (uint32_t)(left_us / 1000));
-            if (k <= 0) continue;                   /* balise 0x20, CRC KO ou trame tronquee : on continue */
+            if (k <= 0) continue;                   /* rien avant la fin du delai */
+            const bool crc_ok = io_frame_crc_ok(buf, k);
+            if (!crc_ok) bad_crc++;
+            /* Tampon memoire seul (pas de flash) : l'ecoute reprend aussitot. */
+            if (heard++ < IO_HEARD_LINES_MAX) {
+                char hex[2 * 32 + 1];
+                const char *label = crc_ok ? io_cmd_label(io_frame_cmd(buf, k)) : NULL;
+                io_frame_hex_public(buf, k, hex, sizeof hex);
+                io_trace_event("  entendu : %s, %d dBm, %u kHz, %d o : %s",
+                               crc_ok ? (label ? label : "commande inconnue") : "CRC faux",
+                               io_radio_rx_stats().frame_dbm, (unsigned)io_radio_last_carrier_khz(), k, crc_ok ? hex : "(illisible)");
+            }
             if (io_enroll_from_capture(buf, k, &probe) == 0) {   /* 0x30 valide */
                 n = k;
                 /* Le 0x30 arrive au debut du PROG. Le conserver, puis ne rendre la main a l'UI qu'apres
@@ -294,6 +310,9 @@ int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t k
                 break;
             }
         }
+        const io_rx_stats_t st = io_radio_rx_stats();
+        io_trace_event("  bilan de l'ecoute : %d trame(s) dont %d au CRC faux, %u debut(s) de trame illisible(s), niveau maximal %d dBm",
+                       heard, bad_crc, (unsigned)st.broken, st.peak_dbm);
     }
     io_radio_restore_ook();                 /* restaure la modulation OOK Profalux */
     cc1101_set_freq_khz(back);                 /* restaure la porteuse */
@@ -468,7 +487,7 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
              * le journal donne la sequence complete (timing + frequence + trame) d'un coup d'oeil. */
             char ohex[2 * sizeof(ourframe) + 1];
             int m = ourlen < (int)sizeof(ourframe) ? ourlen : (int)sizeof(ourframe);
-            for (int i = 0; i < m; i++) snprintf(&ohex[i * 2], 3, "%02X", ourframe[i]);
+            io_frame_hex_public(ourframe, m, ohex, sizeof ohex);
             /* man_id EMIS (octet 25 de notre trame). */
             ESP_LOGW(TAG, "===== io ETAPE : paire 0x30 emise (FC20 puis FC00) ; NOTRE 0x30 vers %02X%02X%02X (man_id 0x%02X, %u kHz) : %s =====",
                      profile->enroll_target[0], profile->enroll_target[1], profile->enroll_target[2],
@@ -687,7 +706,7 @@ static void rx_task(void *arg) {
             if (ni > 0) {
                 char hex[2 * 32 + 1];
                 int m = ni > 32 ? 32 : ni;
-                for (int i = 0; i < m; i++) snprintf(hex + 2 * i, 3, "%02X", iob[i]);
+                io_frame_hex_public(iob, m, hex, sizeof hex);
                 /* Capture (ecoute seule) : on nomme la commande pour lire une ceremonie d'enrolement
                  * d'un coup d'oeil (0x30 cle, 0x20 private-write, 0x2e confirmation...), avec frequence
                  * et RSSI. Sert a enregistrer une sequence qui MARCHE pour comparer. Aucune emission. */

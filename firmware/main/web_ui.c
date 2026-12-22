@@ -1922,13 +1922,16 @@ static esp_err_t h_io_sniff(httpd_req_t *r) {
     }
     char hex[2 * sizeof(frame) + 1];
     for (int i = 0; i < n && i < (int)sizeof(frame); i++) sprintf(&hex[i * 2], "%02X", frame[i]);
-    io_trace_event("%s : capte %d o, porteuse mesuree %u kHz : %s", gesture, n, (unsigned)io_radio_last_carrier_khz(), hex);
+    /* La reponse HTTP porte la trame entiere (l'interface la renvoie a l'appairage) ; les journaux, non. */
+    char shown[sizeof hex];
+    io_frame_hex_public(frame, n, shown, sizeof shown);
+    io_trace_event("%s : capte %d o, porteuse mesuree %u kHz : %s", gesture, n, (unsigned)io_radio_last_carrier_khz(), shown);
     io_trace_flush();
     /* Banniere de journal auto-explicatif : marque l'etape franchie (geste 1 = commande 0x00, ou le
      * 0x30 si une capture d'enrolement separee est demandee) avec la trame et sa porteuse mesuree. */
     ESP_LOGW(TAG, "===== io ETAPE : %s captee (%d o, %u kHz) : %s =====",
              kind == IO_SNIFF_ENROLL ? "0x30 d'enrolement" : "commande 0x00 (geste 1, bouton)",
-             n, (unsigned)io_radio_last_carrier_khz(), hex);
+             n, (unsigned)io_radio_last_carrier_khz(), shown);
     char out[160];
     /* freq_khz : porteuse reelle mesuree de l'appareil (canal + FREQEST), a ranger dans le parametre
      * frequence par appareil au geste 3. Le navigateur ne s'en sert qu'apres une capture de commande. */
@@ -2032,8 +2035,13 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
      * n'est refaite et l'identite part au clic. Repli compatible : sans "enroll", capture live puis
      * attente de fin de ceremonie comme avant. */
     const char *enroll_hex = jstr(j, "enroll");
-    const bool separate_actions = enroll_hex && *enroll_hex;
-    if (profok) {
+    /* "moved" : l'ecoute n'a rien donne, mais l'utilisateur a VU le volet faire son va-et-vient. */
+    const bool moved = tx && !(enroll_hex && *enroll_hex) && cJSON_IsTrue(cJSON_GetObjectItem(j, "moved"));
+    const bool separate_actions = (enroll_hex && *enroll_hex) || moved;
+    if (profok && moved) {
+        io_enroll_defaults(&profile);
+        io_trace_event("GESTE 3 : PROG non entendu, volet vu en mouvement par l'utilisateur, destination et statut habituels");
+    } else if (profok) {
         int n;
         if (separate_actions || !tx) n = hex_to_frame(enroll_hex, frame, sizeof frame);
         else                         n = radio_io_sniff(frame, sizeof frame, 20000, IO_SNIFF_ENROLL, freq_khz);
@@ -2043,7 +2051,7 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
          * et le situer dans la ceremonie PROG (son 0x2E arrive ~1,9 s plus tard). Rien n'est modifie au flux. */
         if (profok) {
             char ehex[2 * sizeof(frame) + 1];
-            for (int i = 0; i < n && i < (int)sizeof(frame); i++) sprintf(&ehex[i * 2], "%02X", frame[i]);
+            io_frame_hex_public(frame, n, ehex, sizeof ehex);
             ESP_LOGW(TAG, "===== io ETAPE : 0x30 d'enrolement capte pendant le PROG (%d o, %u kHz) : %s =====",
                      n, (unsigned)io_radio_last_carrier_khz(), ehex);
         }

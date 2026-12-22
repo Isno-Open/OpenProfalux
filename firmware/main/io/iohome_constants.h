@@ -182,6 +182,9 @@ constexpr uint8_t  IO_PAIR_DESTS[4][3]       = {
     {0x00, 0x00, 0xFF},   // Velux volet (SSL, SST)
     {0x00, 0x03, 0x7F},   // Velux store et autres variantes
 };
+// Statut du 0x30 d'une telecommande en PROG : 01 sur chaque trame captee, Somfy (10/11, 28/11) comme les
+// trois Velux de joe288 (journal du 22/12, #87). Sert quand le PROG n'a pas ete entendu.
+constexpr uint8_t  IO_PAIR_STATUS_DEFAULT    = 0x01;
 constexpr uint8_t  IO_PAIR_REMOVE_DATA[1]    = {0x00};
 constexpr uint8_t  IO_PAIR_COPIES            = 4;
 constexpr uint16_t IO_PAIR_COPY_GAP_MS       = 14;
