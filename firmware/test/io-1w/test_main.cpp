@@ -13,12 +13,6 @@
 #include <map>
 #include <string>
 #include <vector>
-#if __has_include("io_compat_pool_test.inc") && __has_include("io_compat_pool.inc")
-#include "io_compat_pool_test.inc"
-#define IO_TEST_HAVE_COMPAT_POOL 1
-#else
-#define IO_TEST_HAVE_COMPAT_POOL 0
-#endif
 
 using namespace iohome;
 static std::map<std::string, std::vector<uint8_t>> saved, pending;
@@ -64,9 +58,6 @@ namespace iohome { namespace crypto {
 bool aes128_encrypt(const uint8_t input[16], const uint8_t key[16], uint8_t output[16]) {
     const uint8_t expected_tk[] = {0x34,0xc3,0x46,0x6e,0xd8,0x8f,0x4e,0x8e,0x16,0xaa,0x47,0x39,0x49,0x88,0x43,0x73};
     if (memcmp(key, expected_tk, 16)) return false;
-#if IO_TEST_HAVE_COMPAT_POOL
-    if (!memcmp(input, COMPAT_TEST_IV, 16)) { memcpy(output, COMPAT_TEST_AES, 16); return true; }
-#endif
     for (int i = 0; i < 16; i++) output[i] = input[i] ^ key[i];
     return true;
 }
@@ -162,7 +153,7 @@ static int capture_from(std::vector<std::vector<uint8_t>> frames, uint8_t *out) 
 
 static void test_command_capture() {
     const uint8_t longdst[3] = {0x00, 0x01, 0xBF};
-    // Releve du 15/12 chez Pascal : une descente = forme longue vers 00 01 BF puis courte vers 00 00 3F.
+    // Releve du 15/12 chez lecanard38 : une descente = forme longue vers 00 01 BF puis courte vers 00 00 3F.
     auto lng  = mkcmd(longdst, {0x01,0x43,0xC8,0x00,0x80,0xD3,0x00,0x00}, 0x1C5F);
     auto shrt = mkcmd(IO_PAIR_BROADCAST, {0x01,0x43,0xC8,0x00,0x00,0x00}, 0x1C5F);
     auto next = mkcmd(IO_PAIR_BROADCAST, {0x01,0x43,0xD2,0x00,0x00,0x00}, 0x1C60);   // appui suivant
@@ -320,32 +311,6 @@ int main() {
     assert(memcmp(src, expected_src, 3) == 0 && memcmp(key, expected_key, 16) == 0);
     assert(memcmp(src, src2, 3) == 0 && memcmp(key, key2, 16) == 0);
     assert(io_derive_identity(1, src2, key2) && memcmp(src, src2, 3) != 0);
-    // Pool de compatibilite (PRIVE, hors depot public) : reproduction deterministe, index 1, seed fixe
-    // -> X4 et cle de l'oracle Python. Sans le fichier prive, le pool doit etre desactive.
-    uint8_t dx4[4];
-#if IO_TEST_HAVE_COMPAT_POOL
-    assert(io_derive_compat_pool_identity(1, 1762768800000000ULL, src2, key2, dx4));
-    assert(memcmp(src2, COMPAT_TEST_SRC, 3) == 0 && memcmp(dx4, COMPAT_TEST_X4, 4) == 0);
-    assert(memcmp(key2, COMPAT_TEST_KEY, 16) == 0);
-#else
-    assert(!io_derive_compat_pool_identity(1, 1762768800000000ULL, src2, key2, dx4));
-#endif
-    assert(!io_derive_compat_pool_identity(11, 1, src2, key2, dx4));
-    // Pool OpenProfalux : 11 identites fixes distinctes, meme X4 et meme fabrique de cle.
-    uint8_t local_seen[11][3];
-    for (uint8_t i = 0; i < 11; i++) {
-        uint8_t lk[16], lx4[4], lk_again[16], lx4_again[4];
-        assert(io_derive_local_pool_identity(i, 1762768800000000ULL, local_seen[i], lk, lx4));
-        assert(local_seen[i][0] >= 0x02 && local_seen[i][0] <= 0x09 && lx4[3] == i);
-        assert(io_derive_local_pool_identity(i, 1762768800000000ULL, src2, lk_again, lx4_again));
-        assert(memcmp(local_seen[i], src2, 3) == 0 && memcmp(lk, lk_again, 16) == 0 &&
-               memcmp(lx4, lx4_again, 4) == 0);
-        for (uint8_t j = 0; j < i; j++) assert(memcmp(local_seen[i], local_seen[j], 3) != 0);
-#if IO_TEST_HAVE_COMPAT_POOL
-        for (uint8_t j = 0; j < 11; j++) assert(memcmp(local_seen[i], COMPAT_TEST_IDS[j], 3) != 0);
-#endif
-    }
-    assert(!io_derive_local_pool_identity(11, 1, src2, key2, dx4));
     // Identite tiree : adresse en plage controleur quel que soit l'alea, cle = R ^ AES(IV) ^ X4.
     {
         const uint8_t first_bytes[] = {0x00, 0xFF, 0x0D, 0x02, 0x09, 0x7A};
@@ -368,7 +333,7 @@ int main() {
         uint8_t rs[3], rk[16];
         assert(!io_make_random_identity(nullptr, 1, rs, rk, nullptr));
     }
-    /* 1er octet = type CONTROLEUR (0x02..0x09), comme les identites passerelle de reference : un moteur Somfy
+    /* 1er octet = type CONTROLEUR (0x02..0x09) : un moteur Somfy
      * n'enrole pas une src de type telecommande (0x0D). Garde-fou sur plusieurs index. */
     for (uint32_t i = 0; i < 8; i++) { uint8_t s[3], k[16]; assert(io_derive_identity(i, s, k) && s[0] >= 0x02 && s[0] <= 0x09); }
 

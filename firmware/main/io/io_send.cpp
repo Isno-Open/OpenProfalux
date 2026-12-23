@@ -80,7 +80,7 @@ static bool send_signed_1w(const uint8_t src[3], const uint8_t key[16], const ui
 
     /* Un appui = une seule rafale, meme compteur ; la 1re copie porte TOUJOURS le bit basse conso, les
      * suivantes non, seuls ctrl1 et le CRC changent. Avant le 2026-12-15 le bit n'etait pose que s'il
-     * figurait dans la trame captee : la telecommande Somfy de Pascal ne le met jamais, donc nos
+     * figurait dans la trame captee : la telecommande Somfy de lecanard38 ne le met jamais, donc nos
      * commandes partaient sans, alors que la passerelle de reference qui pilote ce moteur le met. */
     return io_hc_send_frame_lpm_burst(io_bytes, nb, IO_TX_REPEATS, IO_CMD_REPEAT_GAP_MS) == 0;
 }

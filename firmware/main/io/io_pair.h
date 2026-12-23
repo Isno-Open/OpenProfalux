@@ -60,19 +60,10 @@ const char *io_cmd_label(uint8_t cmd);
 bool io_cmd_is_pair_confirm(uint8_t cmd);
 /* Identite deterministe de la carte : MAC STA + index. */
 bool io_derive_identity(uint32_t index, uint8_t out_src[3], uint8_t out_key[16]);
-/* Identite deterministe LIBRE : plus petit index dont la source n'est pas deja enrolee (une par volet io). */
-bool io_derive_free_identity(uint8_t out_src[3], uint8_t out_key[16]);
-/* Mode diagnostic prive : reproduit la fabrique de reference pour une des 11 identites du pool.
- * seed_us=0 prend gettimeofday ; une valeur imposee rend le calcul testable. out_x4 optionnel. */
-bool io_derive_compat_pool_identity(uint8_t pool_index, uint64_t seed_us,
-                                    uint8_t out_src[3], uint8_t out_key[16], uint8_t out_x4[4]);
 /* Identite tiree a l'appairage : rnd = 19 octets d'alea (3 adresse + 16 R). Adresse en plage controleur,
  * cle = R ^ AES(cle de transfert, IV) ^ X4. seed_us=0 prend gettimeofday. out_x4 optionnel. */
 bool io_make_random_identity(const uint8_t rnd[19], uint64_t seed_us,
                              uint8_t out_src[3], uint8_t out_key[16], uint8_t out_x4[4]);
-/* Pool produit fixe de 11 identites : meme fabrique X4/T que le pool de compatibilite. */
-bool io_derive_local_pool_identity(uint8_t pool_index, uint64_t seed_us,
-                                   uint8_t out_src[3], uint8_t out_key[16], uint8_t out_x4[4]);
 /* Emet NOTRE 0x30 d'enrolement vers la dest CAPTEE du profil ; identite deja persistee ; l'appelant
  * tient la radio en mode io. Dest, basse conso, fabricant et statut viennent tous du profil capte.
  * out_frame (>= 31 o) et out_len, s'ils sont fournis, recoivent la trame reellement emise pour le

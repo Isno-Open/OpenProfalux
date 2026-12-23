@@ -13,7 +13,6 @@
 #include "io_radio.h"
 #include "io_send.h"
 extern "C" {
-#include "keeloq.h"
 }
 #include "esp_mac.h"
 #include "freertos/FreeRTOS.h"
@@ -22,25 +21,6 @@ extern "C" {
 
 using namespace iohome;
 using namespace iohome::frame;
-
-/* Pool de compatibilite : PRIVE, hors du depot public. Le fichier est fourni a la construction
- * depuis le depot prive (firmware-private/io_compat_pool.inc). Absent, ce pool est desactive et
- * le reste du firmware fonctionne a l'identique. */
-#if __has_include("io_compat_pool.inc")
-#include "io_compat_pool.inc"
-#define IO_HAVE_COMPAT_POOL 1
-#else
-#define IO_HAVE_COMPAT_POOL 0
-#endif
-
-/* Pool produit : meme fabrique que le pool de compatibilite, avec ses propres identites et T.
- * Le fichier ne contient que des T masquees ; les valeurs claires ne sont jamais embarquees. */
-#include "io_local_pool.inc"
-#define LOCAL_IO_T_OBFK1 0x8C31E75A4DB209F6ULL
-#define LOCAL_IO_T_OBFK2 0x27D4A90C61BEF853ULL
-#define LOCAL_IO_T_PRIME 0x01000193u
-#define LOCAL_IO_T_BASE  0x4F504649u
-#define LOCAL_IO_T_STEP  0x9E3779B9u
 
 static uint32_t pool_lcg(uint32_t x) { return 0x41C64E6Du * x + 0x3039u; }
 
@@ -61,32 +41,7 @@ static bool io_make_x4(uint8_t idx, uint64_t seed_us, uint8_t x4[4]) {
     return true;
 }
 
-static bool io_derive_pool_identity(uint8_t idx, uint64_t seed_us,
-                                    const uint8_t ids[11][3], const uint8_t obf[11][16],
-                                    uint64_t k1, uint64_t k2, uint32_t prime,
-                                    uint32_t base, uint32_t step,
-                                    uint8_t src[3], uint8_t key[16], uint8_t out_x4[4]) {
-    if (idx >= 11 || !src || !key) return false;
-    uint8_t x4[4];
-    if (!io_make_x4(idx, seed_us, x4)) return false;
-    uint8_t iv[16], aes[16];
-    memcpy(src, ids[idx], 3);
-    for (int i = 0; i < 16; i++) iv[i] = src[i % 3];
-    if (!crypto::aes128_encrypt(iv, TRANSFER_KEY, aes)) return false;
-    for (int block = 0; block < 4; block++) {
-        uint32_t mask_seed = base ^ ((uint32_t)idx * prime) ^ ((uint32_t)block * step);
-        uint32_t mask = keeloq_encrypt(mask_seed, (block & 1) ? k2 : k1);
-        for (int b = 0; b < 4; b++) {
-            int i = block * 4 + b;
-            uint8_t t = obf[idx][i] ^ (uint8_t)(mask >> (24 - 8 * b));
-            key[i] = t ^ aes[i] ^ x4[i & 3];
-        }
-    }
-    if (out_x4) memcpy(out_x4, x4, 4);
-    return true;
-}
-
-/* Identite tiree au hasard a chaque appairage (remplace le pool fixe). rnd vient de l'alea materiel
+/* Identite tiree au hasard a chaque appairage. rnd vient de l'alea materiel
  * (esp_fill_random) ; le passer en argument rend le calcul testable.
  * - adresse : 1er octet dans la plage controleur (jamais 00 ni FF, donc jamais une diffusion
  *   00003F/0000BF/... ni FFFFFE/FFFFFF), 2 octets suivants tires ;
@@ -107,25 +62,6 @@ extern "C" bool io_make_random_identity(const uint8_t rnd[IO_RANDOM_IDENTITY_BYT
     for (int i = 0; i < 16; i++) key[i] = rnd[3 + i] ^ aes[i] ^ x4[i & 3];
     if (out_x4) memcpy(out_x4, x4, 4);
     return true;
-}
-
-extern "C" bool io_derive_compat_pool_identity(uint8_t idx, uint64_t seed_us,
-                                                 uint8_t src[3], uint8_t key[16], uint8_t out_x4[4]) {
-#if IO_HAVE_COMPAT_POOL
-    return io_derive_pool_identity(idx, seed_us, COMPAT_IO_IDS, COMPAT_IO_T_OBF,
-                                   COMPAT_IO_T_OBFK1, COMPAT_IO_T_OBFK2, COMPAT_IO_T_PRIME,
-                                   COMPAT_IO_T_BASE, COMPAT_IO_T_STEP, src, key, out_x4);
-#else
-    (void)idx; (void)seed_us; (void)src; (void)key; (void)out_x4;
-    return false;   /* pool prive absent de cette construction */
-#endif
-}
-
-extern "C" bool io_derive_local_pool_identity(uint8_t idx, uint64_t seed_us,
-                                                uint8_t src[3], uint8_t key[16], uint8_t out_x4[4]) {
-    return io_derive_pool_identity(idx, seed_us, LOCAL_IO_IDS, LOCAL_IO_T_OBF,
-                                   LOCAL_IO_T_OBFK1, LOCAL_IO_T_OBFK2, LOCAL_IO_T_PRIME,
-                                   LOCAL_IO_T_BASE, LOCAL_IO_T_STEP, src, key, out_x4);
 }
 
 /* Apprend UNE action depuis une trame 0x00 captee de la VRAIE telecommande. Disposition 1W :
@@ -171,7 +107,7 @@ extern "C" bool io_command_capture_prefer(const uint8_t *cur, int ncur, const ui
     return memcmp(&cur[rolling_offset(ncur)], &cand[rolling_offset(ncand)], ROLLING_CODE_SIZE) == 0;
 }
 
-/* Releve du 15/12 chez Pascal : le geste 1 a retenu la forme longue (F8 .. 0001BF .. 0143C80080D30000),
+/* Releve du 15/12 chez lecanard38 : le geste 1 a retenu la forme longue (F8 .. 0001BF .. 0143C80080D30000),
  * premiere emise sur une descente, et les commandes sont parties vers 00 01 BF ; le moteur n'a pas bouge.
  * La passerelle de reference ne pilote ce moteur qu'en forme courte vers 00 00 3F. */
 extern "C" int io_capture_command(uint8_t *buf, int max, uint32_t timeout_ms,
@@ -207,7 +143,7 @@ extern "C" int io_capture_command(uint8_t *buf, int max, uint32_t timeout_ms,
  * n'est suppose, tout est lu. Remplit les champs d'enrolement de *out (deja mis a zero par l'appelant).
  * Rend 0 si c'est un 0x30 valide, -1 sinon.
  * NOTE (option 2 « Somfy d'abord », 2026-11-05) : l'enrolement EXIGE un 0x30 capte, sans repli. Valide
- * sur Somfy (le remote de Pascal emet un 0x30 captable). Velux A RE-VALIDER avec vodhash : si un Velux
+ * sur Somfy (le remote de lecanard38 emet un 0x30 captable). Velux A RE-VALIDER avec vodhash : si un Velux
  * n'emet pas de 0x30 captable au PROG, on ajoutera a ce moment-la un repli enroll_target <- cmd_target. */
 extern "C" int io_enroll_from_capture(const uint8_t *frame, int n, io_profile_t *out) {
     if (!frame || !out) return -1;
@@ -330,10 +266,8 @@ extern "C" bool io_derive_identity(uint32_t index, uint8_t out_src[3], uint8_t o
     uint64_t st = seed;
     uint64_t a = splitmix64(&st);
     /* 1er octet = TYPE de noeud (nibble bas) : une passerelle/controleur est en 0x02..0x09, une
-     * telecommande en 0x0D. Les 11 identites de la passerelle de reference sont TOUTES en 0x02..0x09 ;
-     * notre box joue le meme role, donc meme type. io12g..j emettait une src en 0x5D (type telecommande
-     * 0xD) : le moteur Somfy a refuse l'enrolement. On force donc 0x02..0x09 (verite terrain capture
-     * de reference 2026-11-08). Identite fraiche sinon (octets 1-2 derives MAC+index), jamais une src du pool de compatibilite. */
+     * telecommande en 0x0D. Notre boitier joue le role d'un controleur. Une adresse en 0x5D (type
+     * telecommande) a ete refusee par un moteur Somfy : on force donc 0x02..0x09. */
     out_src[0] = (uint8_t)(0x02 + (a & 0x07));
     out_src[1] = (uint8_t)((a >> 8) & 0xFF);
     out_src[2] = (uint8_t)((a >> 16) & 0xFF);
@@ -342,19 +276,6 @@ extern "C" bool io_derive_identity(uint32_t index, uint8_t out_src[3], uint8_t o
         for (int j = 0; j < 8; j++) out_key[i + j] = (uint8_t)(k >> (8 * j));
     }
     return true;
-}
-
-/* Comme io_derive_identity, mais choisit le plus petit index dont la source n'est PAS deja enrolee
- * (io_store). Donne une identite DISTINCTE par volet io : sinon tous les volets prendraient l'index 0
- * (meme MAC+0) -> meme id, meme entree io_store, le 2e ecraserait le 1er. Pour le 1er volet, index 0
- * (dormant). */
-extern "C" bool io_derive_free_identity(uint8_t out_src[3], uint8_t out_key[16]) {
-    for (uint32_t index = 0; index < 4096; index++) {
-        if (!io_derive_identity(index, out_src, out_key)) return false;
-        uint8_t probe[16];
-        if (!io_store_get_key(out_src, probe)) return true;   /* source pas encore enrolee = libre */
-    }
-    return false;   /* epuise (improbable) */
 }
 
 extern "C" int io_hc_pair_1w(const io_profile_t *profile, const uint8_t src[3],
@@ -387,7 +308,7 @@ extern "C" int io_hc_pair_1w(const io_profile_t *profile, const uint8_t src[3],
      * rafale 0x20 est du REGLAGE DE FINS DE COURSE et dereglerait un moteur deja regle.
      * ⚠️ Les deux copies gardent la MEME seq (seuls ctrl1 et son CRC changent) : repasser par le
      *    constructeur incrementerait le code roulant. */
-    /* Rafale d'enrolement, ecole passerelle de reference (capture Somfy de Pascal, 2026-11-08) : DEUX copies a seq
+    /* Rafale d'enrolement, ecole passerelle de reference (capture Somfy de lecanard38, 2026-11-08) : DEUX copies a seq
      * CONSTANTE, la 1re avec le bit 0x20 de ctrl1 (FC20, debut de rafale), la 2e sans (FC00),
      * ~143 ms d'ecart. Le CRC couvre ctrl1, recalcule pour la variante FC20. io12k emettait 4x
      * FC00 (ni la reference ni vodhash) -> refus du Somfy. L'ecole vodhash/Velux (4x FC20 identiques)

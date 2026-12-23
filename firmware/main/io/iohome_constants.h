@@ -152,14 +152,14 @@ constexpr uint8_t  IO_TX_REPEATS          = 4;
 constexpr uint16_t IO_TX_REPEAT_GAP_MS    = 25;
 // Ecart entre les copies d'une COMMANDE, valide sur un Velux (#118). La 1re copie porte le bit basse
 // conso de ctrl1, les suivantes non (io_hc_send_frame_lpm_burst) : c'est le motif de la passerelle de
-// reference qui pilote le moteur Somfy de Pascal (journal du 24/10, F620 puis F600) et celui retenu
+// reference qui pilote le moteur Somfy de lecanard38 (journal du 24/10, F620 puis F600) et celui retenu
 // sur Velux par vodhash.
 constexpr uint16_t IO_CMD_REPEAT_GAP_MS   = 40;
 // Geste 1 : apres une forme longue (00 01 BF), la telecommande emet la forme courte du meme appui
 // ~30 ms plus tard (journal du 24/10 : 219641 puis 219672 ms). On l'attend au plus ce delai.
 constexpr uint32_t IO_CMD_COMPANION_WAIT_MS = 600;
 
-// Ecole passerelle de reference (capture Somfy de Pascal, 2026-11-08) : l'enrolement 0x30 reussi n'est PAS une
+// Ecole passerelle de reference (capture Somfy de lecanard38, 2026-11-08) : l'enrolement 0x30 reussi n'est PAS une
 // rafale identique. C'est DEUX copies a seq CONSTANTE : la 1re avec le bit 0x20 de ctrl1 (FC20),
 // la 2e sans (FC00), espacees d'environ 143 ms debut-a-debut (W77472826 -> W77472969). Le CRC
 // couvre ctrl1, donc recalcule par variante. (L'ecole vodhash/Velux = 4x FC20 identiques : autre

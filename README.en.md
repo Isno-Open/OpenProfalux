@@ -11,15 +11,15 @@
 
 Open-source ESP32 + CC1101 firmware for radio roller shutters and gates: **Profalux 868 MHz**
 (MAI-EMPX / MAI-EMNOE motors) and the brands sharing its protocol (Eveno, FranciaFlex), **CAME
-gates** (433.92 MHz) and **Somfy RTS** (433.42 MHz). Everything runs locally: no proprietary
+gates** (433.92 MHz), **Somfy RTS** (433.42 MHz) and **Velux io-homecontrol** shutters (868.95 MHz). Everything runs locally: no proprietary
 gateway, no wire to pull, and for Profalux no manufacturer key to know. Remote control through
 the cloud is **optional** and adds to local control without taking anything away from it
 ([docs/CLOUD.md](docs/CLOUD.md), in French).
 
 The project started with Profalux, and that is where it is most proven. **CAME gates** are driven
 by replay. **Somfy RTS** is validated in service at a user's home, on an external venetian blind
-(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. One more protocol, **io-homecontrol**, is in progress: a Velux shutter has been driven on a test branch, Somfy io is still under study. Somfy RTS and io
-are still **experimental**: details below.
+(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. **Velux io-homecontrol** shutters are driven at two users' homes, one solar and one wired. Somfy RTS and
+Somfy io are still **experimental**: details below.
 
 > The documentation in `docs/` is written in French. Questions and issues in English (or German)
 > are welcome.
@@ -76,15 +76,16 @@ Hardware confirmed by user reports (conditions and details in
 | Profalux | PFX range, NeoSol S300, MOT-PX3R10 solar motor | replay and/or enrollment depending on generation |
 | Eveno | Zuni-R | replay or enrollment (868.33 MHz, auto-tune if needed) |
 | FranciaFlex | M4G | enrollment (the motor limits the number of remotes) |
+| Velux (io) | 3UR B01 and 3ZR B01 remotes | enrollment (868.95 MHz, from 0.2.24) |
 | CAME (gates) | AF43S receiver + TOP-432 remote | replay (fixed OOK code, 433.92 MHz) |
 
 The Profalux carrier varies by generation (**868.350 to 868.425 MHz**). For an older shutter or
 another brand, a radio profile or a custom frequency can be set in the UI (symptoms and steps in
 [docs/COMPATIBILITE.md](docs/COMPATIBILITE.md)).
 
-### Somfy RTS and io-homecontrol (experimental)
+### Velux io-homecontrol, Somfy RTS and Somfy io
 
-The same box can transmit two other protocols, still **in testing**, next to the Profalux core:
+The same box can transmit other protocols, next to the Profalux core:
 
 - **Somfy RTS** (433.42 MHz, [#73](https://github.com/Isno-Open/OpenProfalux/issues/73)): you
   create a virtual shutter (24-bit address + rolling code), pair it with the motor using its PROG
@@ -92,12 +93,11 @@ The same box can transmit two other protocols, still **in testing**, next to the
   (short burst): that is what triggers the full travel, including on venetian blind receivers,
   where a long press tilts the slats instead of running the full travel. Validated on one Soliris
   Mod/Var receiver; other receivers still need confirming.
-- **io-homecontrol** ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)), **not in the
-  published releases yet**:
-  - **Velux**: a solar Velux roller shutter (3UR B01 remote) has been paired and driven (up, down, stop
-    from Home Assistant) by vodhash on a test branch
-    ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118)), original remote still working. It still
-    has to be merged into the main release;
+- **io-homecontrol** ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)), from version **0.2.24**:
+  - **Velux**: confirmed by two users, vodhash on a solar shutter (3UR B01 remote,
+    [#118](https://github.com/Isno-Open/OpenProfalux/pull/118)) and joe288 on three wired shutters (3ZR B01
+    remote). The box is paired using the original remote, which keeps working. The shutter sends nothing
+    back: its position is estimated, and presses on the original remote are not followed;
   - **Somfy io**: research, **not working yet**. The pairing and the commands transmitted have the shape
     and timing of a commercial bridge's, but the motor does not accept them yet; diagnosis is on range
     and transmit frequency.
@@ -224,7 +224,7 @@ an unavoidable copy is checked, it is not maintained by hand.
 - ✅ **Enrollment confirmed by users** (NeoSol S300, MOT-PX3R10 solar motor, FranciaFlex M4G).
 - ✅ **CAME gates (433 MHz)** by replay: validated on a real gate (report from Pascal/lecanard38, [#102](https://github.com/Isno-Open/OpenProfalux/issues/102)).
 - 🧪 **Somfy RTS (433 MHz)** transmitted: PROG pairing, control, short burst (full travel). Validated in service at a user's home, on an external venetian blind (J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
-- 🧪 **io-homecontrol Velux**: pairing and control validated on a solar shutter, on a test branch, not in the published releases yet ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118)).
+- ✅ **io-homecontrol Velux**: pairing and control confirmed by two users, on solar and wired shutters ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118), [#87](https://github.com/Isno-Open/OpenProfalux/issues/87)). From version 0.2.24.
 - 🔬 **io-homecontrol Somfy** under study, not working yet ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
 - ⏳ To be validated on real installations: travel-time calibration, antenna range, multiple shutters.
 

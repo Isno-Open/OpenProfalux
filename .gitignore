@@ -38,10 +38,6 @@ firmware/release-test/
 firmware/sdkconfig.devkit
 dist/
 
-# Pool de compatibilite io : PRIVE, fourni depuis OpenProfalux-Research/firmware-private
-firmware/main/io/io_compat_pool.inc
-firmware/main/io/io_compat_pool_test.inc
-
 # Banc radio-modem : liste des profils engendree et binaire du test
 firmware/test/radio-modem/main/profiles.gen.h
 firmware/test/radio-modem/radio_modem_host_test

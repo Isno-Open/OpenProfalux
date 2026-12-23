@@ -463,7 +463,7 @@ static void io_probe_motor_response(uint32_t emit_khz) {
 
 /* Correctif timing (B) : attend la FIN de ceremonie du remote (0x2e) AVANT notre emission, puis ~1 s,
  * comme vodhash qui emet APRES la ceremonie (ce qui a enrole le Velux). io12g emettait PENDANT, ~1,9 s
- * avant le 0x2e, en collision. Avantage UX : le boitier gere le timing, Pascal n'a aucun clic a
+ * avant le 0x2e, en collision. Avantage UX : le boitier gere le timing, l'utilisateur n'a aucun clic a
  * synchroniser (c'est le clic separe qui avait tue io12f). Ecoute sur la porteuse d'emission ; journalise
  * chaque trame (io_log_rx_frame pose deja la banniere 0x2e). Rend true si le 0x2e a ete vu ; sinon on
  * emet quand meme (best-effort loggue) pour ne pas rater la fenetre PROG. */
