@@ -81,6 +81,18 @@
       "note": "Genere une identite virtuelle 0x067 neuve. te_us=400 nominal HCS300. repeat_bit=true = defaut famille KeeLoq (INVERSE l'usine, ne touche QUE les nouveaux enrolements). rmt=true = implementation."
     },
     {
+      "type": "volet", "marque": "Eveno", "nom": "Cloner ma télécommande Eveno",
+      "description": "Tu as la télécommande ou l'interrupteur mural d'origine : le boîtier copie ses commandes, une capture par bouton.",
+      "en": { "nom": "Clone my Eveno remote",
+              "description": "You have the original remote or wall switch: the box copies its commands, one capture per button." },
+      "mecanisme": "cloner", "modulation": "OOK", "code": "roulant", "band": "868",
+      "flow": "learn",
+      "freq_khz": 868330,
+      "rx": { "decoder": "keeloq", "frame_symbols": 78 },
+      "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
+      "note": "Meme parcours que Profalux, cloner, sur la porteuse Eveno. Rejeu confirme par azriek (#3) et vincentleray (#195 : cinq murales clonees). Il manquait : il fallait passer par la marque Profalux."
+    },
+    {
       "type": "volet", "marque": "Eveno", "nom": "Nouvelle télécommande Eveno",
       "description": "Le boîtier devient une nouvelle télécommande, que le moteur Eveno apprend. La télécommande d'origine sert au geste de validation.",
       "en": { "nom": "New Eveno remote",
@@ -115,6 +127,28 @@
       "rx": { "decoder": "somfy-rts", "listen_default": true },
       "tx": { "frame_bits": 56 },
       "note": "Generation RTS (adresse 24 bits + code roulant). freq 433,42 DISTINCTE du CAME 433,92 (meme band 433, porteuse differente). frame_bits 56/80 PAR VOLET (semantique : le 80 ajoute une extension). Le timing sync Somfy (hw_sync 2560, sw_sync 4850, symbol 1280, first x2 / repeat x7) est une CONSTANTE de protocole, source unique dans somfy_rts.h, PAS dupliquee ici."
+    },
+    {
+      "type": "volet", "marque": "Somfy", "nom": "Volet Somfy io (868 MHz), en test",
+      "description": "Expérimental : le moteur peut accepter l'appairage sans obéir ensuite aux ordres. La télécommande d'origine n'est pas modifiée.",
+      "en": { "nom": "Somfy io shutter (868 MHz), in testing",
+              "description": "Experimental: the motor may accept the pairing and still ignore the commands. The original remote is not modified." },
+      "mecanisme": "enrolement", "modulation": "2-FSK", "code": "roulant", "band": "868",
+      "flow": "pair-io", "endpoint": "/api/io/pair/1w",
+      "freq_khz": 868950,
+      "io": { "learn": "Sur une Somfy io : maintiens PROG d'une télécommande déjà appairée jusqu'au va-et-vient du volet.", "appaire_note": "Appairer s'active à la fin de la cérémonie de la télécommande. Le moteur reste ensuite environ 10 min en appairage (manuel Somfy).", "en": { "learn": "On a Somfy io: hold PROG on a remote that is already paired until the shutter moves briefly up and down.", "appaire_note": "Pair becomes available at the end of the sequence of the remote. The motor then stays in pairing mode for about 10 min (Somfy manual)." }, "cmd": { "up": [[2, "0x00"]], "stop": [[2, "0xD2"]], "down": [[2, "0xC8"]] } },
+      "note": "io-homecontrol 1W, ENROLEMENT (pas de clone de touches : les commandes io sont standard). man_id 0x02 (Somfy), CAPTE du 0x30. On s'insere via NOTRE 0x30 pendant la fenetre d'apprentissage, vers la dest d'enrolement CAPTEE. 3 gestes : capter la telecommande (1 commande 0x00 -> cible, gabarit, basse conso, freq du VOLET), capter le PROG (0x30 -> enroll_target + man_id + f1 + statut), appairer. Les codes bouton montee/stop/descente (octets [2]/[5]) sont DECLARES ici (cmd), pas en dur dans le code, surchargeables par volet dans l'avance. Somfy io : appairage adopte par un moteur reel, commandes sans effet a ce jour."
+    },
+    {
+      "type": "volet", "marque": "Velux", "nom": "Volet Velux io (868 MHz)",
+      "description": "Le boîtier devient une nouvelle télécommande, que le volet apprend. La télécommande Velux d'origine sert au geste de validation et continue de marcher.",
+      "en": { "nom": "Velux io shutter (868 MHz)",
+              "description": "The box becomes a new remote, which the shutter learns. The original Velux remote is used for the validation gesture and keeps working." },
+      "mecanisme": "enrolement", "modulation": "2-FSK", "code": "roulant", "band": "868",
+      "flow": "pair-io", "endpoint": "/api/io/pair/1w",
+      "freq_khz": 868950,
+      "io": { "learn": "Sur une Velux io : appui long (~10 s) sur RESET, jusqu'au va-et-vient du volet.", "en": { "learn": "On a Velux io: hold RESET (~10 s) until the shutter moves briefly up and down." }, "cmd": { "up": [[2, "0x00"]], "stop": [[2, "0xD2"]], "down": [[2, "0xC8"]] } },
+      "note": "io-homecontrol 1W, ENROLEMENT. man_id 0x01 (Velux), CAPTE du 0x30. 3 gestes : capter la telecommande (1 commande 0x00 -> cible, gabarit, basse conso, freq), capter le PROG (0x30), appairer. Codes bouton DECLARES ici (cmd) : Velux ne change que [2], ses [5] sont a 0. Valide par @vodhash (solaire, 3UR B01, PR #118) et @joe288 (filaire, 3ZR B01, #87). Une telecommande qui n'emet que le 0x2e au RESET est acceptee."
     }
   ]
 }

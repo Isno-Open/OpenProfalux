@@ -11,7 +11,7 @@
 
 Firmware ESP32 + CC1101 open-source pour les volets et portails radio : **Profalux 868 MHz**
 (moteurs MAI-EMPX / MAI-EMNOE) et les marques du même protocole (Eveno, FranciaFlex), les
-**portails CAME** (433,92 MHz) et **Somfy RTS** (433,42 MHz). Tout marche en local : pas de
+**portails CAME** (433,92 MHz), **Somfy RTS** (433,42 MHz) et les volets **Velux io-homecontrol** (868,95 MHz). Tout marche en local : pas de
 passerelle propriétaire, aucun fil à tirer, et pour Profalux aucune clé constructeur à connaître.
 Le pilotage à distance par le cloud est **en option** et s'ajoute au local sans rien lui retirer
 ([docs/CLOUD.md](docs/CLOUD.md)).
@@ -19,8 +19,8 @@ Le pilotage à distance par le cloud est **en option** et s'ajoute au local sans
 Le projet est né avec Profalux, et c'est là qu'il est le plus éprouvé. Les **portails CAME** se
 pilotent par rejeu. **Somfy RTS** est validé en service chez un utilisateur, sur un brise-soleil
 orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer.
-Un dernier protocole, l'**io-homecontrol**, est en cours : un volet Velux a été piloté sur une branche de test, Somfy io est encore à l'étude. Somfy RTS et io
-restent **expérimentaux** : détails plus bas.
+Les volets **Velux io-homecontrol** se pilotent chez deux utilisateurs, solaire et filaire. Somfy RTS et
+Somfy io restent **expérimentaux** : détails plus bas.
 
 📖 **Montage pas à pas, photos et l'histoire complète du reverse** : [www.isno.fr/projets/openprofalux](https://www.isno.fr/projets/openprofalux)
 
@@ -76,15 +76,16 @@ Matériel confirmé par des retours d'utilisateurs (conditions et détails dans
 | Profalux | gamme PFX, NeoSol S300, moteur solaire MOT-PX3R10 | rejeu et/ou enrôlement selon la génération |
 | Eveno | Zuni-R | rejeu ou enrôlement (868,33 MHz, à caler si besoin) |
 | FranciaFlex | M4G | enrôlement (le moteur limite le nombre de télécommandes) |
+| Velux (io) | télécommandes 3UR B01 et 3ZR B01 | enrôlement (868,95 MHz, dès la 0.2.24) |
 | CAME (portails) | récepteur AF43S + télécommande TOP-432 | rejeu (code fixe OOK, 433,92 MHz) |
 
 La porteuse Profalux varie selon la génération (**868,350 à 868,425 MHz**). Pour un volet
 ancien ou une autre marque, un profil radio ou une fréquence personnalisée se règle dans l'UI
 (symptômes et marche à suivre dans [docs/COMPATIBILITE.md](docs/COMPATIBILITE.md)).
 
-### Somfy RTS et io-homecontrol (expérimental)
+### Velux io-homecontrol, Somfy RTS et Somfy io
 
-Le même boîtier sait émettre deux autres protocoles, encore **en test**, à côté du cœur Profalux :
+Le même boîtier sait émettre d'autres protocoles, à côté du cœur Profalux :
 
 - **Somfy RTS** (433,42 MHz, [#73](https://github.com/Isno-Open/OpenProfalux/issues/73)) : on crée
   un volet virtuel (adresse 24 bits + code tournant), on l'appaire au moteur par son bouton PROG,
@@ -92,15 +93,14 @@ Le même boîtier sait émettre deux autres protocoles, encore **en test**, à c
   c'est ça qui déclenche la course complète, y compris sur les récepteurs à lames orientables (BSO),
   où un appui long oriente les lames au lieu de faire la course. Validé sur un récepteur Soliris
   Mod/Var ; reste à confirmer sur d'autres.
-- **io-homecontrol** ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)), **pas encore dans
-  les versions publiées** :
-  - **Velux** : un volet roulant solaire Velux (télécommande 3UR B01) a été appairé et piloté (montée,
-    descente, stop depuis Home Assistant) par vodhash sur une branche de test
-    ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118)), télécommande d'origine intacte. Reste à
-    l'intégrer dans la version principale ;
-  - **Somfy io** : en recherche, **pas encore fonctionnel**. L'appairage et les commandes émis ont la forme
-    et le calendrier de ceux d'un pont du commerce, mais le moteur ne les accepte pas encore ; le
-    diagnostic porte sur la portée et la fréquence d'émission.
+- **io-homecontrol** ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)), à partir de la version **0.2.24** :
+  - **Velux** : confirmé chez deux utilisateurs, vodhash sur un volet solaire (télécommande 3UR B01,
+    [#118](https://github.com/Isno-Open/OpenProfalux/pull/118)) et joe288 sur trois volets filaires
+    (télécommande 3ZR B01). On appaire le boîtier avec la télécommande d'origine, qui continue de marcher.
+    Le volet ne renvoie rien : sa position est estimée, et les appuis sur la télécommande d'origine ne sont
+    pas suivis ;
+  - **Somfy io** : en recherche, **pas encore fonctionnel**. Chez un testeur, le moteur accepte l'appairage
+    (va-et-vient du volet), mais n'obéit pas encore aux ordres.
 
 ## Ce que fait le firmware (`firmware/`)
 
@@ -229,7 +229,7 @@ ne se tient pas à la main.
 - ✅ **Enrôlement confirmé par des utilisateurs** (NeoSol S300, moteur solaire MOT-PX3R10, FranciaFlex M4G).
 - ✅ **Portails CAME (433 MHz)** par rejeu : validé sur un portail réel (retour Pascal/lecanard38, [#102](https://github.com/Isno-Open/OpenProfalux/issues/102)).
 - 🧪 **Somfy RTS (433 MHz)** émis : appairage PROG, pilotage, rafale courte (course complète). Validé en service chez un utilisateur, sur un brise-soleil orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
-- 🧪 **io-homecontrol Velux** : appairage et pilotage validés sur un volet solaire, sur une branche de test, pas encore dans les versions publiées ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118)).
+- ✅ **io-homecontrol Velux** : appairage et pilotage confirmés par deux utilisateurs, volets solaire et filaires ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118), [#87](https://github.com/Isno-Open/OpenProfalux/issues/87)). Dès la version 0.2.24.
 - 🔬 **io-homecontrol Somfy** à l'étude, pas encore fonctionnel ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
 - ⏳ À valider sur l'installation : calibration des temps de course, portée antenne, multi-volets.
 

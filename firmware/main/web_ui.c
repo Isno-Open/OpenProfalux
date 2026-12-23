@@ -15,6 +15,10 @@
 #include "enrol_tx.h"
 #include "enrol_remote.h"   /* telecommande d'origine entendue pendant l'enrolement */
 #include "radio.h"
+#include "io/io_pair.h"
+#include "io/io_trace.h"
+#include "esp_random.h"
+#include "io/io_radio.h"   /* io_radio_set_freq_offset */
 #include "rx_decoders.h"
 #include "rf_capture.h"   /* capture OOK brute + rejeu (issue #95) */
 #include "ota.h"
@@ -322,6 +326,26 @@ static const char *jstr(cJSON *o, const char *k) {
     cJSON *i = cJSON_GetObjectItem(o, k);
     return cJSON_IsString(i) ? i->valuestring : NULL;
 }
+/* Parse une liste d'octets hexa tolerante aux espaces et a un prefixe 0x par octet ("00 01 BF", "0x02",
+ * "01 43 00 00 80 D3"), telle que l'expose le status json. Sert a RELIRE un profil io edite dans le
+ * panneau avance. Rend le nombre d'octets, -1 si invalide ou > max. */
+static int hex_bytes(const char *s, uint8_t *out, int max) {
+    if (!s) return -1;
+    int n = 0;
+    while (*s) {
+        while (*s == ' ' || *s == '\t' || *s == ',') s++;
+        if (!*s) break;
+        if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+        if (!isxdigit((unsigned char)s[0])) return -1;
+        char tok[3] = { s[0], 0, 0 };
+        s++;
+        if (isxdigit((unsigned char)*s)) { tok[1] = *s; s++; }
+        if (n >= max) return -1;
+        unsigned b; if (sscanf(tok, "%2x", &b) != 1) return -1;
+        out[n++] = (uint8_t)b;
+    }
+    return n;
+}
 
 /* ── Handlers statiques ── */
 static esp_err_t h_index(httpd_req_t *r) { return send_asset(r, "text/html",       index_html_start, index_html_end, true); }
@@ -516,6 +540,28 @@ static esp_err_t h_volet_txparams(httpd_req_t *r) {
         cJSON_IsNumber(xm) ? (int)xm->valuedouble : -1,
         cJSON_IsNumber(fb) ? (int)fb->valuedouble : 0,
         jstr(j, "marque"));
+    /* Edition du profil io capte (panneau avance : voir ET modifier). Applique seulement si des champs io
+     * sont presents (reconnu par io_target, que seul un volet io expose). Tout vient des champs hexa edites,
+     * rien en dur ; io_store_set valide les longueurs et conserve cle + compteur. */
+    const char *iot = jstr(j, "io_target");
+    if (rc == 0 && iot) {
+        io_profile_t p; memset(&p, 0, sizeof p);
+        static const struct { const char *k; io_action_t a; } pay[IO_ACTION_COUNT] = {
+            { "io_payload_up", IO_ACTION_UP }, { "io_payload_stop", IO_ACTION_STOP }, { "io_payload_down", IO_ACTION_DOWN } };
+        uint8_t tmp[IO_PROFILE_PAYLOAD_MAX]; int k;
+        bool ok = hex_bytes(iot, p.cmd_target, 3) == 3
+               && hex_bytes(jstr(j, "io_enroll"), p.enroll_target, 3) == 3;
+        for (int i = 0; ok && i < IO_ACTION_COUNT; i++) {
+            k = hex_bytes(jstr(j, pay[i].k), tmp, IO_PROFILE_PAYLOAD_MAX);
+            if (k <= 0) { ok = false; break; }
+            memcpy(p.payload[pay[i].a], tmp, (size_t)k);
+            p.payload_len[pay[i].a] = (uint8_t)k;
+        }
+        if (ok && (ok = hex_bytes(jstr(j, "io_low_power"),   tmp, 1) == 1)) p.low_power   = tmp[0];
+        if (ok && (ok = hex_bytes(jstr(j, "io_man_id"),      tmp, 1) == 1)) p.man_id      = tmp[0];
+        if (ok && (ok = hex_bytes(jstr(j, "io_pair_status"), tmp, 1) == 1)) p.pair_status = tmp[0];
+        if (!ok || shutters_set_io_profile(jstr(j, "id"), &p) != 0) rc = -1;
+    }
     cJSON_Delete(j);
     httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
     return ESP_OK;
@@ -618,12 +664,18 @@ static esp_err_t h_remote_delete(httpd_req_t *r) {
 static void cfg_get(nvs_handle_t h, const char *k, char *out, size_t cap) {
     size_t sz = cap; out[0] = 0; nvs_get_str(h, k, out, &sz);
 }
+/* Champ absent accepte ; les valeurs presentes doivent etre des entiers bornes. */
+static bool json_integer(const cJSON *v, double low, double high) {
+    return !v || (cJSON_IsNumber(v) && v->valuedouble >= low && v->valuedouble <= high &&
+                  v->valuedouble == (int64_t)v->valuedouble);
+}
 static esp_err_t h_config_get(httpd_req_t *r) {
     char dev[32] = "", ssid[33] = "", uri[160] = "", user[128] = "", pass[256] = "";
     uint8_t logf = 0, dbg = 0, rg = 0x27, obey = 1;
     uint32_t txte = TX_TE_DEFAULT_US;
     uint8_t rprof = RADIO_PROFILE_DEFAULT;
     uint32_t fcustom = 0;
+    int32_t io_offset = 0;
     nvs_handle_t h;
     if (nvs_open("cfg", NVS_READONLY, &h) == ESP_OK) {
         cfg_get(h, "device", dev, sizeof(dev)); cfg_get(h, "wifi_ssid", ssid, sizeof(ssid));
@@ -636,6 +688,7 @@ static esp_err_t h_config_get(httpd_req_t *r) {
         uint32_t t; if (nvs_get_u32(h, "te_tx", &t) == ESP_OK && t) txte = t;
         nvs_get_u8(h, "radio_prof", &rprof);
         nvs_get_u32(h, "freq_khz", &fcustom);
+        nvs_get_i32(h, "io_offset", &io_offset);
         nvs_close(h);
     }
     char out[960];   /* 900 jusqu'a l'option de l'ecran : 60 octets de plus pour elle */
@@ -645,12 +698,12 @@ static esp_err_t h_config_get(httpd_req_t *r) {
              "{\"device\":\"%s\",\"wifi_ssid\":\"%s\",\"mqtt_uri\":\"%s\",\"mqtt_user\":\"%s\","
              "\"mqtt_user_len\":%d,\"mqtt_pass_len\":%d,\"log_frames\":%d,\"mqtt_obey\":%d,\"debug\":%d,\"rx_gain\":%d,\"tx_te\":%u,"
              "\"mqtt_ca_len\":%u,\"mqtt_cert_len\":%u,\"mqtt_key_len\":%u,\"ui_auth\":%d,"
-             "\"radio_profile\":\"%s\",\"freq_custom_khz\":%u,\"freq_khz\":%u,\"band_low_khz\":%u,\"band_high_khz\":%u}",
+             "\"radio_profile\":\"%s\",\"freq_custom_khz\":%u,\"freq_khz\":%u,\"band_low_khz\":%u,\"band_high_khz\":%u,\"io_freq_offset_khz\":%ld}",
              dev, ssid, uri, user, (int)strlen(user), (int)strlen(pass), logf ? 1 : 0, obey ? 1 : 0, dbg ? 1 : 0, rg, (unsigned)txte,
              (unsigned)mqtt_cert_len("ca"), (unsigned)mqtt_cert_len("cert"), (unsigned)mqtt_cert_len("key"),
              s_ui_pass[0] ? 1 : 0,
              radio_profile_name((radio_profile_t)rprof), (unsigned)fcustom, (unsigned)cc1101_get_freq_khz(),
-             (unsigned)CC1101_BAND_LOW_KHZ, (unsigned)CC1101_BAND_HIGH_KHZ);
+             (unsigned)CC1101_BAND_LOW_KHZ, (unsigned)CC1101_BAND_HIGH_KHZ, (long)io_offset);
     memset(pass, 0, sizeof(pass));   /* on n'oublie pas d'effacer le mdp de la pile */
     {   /* nom mDNS du boitier (<nom>.local) : affiche avant le redemarrage sur le reseau domestique */
         size_t k = strlen(out);
@@ -688,12 +741,21 @@ static esp_err_t h_config_post(httpd_req_t *r) {
     char *body = read_body_max(r, CONFIG_MAX_BODY); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
     if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
+    cJSON *io_offset = cJSON_GetObjectItem(j, "io_freq_offset_khz");
+    if (!json_integer(io_offset, -100, 100)) {
+        cJSON_Delete(j);
+        return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "io_freq_offset_khz : entier de -100 a 100");
+    }
     /* Reglages d'une radio SECONDAIRE (issue #95) : champ "radio" >= 1. Chemin dedie, cles NVS
      * indexees (rprofN, rfreqN, rxgN, rteN, rrptN, rrmtN), applique a CETTE puce. La radio 0 garde
      * le chemin historique (cles plates) ci-dessous. Chaque frequence est bornee par la bande de SA
      * radio. */
     cJSON *radj = cJSON_GetObjectItem(j, "radio");
     if (cJSON_IsNumber(radj) && radj->valuedouble >= 1) {
+        if (io_offset) {
+            cJSON_Delete(j);
+            return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "io_freq_offset_khz est un reglage systeme : sans champ radio");
+        }
         int idx = (int)radj->valuedouble;
         if (idx >= cc1101_radio_count()) { cJSON_Delete(j); return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "radio inconnue"); }
         uint32_t low = 0, high = 0; cc1101_radio_info(idx, NULL, NULL, NULL, &low, &high, NULL, NULL);
@@ -750,6 +812,15 @@ static esp_err_t h_config_post(httpd_req_t *r) {
     int radio_ok = -2;   /* -2 = profil non demande, 0 = applique, -1 = non pris par la radio */
     cloud_certs_result_t certs = CLOUD_CERTS_SAVED;   /* certificats MQTT locaux : autre chose = pas de redemarrage */
     if (nvs_open("cfg", NVS_READWRITE, &h) == ESP_OK) {
+        if (io_offset) {
+            esp_err_t e = nvs_set_i32(h, "io_offset", (int32_t)io_offset->valuedouble);
+            if (e == ESP_OK) e = nvs_commit(h);
+            if (e == ESP_OK) io_radio_set_freq_offset((int32_t)io_offset->valuedouble);
+            if (e != ESP_OK) {
+                nvs_close(h); cJSON_Delete(j);
+                return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "io_freq_offset_khz non enregistre (NVS)");
+            }
+        }
         cfg_set_if(h, j, "device", "device");
         cfg_set_if(h, j, "wifi_ssid", "wifi_ssid"); cfg_set_if(h, j, "wifi_pass", "wifi_pass");
         /* Certificats TLS mqtts : ecrits en NVS (namespace dedie). Champ absent = inchange,
@@ -857,6 +928,9 @@ static esp_err_t h_config_post(httpd_req_t *r) {
             ui_sess_drop_all();
         }
         nvs_commit(h); nvs_close(h);
+    } else if (io_offset) {
+        cJSON_Delete(j);
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "nvs");
     }
     bool reboot = cJSON_IsTrue(cJSON_GetObjectItem(j, "reboot"));
     cJSON_Delete(j);
@@ -1322,9 +1396,11 @@ static esp_err_t h_diag(httpd_req_t *r) {
     uint32_t retries = 0, fails = 0;
     cc1101_spi_stats(&retries, &fails);
     int gdo0_lvl = -1, gdo0 = cc1101_gdo0_state(&gdo0_lvl);
-    char out[192];
-    snprintf(out, sizeof(out), "{\"tx_ok\":%d,\"partnum\":%d,\"version\":%d,\"spi_retries\":%u,\"spi_fails\":%u,\"gdo0\":%d,\"gdo0_lvl\":%d}",
-             tx_ok, partnum, version, (unsigned)retries, (unsigned)fails, gdo0, gdo0_lvl);
+    uint32_t phy_checks = 0, phy_bad = 0;
+    cc1101_phy_stats(&phy_checks, &phy_bad);
+    char out[256];
+    snprintf(out, sizeof(out), "{\"tx_ok\":%d,\"partnum\":%d,\"version\":%d,\"spi_retries\":%u,\"spi_fails\":%u,\"phy_checks\":%u,\"phy_bad\":%u,\"gdo0\":%d,\"gdo0_lvl\":%d}",
+             tx_ok, partnum, version, (unsigned)retries, (unsigned)fails, (unsigned)phy_checks, (unsigned)phy_bad, gdo0, gdo0_lvl);
     httpd_resp_set_type(r, "application/json");
     return httpd_resp_sendstr(r, out);
 }
@@ -2008,6 +2084,308 @@ static esp_err_t h_rejeu_capture(httpd_req_t *r) {
     free(js);
     return e;
 }
+/* ── io-homecontrol (2-FSK 868, experimental #87) : capture/ecoute pour l'enrolement io.
+ * EXCLUSIF de l'ecoute PFX (un seul protocole radio a la fois). Pilotent le backend radio_io_*. ── */
+static int hex_to_frame(const char *hex, uint8_t *frame, int max) {
+    if (!hex) return -1;
+    size_t len = strlen(hex);
+    if (len < 40 || len % 2 != 0 || (int)(len / 2) > max) return -1;   /* >= 20 octets : un 0x2e */
+    for (size_t i = 0; i < len; i++) if (!isxdigit((unsigned char)hex[i])) return -1;
+    for (size_t i = 0; i < len / 2; i++) {
+        unsigned b;
+        if (sscanf(hex + 2 * i, "%2x", &b) != 1) return -1;
+        frame[i] = (uint8_t)b;
+    }
+    return (int)(len / 2);
+}
+/* Valeur du champ "kind" qui demande le PROG (IO_SNIFF de ui/src/domain.ts) ; toute autre = une commande. */
+static const char IO_SNIFF_KIND_ENROLL[] = "enroll";
+static esp_err_t h_io_sniff(httpd_req_t *r) {
+    /* Corps optionnel {"kind":"cmd"|"enroll","freq_khz":N} : geste 1 ecoute une commande 0x00 au canal
+     * par defaut (freq_khz absent/0) et MESURE la porteuse reelle (renvoyee en "freq_khz") ; geste 2
+     * ecoute le 0x30 a cette porteuse apprise (freq_khz fourni). Defaut cmd (retrocompatible). */
+    io_sniff_kind_t kind = IO_SNIFF_CMD;
+    uint32_t freq_khz = 0;
+    /* "cmd" : la trame du geste 1. Le PROG attendu est celui de CETTE telecommande. */
+    uint8_t src[3];
+    bool has_src = false;
+    char *body = read_body(r);
+    if (body) {
+        cJSON *j = cJSON_Parse(body);
+        const char *k = jstr(j, "kind");
+        if (k && strcmp(k, IO_SNIFF_KIND_ENROLL) == 0) kind = IO_SNIFF_ENROLL;
+        uint8_t cmd[32];
+        const int clen = hex_to_frame(jstr(j, "cmd"), cmd, sizeof cmd);
+        has_src = clen > 0 && io_frame_src(cmd, clen, src);
+        cJSON *fq = cJSON_GetObjectItem(j, "freq_khz");
+        if (cJSON_IsNumber(fq) && fq->valuedouble > 800000 && fq->valuedouble < 1000000) freq_khz = (uint32_t)fq->valuedouble;
+        cJSON_Delete(j);
+    }
+    free(body);
+    uint8_t frame[32];
+    const uint32_t timeout_ms = kind == IO_SNIFF_ENROLL ? 20000u : 8000u;
+    const char *gesture = kind == IO_SNIFF_ENROLL ? "GESTE 2 (ecoute du PROG)" : "GESTE 1 (capter la telecommande)";
+    io_trace_event("%s : ecoute %u s a %u kHz (0 = canal par defaut)", gesture, (unsigned)(timeout_ms / 1000), (unsigned)freq_khz);
+    int n = radio_io_sniff(frame, sizeof frame, timeout_ms, kind, freq_khz, has_src ? src : NULL);
+    httpd_resp_set_type(r, "application/json");
+    if (n <= 0) {
+        io_trace_event("%s : RIEN capte", gesture);
+        io_trace_flush();
+        return httpd_resp_sendstr(r, "{\"ok\":0}");
+    }
+    char hex[2 * sizeof(frame) + 1];
+    for (int i = 0; i < n && i < (int)sizeof(frame); i++) sprintf(&hex[i * 2], "%02X", frame[i]);
+    /* La reponse HTTP porte la trame entiere (l'interface la renvoie a l'appairage) ; les journaux, non. */
+    char shown[sizeof hex];
+    io_frame_hex_public(frame, n, shown, sizeof shown);
+    io_trace_event("%s : capte %d o, porteuse mesuree %u kHz : %s", gesture, n, (unsigned)io_radio_last_carrier_khz(), shown);
+    io_trace_flush();
+    /* Banniere de journal auto-explicatif : marque l'etape franchie (geste 1 = commande 0x00, ou le
+     * 0x30 si une capture d'enrolement separee est demandee) avec la trame et sa porteuse mesuree. */
+    ESP_LOGW(TAG, "===== io ETAPE : %s captee (%d o, %u kHz) : %s =====",
+             kind == IO_SNIFF_ENROLL ? "PROG (0x30 ou 0x2e)" : "commande 0x00 (geste 1, bouton)",
+             n, (unsigned)io_radio_last_carrier_khz(), shown);
+    char out[160];
+    /* freq_khz : porteuse reelle mesuree de l'appareil (canal + FREQEST), a ranger dans le parametre
+     * frequence par appareil au geste 3. Le navigateur ne s'en sert qu'apres une capture de commande. */
+    snprintf(out, sizeof out, "{\"ok\":1,\"len\":%d,\"frame\":\"%s\",\"freq_khz\":%u}", n, hex, (unsigned)io_radio_last_carrier_khz());
+    return httpd_resp_sendstr(r, out);
+}
+/* Appairage io 1W en trois actions. Geste 1 (ailleurs, /api/io/sniff kind=cmd) capte UNE commande ;
+ * geste 2 (/api/io/sniff kind=enroll) capte le 0x30 du PROG sans emission ; geste 3 ICI presente
+ * notre identite au clic humain distinct. Rien en dur dans le code
+ * (les codes d'action vivent dans profiles.json). Corps JSON :
+ *   { "freq_khz":N,
+ *     "cmd":"<hex 0x00 d'un bouton quelconque>",
+ *     "overlay":{ "up":[[2,"0x00"]], "stop":[[2,"0xD2"]], "down":[[2,"0xC8"]] } }
+ * "enroll" contient la trame du PROG deja capturee, ou "moved" dit que le volet a bouge sans qu'on l'entende.
+ * Sans l'un ni l'autre, l'ancien flux fusionne (ecoute puis appairage) reste accepte.
+ * La commande 0x00 donne cmd_target + le gabarit de charge utile + basse conso (variable de l'appareil) ;
+ * l'overlay (lu de profiles.json par le navigateur, declare par marque) pose les octets d'action sur le
+ * gabarit pour former monter/stop/descendre ; le 0x30 capte donne enroll_target + man_id + basse conso +
+ * statut. La porteuse est geree par appareil (volet_t.freq_khz, apprise au geste 1). ZERO 0x20/0x2E/0x39. */
+
+/* Appairage : le traitement est entoure pour que CHAQUE sortie (refus, echec, succes) laisse sa cause
+ * dans la trace persistante, avec la place restante en memoire de configuration au moment du clic. */
+static esp_err_t io_pair_1w_run(httpd_req_t *r);
+static esp_err_t h_io_pair_1w(httpd_req_t *r) {
+    nvs_stats_t nv = {0};
+    nvs_get_stats(NULL, &nv);
+    io_trace_event("GESTE 3 (Appairer) : clic recu, %u entrees disponibles en memoire de configuration", (unsigned)nv.available_entries);
+    esp_err_t e = io_pair_1w_run(r);
+    io_trace_event("GESTE 3 : fin du traitement");
+    io_trace_flush();
+    return e;
+}
+static esp_err_t io_pair_1w_run(httpd_req_t *r) {
+    char *body = read_body(r);
+    if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    cJSON *j = cJSON_Parse(body); free(body);
+    if (!cJSON_IsObject(j)) { cJSON_Delete(j); return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "objet json attendu"); }
+    /* Avant toute emission : sans place, le moteur apprendrait une identite que rien ne piloterait. */
+    if (!shutters_has_room()) {
+        cJSON_Delete(j);
+        io_trace_event("GESTE 3 : REFUSE avant emission, liste des appareils pleine");
+        return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "liste des appareils pleine : supprime un appareil avant d'en appairer un autre");
+    }
+
+    /* Geste 1 : UNE capture commande (0x00) -> gabarit + cmd_target + low_power (le variable de CET
+     * appareil). Les 3 ordres se DERIVENT en posant les octets d'action (bouton [2], fin [5]...) depuis
+     * l'overlay DECLARE de la marque (profiles.json, lu par le navigateur, pas en dur dans le code).
+     * Geste 2 : le 0x30 du PROG -> enroll_target + man_id + f[1] + statut. Rien d'invente : le gabarit et
+     * les cibles sont captes de l'appareil, les codes d'action sont declares par marque. */
+    uint8_t frame[32];
+    io_profile_t profile;
+    memset(&profile, 0, sizeof profile);
+    bool profok = true;
+    int clen = hex_to_frame(jstr(j, "cmd"), frame, sizeof frame);
+    /* gabarit range dans le slot UP ; remplit cmd_target + low_power + payload[UP] */
+    if (!(clen > 0 && io_profile_from_capture(frame, clen, &profile, IO_ACTION_UP) == 0)) profok = false;
+    uint8_t remote[3] = {0};
+    if (profok && !io_frame_src(frame, clen, remote)) profok = false;
+    if (profok) {
+        uint8_t tlen = profile.payload_len[IO_ACTION_UP];
+        memcpy(profile.payload[IO_ACTION_STOP], profile.payload[IO_ACTION_UP], tlen);
+        memcpy(profile.payload[IO_ACTION_DOWN], profile.payload[IO_ACTION_UP], tlen);
+        profile.payload_len[IO_ACTION_STOP] = tlen;
+        profile.payload_len[IO_ACTION_DOWN] = tlen;
+        /* overlay de la marque : pour chaque action, liste de [offset, "0xHH"] posee sur le gabarit */
+        cJSON *ov = cJSON_GetObjectItem(j, "overlay");
+        static const struct { const char *k; io_action_t a; } ovk[IO_ACTION_COUNT] = {
+            { "up", IO_ACTION_UP }, { "stop", IO_ACTION_STOP }, { "down", IO_ACTION_DOWN } };
+        for (int i = 0; profok && i < IO_ACTION_COUNT; i++) {
+            cJSON *acts = ov ? cJSON_GetObjectItem(ov, ovk[i].k) : NULL;
+            if (!cJSON_IsArray(acts)) { profok = false; break; }   /* overlay obligatoire : sinon on devinerait */
+            cJSON *pair;
+            cJSON_ArrayForEach(pair, acts) {
+                cJSON *po = cJSON_IsArray(pair) ? cJSON_GetArrayItem(pair, 0) : NULL;
+                cJSON *pv = cJSON_IsArray(pair) ? cJSON_GetArrayItem(pair, 1) : NULL;
+                uint8_t vb;
+                if (!cJSON_IsNumber(po) || !cJSON_IsString(pv) || hex_bytes(pv->valuestring, &vb, 1) != 1) { profok = false; break; }
+                int off = (int)po->valuedouble;
+                if (off < 0 || off >= tlen) { profok = false; break; }
+                profile.payload[ovk[i].a][off] = vb;
+            }
+        }
+    }
+    /* Porteuse APPRISE au geste 1 (canal + FREQEST), rangee dans le parametre frequence par appareil
+     * existant (comme Profalux) : elle sert a ecouter/emettre a la bonne frequence, puis les commandes
+     * l'utilisent via volet_t.freq_khz. 0 = canal par defaut. Lue ici car la capture live du 0x30 ecoute
+     * a cette porteuse. */
+    cJSON *fqj = cJSON_GetObjectItem(j, "freq_khz");
+    uint32_t freq_khz = (cJSON_IsNumber(fqj) && fqj->valuedouble > 800000 && fqj->valuedouble < 1000000)
+                            ? (uint32_t)fqj->valuedouble : 0;
+    /* Nouveau flux : le navigateur fournit le 0x30 capture au geste precedent ; aucune attente radio
+     * n'est refaite et l'identite part au clic. Repli compatible : sans "enroll", capture live puis
+     * attente de fin de ceremonie comme avant. */
+    const char *enroll_hex = jstr(j, "enroll");
+    /* "moved" : l'ecoute n'a rien donne, mais l'utilisateur a VU le volet faire son va-et-vient. */
+    const bool moved = !(enroll_hex && *enroll_hex) && cJSON_IsTrue(cJSON_GetObjectItem(j, "moved"));
+    const bool separate_actions = (enroll_hex && *enroll_hex) || moved;
+    if (profok && moved) {
+        io_enroll_defaults(&profile);
+        io_trace_event("GESTE 3 : PROG non entendu, volet vu en mouvement par l'utilisateur, destination et statut habituels");
+    } else if (profok) {
+        int n;
+        if (separate_actions) n = hex_to_frame(enroll_hex, frame, sizeof frame);
+        else                  n = radio_io_sniff(frame, sizeof frame, 20000, IO_SNIFF_ENROLL, freq_khz, remote);
+        profok = n > 0 && io_prog_from_capture(frame, n, remote, &profile) == 0;
+        /* DIAG enrolement : le 0x30 capte n'apparait pas dans l'ecoute permanente (en pause pendant le
+         * sniff). On le logge ICI, avec l'horodatage ESP, pour mesurer a distance le delai capture->emission
+         * et le situer dans la ceremonie PROG (son 0x2E arrive ~1,9 s plus tard). Rien n'est modifie au flux. */
+        if (profok) {
+            char ehex[2 * sizeof(frame) + 1];
+            io_frame_hex_public(frame, n, ehex, sizeof ehex);
+            ESP_LOGW(TAG, "===== io ETAPE : trame du PROG captee (%d o, %u kHz) : %s =====",
+                     n, (unsigned)io_radio_last_carrier_khz(), ehex);
+        }
+    }
+    if (!profok) {
+        cJSON_Delete(j);
+        io_trace_event("GESTE 3 : REFUSE avant emission, commande, overlay ou trame 0x30 du PROG invalide");
+        return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "enrolement : commande, overlay et trame 0x30 du PROG requis");
+    }
+    uint8_t src[3], key[16], x4[4] = {0};
+    bool derived = false;
+    /* Notre identite : adresse et alea R tires a chaque appairage (esp_fill_random). Une adresse
+     * deja rangee dans io_store est retiree au sort : jamais deux cles pour la meme source. */
+    for (int attempt = 0; attempt < 16 && !derived; attempt++) {
+        uint8_t rnd[19], stored[16];
+        esp_fill_random(rnd, sizeof rnd);
+        if (!io_make_random_identity(rnd, 0, src, key, x4)) break;
+        memset(rnd, 0, sizeof rnd);
+        if (!io_store_get_key(src, stored)) derived = true;
+    }
+    cJSON_Delete(j);
+    if (!derived) {
+        io_trace_event("GESTE 3 : ECHEC avant emission, aucune identite libre n'a pu etre tiree");
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "identite io non derivee");
+    }
+    ESP_LOGW(TAG, "io OpenProfalux : src=%02X%02X%02X tiree, X4=%02X%02X%02X%02X, cle R/X4 calculee",
+                 src[0], src[1], src[2], x4[0], x4[1], x4[2], x4[3]);
+    int rc = radio_io_enroll(&profile, src, key, freq_khz, !separate_actions);
+    memset(key, 0, sizeof key);
+    if (rc != 0) {
+        io_trace_event("GESTE 3 : ECHEC de l'appairage %02X%02X%02X (cause dans les lignes APPAIRAGE et TX ci-dessus)", src[0], src[1], src[2]);
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "echec io : stockage ou emission ; pas de nouvel essai");
+    }
+    char id[SH_ID_LEN];
+    snprintf(id, sizeof id, "io-%02X%02X%02X", src[0], src[1], src[2]);
+    uint32_t serial = ((uint32_t)src[0] << 16) | ((uint32_t)src[1] << 8) | src[2];
+    if (shutters_create_io_volet(id, serial) != 0) {
+        io_trace_event("GESTE 3 : ECHEC APRES emission, le volet %s n'a pas pu etre enregistre, son identite est oubliee", id);
+        radio_io_forget(src);   /* rien ne la piloterait */
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "appairage emis mais volet non cree : recommence l'appairage");
+    }
+    io_trace_event("GESTE 3 : volet %s cree (0x30 emis)", id);
+    /* Range la porteuse apprise dans le parametre frequence par appareil (meme champ que Profalux) :
+     * les commandes io (radio_io_send(v->freq_khz)) l'utiliseront, et elle est editable dans l'avance. */
+    if (freq_khz) shutters_set_tx_params(id, freq_khz, 0, -1, -1, 0, NULL);
+    ESP_LOGW(TAG, "io : identite %s appairee, 0x30 emis (man_id 0x%02X)", id, profile.man_id);
+    char out[120];
+    snprintf(out, sizeof out, "{\"ok\":1,\"id\":\"%s\"}", id);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, out);
+}
+
+/* POST {"on":true|false} : met la radio en ecoute io 2-FSK continue ; chaque trame recue part au
+ * journal ("Trame io captee (N octets) : ..."). Un POST sans corps rend juste l'etat courant. */
+static esp_err_t h_io_listen(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    char *body = read_body(r);
+    if (body) {
+        cJSON *j = cJSON_Parse(body); free(body);
+        if (j) {
+            cJSON *on = cJSON_GetObjectItem(j, "on");
+            if (cJSON_IsBool(on)) radio_set_io_listening(cJSON_IsTrue(on));
+            cJSON_Delete(j);
+        }
+    }
+    char out[32];
+    snprintf(out, sizeof out, "{\"ok\":1,\"on\":%d}", radio_is_io_listening() ? 1 : 0);
+    return httpd_resp_sendstr(r, out);
+}
+/* Repere de phase dans le journal io : le testeur clique AVANT un geste (PROG, passerelle...), on ecrit une
+ * banniere dans /api/log pour segmenter la capture qu'on tire ensuite a distance. ?label=... */
+static esp_err_t h_io_banner(httpd_req_t *r) {
+    char label[48] = "repere", q[96];
+    if (httpd_req_get_url_query_str(r, q, sizeof q) == ESP_OK)
+        httpd_query_key_value(q, "label", label, sizeof label);
+    ESP_LOGW(TAG, "===== REPERE : %s =====", label);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, "{\"ok\":1}");
+}
+/* Vide les identites io stockees (NVS namespace iohc) pour repartir propre avant un test d'enrolement. */
+static esp_err_t h_io_erase(httpd_req_t *r) {
+    int n = radio_io_erase();
+    if (n < 0) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "effacement io impossible");
+    ESP_LOGW(TAG, "===== IO STORE VIDE (%d identites) =====", n);
+    char out[48]; snprintf(out, sizeof out, "{\"ok\":1,\"erased\":%d}", n);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, out);
+}
+/* Envoie un fichier de trace tel quel ; absent = rien (ce n'est pas une erreur). */
+static void io_trace_send_file(httpd_req_t *r, const char *path) {
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char chunk[512];
+    size_t k;
+    while ((k = fread(chunk, 1, sizeof chunk, f)) > 0)
+        if (httpd_resp_send_chunk(r, chunk, k) != ESP_OK) break;
+    fclose(f);
+}
+/* GET : la trace persistante des gestes io, le fichier precedent puis le courant (ordre chronologique). */
+static esp_err_t h_io_trace(httpd_req_t *r) {
+    io_trace_flush();   /* ce qui attend en memoire part d'abord dans le fichier */
+    httpd_resp_set_type(r, "text/plain; charset=utf-8");
+    io_trace_send_file(r, IO_TRACE_OLD_FILE);
+    io_trace_send_file(r, IO_TRACE_FILE);
+    return httpd_resp_send_chunk(r, NULL, 0);
+}
+/* GET : autotest des deux couches radio (io 2-FSK et OOK Profalux), relues sur la puce. Aucune emission. */
+static esp_err_t h_io_radio_check(httpd_req_t *r) {
+    char io_desc[224] = "", ook_desc[224] = "";
+    int bad = radio_phy_selfcheck(io_desc, sizeof(io_desc), ook_desc, sizeof(ook_desc));
+    uint32_t checks = 0, nbad = 0;
+    cc1101_phy_stats(&checks, &nbad);
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddBoolToObject(j, "ok", bad == 0);
+    cJSON_AddStringToObject(j, "io", io_desc);
+    cJSON_AddStringToObject(j, "ook", ook_desc);
+    cJSON_AddNumberToObject(j, "phy_checks", checks);
+    cJSON_AddNumberToObject(j, "phy_bad", nbad);
+    char *out = cJSON_PrintUnformatted(j); cJSON_Delete(j);
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = httpd_resp_sendstr(r, out ? out : "{}");
+    free(out);
+    return e;
+}
+/* POST : efface la trace. */
+static esp_err_t h_io_trace_clear(httpd_req_t *r) {
+    int rc = io_trace_clear();
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, rc == 0 ? "{\"ok\":1}" : "{\"ok\":0}");
+}
 static esp_err_t h_pfx_save_volet(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
@@ -2112,7 +2490,7 @@ static esp_err_t h_session(httpd_req_t *r) {
  * relever par table. Une route de trop n'est PAS enregistree (404) : depuis #42, 49 routes
  * protegees pour 48 places laissaient /api/central dehors. tools/check_routes.py (CI) compte les
  * reg(s, "...") et reg_open(s, "...") de ce fichier et echoue avant que ca se reproduise. */
-#define MAX_ROUTES      82
+#define MAX_ROUTES      90
 #define MAX_OPEN_ROUTES 16
 static esp_err_t (*s_route_h[MAX_ROUTES])(httpd_req_t *);
 static int s_nroutes = 0;
@@ -2540,5 +2918,13 @@ void web_ui_start(void) {
     reg(s, "/api/cloud/grant",  HTTP_GET,  h_cloud_grant_status);
     reg(s, "/api/cloud/toggle", HTTP_POST, h_cloud_toggle);   /* active/coupe sans perdre le cert */
     reg(s, "/api/cloud/forget", HTTP_POST, h_cloud_forget);   /* oubli complet */
+    reg(s, "/api/io/pair/1w", HTTP_POST, h_io_pair_1w);
+    reg(s, "/api/io/sniff",  HTTP_POST, h_io_sniff);   /* io-homecontrol : capture d'une trame (experimental, #87) */
+    reg(s, "/api/io/listen", HTTP_POST, h_io_listen);  /* io-homecontrol : ecoute io permanente ON/OFF (#87) */
+    reg(s, "/api/io/banner", HTTP_POST, h_io_banner);  /* repere de phase dans le journal (capture segmentee) */
+    reg(s, "/api/io/erase",  HTTP_POST, h_io_erase);   /* vide les identites io stockees */
+    reg(s, "/api/io/trace",  HTTP_GET,  h_io_trace);         /* trace persistante des gestes io (SPIFFS) */
+    reg(s, "/api/io/trace",  HTTP_POST, h_io_trace_clear);   /* efface la trace */
+    reg(s, "/api/io/radio-check", HTTP_GET, h_io_radio_check);   /* autotest des couches radio, sans emission */
     ESP_LOGI(TAG, "HTTP UI demarree");
 }

@@ -108,4 +108,18 @@ check(re.search(r"s_take_gen\s*\+\+", take) is not None and drop is not None
       and drop.start() < task.find("rx_accept(") and "seen_gen = s_take_gen;" in task[:drop.start()],
       "W7 une prise de la radio abandonne les trames en attente, avant rx_accept")
 
+# W8
+check(re.search(r"s_rx_press_us\s*=\s*lone\[r\]\.lone_us\s*;", lone) is not None
+      and re.search(r"s_rx_press_us\s*=\s*lone\[r\]\.confirmed_us\s*;", confirmed) is not None
+      and re.search(r"s_rx_press_us\s*=\s*c->first_us\s*;", task) is not None,
+      "W8 chaque livraison dit le moment de l'appui")
+track = body(shutters, "static void track_shutter_position(")
+gate = track.find("rx_press_newer(&v->press_us, radio_last_rx_press_us())")
+check(0 <= gate < min(track.find("zone_follow(v, 0)"), track.find("track_move(v, +1)"), track.find("track_move(v, -1)")),
+      "W8 le suivi ecarte un appui plus ancien que le dernier applique")
+follow = body(shutters, "static void zone_follow(volet_t *z, int dir) {")
+check(0 <= follow.find("rx_press_newer(&m->press_us, z->press_us)") < follow.find("freeze(m)"), "W8 les suiveurs d'une zone aussi")
+check("v->press_us = esp_timer_get_time();" in body(shutters, "static bool start_move(")
+      and "v->press_us = esp_timer_get_time();" in body(shutters, "static bool do_stop("), "W8 un ordre de la carte date le suivi")
+
 sys.exit(1 if fails else 0)

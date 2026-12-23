@@ -5,7 +5,8 @@ import { computed, onMounted, ref } from 'vue';
 import { withRadio } from '../../store';
 import api from '../../api/index';
 import type { Diag, RadioDetail } from '../../api/types';
-import { FAILURE, TONE, type Tone } from '../../domain';
+import { FAILURE, FLOW, TONE, type Tone } from '../../domain';
+import { profiles } from '../../profiles';
 import { ICON } from '../../icons';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
@@ -13,6 +14,7 @@ import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
 import RadioList from '../../components/domain/RadioList.vue';
 import CapturePanel from '../../components/domain/CapturePanel.vue';
+import IoTools from '../../components/domain/IoTools.vue';
 import { t } from '../../i18n/index';
 
 /* Valeurs de /api/diag : PARTNUM du CC1101, VERSION absente (0 ou 255), TX et GDO0 (1 = bon, 0 = en defaut). */
@@ -23,6 +25,8 @@ const diag = ref<Diag | null>(null);
 const testingTx = ref(false);
 const rx = ref<Message | null>(null);
 const diagFailed = ref(false);
+/* Les outils io n'ont de sens que si profiles.json declare un profil io. */
+const hasIo = computed(() => profiles().some(p => p.flow === FLOW.pairIo));
 /* Deux lectures independantes : l'echec de l'une ne laisse pas l'autre en « Chargement… ». */
 onMounted(() => {
   api.radioDetails().then(r => { radios.value = r.radios ?? []; }, () => {});
@@ -82,6 +86,9 @@ async function testRx(r: RadioDetail): Promise<void> {
     </OpCard>
     <OpCard :title="t('Capture brute et rejeu')" :sub="t('Enregistre le signal d\'une télécommande à code fixe que le firmware ne décode pas (portail, capteur), et le rejoue à l\'identique. Les codes tournants (Somfy, Profalux) ne se rejouent pas ainsi.')">
       <CapturePanel replay />
+    </OpCard>
+    <OpCard v-if="hasIo" :title="t('io-homecontrol (Somfy io, Velux io) : diagnostic')">
+      <IoTools />
     </OpCard>
   </div>
 </template>

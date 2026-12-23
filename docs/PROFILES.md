@@ -19,15 +19,16 @@ C'est l'interface qui le lit et recopie ses valeurs dans les requêtes ou dans l
 que des miroirs écrits à la main (`dev_type.h`, `cover_attrs.c`), vérifiés par le banc `cover-attrs`.
 
 Le fichier contient `devices_max`, `name_max`, `roles` (centrale, zone), `params` (statut de chaque trait), `types`
-(`volet` code 0, `portail` code 1, avec `dpad`, `capture`, `positional`, `travel_s`) et six `profils` aux clés
+(`volet` code 0, `portail` code 1, avec `dpad`, `capture`, `positional`, `travel_s`) et neuf `profils` aux clés
 françaises (`marque`, `mecanisme`, `flow`, `nom`) :
 
 | Profil | Type | Parcours (`flow`) | Bande |
 |---|---|---|---|
 | CAME | portail | `rejeu` | 433 |
-| Profalux, cloner | volet | `learn` | 868 |
+| Profalux, Eveno, cloner | volet | `learn` | 868 |
 | Profalux, Eveno, NeoSol, enrôlement | volet | `enrol-pfx` | 868 |
 | Somfy RTS | volet | `create-somfy` | 433 |
+| Velux io, Somfy io | volet | `pair-io` | 868 |
 
 Chaque entrée redit ses textes affichés en anglais dans un bloc `en` (`label`, `dpad`, `members_label`, `nom`,
 `description`), lu par l'interface (`ui/src/i18n/profiles.ts`) et par le plugin cloud.

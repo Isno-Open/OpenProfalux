@@ -5,7 +5,7 @@ import type { Profile, Profiles, RoleEntry, TypeEntry } from '../api/types';
 import { LANG, type Lang } from '../domain';
 
 const roleOf = (role: RoleEntry): RoleEntry => ({ ...role, ...role.en });
-const profileOf = (profile: Profile): Profile => ({ ...profile, ...profile.en });
+const profileOf = (profile: Profile): Profile => ({ ...profile, ...profile.en, io: profile.io && { ...profile.io, ...profile.io.en } });
 const typeOf = (type: TypeEntry): TypeEntry => ({ ...type, ...type.en, capture: type.capture?.map(c => ({ ...c, ...c.en })) });
 
 /* En francais, le fichier tel qu'il est lu. */

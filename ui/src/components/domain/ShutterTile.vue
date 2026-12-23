@@ -4,6 +4,7 @@
 // volets, sans position propre.
 import { computed } from 'vue';
 import { state, sendCommand, typeOf, remoteName } from '../../store';
+import { isIo } from '../../profiles';
 import type { Device } from '../../api/types';
 import { COMMAND, DEVICE_TYPE, TONE, type Command } from '../../domain';
 import { ICON, type IconName } from '../../icons';
@@ -33,7 +34,8 @@ const isGate = computed(() => type.value.key === DEVICE_TYPE.gate);
 const icon = computed<IconName>(() => (isCentral.value ? ICON.central : isZone.value ? ICON.zone : isGate.value ? ICON.gate : ICON.shutter));
 /* Position affichee seulement avec l'ecoute permanente : sans elle, un appui sur la vraie telecommande
    desynchronise l'estimation, et un pourcentage faux est pire qu'aucun. */
-const positional = computed(() => !!status.value?.listening && !!type.value.positional && !isCentral.value && !isZone.value);
+/* Un volet io se suit sans l'ecoute permanente : sa position vient de nos propres commandes (le firmware la publie). */
+const positional = computed(() => (!!status.value?.listening || isIo(props.device)) && !!type.value.positional && !isCentral.value && !isZone.value);
 const sending = computed<Command | ''>(() => (state.sending && state.sending.id === props.device.id ? state.sending.cmd : ''));
 const busy = computed(() => state.radioBusy || !!props.arranging);
 const listOf = (members: string | undefined): string => (members ? members.split(',').join(', ') : t('aucun'));

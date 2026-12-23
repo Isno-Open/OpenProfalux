@@ -27,6 +27,7 @@
 typedef enum {
     VOLET_PROTO_PROFALUX  = 0,   /* KeeLoq 0x067 : pfx_enrol_frame + compteur roulant */
     VOLET_PROTO_SOMFY_RTS = 1,   /* Somfy RTS : trame OOK 433,42 MHz (somfy_tx), code roulant */
+    VOLET_PROTO_IO        = 2,   /* io 1W : identite et compteur dans io_store */
 } volet_proto_t;
 
 #include "dev_type.h"   /* dev_type_t : type d'appareil (en-tete sans dependance, teste sur PC) */
@@ -82,6 +83,7 @@ typedef struct {
     int   target;            /* -1 = aucun, sinon 0..100 */
     bool  own_move;          /* true = notre commande (on stream) ; false = externe (on suit sans emettre) */
     int64_t last_tick_us;
+    int64_t press_us;        /* moment du dernier appui (ou ordre de la carte) applique au suivi */
     int   pub_pos;           /* derniere position publiee MQTT (evite le spam) */
     int   pub_dir;           /* derniere direction publiee MQTT */
 } volet_t;

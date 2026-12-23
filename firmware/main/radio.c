@@ -6,11 +6,17 @@
 #include "freq_sweep.h"
 #include "hardware_config.h"
 #include "rx_confirm.h"
+#include "io/io_radio.h"
+#include "io/io_send.h"
+#include "io/io_store.h"
+#include "io/io_pair.h"
+#include "io/io_trace.h"
 #include "rx_decoders.h"
 #ifndef CC1101_COUNT
 #define CC1101_COUNT 1   /* carte a une radio : meme repli que cc1101.c */
 #endif
 #include <string.h>
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -29,10 +35,14 @@ static radio_proto_cb_t  s_pcb = NULL;   /* trames d'un autre protocole que KeeL
 static volatile int      s_rx_radio = 0;
 
 int radio_last_rx_radio(void) { return s_rx_radio; }
+/* Moment de l'appui que cette trame porte (esp_timer) : ecrit avant chaque livraison, par la tache qui livre. */
+static int64_t           s_rx_press_us = 0;
+int64_t radio_last_rx_press_us(void) { return s_rx_press_us; }
 void radio_set_proto_cb(radio_proto_cb_t cb) { s_pcb = cb; }
 static volatile bool     s_run     = false;
 static volatile bool     s_paused  = false;  /* pause temporaire (pendant nos TX stream) */
 static volatile bool     s_listen  = false;  /* interrupteur maitre (case UI "capture toutes les trames") */
+static volatile bool     s_io_listen = false; /* ecoute permanente io (2-FSK) : exclusive de l'ecoute PFX (#87) */
 /* Radio de la derniere emission : l'ecran du mikroBUS dit sur quelle bande elle est passee. Ecrite
  * sous s_mtx, lue sans verrou (un int). s_rx_radio et radio_last_rx_radio : plus haut. */
 static volatile int      s_tx_radio = 0;
@@ -66,11 +76,35 @@ void radio_init(void) {
     esp_log_level_set("rmt", ESP_LOG_NONE);
 }
 
+/* Trace persistante d'une emission OOK : comme pour l'io, ce que la PUCE avait en registres pour
+ * emettre (porteuse, modulation, format de paquet, puissance) et le verdict, relus sur elle juste
+ * apres l'emission et AVANT de retablir la porteuse. A appeler sous le mutex ; l'ecriture en fichier
+ * est differee (io_trace.c), pour ne rien decaler entre deux salves. `rc` < 0 = l'emission a echoue. */
+static void trace_ook_tx(const char *what, int rc, const char *detail) {
+    if (!io_trace_active()) return;   /* boitier sans io : ni relecture de la puce, ni trace */
+    cc1101_modem_t chip;
+    const unsigned bad = cc1101_verify_phy(RADIO_PHY_OOK_ASYNC, &chip);
+    io_trace_event("TX %s %s [puce : radio %d, %u kHz, %s, %s, PATABLE[%u]=0x%02X, PATABLE[0]=0x%02X, %s] : %s",
+                   what, rc < 0 ? "ECHEC" : "ok", cc1101_active_radio(), (unsigned)chip.freq_khz,
+                   cc1101_modulation_name(chip.modulation), cc1101_pkt_format_name(chip.pkt_format),
+                   (unsigned)chip.pa_index, (unsigned)chip.pa_level, (unsigned)chip.pa_level0,
+                   bad ? "NON CONFORME" : "conforme", detail ? detail : "");
+    if (bad) {
+        char line[224];
+        cc1101_modem_describe(&chip, RADIO_PHY_OOK_ASYNC, line, sizeof(line));
+        ESP_LOGE(TAG, "RADIO pendant une emission OOK : %s", line);
+        io_trace_event("RADIO pendant une emission OOK : %s", line);
+    }
+}
+
 void radio_tx(const char *bits, int repeats) {
     if (!bits || !bits[0] || !s_mtx) return;
     radio_take();
     s_tx_radio = cc1101_active_radio();
-    cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);   /* rafale en UNE session TX */
+    int rc = cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);   /* rafale en UNE session TX */
+    char detail[112];
+    snprintf(detail, sizeof(detail), "%d repetitions, %s", repeats, bits);
+    trace_ook_tx("OOK (trame)", rc, detail);
     xSemaphoreGive(s_mtx);
 }
 
@@ -83,11 +117,16 @@ void radio_tx_device(const char *bits, int repeats, const tx_params_t *p) {
     uint32_t f0 = cc1101_get_freq_khz(), te0 = cc1101_get_tx_te();
     bool rpt0 = cc1101_get_tx_repeat_bit(), rmt0 = cc1101_get_tx_rmt();
     if (p->freq_khz) cc1101_set_freq_khz(p->freq_khz);
+    ESP_LOGW(TAG, "TX device : %u kHz (appareil=%u, globale=%u), te=%u",   /* trace diag : sur quelle freq on emet reellement */
+             (unsigned)(p->freq_khz ? p->freq_khz : f0), (unsigned)p->freq_khz, (unsigned)f0, (unsigned)(p->te_us ? p->te_us : te0));
     if (p->te_us)    cc1101_set_tx_te(p->te_us);
     if (p->rpt >= 0) cc1101_set_tx_repeat_bit(p->rpt != 0);
     if (p->rmt >= 0) cc1101_set_tx_rmt(p->rmt != 0);
     s_tx_radio = cc1101_active_radio();
-    cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);
+    int rc = cc1101_tx_raw_bits(bits, (int)strlen(bits), repeats);
+    char detail[112];
+    snprintf(detail, sizeof(detail), "%d repetitions, %s", repeats, bits);
+    trace_ook_tx("OOK (trame)", rc, detail);
     if (p->freq_khz) cc1101_set_freq_khz(f0);
     if (p->te_us)    cc1101_set_tx_te(te0);
     if (p->rpt >= 0) cc1101_set_tx_repeat_bit(rpt0);
@@ -135,7 +174,7 @@ static int listen_confirmed_locked(uint32_t timeout_ms, char *buf, int max, bool
      * La double trame reste de rigueur pour l'ecoute permanente (telecommandes fantomes, #39) ;
      * ici la capture est explicite, une trame bien formee suffit (issue #1). */
     if (r < 0 && repli[0]) { strlcpy(buf, repli, (size_t)max); r = (int)strlen(buf); }
-    if (r >= 0) s_rx_radio = cc1101_active_radio();   /* l'apprentissage la montre aussi (shutters_on_rx) */
+    if (r >= 0) { s_rx_radio = cc1101_active_radio(); s_rx_press_us = esp_timer_get_time(); }   /* l'apprentissage la montre aussi (shutters_on_rx) */
     return r;
 }
 
@@ -215,6 +254,9 @@ int radio_tx_ook_pulses(uint32_t freq_khz, const uint8_t *levels, const uint32_t
     int r = cc1101_set_freq_khz(freq_khz);
     s_tx_radio = idx;
     if (r == 0) r = cc1101_tx_ook_pulses(levels, us, n);
+    char detail[64];
+    snprintf(detail, sizeof(detail), "%d impulsions, porteuse demandee %u kHz", n, (unsigned)freq_khz);
+    trace_ook_tx("OOK (impulsions)", r, detail);
     /* retablit la porteuse de cette radio, quoi qu'il arrive. Un echec n'est plus avale : la radio
      * resterait a freq_khz alors que l'emission se disait reussie (revue de la PR #86). */
     if (cc1101_set_freq_khz(back) != 0) {
@@ -229,6 +271,292 @@ int radio_tx_ook_pulses(uint32_t freq_khz, const uint8_t *levels, const uint32_t
 
 void radio_pause_rx(bool pause) { s_paused = pause; }
 
+/* ── io-homecontrol (2-FSK 868, #87). Toutes ces primitives passent la radio en FSK io (config +
+ * canal CH2) sous mutex, ecoute permanente en pause, puis RESTAURENT la modulation OOK Profalux et
+ * la porteuse, meme sur echec. Le module io/ est autonome sur cc1101 (voir io/io_radio.c). ── */
+void radio_set_io_listening(bool on) {
+    s_io_listen = on;
+    ESP_LOGW(TAG, "ecoute io permanente %s (2-FSK Somfy io)", on ? "ON" : "OFF");
+}
+bool radio_is_io_listening(void) { return s_io_listen; }
+
+/* Lignes « entendu » d'une meme ecoute : une ceremonie tient dedans, un voisin bavard ne noie pas la trace. */
+#define IO_HEARD_LINES_MAX 24
+
+int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t kind, uint32_t freq_khz, const uint8_t *src) {
+    if (!s_mtx || !buf || max <= 0) return -1;
+    bool was = s_paused; s_paused = true;
+    radio_take();
+    uint32_t back = cc1101_get_freq_khz();
+    io_radio_config();                         /* FSK io + canal CH2 */
+    /* geste 2 (ecoute du PROG) : on ecoute a la porteuse APPRISE au geste 1 (freq_khz), via le meme
+     * parametre par appareil que Profalux. geste 1 (freq_khz=0) ecoute au canal par defaut et MESURE. */
+    if (freq_khz) io_radio_set_carrier_khz(freq_khz);
+    /* On ecoute jusqu'a une VRAIE trame du type attendu a CRC valide, pas la premiere venue : les
+     * moteurs et telecommandes io crachent des balises 0x20 en continu, qui noieraient l'appui bouton
+     * (geste 1) ou le 0x30 d'enrolement (geste 2). La validite est jugee par la MEME fonction que
+     * l'enrolement : io_profile_from_capture (cmd==0x00) pour une commande, io_enroll_from_capture
+     * (cmd==0x30) pour l'enrolement. Source unique du controle, aucune valeur en dur. */
+    int64_t end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    int n = 0;
+    io_profile_t probe;
+    uint8_t enroll_frame[32];
+    /* Geste 1 : une commande 0x00, de preference la forme courte vers la diffusion 1W quand la
+     * telecommande emet aussi la longue (voir io_capture_command). Geste 2 : le 0x30 du PROG. */
+    if (kind != IO_SNIFF_ENROLL) {
+        uint32_t khz = 0;
+        n = io_capture_command(buf, max, timeout_ms, io_radio_rx_packet, esp_timer_get_time,
+                               io_radio_last_carrier_khz, &khz);
+        if (n > 0) io_radio_set_last_carrier_khz(khz);   /* la porteuse de la trame retenue, pas de la derniere entendue */
+    } else {
+        int heard = 0, bad_crc = 0;
+        io_radio_rx_stats_reset();
+        while (esp_timer_get_time() < end) {
+            int64_t left_us = end - esp_timer_get_time();
+            if (left_us <= 0) break;
+            int k = io_radio_rx_packet(buf, (size_t)max, (uint32_t)(left_us / 1000));
+            if (k <= 0) continue;                   /* rien avant la fin du delai */
+            const bool crc_ok = io_frame_crc_ok(buf, k);
+            if (!crc_ok) bad_crc++;
+            /* Tampon memoire seul (pas de flash) : l'ecoute reprend aussitot. */
+            if (heard++ < IO_HEARD_LINES_MAX) {
+                char hex[2 * 32 + 1];
+                const char *label = crc_ok ? io_cmd_label(io_frame_cmd(buf, k)) : NULL;
+                io_frame_hex_public(buf, k, hex, sizeof hex);
+                io_trace_event("  entendu : %s, %d dBm, %u kHz, %d o : %s",
+                               crc_ok ? (label ? label : "commande inconnue") : "CRC faux",
+                               io_radio_rx_stats().frame_dbm, (unsigned)io_radio_last_carrier_khz(), k, crc_ok ? hex : "(illisible)");
+            }
+            if (io_prog_from_capture(buf, k, src, &probe) == 0) {   /* 0x30, ou 0x2e d'une Velux */
+                n = k;
+                if (io_cmd_is_pair_confirm(io_frame_cmd(buf, k))) break;   /* le 0x2e EST la fin : rien a attendre */
+                /* Le 0x30 arrive au debut du PROG. Le conserver, puis ne rendre la main a l'UI qu'apres
+                 * le 0x2e de fin (ou 6 s best-effort), afin que le clic Appairer distinct ne puisse pas
+                 * partir au milieu de la ceremonie. Les trames suivantes vont reutiliser buf. */
+                memcpy(enroll_frame, buf, (size_t)n);
+                bool ended = false;
+                int64_t ceremony_end = esp_timer_get_time() + 6000 * 1000;
+                while (esp_timer_get_time() < ceremony_end) {
+                    int q = io_radio_rx_packet(buf, (size_t)max, 200);
+                    if (q > 0 && io_cmd_is_pair_confirm(io_frame_cmd(buf, q))) { ended = true; break; }
+                }
+                memcpy(buf, enroll_frame, (size_t)n);
+                ESP_LOGW(TAG, "io PROG capture seule : 0x30 conserve, fin 0x2e %s ; pret pour clic Appairer",
+                         ended ? "vue" : "non vue (delai 6 s)");
+                break;
+            }
+        }
+        const io_rx_stats_t st = io_radio_rx_stats();
+        io_trace_event("  bilan de l'ecoute : %d trame(s) dont %d au CRC faux, %u debut(s) de trame illisible(s), niveau maximal %d dBm",
+                       heard, bad_crc, (unsigned)st.broken, st.peak_dbm);
+    }
+    io_radio_restore_ook();                 /* restaure la modulation OOK Profalux */
+    cc1101_set_freq_khz(back);                 /* restaure la porteuse */
+    xSemaphoreGive(s_mtx);
+    s_paused = was;
+    return n;
+}
+
+int radio_io_send(const uint8_t src[3], io_action_t action, uint32_t freq_khz) {
+    if (!s_mtx || !src) return -1;
+    uint8_t key[16];
+    bool was = s_paused; s_paused = true;
+    radio_take();
+    uint32_t back = cc1101_get_freq_khz();
+    io_radio_config();
+    if (freq_khz) io_radio_set_carrier_khz(freq_khz);   /* porteuse par appareil ; 0 = CH2 868950 par defaut */
+    io_trace_event("COMMANDE %d de %02X%02X%02X (porteuse demandee %u kHz, 0 = canal par defaut)",
+                   (int)action, src[0], src[1], src[2], (unsigned)freq_khz);
+    bool known = io_store_get_key(src, key);
+    int r = known ? io_hc_send_shutter_1w(src, key, action) : -1;
+    io_radio_restore_ook();
+    cc1101_set_freq_khz(back);
+    xSemaphoreGive(s_mtx);
+    s_paused = was;
+    io_trace_event("COMMANDE : %s", r == 0 ? "emise" : known ? "ECHEC a l'emission" : "ECHEC, identite absente de la memoire");
+    io_trace_flush();
+    return r;
+}
+
+/* Autotest des deux couches radio, SANS emission : passe en io, relit la puce, revient en OOK, relit.
+ * Rend le nombre de couches non conformes (0 = les deux sont bonnes). */
+int radio_phy_selfcheck(char *io_desc, size_t io_len, char *ook_desc, size_t ook_len) {
+    if (!s_mtx) return -1;
+    bool was = s_paused; s_paused = true;
+    radio_take();
+    uint32_t back = cc1101_get_freq_khz();
+    io_radio_config();
+    int bad = io_radio_selfcheck(RADIO_PHY_IO_FSK, io_desc, io_len) ? 1 : 0;
+    io_radio_restore_ook();
+    cc1101_set_freq_khz(back);
+    bad += io_radio_selfcheck(RADIO_PHY_OOK_ASYNC, ook_desc, ook_len) ? 1 : 0;
+    xSemaphoreGive(s_mtx);
+    s_paused = was;
+    io_trace_event("AUTOTEST radio io : %s", io_desc);
+    io_trace_event("AUTOTEST radio OOK : %s", ook_desc);
+    io_trace_flush();
+    return bad;
+}
+
+int radio_io_erase(void) {
+    if (!s_mtx) return -1;
+    radio_take();
+    int r = io_store_erase_all();
+    xSemaphoreGive(s_mtx);
+    io_trace_event("VIDAGE des identites io : %d entrees (les volets io ne sont pas supprimes)", r);
+    io_trace_flush();
+    return r;
+}
+
+/* DIAG enrolement (1W vs 2W) : juste APRES notre 0x30, on ECOUTE une reponse du moteur et on logge TOUTE
+ * trame recue (hex + RSSI + canal), sans filtre : une reponse 2W serait un type qu'on ne reconnait pas.
+ * D'abord sur NOTRE porteuse (latence TX->RX minimale, meilleure chance d'une reponse sur canal), puis
+ * balayage des 3 canaux io au cas ou le moteur saute de frequence. NE CHANGE RIEN a l'enrolement : purement
+ * passif, apres emission. Lecture : une reponse captee PROUVE le 2W ; un silence ne prouve PAS le 1W
+ * (bascule RX, mauvais canal a l'instant, ou plancher RSSI ~-95 dBm). A appeler sous le mutex, radio en
+ * FSK io. */
+static void io_log_rx_frame(const uint8_t *buf, int k, int8_t rssi, uint32_t khz, const char *where) {
+    char hex[2 * 32 + 1];
+    io_frame_hex_public(buf, k < 32 ? k : 32, hex, sizeof hex);   /* un 0x30 entendu ici porte une cle : masquee */
+    uint8_t cmd = io_frame_cmd(buf, k);
+    const char *lbl = io_cmd_label(cmd);
+    ESP_LOGW(TAG, "io DIAG reponse : trame (%d o, %u kHz, RSSI %d dBm, %s) cmd=0x%02X (%s) : %s",
+             k, (unsigned)khz, rssi, where, cmd, lbl ? lbl : "inconnu", hex);
+    io_trace_event("RX apres emission (%s, %u kHz, RSSI %d dBm) cmd=0x%02X (%s) : %s",
+                   where, (unsigned)khz, rssi, cmd, lbl ? lbl : "inconnu", hex);
+    /* Banniere dediee quand on voit la confirmation 0x2e : c'est la FIN de la ceremonie du remote. Vu
+     * APRES notre emission ici, elle situe notre 0x30 dans la ceremonie (io12g emet avant cette fin). */
+    if (io_cmd_is_pair_confirm(cmd))
+        ESP_LOGW(TAG, "===== io ETAPE : 0x2e vu = FIN de ceremonie du remote (RSSI %d dBm) =====", rssi);
+}
+
+static void io_probe_motor_response(uint32_t emit_khz) {
+    uint8_t buf[32];
+    const io_channel_t chans[3] = { IO_CH1, IO_CH2, IO_CH3 };
+    uint32_t car_khz = emit_khz ? emit_khz : io_radio_channel_khz(IO_CH2);   /* porteuse d'emission (ou CH2 par defaut) */
+    int seen = 0;
+    /* 1) notre porteuse courante (celle de l'emission), 3 s : couvre une reponse moteur sur canal ET le
+     * 0x2e de fin de ceremonie du remote, observe ~1,9 s apres notre 0x30 (meme canal que sa cle). */
+    int64_t end = esp_timer_get_time() + 3000 * 1000;
+    while (esp_timer_get_time() < end) {
+        int k = io_radio_rx_packet(buf, sizeof buf, 200);
+        if (k <= 0) continue;
+        io_log_rx_frame(buf, k, cc1101_get_rssi(), car_khz, "porteuse emission");
+        seen++;
+    }
+    /* 2) balayage des 3 canaux io (saut de frequence), 500 ms chacun : attrape une reponse moteur 2W
+     * qui repondrait sur un autre canal. Probabiliste (un seul CC1101, un canal a la fois). */
+    for (int c = 0; c < 3; c++) {
+        io_radio_set_channel(chans[c]);
+        char where[16];
+        snprintf(where, sizeof where, "canal %d", c + 1);
+        int64_t cend = esp_timer_get_time() + 500 * 1000;
+        while (esp_timer_get_time() < cend) {
+            int k = io_radio_rx_packet(buf, sizeof buf, 200);
+            if (k <= 0) continue;
+            io_log_rx_frame(buf, k, cc1101_get_rssi(), io_radio_channel_khz(chans[c]), where);
+            seen++;
+        }
+    }
+    ESP_LOGW(TAG, "io DIAG reponse : %d trame(s) captee(s) apres notre 0x30 (0 = pas de reponse captable ; voir caveat)", seen);
+}
+
+/* Correctif timing (B) : attend la FIN de ceremonie du remote (0x2e) AVANT notre emission, puis ~1 s,
+ * comme vodhash qui emet APRES la ceremonie (ce qui a enrole le Velux). io12g emettait PENDANT, ~1,9 s
+ * avant le 0x2e, en collision. Avantage UX : le boitier gere le timing, l'utilisateur n'a aucun clic a
+ * synchroniser (c'est le clic separe qui avait tue io12f). Ecoute sur la porteuse d'emission ; journalise
+ * chaque trame (io_log_rx_frame pose deja la banniere 0x2e). Rend true si le 0x2e a ete vu ; sinon on
+ * emet quand meme (best-effort loggue) pour ne pas rater la fenetre PROG. */
+static bool io_wait_ceremony_end(uint32_t car_khz, uint32_t timeout_ms) {
+    uint8_t buf[32];
+    bool seen = false;
+    int64_t end = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    while (!seen && esp_timer_get_time() < end) {
+        int k = io_radio_rx_packet(buf, sizeof buf, 200);
+        if (k <= 0) continue;
+        io_log_rx_frame(buf, k, cc1101_get_rssi(), car_khz, "attente fin ceremonie");
+        if (io_cmd_is_pair_confirm(io_frame_cmd(buf, k))) seen = true;
+    }
+    if (seen) {
+        ESP_LOGW(TAG, "io DIAG : fin de ceremonie detectee, emission de notre 0x30 dans ~5 s");
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    } else {
+        ESP_LOGW(TAG, "io DIAG : pas de 0x2e vu en %u ms, emission best-effort (voir caveat)", (unsigned)timeout_ms);
+    }
+    return seen;
+}
+
+int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uint8_t key[16],
+                    uint32_t freq_khz, bool wait_ceremony_end) {
+    if (!s_mtx || !profile || !src || !key) return -1;
+    radio_take();
+    int r = io_store_set(src, key, profile, -1) ? 0 : -1;
+    io_trace_event("APPAIRAGE %02X%02X%02X : identite %s en memoire", src[0], src[1], src[2],
+                   r == 0 ? "rangee" : "NON rangee (memoire de configuration pleine ou compteur refuse) : rien n'est emis");
+    if (r == 0) {
+        bool was = s_paused; s_paused = true;
+        uint32_t back = cc1101_get_freq_khz();
+        io_radio_config();
+        if (freq_khz) io_radio_set_carrier_khz(freq_khz);   /* notre 0x30 part a la porteuse apprise de l'appareil (geste 1) */
+        uint32_t emit_khz = freq_khz ? freq_khz : io_radio_channel_khz(IO_CH2);
+        /* Flux fusionne historique : attendre le 0x2e. Avec les trois actions separees, la ceremonie
+         * a deja ete capturee et l'utilisateur vient de cliquer Appairer : emission immediate. */
+        if (wait_ceremony_end) io_wait_ceremony_end(emit_khz, 6000);
+        uint8_t ourframe[31];
+        int ourlen = 0;
+        /* Forme de l'enroleur ACCEPTE par le moteur Somfy de reference (capture du 2026-11-08) : rien
+         * d'autre que NOTRE 0x30, en paire FC20 puis FC00 a 143 ms, vers la destination d'enrolement
+         * captee, man_id de l'enroleur, compteur initial. Ni 0x39 avant, ni autres destinataires, ni
+         * commandes apres. Cette forme n'avait jamais ete recue lisible avant le 2026-11-29 (bus SPI,
+         * quartz) : les essais qui l'avaient « ecartee » ne prouvaient rien. La ceremonie a quatre
+         * destinataires (io_hc_pair_1w_ceremony) reste dans io_pair.cpp, non appelee. */
+        io_trace_event("APPAIRAGE : paire 0x30 (FC20 puis FC00) a %u kHz, vers %02X%02X%02X, man_id capte 0x%02X, statut 0x%02X",
+                       (unsigned)emit_khz, profile->enroll_target[0], profile->enroll_target[1],
+                       profile->enroll_target[2], profile->man_id, profile->pair_status);
+        r = io_hc_pair_1w(profile, src, key, ourframe, &ourlen);
+        io_trace_event("APPAIRAGE : paire %s, man_id emis 0x%02X", r == 0 ? "emise en entier" : "INTERROMPUE (voir les lignes TX ci-dessus)",
+                       (ourlen > 25 ? ourframe[25] : 0));
+        if (r == 0) {
+            /* Banniere d'emission : NOTRE 0x30 est parti (horodatage ESP), sa frequence, sa dest
+             * d'enrolement CAPTEE et la trame exacte. Avec les bannieres de capture et le 0x2e ci-dessous,
+             * le journal donne la sequence complete (timing + frequence + trame) d'un coup d'oeil. */
+            char ohex[2 * sizeof(ourframe) + 1];
+            int m = ourlen < (int)sizeof(ourframe) ? ourlen : (int)sizeof(ourframe);
+            io_frame_hex_public(ourframe, m, ohex, sizeof ohex);
+            /* man_id EMIS (octet 25 de notre trame). */
+            ESP_LOGW(TAG, "===== io ETAPE : paire 0x30 emise (FC20 puis FC00) ; NOTRE 0x30 vers %02X%02X%02X (man_id 0x%02X, %u kHz) : %s =====",
+                     profile->enroll_target[0], profile->enroll_target[1], profile->enroll_target[2],
+                     (ourlen > 25 ? ourframe[25] : 0), (unsigned)emit_khz, ohex);
+            io_probe_motor_response(emit_khz);   /* DIAG : le moteur repond-il ? (1W vs 2W), + capte le 0x2e de fin, passif */
+        }
+        io_radio_restore_ook();
+        cc1101_set_freq_khz(back);
+        s_paused = was;
+    }
+    /* Un nouvel essai tire une autre identite : celle-ci ne servira plus, elle remplirait la memoire que
+     * partagent les compteurs Profalux et Somfy RTS. Meme quand c'est le rangement qui a echoue : la cle peut
+     * etre deja ecrite, et le profil n'avoir plus tenu. */
+    if (r != 0) io_store_erase(src);
+    xSemaphoreGive(s_mtx);
+    return r;
+}
+
+bool radio_io_forget(const uint8_t src[3]) {
+    if (!s_mtx || !src) return false;
+    radio_take();
+    const bool ok = io_store_erase(src);
+    xSemaphoreGive(s_mtx);
+    return ok;
+}
+
+bool radio_io_set_profile(const uint8_t src[3], const io_profile_t *p) {
+    if (!s_mtx || !src || !p) return false;
+    radio_take();
+    const bool ok = io_store_set_profile(src, p);
+    xSemaphoreGive(s_mtx);
+    return ok;
+}
+
 /* Relance le self-test TX a la demande (bouton UI), sous mutex/pause pour ne pas
  * entrer en collision avec l'ecoute. Retourne 0 si la puce passe en TX, -1 sinon. */
 int radio_tx_selftest(void) {
@@ -236,6 +564,7 @@ int radio_tx_selftest(void) {
     bool was = s_paused; s_paused = true;
     radio_take();
     int r = cc1101_tx_selftest();
+    trace_ook_tx("OOK (autotest)", r, "");
     xSemaphoreGive(s_mtx);
     s_paused = was;
     return r;
@@ -434,6 +763,38 @@ static void rx_task(void *arg) {
     for (int r = 0; r < CC1101_COUNT; r++) rx_lone_reset(&lone[r]);
     uint32_t seen_gen = s_take_gen;
     while (s_run) {
+        /* Une fenetre io complete sous mutex, restauration OOK avant de le rendre. */
+        if (s_io_listen && !s_paused) {
+            radio_take();
+            uint32_t ook_freq = cc1101_get_freq_khz();
+            io_radio_config();
+            uint8_t iob[32];
+            int ni = io_radio_rx_packet(iob, sizeof iob, 300);
+            int8_t rssi = ni > 0 ? cc1101_get_rssi() : 0;   /* lu AVANT restauration OOK (sinon stale) */
+            uint32_t khz = io_radio_last_carrier_khz();     /* porteuse mesuree de la trame (base + FREQEST) */
+            io_radio_restore_ook();
+            cc1101_set_freq_khz(ook_freq);
+            xSemaphoreGive(s_mtx);
+            if (ni > 0) {
+                char hex[2 * 32 + 1];
+                int m = ni > 32 ? 32 : ni;
+                io_frame_hex_public(iob, m, hex, sizeof hex);
+                /* Capture (ecoute seule) : on nomme la commande pour lire une ceremonie d'enrolement
+                 * d'un coup d'oeil (0x30 cle, 0x20 private-write, 0x2e confirmation...), avec frequence
+                 * et RSSI. Sert a enregistrer une sequence qui MARCHE pour comparer. Aucune emission. */
+                uint8_t cmd = io_frame_cmd(iob, ni);
+                const char *lbl = io_cmd_label(cmd);
+                ESP_LOGW(TAG, "io capture : trame (%d o, %u kHz, RSSI %d dBm) cmd=0x%02X (%s) : %s",
+                         ni, (unsigned)khz, rssi, cmd, lbl ? lbl : "inconnu", hex);
+                /* Meme repere ETAPE que le chemin d'enrolement, avec le MEME libelle (io_cmd_label),
+                 * pour que le journal d'un appairage capte soit DIRECTEMENT comparable ligne a ligne a
+                 * celui de notre enrolement (0x00, 0x30, serie 0x20, 0x2e cote a cote). */
+                if (lbl) ESP_LOGW(TAG, "===== io ETAPE : %s captee (%u kHz) =====", lbl, (unsigned)khz);
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(5));
+            }
+            continue;
+        }
         if (!s_listen || s_paused) {   /* veille tant que capture OFF ou TX en cours */
             /* Ecoute coupee depuis l'interface : la puce ne reste pas en RX pour rien. En pause, celui
              * qui a pris la main l'a deja arretee (radio_take). */
@@ -475,11 +836,13 @@ static void rx_task(void *arg) {
             for (bool more = verdict & RXA_LONE; more; more = rx_lone_next(&lone[r], lone_bits, &lone_rssi)) {
                 ESP_LOGI(TAG, "trame isolee livree : telecommande connue, restee seule");
                 s_rx_radio = r; delivered = true;
+                s_rx_press_us = lone[r].lone_us;
                 if (s_cb) deliver(lone_bits, lone_rssi);
             }
             if (verdict & RXA_CONFIRMED) {
                 if (kc->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
                 s_rx_radio = r; delivered = true;
+                s_rx_press_us = lone[r].confirmed_us;
                 if (s_cb) deliver(bits, rssi);
             }
         }
@@ -489,6 +852,7 @@ static void rx_task(void *arg) {
                                         d->fixed_code ? RXC_WINDOW_US : RXC_WINDOW_MAX_US, now_us)) {
             if (c->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
             s_rx_radio = radio;
+            s_rx_press_us = c->first_us;
             delivered = true;
             if (s_pcb) s_pcb(radio, dec, bits, rssi, c->series);
         }
@@ -497,11 +861,21 @@ static void rx_task(void *arg) {
     vTaskDelete(NULL);
 }
 
+/* L'ecriture differee de la trace io tient la radio : aucune emission ne commence pendant qu'elle ecrit. */
+/* Sans toucher a s_take_gen : la carte n'emet rien, un appui isole en attente (murale Eveno) reste valable. */
+static void trace_radio_lock(void) {
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    cc1101_rx_listen_stop();
+}
+static void trace_radio_unlock(void) { xSemaphoreGive(s_mtx); }
+
 void radio_start(radio_frame_cb_t cb) {
     if (!s_mtx) radio_init();
+    io_trace_set_radio_lock(trace_radio_lock, trace_radio_unlock);
     s_cb = cb; s_run = true;
-    /* 3072 : marge minimale mesuree 3072 o sur 4096 (ATOM Lite, ecoute permanente, 2026-11-14). Plus
-     * 512 pour les decodeurs 433 (Somfy : 113 demi-symboles et deux iterateurs de fronts sur la pile). */
-    xTaskCreate(rx_task, "radio_rx", 3072 + 512, NULL, 5, NULL);
+    /* 4096 et non 3072 : la fenetre d'ecoute io ajoute dans cette tache une trame, son hexadecimal et des
+     * journaux a nombreux arguments. Plus 512 pour les decodeurs 433 (Somfy : 113 demi-symboles et deux
+     * iterateurs de fronts sur la pile). A remesurer avant de redescendre. */
+    xTaskCreate(rx_task, "radio_rx", 4096 + 512, NULL, 5, NULL);
     ESP_LOGI(TAG, "RX permanent demarre (arbitrage RX/TX par mutex, fenetre %d ms)", RX_WINDOW_MS);
 }

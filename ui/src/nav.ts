@@ -34,6 +34,7 @@ export const allTabs = (): Tab[] => [
       { id: SECTION.replay, label: t('Capturer'), hidden: true, parent: SECTION.add },
       { id: SECTION.enrol, label: t('Télécommande virtuelle'), hidden: true, parent: SECTION.add },
       { id: SECTION.somfy, label: 'Somfy RTS', hidden: true, parent: SECTION.add },
+      { id: SECTION.io, label: t('Volet io'), hidden: true, parent: SECTION.add },
     ],
   },
   {
