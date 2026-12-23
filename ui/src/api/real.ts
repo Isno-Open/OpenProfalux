@@ -120,7 +120,7 @@ export default {
 
   /* io-homecontrol (1W) : capture d'une trame (rejet FAILURE.nothing si rien n'est capte), appairage (rejet : le
      texte du refus du firmware), trace persistante des gestes, et outils d'ecoute. */
-  ioSniff: (kind: IoSniffKind, freq_khz: number) => post<IoSniffReply>('/api/io/sniff', { kind, freq_khz })
+  ioSniff: (kind: IoSniffKind, freq_khz: number, cmd?: string) => post<IoSniffReply>('/api/io/sniff', { kind, freq_khz, ...(cmd ? { cmd } : {}) })
     .then(d => (d.ok && d.frame ? d : Promise.reject(FAILURE.nothing))),
   ioPair: (body: IoPairRequest) => postWithText<IoPairReply>('/api/io/pair/1w', body),
   ioTrace: () => fetch('/api/io/trace', { credentials: 'same-origin' }).then(r => (r.ok ? r.text() : Promise.reject(r.status))),

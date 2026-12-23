@@ -237,6 +237,28 @@ extern "C" bool io_frame_crc_ok(const uint8_t *frame, int n) {
         && crypto::verify_crc16(frame, n);
 }
 
+extern "C" bool io_frame_src(const uint8_t *frame, int n, uint8_t out[3]) {
+    if (!out || !io_frame_crc_ok(frame, n)) return false;
+    memcpy(out, &frame[OFFSET_SRC_NODE], NODE_ID_SIZE);
+    return true;
+}
+
+/* Preuve que la telecommande a mis le moteur en PROG. Journal de joe288 (23/12, #87) : sur sept RESET d'une
+ * Velux (3ZR B01), un seul a emis le 0x30, les six autres UNIQUEMENT le 0x2e, quatre copies recues a -33 dBm.
+ * Le compteur de la telecommande n'a pas de trou : il n'y avait pas de 0x30 a entendre. Le 0x2e ne porte ni
+ * marque ni statut, on prend les valeurs habituelles, validees sur ses trois moteurs. */
+extern "C" int io_prog_from_capture(const uint8_t *frame, int n, const uint8_t *src, io_profile_t *out) {
+    uint8_t from[NODE_ID_SIZE];
+    if (!out || !io_frame_src(frame, n, from)) return -1;
+    if (src && memcmp(from, src, NODE_ID_SIZE) != 0) return -1;      /* une autre telecommande, celle d'un voisin */
+    if (io_enroll_from_capture(frame, n, out) == 0) return 0;
+    const uint8_t mode = CTRL0_ORDER_MASK | CTRL0_PROTOCOL_MASK;
+    if ((frame[OFFSET_CTRL_BYTE_0] & mode) != mode || !io_cmd_is_pair_confirm(io_frame_cmd(frame, n))) return -1;
+    io_enroll_defaults(out);
+    memcpy(out->enroll_target, &frame[OFFSET_DEST_NODE], NODE_ID_SIZE);
+    return 0;
+}
+
 /* La cle d'un 0x30 n'est chiffree que par une cle de transfert publique : un journal partage la donnerait. */
 extern "C" void io_frame_hex_public(const uint8_t *frame, int n, char *out, size_t cap) {
     if (!out || cap == 0) return;

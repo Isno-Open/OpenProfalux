@@ -2086,17 +2086,35 @@ static esp_err_t h_rejeu_capture(httpd_req_t *r) {
 }
 /* ── io-homecontrol (2-FSK 868, experimental #87) : capture/ecoute pour l'enrolement io.
  * EXCLUSIF de l'ecoute PFX (un seul protocole radio a la fois). Pilotent le backend radio_io_*. ── */
+static int hex_to_frame(const char *hex, uint8_t *frame, int max) {
+    if (!hex) return -1;
+    size_t len = strlen(hex);
+    if (len < 40 || len % 2 != 0 || (int)(len / 2) > max) return -1;   /* >= 20 octets : un 0x2e */
+    for (size_t i = 0; i < len; i++) if (!isxdigit((unsigned char)hex[i])) return -1;
+    for (size_t i = 0; i < len / 2; i++) {
+        unsigned b;
+        if (sscanf(hex + 2 * i, "%2x", &b) != 1) return -1;
+        frame[i] = (uint8_t)b;
+    }
+    return (int)(len / 2);
+}
 static esp_err_t h_io_sniff(httpd_req_t *r) {
     /* Corps optionnel {"kind":"cmd"|"enroll","freq_khz":N} : geste 1 ecoute une commande 0x00 au canal
      * par defaut (freq_khz absent/0) et MESURE la porteuse reelle (renvoyee en "freq_khz") ; geste 2
      * ecoute le 0x30 a cette porteuse apprise (freq_khz fourni). Defaut cmd (retrocompatible). */
     io_sniff_kind_t kind = IO_SNIFF_CMD;
     uint32_t freq_khz = 0;
+    /* "cmd" : la trame du geste 1. Le PROG attendu est celui de CETTE telecommande. */
+    uint8_t src[3];
+    bool has_src = false;
     char *body = read_body(r);
     if (body) {
         cJSON *j = cJSON_Parse(body);
         const char *k = jstr(j, "kind");
         if (k && strcmp(k, "enroll") == 0) kind = IO_SNIFF_ENROLL;
+        uint8_t cmd[32];
+        const int clen = hex_to_frame(jstr(j, "cmd"), cmd, sizeof cmd);
+        has_src = clen > 0 && io_frame_src(cmd, clen, src);
         cJSON *fq = cJSON_GetObjectItem(j, "freq_khz");
         if (cJSON_IsNumber(fq) && fq->valuedouble > 800000 && fq->valuedouble < 1000000) freq_khz = (uint32_t)fq->valuedouble;
         cJSON_Delete(j);
@@ -2106,7 +2124,7 @@ static esp_err_t h_io_sniff(httpd_req_t *r) {
     const uint32_t timeout_ms = kind == IO_SNIFF_ENROLL ? 20000u : 8000u;
     const char *gesture = kind == IO_SNIFF_ENROLL ? "GESTE 2 (ecoute du PROG)" : "GESTE 1 (capter la telecommande)";
     io_trace_event("%s : ecoute %u s a %u kHz (0 = canal par defaut)", gesture, (unsigned)(timeout_ms / 1000), (unsigned)freq_khz);
-    int n = radio_io_sniff(frame, sizeof frame, timeout_ms, kind, freq_khz);
+    int n = radio_io_sniff(frame, sizeof frame, timeout_ms, kind, freq_khz, has_src ? src : NULL);
     httpd_resp_set_type(r, "application/json");
     if (n <= 0) {
         io_trace_event("%s : RIEN capte", gesture);
@@ -2123,7 +2141,7 @@ static esp_err_t h_io_sniff(httpd_req_t *r) {
     /* Banniere de journal auto-explicatif : marque l'etape franchie (geste 1 = commande 0x00, ou le
      * 0x30 si une capture d'enrolement separee est demandee) avec la trame et sa porteuse mesuree. */
     ESP_LOGW(TAG, "===== io ETAPE : %s captee (%d o, %u kHz) : %s =====",
-             kind == IO_SNIFF_ENROLL ? "0x30 d'enrolement" : "commande 0x00 (geste 1, bouton)",
+             kind == IO_SNIFF_ENROLL ? "PROG (0x30 ou 0x2e)" : "commande 0x00 (geste 1, bouton)",
              n, (unsigned)io_radio_last_carrier_khz(), shown);
     char out[160];
     /* freq_khz : porteuse reelle mesuree de l'appareil (canal + FREQEST), a ranger dans le parametre
@@ -2144,18 +2162,6 @@ static esp_err_t h_io_sniff(httpd_req_t *r) {
  * l'overlay (lu de profiles.json par le navigateur, declare par marque) pose les octets d'action sur le
  * gabarit pour former monter/stop/descendre ; le 0x30 capte donne enroll_target + man_id + basse conso +
  * statut. La porteuse est geree par appareil (volet_t.freq_khz, apprise au geste 1). ZERO 0x20/0x2E/0x39. */
-static int hex_to_frame(const char *hex, uint8_t *frame, int max) {
-    if (!hex) return -1;
-    size_t len = strlen(hex);
-    if (len < 44 || len % 2 != 0 || (int)(len / 2) > max) return -1;   /* >= 22 octets */
-    for (size_t i = 0; i < len; i++) if (!isxdigit((unsigned char)hex[i])) return -1;
-    for (size_t i = 0; i < len / 2; i++) {
-        unsigned b;
-        if (sscanf(hex + 2 * i, "%2x", &b) != 1) return -1;
-        frame[i] = (uint8_t)b;
-    }
-    return (int)(len / 2);
-}
 
 /* Appairage : le traitement est entoure pour que CHAQUE sortie (refus, echec, succes) laisse sa cause
  * dans la trace persistante, avec la place restante en memoire de configuration au moment du clic. */
@@ -2192,6 +2198,8 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
     int clen = hex_to_frame(jstr(j, "cmd"), frame, sizeof frame);
     /* gabarit range dans le slot UP ; remplit cmd_target + low_power + payload[UP] */
     if (!(clen > 0 && io_profile_from_capture(frame, clen, &profile, IO_ACTION_UP) == 0)) profok = false;
+    uint8_t remote[3] = {0};
+    if (profok && !io_frame_src(frame, clen, remote)) profok = false;
     if (profok) {
         uint8_t tlen = profile.payload_len[IO_ACTION_UP];
         memcpy(profile.payload[IO_ACTION_STOP], profile.payload[IO_ACTION_UP], tlen);
@@ -2237,15 +2245,15 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
     } else if (profok) {
         int n;
         if (separate_actions || !tx) n = hex_to_frame(enroll_hex, frame, sizeof frame);
-        else                         n = radio_io_sniff(frame, sizeof frame, 20000, IO_SNIFF_ENROLL, freq_khz);
-        profok = n > 0 && io_enroll_from_capture(frame, n, &profile) == 0;
+        else                         n = radio_io_sniff(frame, sizeof frame, 20000, IO_SNIFF_ENROLL, freq_khz, remote);
+        profok = n > 0 && io_prog_from_capture(frame, n, remote, &profile) == 0;
         /* DIAG enrolement : le 0x30 capte n'apparait pas dans l'ecoute permanente (en pause pendant le
          * sniff). On le logge ICI, avec l'horodatage ESP, pour mesurer a distance le delai capture->emission
          * et le situer dans la ceremonie PROG (son 0x2E arrive ~1,9 s plus tard). Rien n'est modifie au flux. */
         if (profok) {
             char ehex[2 * sizeof(frame) + 1];
             io_frame_hex_public(frame, n, ehex, sizeof ehex);
-            ESP_LOGW(TAG, "===== io ETAPE : 0x30 d'enrolement capte pendant le PROG (%d o, %u kHz) : %s =====",
+            ESP_LOGW(TAG, "===== io ETAPE : trame du PROG captee (%d o, %u kHz) : %s =====",
                      n, (unsigned)io_radio_last_carrier_khz(), ehex);
         }
     }

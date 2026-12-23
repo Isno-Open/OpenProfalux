@@ -35,6 +35,11 @@ int io_capture_command(uint8_t *buf, int max, uint32_t timeout_ms, io_rx_packet_
 int io_enroll_from_capture(const uint8_t *frame, int n, io_profile_t *out);
 /* PROG non entendu mais volet qui a bouge : destination de diffusion et statut constates partout. */
 void io_enroll_defaults(io_profile_t *out);
+/* Trame du PROG, 0x30 ou 0x2e : remplit les champs d'enrolement. `src` : la telecommande attendue, celle du
+ * geste 1 (NULL = n'importe laquelle). 0 si la trame prouve le PROG, -1 sinon. */
+int io_prog_from_capture(const uint8_t *frame, int n, const uint8_t *src, io_profile_t *out);
+/* Adresse de l'emetteur d'une trame au CRC juste. */
+bool io_frame_src(const uint8_t *frame, int n, uint8_t out[3]);
 /* Longueur annoncee et CRC justes, quelle que soit la commande. */
 bool io_frame_crc_ok(const uint8_t *frame, int n);
 /* Trame en hexadecimal pour un JOURNAL : la cle d'un 0x30 y est masquee (**). `cap` >= 2 * n + 1. */

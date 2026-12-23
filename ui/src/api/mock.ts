@@ -328,7 +328,7 @@ export default {
   async pfxForget() { pfx = null; clearSessionTx(); return ok(); },
 
   /* io-homecontrol : la telecommande est captee a 868 950 kHz, l'appairage cree un volet io-XXXXXX. */
-  async ioSniff(_kind: IoSniffKind, freq_khz: number) {
+  async ioSniff(_kind: IoSniffKind, freq_khz: number, _cmd?: string) {
     await wait(1500);
     return okWith({ len: 24, frame: '00'.repeat(24), freq_khz: freq_khz || 868950 });
   },
