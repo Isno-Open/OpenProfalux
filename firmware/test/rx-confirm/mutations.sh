@@ -44,8 +44,8 @@ expect_fail "trame KeeLoq poussee deux fois (paire directe en plus de rx_accept)
 fresh; mutate "$m/radio.c" "                if (s_cb) deliver(lone_bits, lone_rssi);" ""
 expect_fail "trame isolee jamais livree par rx_task"
 fresh; mutate "$m/radio.c" "                s_rx_radio = r; delivered = true;
-                if (s_cb) deliver(lone_bits, lone_rssi);" "                delivered = true;
-                if (s_cb) deliver(lone_bits, lone_rssi);"
+                s_rx_press_us = lone[r].lone_us;" "                delivered = true;
+                s_rx_press_us = lone[r].lone_us;"
 expect_fail "trame isolee livree sans retenir sa radio (ecran)"
 fresh; mutate "$m/radio.c" "        const bool known = keeloq && known_fn && known_fn(lsb(bits, 32, 28));" "        const bool known = false; (void)known_fn;"
 expect_fail "rx_task sans demander si la telecommande est connue"
@@ -84,7 +84,7 @@ fresh; mutate "$m/rx_confirm.c" "        bool in_burst = burst_age >= 0 && burst
 expect_fail "copie abimee apres une paire livree comme un appui de plus"
 fresh; mutate "$m/rx_confirm.c" "            if (!repeat) burst_note(me, bits, now_us);" "            (void)0;"
 expect_fail "deux trames differentes de la meme telecommande : la 2e livree seule (revue Codex)"
-fresh; mutate "$m/rx_confirm.c" "        if (!repeat && age >= RXC_LONE_HOLD_US) {" "        if (false) {"
+fresh; mutate "$m/rx_confirm.c" "        if (!repeat && !copy && age >= RXC_LONE_HOLD_US) {" "        if (false) {"
 expect_fail "appui echu pendant la fenetre efface par l'appui suivant (revue Codex)"
 fresh; mutate "$m/rx_confirm.c" "        bool late_copy = burst_age >= 0 && burst_age <= RXC_WINDOW_MAX_US" "        bool late_copy = false && burst_age <= RXC_WINDOW_MAX_US"
 expect_fail "copie abimee tardive (reception clairsemee) livree comme un appui (revue Codex)"
@@ -111,5 +111,23 @@ fresh; mutate "$m/rx_confirm.c" "    l->ndue = 0;" "    (void)0;"
 expect_fail "un ordre de la carte laisse des appuis dans la file"
 fresh; mutate "$m/radio.c" "            for (bool more = verdict & RXA_LONE; more; more = rx_lone_next(&lone[r], lone_bits, &lone_rssi)) {" "            if (verdict & RXA_LONE) {"
 expect_fail "rx_task ne vide pas la file avant la trame confirmee"
+
+fresh; mutate "$m/rx_confirm.c" "        bool copy = hop_flips(bits, me->bits) <= RXC_COPY_MAX_FLIPS;" "        bool copy = false;"
+expect_fail "trame abimee livree quand sa repetition intacte arrive apres l'echeance (revue Codex)"
+fresh; mutate "$m/rx_confirm.c" "    if (at_us < *last_us) return false;" "    (void)0;"
+expect_fail "un appui plus ancien defait le plus recent (revue Codex)"
+fresh; mutate "$m/rx_confirm.c" "        if (!ongoing) me->press_us = c->first_us;" "        (void)ongoing; me->press_us = c->first_us;"
+expect_fail "la suite d'une rafale passe pour un nouvel appui"
+fresh; mutate "$m/rx_confirm.c" "    l->lone_us = l->due[0].since_us;" "    (void)0;"
+expect_fail "appui isole livre sans sa date"
+fresh; mutate "$m/radio.c" "                s_rx_press_us = lone[r].lone_us;" ""
+expect_fail "rx_task ne dit pas le moment de l'appui isole"
+fresh; mutate "$m/shutters.c" "        if (!order || !rx_press_newer(&v->press_us, radio_last_rx_press_us())) continue;" "        if (!order) continue;"
+expect_fail "le suivi applique un appui plus ancien que le dernier (revue Codex)"
+fresh; mutate "$m/shutters.c" "        if (!rx_press_newer(&m->press_us, z->press_us)) continue;" "        (void)0;"
+expect_fail "une zone defait l'appui plus recent d'un suiveur"
+fresh; mutate "$m/shutters.c" "        v->press_us = esp_timer_get_time();
+        zone_follow(v, 0);" "        zone_follow(v, 0);"
+expect_fail "un STOP de la carte ne date pas le suivi"
 
 exit "$fail"

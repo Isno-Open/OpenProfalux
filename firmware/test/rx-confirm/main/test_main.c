@@ -303,6 +303,48 @@ int main(void) {
     rx_lone_drop_held(&lone);
     check(!rx_lone_next(&lone, out, &out_rssi), "T8q ordre de la carte : la file est videe");
 
+    /* T8r : 1re trame abimee, fenetre vide avant l'echeance, puis la repetition intacte apres elle : la
+     * trame abimee n'est jamais livree (revue Codex de la PR #196). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, flip(9), 66, -95, true, 0, out, &out_rssi);
+    rx_accept(&c, &lone, NULL, -1, 0, false, 250000, out, &out_rssi);
+    v = rx_accept(&c, &lone, BASE "00", 66, -95, true, 400000, out, &out_rssi);
+    check(v == RXA_NONE, "T8r repetition intacte apres l'echeance : la trame abimee n'est pas livree");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 400000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8r ni plus tard");
+    v = rx_accept(&c, &lone, next_hop(), 66, -95, true, 1500000, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 1500000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, next_hop()) == 0, "T8r l'appui suivant est livre");
+
+    /* T8s : A monte (murale, trame isolee a 0), B arrete (paire a 100/225 ms). B est livre d'abord, A
+     * ensuite : le suivi garde l'arret, l'appui le plus recent (revue Codex de la PR #196). */
+    int64_t applied = 0;
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    const int64_t t0 = 10000000;
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, t0, out, &out_rssi);
+    rx_accept(&c, &lone, other, 66, -80, true, t0 + 100000, out, &out_rssi);
+    v = rx_accept(&c, &lone, other, 66, -80, true, t0 + 225000, out, &out_rssi);
+    check(v == RXA_CONFIRMED && lone.confirmed_us == t0 + 100000, "T8s B confirme, date de sa 1re trame");
+    check(rx_press_newer(&applied, lone.confirmed_us), "T8s le STOP de B s'applique");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, t0 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && lone.lone_us == t0, "T8s A livre ensuite, date de sa reception");
+    check(!rx_press_newer(&applied, lone.lone_us) && applied == t0 + 100000, "T8s A, plus ancien, ne relance pas le suivi");
+    /* B tient son bouton, A appuie au milieu : l'appui de A est le plus recent, il s'applique, et la
+     * rafale de B qui continue ne le defait pas. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone); applied = 0;
+    rx_accept(&c, &lone, other, 66, -80, true, t0, out, &out_rssi);
+    rx_accept(&c, &lone, other, 66, -80, true, t0 + 125000, out, &out_rssi);
+    check(rx_press_newer(&applied, lone.confirmed_us) && applied == t0, "T8s B tenu : applique");
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, t0 + 200000, out, &out_rssi);
+    rx_accept(&c, &lone, other, 66, -80, true, t0 + 250000, out, &out_rssi);
+    v = rx_accept(&c, &lone, other, 66, -80, true, t0 + 375000, out, &out_rssi);
+    check(v == RXA_CONFIRMED && lone.confirmed_us == t0, "T8s la rafale de B garde la date de son appui");
+    check(rx_press_newer(&applied, lone.confirmed_us), "T8s une repetition n'est pas un appui plus ancien");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, t0 + 200000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && rx_press_newer(&applied, lone.lone_us), "T8s A, appuye pendant la rafale de B, s'applique");
+    v = rx_accept(&c, &lone, other, 66, -80, true, t0 + 510000, out, &out_rssi);
+    check(v == RXA_CONFIRMED && !rx_press_newer(&applied, lone.confirmed_us), "T8s la suite de la rafale de B ne defait pas A");
+
     /* T8f : trame isolee incomplete ou a deux boutons : jamais livree. */
     rx_confirm_reset(&c); rx_lone_reset(&lone);
     rx_accept(&c, &lone, BASE, 64, -90, true, 0, out, &out_rssi);

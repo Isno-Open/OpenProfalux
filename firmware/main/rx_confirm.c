@@ -3,7 +3,7 @@
 #include <string.h>
 
 void rx_confirm_reset(rx_confirm_t *c) {
-    c->last[0] = 0; c->last_us = 0; c->full[0] = 0; c->weak = false; c->series = 0;
+    c->last[0] = 0; c->last_us = 0; c->full[0] = 0; c->weak = false; c->series = 0; c->first_us = 0;
 }
 
 bool rx_confirm_push(rx_confirm_t *c, const char *bits, int n, int64_t now_us) {
@@ -26,7 +26,7 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
     /* Trame de 66 bits de la serie : on la garde d'une trame a l'autre tant que la serie dure
      * (la premiere trame peut etre la complete, et la seconde coupee au 64e bit). */
     bool prev_full = same && (int)strlen(c->last) == full_bits;
-    if (!same) { c->full[0] = 0; c->series++; }   /* une nouvelle serie : un nouvel appui */
+    if (!same) { c->full[0] = 0; c->series++; c->first_us = now_us; }   /* une nouvelle serie : un nouvel appui */
     else if (prev_full && !c->full[0]) memcpy(c->full, c->last, (size_t)full_bits + 1);
     memcpy(c->last, bits, (size_t)n); c->last[n] = 0;
     c->last_us = now_us;
@@ -42,6 +42,12 @@ void rx_lone_reset(rx_lone_t *l) {
 void rx_lone_drop_held(rx_lone_t *l) {
     for (int i = 0; i < RXC_LONE_REMOTES; i++) l->remote[i].bits[0] = 0;
     l->ndue = 0;
+}
+
+bool rx_press_newer(int64_t *last_us, int64_t at_us) {
+    if (at_us < *last_us) return false;
+    *last_us = at_us;
+    return true;
 }
 
 bool rx_confirm_single(const char *bits, int n, bool known_serial) {
@@ -89,6 +95,7 @@ bool rx_lone_next(rx_lone_t *l, char *lone_out, int8_t *lone_rssi) {
     if (l->ndue == 0) return false;
     memcpy(lone_out, l->due[0].bits, RXC_FULL_BITS + 1);
     if (lone_rssi) *lone_rssi = l->due[0].rssi;
+    l->lone_us = l->due[0].since_us;
     l->ndue--;
     memmove(&l->due[0], &l->due[1], sizeof l->due[0] * (size_t)l->ndue);
     return true;
@@ -142,7 +149,10 @@ unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_
     if (me && me->bits[0]) {
         int64_t age = now_us - me->since_us;
         bool repeat = memcmp(bits, me->bits, RXC_CMP_BITS) == 0;
-        if (!repeat && age >= RXC_LONE_HOLD_US) {
+        /* Quelques bits du code tournant seulement les separent : la meme trame, dont l'une est abimee.
+         * Laquelle, on ne le sait pas : aucune n'est livree seule, meme passe l'echeance. */
+        bool copy = hop_flips(bits, me->bits) <= RXC_COPY_MAX_FLIPS;
+        if (!repeat && !copy && age >= RXC_LONE_HOLD_US) {
             /* Echue pendant la fenetre d'ecoute : elle est restee seule, c'est un appui. La trame
              * de la meme telecommande est un appui suivant, traite plus bas. */
             release_lone(l, me, age);
@@ -156,6 +166,11 @@ unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_
     }
     if (confirmed) {
         if (!me) me = remote_take(l, bits);
+        /* Le moment de l'APPUI : une autre telecommande entendue au milieu de la rafale ouvre une serie
+         * de plus, mais c'est toujours le meme appui (meme code tournant). */
+        bool ongoing = me->press_us && now_us - me->burst_us <= RXC_WINDOW_MAX_US && memcmp(me->burst, bits, RXC_CMP_BITS) == 0;
+        if (!ongoing) me->press_us = c->first_us;
+        l->confirmed_us = me->press_us;
         burst_note(me, bits, now_us);
         r |= RXA_CONFIRMED;
     } else if (frame) {

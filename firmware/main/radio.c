@@ -29,6 +29,9 @@ static radio_proto_cb_t  s_pcb = NULL;   /* trames d'un autre protocole que KeeL
 static volatile int      s_rx_radio = 0;
 
 int radio_last_rx_radio(void) { return s_rx_radio; }
+/* Moment de l'appui que cette trame porte (esp_timer) : ecrit avant chaque livraison, par la tache qui livre. */
+static int64_t           s_rx_press_us = 0;
+int64_t radio_last_rx_press_us(void) { return s_rx_press_us; }
 void radio_set_proto_cb(radio_proto_cb_t cb) { s_pcb = cb; }
 static volatile bool     s_run     = false;
 static volatile bool     s_paused  = false;  /* pause temporaire (pendant nos TX stream) */
@@ -135,7 +138,7 @@ static int listen_confirmed_locked(uint32_t timeout_ms, char *buf, int max, bool
      * La double trame reste de rigueur pour l'ecoute permanente (telecommandes fantomes, #39) ;
      * ici la capture est explicite, une trame bien formee suffit (issue #1). */
     if (r < 0 && repli[0]) { strlcpy(buf, repli, (size_t)max); r = (int)strlen(buf); }
-    if (r >= 0) s_rx_radio = cc1101_active_radio();   /* l'apprentissage la montre aussi (shutters_on_rx) */
+    if (r >= 0) { s_rx_radio = cc1101_active_radio(); s_rx_press_us = esp_timer_get_time(); }   /* l'apprentissage la montre aussi (shutters_on_rx) */
     return r;
 }
 
@@ -475,11 +478,13 @@ static void rx_task(void *arg) {
             for (bool more = verdict & RXA_LONE; more; more = rx_lone_next(&lone[r], lone_bits, &lone_rssi)) {
                 ESP_LOGI(TAG, "trame isolee livree : telecommande connue, restee seule");
                 s_rx_radio = r; delivered = true;
+                s_rx_press_us = lone[r].lone_us;
                 if (s_cb) deliver(lone_bits, lone_rssi);
             }
             if (verdict & RXA_CONFIRMED) {
                 if (kc->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
                 s_rx_radio = r; delivered = true;
+                s_rx_press_us = lone[r].confirmed_us;
                 if (s_cb) deliver(bits, rssi);
             }
         }
@@ -489,6 +494,7 @@ static void rx_task(void *arg) {
                                         d->fixed_code ? RXC_WINDOW_US : RXC_WINDOW_MAX_US, now_us)) {
             if (c->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
             s_rx_radio = radio;
+            s_rx_press_us = c->first_us;
             delivered = true;
             if (s_pcb) s_pcb(radio, dec, bits, rssi, c->series);
         }
