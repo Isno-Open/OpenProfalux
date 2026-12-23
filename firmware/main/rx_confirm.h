@@ -112,11 +112,13 @@ typedef struct {
     rx_remote_t remote[RXC_LONE_REMOTES];
 } rx_lone_t;
 
-typedef enum {
-    RXA_NONE = 0,     /* rien a livrer */
-    RXA_CONFIRMED,    /* la trame presentee confirme la precedente (#39) : la livrer */
-    RXA_LONE,         /* une trame isolee en attente est restee seule : livrer lone_out */
-} rx_accept_t;
+/* Verdicts de rx_accept : des drapeaux, les deux peuvent venir ensemble (une attente echue
+ * pendant qu'une autre telecommande confirme sa paire). */
+enum {
+    RXA_NONE      = 0,   /* rien a livrer */
+    RXA_CONFIRMED = 1,   /* la trame presentee confirme la precedente (#39) : la livrer */
+    RXA_LONE      = 2,   /* une trame isolee en attente est restee seule : livrer lone_out */
+};
 
 void rx_lone_reset(rx_lone_t *l);
 /* La carte va emettre : les trames en attente, plus anciennes que son ordre, sont abandonnees. */
@@ -127,9 +129,10 @@ bool rx_confirm_single(const char *bits, int n, bool known_serial);
 
 /* Decision de la tache d'ecoute, a appeler apres CHAQUE fenetre, trame recue ou non (bits NULL
  * ou n < 64 : aucune trame). `known` dit si la telecommande de cette trame est connue (ignore
- * sans trame). Rend RXA_CONFIRMED : livrer la trame presentee ; RXA_LONE : livrer lone_out
+ * sans trame). Rend des drapeaux, ensemble possibles : RXA_CONFIRMED : livrer la trame presentee ; RXA_LONE : livrer lone_out
  * (RXC_FULL_BITS + 1 octets) et *lone_rssi. Une trame en attente plus vieille que
  * RXC_WINDOW_MAX_US (ecoute en pause) est oubliee, jamais livree en retard. Une seule livraison
- * par appel : si deux attentes echoient ensemble, la seconde part a l'appel suivant. */
-rx_accept_t rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_t rssi,
-                      bool known, int64_t now_us, char *lone_out, int8_t *lone_rssi);
+ * isolee par appel : si deux attentes echoient ensemble, la seconde part a l'appel suivant.
+ * La trame isolee (plus ancienne) se livre avant la trame confirmee. */
+unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_t rssi,
+                   bool known, int64_t now_us, char *lone_out, int8_t *lone_rssi);

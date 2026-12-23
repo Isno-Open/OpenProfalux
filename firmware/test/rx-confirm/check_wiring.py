@@ -67,15 +67,17 @@ check(task.count("rx_accept(") == 1 and "rx_confirm_push(" not in task
       "W1 rx_task decide KeeLoq par rx_accept ; la paire directe ne sert qu'aux autres protocoles")
 
 # W2
-confirmed = branch_after(task, "if (verdict == RXA_CONFIRMED)")
-lone = branch_after(task, "else if (verdict == RXA_LONE)")
-call = re.search(r"rx_accept_t\s+verdict\s*=\s*rx_accept\(([^;]*)\);", task)
+confirmed = branch_after(task, "if (verdict & RXA_CONFIRMED)")
+lone = branch_after(task, "if (verdict & RXA_LONE)")
+call = re.search(r"unsigned\s+verdict\s*=\s*rx_accept\(([^;]*)\);", task)
 args = [a.strip() for a in call.group(1).split(",")] if call else []
 check("deliver(bits, rssi)" in confirmed, "W2 RXA_CONFIRMED livre la trame lue")
 check(len(args) == 9 and "deliver(" + args[7] + ", " + args[8].lstrip("&") + ")" in lone,
       "W2 RXA_LONE livre la trame en attente et son RSSI, rendus par rx_accept")
 check(re.search(r"\bs_rx_radio\s*=\s*r\s*;", confirmed) is not None and re.search(r"\bs_rx_radio\s*=\s*r\s*;", lone) is not None,
       "W2 les deux verdicts retiennent la radio de la trame (s_rx_radio)")
+check(re.search(r"else\s+if\s*\(\s*verdict", task) is None and 0 <= task.find("if (verdict & RXA_LONE)") < task.find("if (verdict & RXA_CONFIRMED)"),
+      "W2 les deux verdicts, ensemble possibles, sont livres tous deux : la trame isolee d'abord")
 
 # W3
 known = re.search(r"bool\s+known\s*=\s*([^;]*);", task)

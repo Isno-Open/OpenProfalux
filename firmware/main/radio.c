@@ -469,16 +469,18 @@ static void rx_task(void *arg) {
             const bool mine = keeloq && r == radio;
             rx_confirm_t *kc = &s_conf[r][RX_DEC_KEELOQ];
             int8_t lone_rssi = 0;
-            rx_accept_t verdict = rx_accept(kc, &lone[r], mine ? bits : NULL, n, rssi, mine && known,
-                                            now_us, lone_bits, &lone_rssi);
-            if (verdict == RXA_CONFIRMED) {
-                if (kc->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
-                s_rx_radio = r; delivered = true;
-                if (s_cb) deliver(bits, rssi);
-            } else if (verdict == RXA_LONE) {
+            unsigned verdict = rx_accept(kc, &lone[r], mine ? bits : NULL, n, rssi, mine && known,
+                                         now_us, lone_bits, &lone_rssi);
+            /* Les deux peuvent venir ensemble : la trame isolee, plus ancienne, d'abord. */
+            if (verdict & RXA_LONE) {
                 ESP_LOGI(TAG, "trame isolee livree : telecommande connue, restee seule");
                 s_rx_radio = r; delivered = true;
                 if (s_cb) deliver(lone_bits, lone_rssi);
+            }
+            if (verdict & RXA_CONFIRMED) {
+                if (kc->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
+                s_rx_radio = r; delivered = true;
+                if (s_cb) deliver(bits, rssi);
             }
         }
         /* Autres protocoles (Somfy RTS, CAME) : la paire identique, de la meme radio et du meme protocole. */

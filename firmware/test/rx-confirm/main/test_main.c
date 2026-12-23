@@ -140,7 +140,7 @@ int main(void) {
     rx_lone_t lone;
     char out[RXC_FULL_BITS + 1];
     int8_t out_rssi = 0;
-    rx_accept_t v;
+    unsigned v;
 
     /* T8a : murale Eveno, une trame, rien ensuite : livree apres RXC_LONE_HOLD_US, une fois. */
     rx_confirm_reset(&c); rx_lone_reset(&lone);
@@ -202,8 +202,8 @@ int main(void) {
     rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
     rx_accept(&c, &lone, other, 66, -80, true, 100000, out, &out_rssi);
     v = rx_accept(&c, &lone, NULL, -1, 0, false, 1000000, out, &out_rssi);
-    rx_accept_t v2 = rx_accept(&c, &lone, NULL, -1, 0, false, 1000001, out, &out_rssi);
-    rx_accept_t v3 = rx_accept(&c, &lone, NULL, -1, 0, false, 1000002, out, &out_rssi);
+    unsigned v2 = rx_accept(&c, &lone, NULL, -1, 0, false, 1000001, out, &out_rssi);
+    unsigned v3 = rx_accept(&c, &lone, NULL, -1, 0, false, 1000002, out, &out_rssi);
     check(v == RXA_LONE && v2 == RXA_LONE && v3 == RXA_NONE, "T8e deux attentes echues ensemble : livrees l'une apres l'autre");
 
     /* T8l : murale A recue avec un bit de code tournant faux, puis B, puis la bonne repetition de A :
@@ -232,6 +232,34 @@ int main(void) {
     rx_accept(&c, &lone, next_hop(), 66, -90, true, 2 * RXC_LONE_HOLD_US, out, &out_rssi);
     v = rx_accept(&c, &lone, NULL, -1, 0, false, 3 * RXC_LONE_HOLD_US, out, &out_rssi);
     check(v == RXA_LONE && strcmp(out, next_hop()) == 0, "T8m un appui suivant, apres l'ordre, est livre");
+
+    /* T8n : 1re trame coupee a 64 bits, puis la repetition complete avec un bit de code tournant
+     * faux : la repetition n'est pas livree seule (revue Codex de la PR #196). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    v = rx_accept(&c, &lone, BASE, 64, -90, true, 0, out, &out_rssi);
+    check(v == RXA_NONE, "T8n trame de 64 bits : rien");
+    v = rx_accept(&c, &lone, flip(11), 66, -90, true, 125000, out, &out_rssi);
+    check(v == RXA_NONE, "T8n repetition complete abimee : rien tout de suite");
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 125000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8n la repetition abimee n'est jamais livree seule");
+    /* La repetition complete et intacte confirme la paire, comme avant. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE, 64, -90, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, BASE "01", 66, -90, true, 125000, out, &out_rssi);
+    check(v == RXA_CONFIRMED, "T8n repetition complete intacte : confirmee par la paire");
+
+    /* T8o : A attend, B repete toutes les 125 ms pendant 5 s : A est livree a son echeance, en meme
+     * temps qu'une confirmation de B, et pas perdue (revue Codex de la PR #196). */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
+    int a_out = 0, b_conf = 0;
+    for (int64_t t = 100000; t <= 5000000; t += 125000) {
+        out[0] = 0;
+        unsigned vv = rx_accept(&c, &lone, other, 66, -80, true, t, out, &out_rssi);
+        if ((vv & RXA_LONE) && strcmp(out, BASE "00") == 0) a_out++;
+        if (vv & RXA_CONFIRMED) b_conf++;
+    }
+    check(a_out == 1 && b_conf > 30, "T8o A livree une fois pendant que B repete, et B confirme toujours");
 
     /* T8f : trame isolee incomplete ou a deux boutons : jamais livree. */
     rx_confirm_reset(&c); rx_lone_reset(&lone);

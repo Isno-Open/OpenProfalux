@@ -56,23 +56,25 @@ puis passe `check_wiring.py`. Il rend 0 si tout passe, 1 sinon.
 | T8k | Réception clairsemée : paire, puis copie abîmée à 625 ms, puis un vrai appui à 1,5 s | La copie (2 bits du code tournant) n'est jamais livrée, l'appui l'est ; 5 bits différents comptent comme un appui |
 | T8l | Murale A abîmée, puis B, puis la bonne répétition de A | La copie abîmée de A n'est jamais livrée (revue Codex de la PR #196) |
 | T8m | La carte émet (STOP depuis HA) pendant qu'un appui attend | L'appui, plus ancien que l'ordre, est abandonné ; un appui suivant est livré |
+| T8n | 1re trame coupée à 64 bits, puis la répétition complète | Abîmée, elle n'est jamais livrée seule ; intacte, elle confirme la paire |
+| T8o | A attend pendant que B répète toutes les 125 ms pendant 5 s | A est livrée une fois, en même temps qu'une confirmation de B, et B confirme toujours |
 
 ## Câblage
 
 `check_wiring.py` lit `radio.c` et `shutters.c`, commentaires retirés, et exige :
 
 - `rx_task` décide par `rx_accept`, sans appeler `rx_confirm_push` lui-même ;
-- `rx_task` livre les deux verdicts : la trame confirmée, et la trame isolée avec son RSSI, et retient pour chacun la radio qui l'a reçue (`s_rx_radio`, pour l'écran) ;
+- `rx_task` livre les deux verdicts : la trame confirmée, et la trame isolée avec son RSSI, et retient pour chacun la radio qui l'a reçue (`s_rx_radio`, pour l'écran) ; venus ensemble, les deux sont livrés, la trame isolée d'abord ;
 - `rx_task` demande au rappel `s_known` si la télécommande de la trame est connue, et passe la réponse à `rx_accept` ;
 - `radio_set_known_serial` range ce rappel ;
 - `shutters_init` l'enregistre avant `radio_start` ;
 - `known_remote_serial` exige une télécommande enregistrée et non ignorée ;
 - `radio_take` compte chaque prise de la radio, et `rx_task` abandonne alors les trames en attente de toutes ses radios (`rx_lone_drop_held`), avant `rx_accept`.
 
-`mutations.sh` injecte 25 défauts, chacun dans une copie : chaque appel retiré
+`mutations.sh` injecte 28 défauts, chacun dans une copie : chaque appel retiré
 (`rx_accept`, la livraison isolée, la radio retenue, la question « connue », le
 rangement du rappel, son enregistrement, le filtre des télécommandes ignorées),
 et des défauts de la décision (plusieurs bits de bouton, télécommande inconnue,
 trame abîmée livrée, livraison sans attente, livraison en retard, livraison
 double, copie abîmée après une paire, deux trames différentes, appui échu
-effacé par le suivant, copie abîmée tardive, seuil de copie, attente libérée par une autre télécommande, attente jamais livrée sans trame, trame en attente gardée après un ordre de la carte).
+effacé par le suivant, copie abîmée tardive, seuil de copie, attente libérée par une autre télécommande, attente jamais livrée sans trame, trame en attente gardée après un ordre de la carte, attentes retenues par une paire confirmée, un seul des deux verdicts livré, première trame de 64 bits oubliée).

@@ -35,8 +35,8 @@ fresh
 if ! bench; then echo "FAIL : le banc echoue deja sur la copie non mutee"; exit 1; fi
 
 # Les appels retires un a un (revue de la PR #196, point 3).
-fresh; mutate "$m/radio.c" "            rx_accept_t verdict = rx_accept(kc, &lone[r], mine ? bits : NULL, n, rssi, mine && known,
-                                            now_us, lone_bits, &lone_rssi);" "            rx_accept_t verdict = (mine && rx_confirm_push(kc, bits, n, now_us)) ? RXA_CONFIRMED : RXA_NONE;
+fresh; mutate "$m/radio.c" "            unsigned verdict = rx_accept(kc, &lone[r], mine ? bits : NULL, n, rssi, mine && known,
+                                         now_us, lone_bits, &lone_rssi);" "            unsigned verdict = (mine && rx_confirm_push(kc, bits, n, now_us)) ? RXA_CONFIRMED : RXA_NONE;
             (void)known; (void)lone; (void)lone_bits;"
 expect_fail "rx_task sans rx_accept (retour a la seule paire)"
 fresh; mutate "$m/radio.c" "        rx_confirm_t *c = (frame && !keeloq) ? &s_conf[radio][dec] : NULL;" "        rx_confirm_t *c = frame ? &s_conf[radio][dec] : NULL;"
@@ -60,6 +60,9 @@ fresh; mutate "$m/radio.c" "    s_take_gen++;" "    (void)0;"
 expect_fail "radio_take ne signale pas la prise de la radio (revue Codex)"
 fresh; mutate "$m/radio.c" "            for (int r = 0; r < CC1101_COUNT; r++) rx_lone_drop_held(&lone[r]);" "            (void)0;"
 expect_fail "rx_task garde l'appui en attente apres un ordre de la carte (revue Codex)"
+
+fresh; mutate "$m/radio.c" "            if (verdict & RXA_CONFIRMED) {" "            else if (verdict & RXA_CONFIRMED) {"
+expect_fail "rx_task ne livre qu'un des deux verdicts venus ensemble (revue Codex)"
 
 # La decision elle-meme (rx_confirm.c).
 fresh; mutate "$m/rx_confirm.c" "    return ones == 1;" "    return ones >= 1;"
@@ -93,7 +96,11 @@ fresh; mutate "$m/rx_confirm.c" "    for (int i = 0; i < RXC_LONE_REMOTES; i++) 
 expect_fail "rx_lone_drop_held n'abandonne rien"
 fresh; mutate "$m/rx_confirm.c" "        if (m->bits[0] && now_us - m->since_us >= RXC_LONE_HOLD_US)" "        if (m->bits[0] && (frame || now_us - m->since_us >= RXC_LONE_HOLD_US))"
 expect_fail "une autre telecommande libere l'attente avant l'echeance (revue Codex)"
-fresh; mutate "$m/rx_confirm.c" "    for (int i = 0; i < RXC_LONE_REMOTES && r == RXA_NONE; i++) {" "    for (int i = 0; i < RXC_LONE_REMOTES && r == RXA_NONE && frame; i++) {"
+fresh; mutate "$m/rx_confirm.c" "    for (int i = 0; i < RXC_LONE_REMOTES && !(r & RXA_LONE); i++) {" "    for (int i = 0; i < RXC_LONE_REMOTES && !(r & RXA_LONE) && frame; i++) {"
 expect_fail "attente jamais livree sans trame"
+fresh; mutate "$m/rx_confirm.c" "        r |= RXA_CONFIRMED;" "        return RXA_CONFIRMED;"
+expect_fail "une paire confirmee retient les attentes echues (revue Codex)"
+fresh; mutate "$m/rx_confirm.c" "        } else if (known) {" "        } else if (false) {"
+expect_fail "premiere trame de 64 bits sans rafale : la suivante abimee livree seule (revue Codex)"
 
 exit "$fail"
