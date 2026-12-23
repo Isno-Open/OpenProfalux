@@ -277,7 +277,7 @@ bool radio_is_io_listening(void) { return s_io_listen; }
 /* Lignes « entendu » d'une meme ecoute : une ceremonie tient dedans, un voisin bavard ne noie pas la trace. */
 #define IO_HEARD_LINES_MAX 24
 
-int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t kind, uint32_t freq_khz) {
+int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t kind, uint32_t freq_khz, const uint8_t *src) {
     if (!s_mtx || !buf || max <= 0) return -1;
     bool was = s_paused; s_paused = true;
     radio_take();
@@ -321,8 +321,9 @@ int radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t k
                                crc_ok ? (label ? label : "commande inconnue") : "CRC faux",
                                io_radio_rx_stats().frame_dbm, (unsigned)io_radio_last_carrier_khz(), k, crc_ok ? hex : "(illisible)");
             }
-            if (io_enroll_from_capture(buf, k, &probe) == 0) {   /* 0x30 valide */
+            if (io_prog_from_capture(buf, k, src, &probe) == 0) {   /* 0x30, ou 0x2e d'une Velux */
                 n = k;
+                if (io_cmd_is_pair_confirm(io_frame_cmd(buf, k))) break;   /* le 0x2e EST la fin : rien a attendre */
                 /* Le 0x30 arrive au debut du PROG. Le conserver, puis ne rendre la main a l'UI qu'apres
                  * le 0x2e de fin (ou 6 s best-effort), afin que le clic Appairer distinct ne puisse pas
                  * partir au milieu de la ceremonie. Les trames suivantes vont reutiliser buf. */

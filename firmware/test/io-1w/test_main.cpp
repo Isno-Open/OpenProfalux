@@ -231,6 +231,26 @@ static void test_missed_prog() {
     f[12] ^= 1; assert(!io_frame_crc_ok(f, sizeof f));
 }
 
+/* Releve du 23/12 (joe288, #87) : le RESET d'une Velux n'emet souvent que le 0x2e. */
+static void test_velux_prog() {
+    // Trames reelles de son journal : une commande STOP et le 0x2e du RESET, meme telecommande 0E C2 C3.
+    const uint8_t stop[25] = {0xF6,0x00,0x00,0x00,0x3F,0x0E,0xC2,0xC3,0x00,0x01,0x61,0xD2,0x00,0x00,0x00,0x22,0xF4,0x02,0x1E,0x50,0x85,0xF3,0xBC,0xAA,0xA5};
+    const uint8_t prog[20] = {0xF1,0x20,0x00,0x00,0x3F,0x0E,0xC2,0xC3,0x2E,0x00,0x22,0xF6,0xE1,0xE9,0x9F,0x6B,0xEC,0x78,0xC5,0x5E};
+    uint8_t src[3];
+    assert(io_frame_src(stop, sizeof stop, src) && src[0] == 0x0E && src[1] == 0xC2 && src[2] == 0xC3);
+    io_profile_t p; memset(&p, 0, sizeof p);
+    assert(io_prog_from_capture(prog, sizeof prog, src, &p) == 0);
+    assert(memcmp(p.enroll_target, IO_PAIR_BROADCAST, 3) == 0 && p.pair_status == IO_PAIR_STATUS_DEFAULT && p.man_id == IO_ENROLL_MAN_ID);
+    // Une autre telecommande, un CRC faux, une commande ordinaire : pas un PROG.
+    const uint8_t neighbour[3] = {0xA0, 0xD4, 0xAE};
+    assert(io_prog_from_capture(prog, sizeof prog, neighbour, &p) == -1);
+    assert(io_prog_from_capture(prog, sizeof prog, nullptr, &p) == 0);
+    uint8_t bad[20]; memcpy(bad, prog, sizeof bad); bad[12] ^= 1;
+    assert(io_prog_from_capture(bad, sizeof bad, src, &p) == -1);
+    assert(io_prog_from_capture(stop, sizeof stop, src, &p) == -1);
+    assert(io_prog_from_capture(prog, 19, src, &p) == -1);
+}
+
 /* Un masque que personne n'appelle ne protege rien : les journaux n'ecrivent aucune trame io par eux-memes. */
 static std::string source_of(const char *path) {
     FILE *in = fopen(path, "r"); assert(in);
@@ -253,11 +273,15 @@ static void test_logs_use_mask() {
     assert(count_of(web, "io_radio_last_carrier_khz(), shown);") == 2);
     for (const char *raw : {"ourframe[i]", "iob[i]"}) assert(count_of(radio, raw) == 0);
     assert(count_of(web, "io_enroll_defaults(&profile);") == 1);
+    // Le 0x2e n'est accepte que de la telecommande du geste 1, a l'ecoute comme a l'appairage.
+    assert(count_of(radio, "io_prog_from_capture(buf, k, src, &probe) == 0") == 1);
+    assert(count_of(web, "has_src ? src : NULL") == 1 && count_of(web, "io_prog_from_capture(frame, n, remote, &profile) == 0") == 1);
 }
 
 int main() {
     test_command_capture();
     test_missed_prog();
+    test_velux_prog();
     test_logs_use_mask();
     const uint8_t cmd_dst[3]    = {0x00, 0x01, 0xBF};    // dest des commandes (Somfy)
     const uint8_t enroll_dst[3] = {0x00, 0x00, 0x3F};    // dest d'enrolement (capte du 0x30)

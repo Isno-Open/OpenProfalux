@@ -2,7 +2,7 @@
 // Ajouter un volet io-homecontrol (enrolement 1W) : c'est la telecommande d'origine qui autorise, le boitier
 // s'ajoute comme une telecommande de plus. Trois gestes separes, comme l'ecran de l'interface d'avant :
 // 1. capter UNE commande de la telecommande (destination, gabarit, basse conso, porteuse mesuree) ;
-// 2. ecouter le PROG de la telecommande et garder son 0x30 (fabricant, statut), sans rien emettre ;
+// 2. ecouter le PROG de la telecommande captee et garder sa trame (0x30, ou 0x2e d'une Velux), sans rien emettre ;
 // 3. au clic Appairer, emettre NOTRE 0x30 vers la destination captee.
 // Les codes montee / stop / descente viennent du profil de la marque (profiles.json, bloc io.cmd), jamais du code.
 // Le profil choisi dans la pyramide est dans l'adresse (#remotes/io/<index>) : il survit a un rechargement.
@@ -82,7 +82,7 @@ async function captureProg(): Promise<void> {
   enrolFrame.value = '';
   pairMsg.value = { tone: TONE.neutral, text: t('Écoute en cours. Mets MAINTENANT la télécommande d\'origine en PROG. Rien n\'est émis à cette étape.'), running: true };
   try {
-    const d = await withRadio(() => api.ioSniff(IO_SNIFF.enrolment, carrierKhz.value));
+    const d = await withRadio(() => api.ioSniff(IO_SNIFF.enrolment, carrierKhz.value, commandFrame.value));
     enrolFrame.value = d.frame ?? '';
     progMissed.value = false;
     pairMsg.value = { tone: TONE.ok, text: t('PROG capturé. Clique maintenant sur Appairer pour présenter la nouvelle identité.') };
@@ -149,7 +149,7 @@ async function rename(): Promise<void> {
         <h3 class="section-title">{{ t('2. Mettre la télécommande en PROG') }}</h3>
         <p class="hint">{{ t('Clique « Écouter le PROG », puis mets la télécommande d\'origine en apprentissage.') }}
           {{ profile.io?.learn || t('Mets ta télécommande d\'origine en apprentissage.') }}
-          {{ t('Le boîtier lit le 0x30 de la télécommande (fabricant, statut) et attend la fin de sa cérémonie. Il n\'émet rien à cette étape.') }}
+          {{ t('Le boîtier attend la trame d\'apprentissage de ta télécommande. Il n\'émet rien à cette étape.') }}
           {{ profile.io?.appaire_note || '' }}</p>
         <div class="row"><OpButton :disabled="!commandFrame || state.radioBusy" @click="captureProg">{{ t('Écouter le PROG') }}</OpButton></div>
       </section>

@@ -68,7 +68,8 @@ bool radio_is_io_listening(void);
 typedef enum { IO_SNIFF_CMD = 0, IO_SNIFF_ENROLL = 1 } io_sniff_kind_t;
 /* freq_khz : porteuse d'ecoute par appareil (0 = canal par defaut). Geste 1 ecoute au defaut et MESURE
  * la porteuse reelle (io_radio_last_carrier_khz) ; geste 2 ecoute le 0x30 a cette porteuse apprise. */
-int  radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t kind, uint32_t freq_khz);
+/* `src` : la telecommande dont on attend le PROG (geste 2), NULL = n'importe laquelle. */
+int  radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t kind, uint32_t freq_khz, const uint8_t *src);
 int  radio_io_send(const uint8_t src[3], io_action_t action, uint32_t freq_khz);  /* emet UNE action io 1W (rejeu verbatim) ; freq_khz != 0 = porteuse PAR APPAREIL (offset carte en plus) */
 int  radio_phy_selfcheck(char *io_desc, size_t io_len, char *ook_desc, size_t ook_len);   /* autotest des couches radio io et OOK, sans emission ; 0 = conformes */
 int  radio_io_erase(void);   /* purge sous le meme mutex que les compteurs TX */

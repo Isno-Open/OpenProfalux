@@ -967,7 +967,7 @@ export const DICT = {
   '2. Mettre la télécommande en PROG': ['2. Put the remote in PROG mode'],
   'Clique « Écouter le PROG », puis mets la télécommande d\'origine en apprentissage.': ['Click “Listen for PROG”, then put the original remote in learning mode.'],
   'Mets ta télécommande d\'origine en apprentissage.': ['Put your original remote in learning mode.'],
-  'Le boîtier lit le 0x30 de la télécommande (fabricant, statut) et attend la fin de sa cérémonie. Il n\'émet rien à cette étape.': ['The box reads the 0x30 of the remote (manufacturer, status) and waits for the end of its sequence. It sends nothing at this step.'],
+  'Le boîtier attend la trame d\'apprentissage de ta télécommande. Il n\'émet rien à cette étape.': ['The box waits for the learning frame of your remote. It sends nothing at this step.'],
   'Écouter le PROG': ['Listen for PROG'],
   '3. Appairer la nouvelle identité': ['3. Pair the new identity'],
   'Quand la capture du PROG est terminée, clique sur Appairer : l\'émission part à ce clic. Le boîtier tire une identité libre et calcule une clé fraîche ; une identité enregistrée n\'est jamais réutilisée.': ['Once the PROG has been captured, click Pair: the transmission starts with this click. The box picks a free identity and computes a fresh key; a saved identity is never reused.'],
