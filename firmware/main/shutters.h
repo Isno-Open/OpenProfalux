@@ -188,7 +188,10 @@ char *shutters_export_json(void);
  * pourquoi : "format" (pas une sauvegarde de config, rien n'est touche), "copie" (la
  * config actuelle n'a pas pu etre copiee, rien n'est touche) ou "nvs" (restauree mais
  * pas enregistree). Avant de remplacer, copie la config courante : voir undo. */
-int  shutters_import_json(const char *js, const char **err);
+int  shutters_import_json(char *js, const char **err);   /* prend js (malloc) et le libere */
+/* Apres une restauration : volets io restes sans cle (a reappairer) ; adresse du broker reprise (mot de passe a saisir). */
+int  shutters_io_without_key(void);
+bool shutters_restored_mqtt(void);
 /* Revient a la config d'avant la derniere restauration ; celle-ci devient la copie. */
 int  shutters_restore_undo(const char **err);
 /* Une copie existe-t-elle ? *t recoit sa date (fiable si l'heure etait synchronisee). */

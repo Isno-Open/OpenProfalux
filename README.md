@@ -111,7 +111,7 @@ Le même boîtier sait émettre d'autres protocoles, à côté du cœur Profalux
 - **Position** estimée par le temps (calibration montée/descente, recalage aux butées).
 - **Suivi de la vraie télécommande** : ▲/▼ lance le moteur, ■ fige (modèle appui + stop).
 - **Multi-télécommandes** par volet.
-- **Sauvegarde / restauration** de la config (noms + trames de référence + calibration).
+- **Sauvegarde / restauration** de la config (noms, trames de référence, calibration, clés io, adresse MQTT). Ni le mot de passe MQTT, ni la correction de fréquence, propre à chaque module radio.
 - **Plusieurs boîtiers** sur les mêmes volets, pour la portée : compteur roulant partagé et verrou d'émission par MQTT ([docs/PLUSIEURS-BOITIERS.md](docs/PLUSIEURS-BOITIERS.md)).
 - **OTA** : upload web, pull MQTT, **vérification de la dernière version sur GitHub**, et **retour automatique** si une image ne démarre pas (2 partitions).
 - **Capture de trames** optionnelle vers MQTT (dédup par serial).

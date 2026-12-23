@@ -5,7 +5,7 @@ import { onMounted, ref } from 'vue';
 import { refresh } from '../../store';
 import api from '../../api/index';
 import { download } from '../../downloads';
-import type { UndoInfo } from '../../api/types';
+import type { RestoreReply, UndoInfo } from '../../api/types';
 import { BUTTON, DOWNLOAD, TONE, type Tone } from '../../domain';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
@@ -20,6 +20,7 @@ const restoreErrors = (): Record<string, string> => ({
   nvs: t('Config restaurée mais pas enregistrée (mémoire pleine) : elle sera perdue au redémarrage.'),
   horaires: t('Les horaires de cette sauvegarde sont illisibles : restauration annulée, rien n\'a été modifié.'),
   absente: t('Aucune config d\'avant à restaurer.'),
+  io: t('Les clés io de cette sauvegarde sont illisibles, ou la mémoire est pleine : restauration annulée, rien n\'a été modifié.'),
 });
 const CONFIRM = { none: '', restore: 'restore', undo: 'undo' } as const;
 type Confirm = (typeof CONFIRM)[keyof typeof CONFIRM];
@@ -33,17 +34,25 @@ onMounted(readUndo);
 const when = (time: number | undefined): string => (time && time > MIN_VALID_TIME ? new Date(time * 1000).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '');
 
 const save = (): Promise<void> => download(DOWNLOAD.backup, 'openprofalux-backup.json', () => JSON.stringify({ version: 1, note: 'fausses données' }, null, 2));
+/* Ce qui reste a faire a la main apres une restauration reussie. */
+function outcome(r: RestoreReply, done: string): { tone: Tone; text: string } {
+  const todo = [
+    ...(r.io_missing ? [t('{0} volet(s) io sans clé : supprime-les et appaire-les de nouveau (sauvegarde d\'une version ancienne).', r.io_missing)] : []),
+    ...(r.mqtt ? [t('Adresse MQTT reprise : ouvre Réseau, complète le mot de passe et les certificats si besoin, puis enregistre. Le boîtier redémarre.')] : []),
+  ];
+  return { tone: r.io_missing ? TONE.warning : TONE.ok, text: [done, ...todo].join(' ') };
+}
 async function restore(): Promise<void> {
   confirm.value = CONFIRM.none;
   if (!file.value) return;
   const r = await api.restore(await file.value.text()).catch(() => ({ ok: 0, err: '' }));
-  result.value = r.ok ? { tone: TONE.ok, text: t('Sauvegarde restaurée.') } : { tone: TONE.danger, text: restoreErrors()[r.err ?? ''] ?? t('Échec de la restauration.') };
+  result.value = r.ok ? outcome(r, t('Sauvegarde restaurée.')) : { tone: TONE.danger, text: restoreErrors()[r.err ?? ''] ?? t('Échec de la restauration.') };
   readUndo(); refresh();
 }
 async function undoRestore(): Promise<void> {
   confirm.value = CONFIRM.none;
   const r = await api.undoRestore().catch(() => ({ ok: 0, err: '' }));
-  result.value = r.ok ? { tone: TONE.ok, text: t('Config d\'avant restaurée. La config remplacée est gardée à sa place.') } : { tone: TONE.danger, text: restoreErrors()[r.err ?? ''] ?? t('Échec.') };
+  result.value = r.ok ? outcome(r, t('Config d\'avant restaurée. La config remplacée est gardée à sa place.')) : { tone: TONE.danger, text: restoreErrors()[r.err ?? ''] ?? t('Échec.') };
   readUndo(); refresh();
 }
 function onFileChosen(f: File | null): void { file.value = f; confirm.value = CONFIRM.none; }
@@ -51,6 +60,7 @@ function onFileChosen(f: File | null): void { file.value = f; confirm.value = CO
 
 <template>
   <OpCard :title="t('Sauvegarde')" :sub="t('Télécommandes, trames de référence et calibration. À garder hors de l\'ESP32 pour tout restaurer après un reset.')">
+    <p class="hint">{{ t('Ce fichier contient de quoi commander tes volets, clés io comprises : garde-le pour toi. Le mot de passe MQTT n\'y est pas, ni la correction de fréquence, propre à chaque module radio. Refais-le de temps en temps : un volet io peut ignorer une carte restaurée depuis un fichier trop ancien.') }}</p>
     <div class="backup">
       <div class="row"><OpButton :variant="BUTTON.primary" @click="save">{{ t('⬇ Télécharger') }}</OpButton></div>
       <h3 class="section-title">{{ t('Restaurer') }}</h3>

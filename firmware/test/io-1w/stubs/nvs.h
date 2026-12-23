@@ -4,6 +4,8 @@
 #define ESP_OK 0
 #define ESP_ERR_NVS_NOT_FOUND 1
 #define ESP_ERR_INVALID_STATE 2
+#define ESP_ERR_NVS_INVALID_LENGTH 3
+#define ESP_ERR_NO_MEM 4
 #define NVS_READONLY 0
 #define NVS_READWRITE 1
 typedef int nvs_handle_t;

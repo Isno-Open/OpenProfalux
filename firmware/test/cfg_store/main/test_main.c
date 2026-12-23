@@ -27,6 +27,7 @@
 #include "nvs_flash.h"
 #include "cfg_model.h"
 #include "cfg_store.h"
+#include "io_store.h"
 
 /* ════ Coupure de courant ════════════════════════════════════════════════ */
 static bool s_armed, s_dead;
@@ -562,6 +563,35 @@ int main(void) {
     for (int i = 0; i < 6; i++) { char k[8]; snprintf(k, sizeof(k), "v%d", i); printf(" %u", (unsigned)key_size(k, false) - 1); }
     printf(" o\n");
     snapshot(g_migrated);
+
+    /* ── T2 bis. Identites io-homecontrol d'une restauration ── */
+    printf("\n[T2 bis] Volets io : restaurer d'autres identites sur un boitier qui en a deja\n");
+    for (int n = 2; n <= 8; n += 2) {
+        use_snapshot(g_migrated); store_copy(&g_ref, &g_sat_ref);
+        static io_identity_t set[2][8];
+        memset(set, 0, sizeof set);
+        for (int s = 0; s < 2; s++) for (int i = 0; i < n; i++) {
+            io_identity_t *d = &set[s][i];
+            d->src[0] = 5; d->src[1] = (uint8_t)s; d->src[2] = (uint8_t)i; memset(d->key, 16 * s + i + 1, 16); d->rolling = 100;
+            for (int a = 0; a < IO_ACTION_COUNT; a++) { d->profile.payload_len[a] = 6; memset(d->profile.payload[a], a + 1, 6); }
+        }
+        if (!io_store_replace(set[0], n)) { printf("  %d volets io : ne tiennent pas sur ce boitier, meme la premiere fois\n", n); break; }
+        int swapped = 0, saves = 0;
+        const io_identity_t *here = set[0];
+        for (int r = 1; r <= 20; r++) {   /* aller-retour : une identite laissee derriere remplirait la partition */
+            if (io_store_replace(set[r & 1], n)) { swapped++; here = set[r & 1]; }
+            else CHECK(io_store_replace(here, n), "%d volets io : refus, et les anciennes identites ne reviennent pas", n);
+            move_one(&g_ref, r);
+            if (save_ref(NULL) == ESP_OK) saves++;
+        }
+        reboot();
+        io_identity_t seen; int found = 0;
+        for (int i = 0; i < n; i++) if (io_store_export(here[i].src, &seen) == IO_STORE_FOUND && memcmp(seen.key, here[i].key, 16) == 0) found++;
+        const bool other = io_store_export((here == set[0] ? set[1] : set[0])[0].src, &seen) != IO_STORE_ABSENT;
+        CHECK(swapped == 20 && saves == 20 && found == n && !other, "%d volets io : %d/20 restaurations, %d/20 sauvegardes, %d/%d cles, ancienne cle %s",
+              n, swapped, saves, found, n, other ? "restee" : "partie");
+        printf("  %d volets io : 20 restaurations d'affilee, config enregistree a chaque fois, aucune cle en trop\n", n);
+    }
 
     /* ── T3. Endurance ── */
     printf("\n[T3] 10 000 mouvements apres migration\n");

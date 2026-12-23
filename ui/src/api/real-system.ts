@@ -7,7 +7,7 @@ import {
 import { json, post, wait, poll, requireOk } from '#isno-ui/lib/http';
 import type {
   CaptureLast, ClickCatalog, ClickStatus, CloudGrantPoll, CloudGrantReply, CloudPairReply, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, Diag,
-  GainCalibration, Health, MqttDiscovery, MultiCaptureReply, OkReply, OtaInstallReply, OtaStatus, RadiosReply, ReceptionTest,
+  GainCalibration, Health, MqttDiscovery, MultiCaptureReply, OkReply, RestoreReply, OtaInstallReply, OtaStatus, RadiosReply, ReceptionTest,
   ReportBody, ReportReply, RfPage, Status, UndoInfo,
 } from './types';
 import { firmwareText, t } from '../i18n/index';
@@ -175,9 +175,9 @@ export default {
   },
 
   /* ── Sauvegarde ── */
-  restore: (content: string) => fetch('/api/restore', { method: 'POST', body: content }).then(r => r.json()).then(asReply).catch((): OkReply => ({})),
+  restore: (content: string) => fetch('/api/restore', { method: 'POST', body: content }).then(r => r.json()).then((d: RestoreReply) => d).catch((): RestoreReply => ({})),
   undoInfo: () => json<UndoInfo>('/api/restore/undo'),
-  undoRestore: () => fetch('/api/restore/undo', { method: 'POST' }).then(r => r.json()).then(asReply).catch((): OkReply => ({})),
+  undoRestore: () => fetch('/api/restore/undo', { method: 'POST' }).then(r => r.json()).then((d: RestoreReply) => d).catch((): RestoreReply => ({})),
 
   /* ── Support ── */
   report: (body: ReportBody) => post<ReportReply>('/api/report', body),

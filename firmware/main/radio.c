@@ -549,6 +549,15 @@ bool radio_io_forget(const uint8_t src[3]) {
     return ok;
 }
 
+bool radio_io_replace(const io_identity_t *next, int n, const io_identity_t *now, int m) {
+    if (!s_mtx) return false;
+    radio_take();
+    const bool ok = io_store_replace(next, n);
+    if (!ok && !io_store_replace(now, m)) ESP_LOGE(TAG, "identites io : ni les nouvelles ni les anciennes n'ont pu etre rangees");
+    xSemaphoreGive(s_mtx);
+    return ok;
+}
+
 bool radio_io_set_profile(const uint8_t src[3], const io_profile_t *p) {
     if (!s_mtx || !src || !p) return false;
     radio_take();

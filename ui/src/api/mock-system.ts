@@ -5,7 +5,7 @@ import { BAND, CHECK_PHASE, CLICK_CHOICE, CLICK_KIND, CLICK_ORDER, CLICK_STATE, 
 import type realSystemApi from './real-system';
 import type { Progress } from './real-system';
 import type {
-  CaptureLast, ClickCatalog, ClickStatus, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, DatasetFrame, Health, OkReply, OtaStatus, RadioDetail,
+  CaptureLast, ClickCatalog, ClickStatus, CloudStatus, Config, ConfigReply, ConfigUpdate, Dataset, DatasetFrame, Health, OkReply, RestoreReply, OtaStatus, RadioDetail,
   ReceptionTest, RfFrame, UndoInfo,
 } from './types';
 import { WRITABLE_CONFIG_FLAGS } from './types';
@@ -239,14 +239,14 @@ export default {
   },
 
   /* ── Sauvegarde ── */
-  async restore(content: string): Promise<OkReply> {
+  async restore(content: string): Promise<RestoreReply> {
     await wait(600);
     try { const j: { version?: unknown } = JSON.parse(content); if (!j.version) throw 0; } catch { return { ok: 0, err: 'format' }; }
     undo = { available: true, t: Math.floor(Date.now() / 1000) };
     return ok();
   },
   async undoInfo() { return copy(undo); },
-  async undoRestore() { await wait(500); return ok(); },
+  async undoRestore(): Promise<RestoreReply> { await wait(500); return ok(); },
 
   /* ── Support ── */
   async report() { await wait(1500); return ok(); },

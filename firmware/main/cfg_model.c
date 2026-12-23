@@ -331,10 +331,12 @@ char *cfg_read_file(const char *path, size_t cap, size_t *n) {
     FILE *f = fopen(path, "rb");
     if (!f && snprintf(tmp, sizeof(tmp), "%s.tmp", path) < (int)sizeof(tmp)) f = fopen(tmp, "rb");
     if (!f) return NULL;
-    char *buf = malloc(cap + 1);
-    size_t got = buf ? fread(buf, 1, cap + 1, f) : 0;
+    /* La taille reelle, pas le plafond : un bloc de 24 Ko d'un seul tenant manque sur un ESP32 en service. */
+    const long size = fseek(f, 0, SEEK_END) == 0 ? ftell(f) : -1;
+    char *buf = size > 0 && (size_t)size <= cap && fseek(f, 0, SEEK_SET) == 0 ? malloc((size_t)size + 1) : NULL;
+    size_t got = buf ? fread(buf, 1, (size_t)size, f) : 0;
     fclose(f);
-    if (!buf || got == 0 || got > cap) { free(buf); return NULL; }
+    if (!buf || got != (size_t)size) { free(buf); return NULL; }
     buf[got] = 0;
     if (n) *n = got;
     return buf;
