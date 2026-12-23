@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // Systeme › Carte Click : la carte branchee sur le mikroBUS. Une seule place, donc un seul choix : la reconnaissance
-// automatique, une Click publiee, l'ecran, ou rien. Le pilote d'une Click se telecharge tout seul.
+// automatique, une Click publiee, ou rien. Le pilote d'une Click se telecharge tout seul.
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useConfig } from '../../config';
 import { toast } from '../../store';
@@ -14,7 +14,6 @@ import OpButton from '#isno-ui/components/OpButton.vue';
 import OpSwitch from '#isno-ui/components/OpSwitch.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
 import { i18n, t } from '../../i18n/index';
-import RichText from '../../components/RichText.vue';
 
 const REFRESH_MS = 5000;
 const ORDER_SETTLE_MS = 400;
@@ -37,12 +36,10 @@ const stateTexts = () => ({
   [CLICK_STATE.running]: '',
 }) satisfies Record<ClickState, string>;
 
-const screenOn = computed(() => saved.value === CLICK_CHOICE.screen);
 const options = computed<SelectOption[]>(() => {
   const list: SelectOption[] = [
     { value: CLICK_CHOICE.auto, label: t('Automatique') },
     ...published.value,
-    { value: CLICK_CHOICE.screen, label: t('OLED C Click (écran)') },
     { value: CLICK_CHOICE.none, label: t('Aucune') },
   ];
   /* Le choix enregistre reste visible meme si la liste n'a pas pu etre lue. */
@@ -54,9 +51,8 @@ async function readStatus(): Promise<void> {
   const s = await api.click().catch(() => null);
   if (!s) return;
   status.value = s;
-  const now = isFlagOn(config.value.display, false) ? CLICK_CHOICE.screen : s.choice;
-  if (choice.value === saved.value) choice.value = now;   /* un choix pas encore enregistre n'est pas ecrase */
-  saved.value = now;
+  if (choice.value === saved.value) choice.value = s.choice;   /* un choix pas encore enregistre n'est pas ecrase */
+  saved.value = s.choice;
 }
 /* Ce qui se lit, et ce qui se commande (relais, lumiere, niveau). */
 const readings = computed(() => (status.value?.values ?? []).filter(v => !v.order));
@@ -79,9 +75,8 @@ async function readList(): Promise<void> {
   catch { listFailed.value = true; }
 }
 async function save(): Promise<void> {
-  const screen = choice.value === CLICK_CHOICE.screen;
   saving.value = true;
-  try { await api.saveConfig(screen ? { display: true } : { display: false, click: String(choice.value) }); toast(t('Enregistré')); }
+  try { await api.saveConfig({ click: String(choice.value) }); toast(t('Enregistré')); }
   catch { toast(t('Échec de l\'enregistrement')); }
   saving.value = false;
   load();
@@ -101,8 +96,7 @@ onUnmounted(() => clearInterval(timer));
       </OpField>
       <OpStatline v-if="listFailed" :tone="TONE.warning">{{ t('La liste des cartes n\'a pas pu être lue.') }}
         <OpButton small @click="readList">{{ t('Réessayer') }}</OpButton></OpStatline>
-      <OpStatline v-if="screenOn" :tone="TONE.ok"><RichText :text="t('<b>Écran activé</b> : Wi-Fi, adresse et dernier ordre de volet.')" /></OpStatline>
-      <template v-else-if="status">
+      <template v-if="status">
         <OpStatline v-if="status.state === CLICK_STATE.running" :tone="TONE.ok"><b>{{ status.name }}</b>
           <span v-for="v in readings" :key="v.label" class="value">{{ t('{0} : {1} {2}', labelOf(v), v.value, v.unit) }}</span></OpStatline>
         <template v-if="status.state === CLICK_STATE.running">

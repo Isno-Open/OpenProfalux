@@ -11,9 +11,6 @@ set(BOARD_JSON "${CMAKE_CURRENT_LIST_DIR}/../../boards/${BOARD}.json")
 if(DEFINED BOARD_FILE AND NOT "${BOARD_FILE}" STREQUAL "")
     set(BOARD_JSON "${BOARD_FILE}")
 endif()
-# L'ecran qu'on peut brancher sur le mikroBUS (une Click) : declare a part, parce qu'il se branche sur
-# toute carte qui a un mikroBUS. gen_board.py croise ses roles avec les broches du mikroBUS de la carte.
-set(DISPLAY_JSON "${CMAKE_CURRENT_LIST_DIR}/../../boards/mikrobus/oled-c.json")
 set(BOARD_HDR_DIR "${CMAKE_BINARY_DIR}/board")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     if(NOT EXISTS "${BOARD_JSON}")
@@ -25,14 +22,13 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     endif()
     file(MAKE_DIRECTORY "${BOARD_HDR_DIR}")
     execute_process(COMMAND python3 "${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_board.py" "${BOARD_JSON}" "${BOARD_HDR_DIR}/board_pins.h"
-                            "${DISPLAY_JSON}"
                     RESULT_VARIABLE r)
     if(NOT r EQUAL 0)
         message(FATAL_ERROR "gen_board.py a refuse ${BOARD_JSON}")
     endif()
     # Le meme chemin, ecrit pareil, que celui donne a OpenIsnoClick (../CMakeLists.txt) : ninja refuse deux ecritures.
     get_filename_component(BOARD_JSON "${BOARD_JSON}" ABSOLUTE)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BOARD_JSON}" "${DISPLAY_JSON}" "${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_board.py")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BOARD_JSON}" "${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_board.py")
     # rx_frames.h : depuis le catalogue des protocoles et la carte, le plan de l'ecoute permanente
     # (decodeurs par radio, reglage d'ecoute) et la plus courte trame de la radio 0, dont rx_dma.h
     # deduit le decoupage DMA. Engendre a cote de board_pins.h.
@@ -145,10 +141,7 @@ idf_component_register(
         "io/io_pair.cpp"
         "click.c"
         "entities.c"
-        "display.c"
-        "display_view.c"
-        "display_png.c"
-        "font5x7.c"
+        "box_state.c"
     INCLUDE_DIRS "." "io" "${BOARD_HDR_DIR}"
     EMBED_FILES
         "${WEB_GZ_DIR}/index.html.gz"
@@ -173,7 +166,6 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_rmt
         esp_driver_ledc   # LED d'etat RGB (status_led_target.c)
-        esp_lcd              # ecran du mikroBUS : esp_lcd_panel_io_spi gere CS et D/C (display.c)
         openisnoclick        # carte Click du mikroBUS (sous-module click/)
         esp_http_server
         app_update

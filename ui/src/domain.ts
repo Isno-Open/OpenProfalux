@@ -163,8 +163,8 @@ export const IO_OFFSET_KHZ = { min: -100, max: 100 } as const;
 /* Reperes de phase que l'on pose dans le journal avant un geste (/api/io/banner?label=). */
 export const IO_BANNER = { remoteProg: 'PROG telecommande', gateway: 'passerelle' } as const;
 /* La carte branchee sur le mikroBUS (/api/click, champ click de /api/config) : ce qu'on demande au boitier, ou l'id
-   d'une Click publiee. L'ecran n'est pas un choix du firmware (il a son option, display) : c'en est un de l'interface. */
-export const CLICK_CHOICE = { auto: 'auto', none: 'none', screen: 'screen' } as const;
+   d'une Click publiee. */
+export const CLICK_CHOICE = { auto: 'auto', none: 'none' } as const;
 /* Ou en est le boitier avec elle (click.c, STATE_NAME). */
 export const CLICK_STATE = { off: 'off', missing: 'missing', waiting: 'waiting', noRoom: 'no_room', fetching: 'fetching', running: 'running' } as const;
 export type ClickState = (typeof CLICK_STATE)[keyof typeof CLICK_STATE];

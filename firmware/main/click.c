@@ -6,9 +6,9 @@
 
 #include <esp_timer.h>
 
+#include "box_state.h"
 #include "cc1101.h"
 #include "cover_attrs.h"   /* cover_slug : la seule regle de slug */
-#include "display.h"
 #include "entities.h"
 #include "shutters.h"
 #include "tls_pool.h"
@@ -60,14 +60,15 @@ static bool value(const char *entity, oic_value_t *out) {
     const int64_t now = esp_timer_get_time();
     if (!read_at || now - read_at >= STATE_LIFE_US) {
         read_at = now;
-        display_state(&state.box);
+        box_state(&state.box);
         state.rssi = wifi_bridge_is_connected() ? wifi_bridge_rssi() : 0;
         read_radios(&state, now);
     }
     return entities_value(&state, entity, out);
 }
 
-void click_apply(const char *choice, bool display_on) {
+void click_apply(const char *choice) {
     static const oic_service_host_t HOST = { .get = get, .publish = publish, .announce_soon = shutters_click_changed, .box = box, .value = value, .nvs_namespace = "cfg" };
-    oic_service_apply(&HOST, choice, display_on);
+    oic_service_apply(&HOST, choice, false);
+    cc1101_rx_level_enable(false);   /* le prochain ecran qui demande un niveau le rallumera (read_radios) */
 }

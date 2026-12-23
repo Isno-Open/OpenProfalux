@@ -31,7 +31,7 @@ fresh() {   # une copie neuve de firmware/main et de tools/gen_board.py
 }
 
 bench() {   # le banc sur l'hote, compile sur la copie
-  python3 "$root/tools/gen_board.py" "$root/boards/isno-super.json" "$work/board_pins.h" "$root/boards/mikrobus/oled-c.json"
+  python3 "$root/tools/gen_board.py" "$root/boards/isno-super.json" "$work/board_pins.h"
   cc -std=gnu11 -Wall -Wextra -I "$work/main" -I "$work" \
      "$here/main/test_main.c" "$work/main/status_led.c" -o "$work/bench" && "$work/bench" >/dev/null
 }

@@ -25,11 +25,11 @@ mutate "le niveau d'une radio qui n'ecoute plus" 's/s->radios\[i\].heard && //'
 mutate "la bande de l'ordre prise pour celle de la trame" 's/band(s, f->radio)/band(s, v_radio(s))/;s/^static bool frame_value/static int v_radio(const entities_state_t *s) { return s->box.shutter.radio; }\n&/'
 mutate "une trame inventee" 's/    if (!f->has) return false;//'
 mutate "un ordre invente" 's/    if (!s->box.has_cmd) return false;//'
-mutate "une heure avant le reglage de l'horloge" 's/at >= DISPLAY_CLOCK_VALID_EPOCH && //'
+mutate "une heure avant le reglage de l'horloge" 's/at >= BOX_CLOCK_VALID_EPOCH && //'
 mutate "un evenement qui ne change rien" 's/(float)uptime_s + 1/(float)(uptime_s > 0)/'
 mutate "une entite oubliee" '/strcmp(name, "host")/d'
 # L'appel, pas seulement la regle.
-for call in 'entities_value(&state, entity, out)' '.value = value,' 'display_state(&state.box);' 'read_radios(&state, now);'; do
+for call in 'entities_value(&state, entity, out)' '.value = value,' 'box_state(&state.box);' 'read_radios(&state, now);'; do
   grep -Fq -- "$call" $main/click.c || { echo "ECHEC : click.c n'appelle plus $call"; exit 1; }
 done
 echo "entites : $count mutations"

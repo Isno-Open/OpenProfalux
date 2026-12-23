@@ -1,4 +1,4 @@
-/* Voir entities.h. Les enums de display_view.h ont l'ordre des `values` d'entities.yaml : le banc le verifie. */
+/* Voir entities.h. Les enums de box_state.h ont l'ordre des `values` d'entities.yaml : le banc le verifie. */
 #include "entities.h"
 
 #include <stdio.h>
@@ -15,7 +15,7 @@ static bool text(oic_value_t *out, const char *t) {
 /* Un instant : l'heure si l'horloge est reglee, et un nombre qui change avec lui, jamais 0. */
 static bool moment(oic_value_t *out, time_t at, uint32_t uptime_s) {
     struct tm t;
-    if (at >= DISPLAY_CLOCK_VALID_EPOCH && localtime_r(&at, &t)) strftime(out->text, sizeof out->text, "%H:%M", &t);
+    if (at >= BOX_CLOCK_VALID_EPOCH && localtime_r(&at, &t)) strftime(out->text, sizeof out->text, "%H:%M", &t);
     return number(out, (float)uptime_s + 1);
 }
 static const char *band(const entities_state_t *s, int radio) {
@@ -34,7 +34,7 @@ static bool radio_value(const entities_state_t *s, const char *name, oic_value_t
     return false;
 }
 static bool frame_value(const entities_state_t *s, const char *name, oic_value_t *out) {
-    const display_frame_t *f = &s->box.frame;
+    const box_frame_t *f = &s->box.frame;
     if (!f->has) return false;
     if (strcmp(name, "time") == 0) return moment(out, s->box.frame_time, s->box.frame_uptime_s);
     if (strcmp(name, "band") == 0) return text(out, band(s, f->radio));
@@ -46,7 +46,7 @@ static bool frame_value(const entities_state_t *s, const char *name, oic_value_t
     return false;
 }
 static bool order_value(const entities_state_t *s, const char *name, oic_value_t *out) {
-    const display_shutter_t *v = &s->box.shutter;
+    const box_shutter_t *v = &s->box.shutter;
     if (!s->box.has_cmd) return false;
     if (strcmp(name, "time") == 0) return moment(out, s->box.cmd_time, s->box.cmd_uptime_s);
     if (strcmp(name, "shutter") == 0) return text(out, s->box.cmd_name);

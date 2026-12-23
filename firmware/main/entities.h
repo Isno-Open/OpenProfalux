@@ -1,13 +1,13 @@
 #pragma once
 /* La valeur des entites de ce firmware (entities.yaml), pour tout ce qui les demande par leur nom : une Click a ecran
  * aujourd'hui. Rien ici ne sait qui les montre, ni comment. Pur, eprouve sur le poste (firmware/test/entities). */
-#include "display_view.h"   /* display_state_t : le dernier ordre, la derniere trame, le reseau */
+#include "box_state.h"   /* box_state_t : le dernier ordre, la derniere trame, le reseau */
 #include "oic_plugin.h"
 
 #define ENTITIES_RADIOS_MAX 3
 
 typedef struct {
-    display_state_t box;                  /* dernier ordre, derniere trame, reseau, position du volet de l'ordre */
+    box_state_t box;                  /* dernier ordre, derniere trame, reseau, position du volet de l'ordre */
     int rssi;                             /* Wi-Fi, dBm ; 0 = pas relie */
     struct {
         const char *band;                 /* "868", "433" */

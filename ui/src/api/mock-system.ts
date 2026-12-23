@@ -17,7 +17,7 @@ const config: Config = {
   wifi_ssid: 'MaBox', device: '', mdns_default: 'openprofalux', mdns_host: 'openprofalux',
   mqtt_uri: 'mqtt://192.168.1.10', mqtt_user: 'ha', mqtt_pass_len: 12, mqtt_ca_len: 0, mqtt_cert_len: 0, mqtt_key_len: 0,
   mqtt_obey: FLAG.on, log_frames: FLAG.on, debug: FLAG.off, ui_auth: FLAG.on, update_auto: FLAG.on,
-  display: FLAG.off, display_available: FLAG.on,
+  display_available: FLAG.on,
 };
 const radios: RadioDetail[] = [
   { idx: 0, band: BAND.mhz868, band_low_khz: 863000, band_high_khz: 870000, partnum: 0, version: 20, present: true, primary: true,
@@ -82,7 +82,7 @@ export default {
   /* Une Click Ambient 6 est branchee : la lumiere varie un peu. */
   async click(): Promise<ClickStatus> {
     await wait(150);
-    if (config.display || clickChoice === CLICK_CHOICE.none) return { choice: clickChoice, state: CLICK_STATE.off, values: [] };
+    if (clickChoice === CLICK_CHOICE.none) return { choice: clickChoice, state: CLICK_STATE.off, values: [] };
     if (clickChoice === RELAY.id) return { choice: clickChoice, state: CLICK_STATE.running, ...RELAY, values: [
       { label: 'Relais 1', label_en: 'Relay 1', value: relay.get(RELAY_ORDER.relay) ?? '', unit: '', order: RELAY_ORDER.relay, kind: CLICK_KIND.switch }, { label: 'Lampe', label_en: 'Lamp', value: relay.get(RELAY_ORDER.lamp) ?? '', unit: '', order: RELAY_ORDER.lamp, kind: CLICK_KIND.light }] };
     return { choice: clickChoice, state: CLICK_STATE.running, ...AMBIENT, values: [{ label: 'Luminosité', label_en: 'Illuminance', value: String(410 + Math.round(Math.random() * 20)), unit: 'lx' }] };

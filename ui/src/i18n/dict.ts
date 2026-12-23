@@ -834,7 +834,6 @@ export const DICT = {
   'Pas assez de place dans la mémoire du boîtier pour un pilote.': ['Not enough room in the box memory for a driver.'],
   'Téléchargement du pilote…': ['Downloading the driver…'],
   'Automatique': ['Automatic'],
-  'OLED C Click (écran)': ['OLED C Click (screen)'],
   'Aucune': ['None'],
   'Ordre refusé': ['Order refused'],
   'Carte sur le mikroBUS': ['Board on the mikroBUS'],
@@ -843,7 +842,6 @@ export const DICT = {
   'Carte': ['Board'],
   'Automatique : le boîtier reconnaît un capteur et télécharge son pilote. Un écran, un relais ou une lumière se choisit ici.': ['Automatic: the box recognises a sensor and downloads its driver. A screen, a relay or a light is chosen here.'],
   'La liste des cartes n\'a pas pu être lue.': ['The list of boards could not be read.'],
-  '<b>Écran activé</b> : Wi-Fi, adresse et dernier ordre de volet.': ['<b>Screen on</b>: Wi-Fi, address and last shutter order.'],
   /* views/system/DeviceSection.vue */
   'Écoute RF permanente': ['Permanent RF listening'],
   'Active les trames en direct, le suivi de position par la vraie télécommande et le dataset MQTT. Coupée : radio libre, moins de bruit.': ['Enables the live frames, position tracking with the real remote and the MQTT dataset. Off: free radio, less noise.'],

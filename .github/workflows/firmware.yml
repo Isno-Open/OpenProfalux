@@ -323,7 +323,7 @@ jobs:
       - name: status_led (gcc + AddressSanitizer + UndefinedBehaviorSanitizer)
         working-directory: firmware/test/status-led
         run: |
-          python3 ../../../tools/gen_board.py ../../../boards/isno-super.json board_pins.h ../../../boards/mikrobus/oled-c.json
+          python3 ../../../tools/gen_board.py ../../../boards/isno-super.json board_pins.h
           cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -g \
              -I ../../main -I . main/test_main.c ../../main/status_led.c \
              -o status_led_host_test
@@ -1096,11 +1096,7 @@ jobs:
         working-directory: firmware/test/io-1w
         run: make test
 
-  # L'ecran du mikroBUS (OLED C Click) : ce qui s'affiche selon l'etat du boitier, quand il s'attenue et
-  # s'eteint, et les pixels (display_view.c, pur, gcc suffit) ; les declarations croisees de la carte et de
-  # l'ecran (tools/gen_board.py) ; et le cablage, qui prouve que le firmware s'en SERT. Chaque controle a ses
-  # temoins de mutation : retirer l'appel qui met l'ecran a jour doit le faire echouer. Voir
-  # firmware/test/display.
+  # Les valeurs qu'une Click a ecran demande par leur nom (entities.yaml) : voir firmware/test/entities.
   banc-entites:
     name: Banc des valeurs d'entites
     runs-on: ubuntu-latest
@@ -1114,157 +1110,17 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || pip install --break-system-packages PyYAML
           firmware/test/entities/run.sh
 
-  banc-display:
-    name: Banc de l'ecran du mikroBUS
+  # Ce que le boitier retient de son activite, pour une Click a ecran : voir firmware/test/box-state.
+  banc-activite:
+    name: Banc de la memoire d'activite
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
-
-      - name: vue de l'ecran (gcc + AddressSanitizer + UndefinedBehaviorSanitizer), et ses temoins de mutation
-        working-directory: firmware/test/display
-        run: |
-          # Les radios de la Super viennent de sa declaration, pas d'une copie dans le banc
-          python3 gen_board_radios.py ../../../boards/isno-super.json board_radios.h
-          build() { cc -std=gnu11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-                       -I "$1" -I . main/test_main.c "$1/display_view.c" "$1/display_png.c" "$1/font5x7.c" -o "$2"; }
-          build ../../main display_host_test
-          ./display_host_test
-          mutate() {   # mutate <expression sed sur display_view.c> <ce que le banc aurait du voir>
-            m=$(mktemp -d); cp -r ../../main/. "$m"
-            f="${3:-display_view.c}"   # fichier mute : la vue, ou l'encodeur PNG
-            sed -i "$1" "$m/$f"
-            if cmp -s "../../main/$f" "$m/$f"; then echo "mutation non appliquee ($2) : motif a mettre a jour"; exit 1; fi
-            build "$m" display_mut
-            if ./display_mut > /dev/null; then echo "le banc n'a pas vu : $2"; exit 1; fi
-          }
-          mutate 's/    if (idle < DISPLAY_OFF_AFTER_MS) return DISPLAY_POWER_DIM;/    return DISPLAY_POWER_DIM;/' "un ecran qui ne s'eteint jamais"
-          mutate 's/    uint32_t idle = now_ms - last_activity_ms;.*$/    uint32_t idle = now_ms > last_activity_ms ? now_ms - last_activity_ms : DISPLAY_OFF_AFTER_MS;/' "le tour de l'horloge de 32 bits"
-          mutate 's/    if (s->net == DISPLAY_NET_CONNECTED \&\& s->host\[0\]) {/    if (s->host[0]) {/' "un nom .local montre hors du reseau de la maison"
-          mutate "s/    if (at < len \&\& row > 0) v->text\[row - 1\]\[v->cols - 1\] = '~';/    (void)0;/" "un texte coupe sans le dire"
-          mutate 's/(i + 1) \* DISPLAY_CELL_W <= width/i * DISPLAY_CELL_W < width/' "une cellule dessinee a moitie au bord"
-          mutate 's/    if (s->cmd_time >= DISPLAY_CLOCK_VALID_EPOCH \&\& now >= DISPLAY_CLOCK_VALID_EPOCH) {/    if (1) {/' "une heure montree avant la mise a l'heure"
-          # Choix de l'ecran
-          mutate 's/    if (p->has_cmd \&\& (p->moving || p->now_ms - p->shutter_ms < DISPLAY_SHUTTER_HOLD_MS))/    if (p->has_cmd \&\& p->moving)/' "un ordre qui ne montre pas son volet"
-          mutate 's/    if (p->has_cmd \&\& (p->moving || /    if (p->has_cmd \&\& (/' "un volet encore en mouvement qui rend la main"
-          mutate 's/    if (p->net != DISPLAY_NET_CONNECTED || p->now_ms - p->net_change_ms < DISPLAY_NET_HOLD_MS)/    if (p->net != DISPLAY_NET_CONNECTED)/' "l'adresse jamais montree apres un changement de reseau"
-          # Courbes
-          mutate 's/    bool fresh = seq != 0 \&\& seq != t->last_seq;/    bool fresh = seq != 0;/' "un niveau repete au lieu d'un trou quand l'ecoute ne publie plus"
-          mutate 's/radios\[order\[j - 1\]\].low_khz > radios\[i\].low_khz/0/' "des courbes dans l'ordre de declaration, pas des frequences"
-          mutate 's/    return bottom - ((dbm - DISPLAY_RSSI_FLOOR_DBM)/    return top + ((dbm - DISPLAY_RSSI_FLOOR_DBM)/' "une echelle de niveau a l'envers"
-          mutate 's/    return t->dbm\[(t->head + x - skip) % ts->len\];/    return t->dbm[(t->head + ts->len - 1 - (x - skip)) % ts->len];/' "le plus recent a gauche"
-          mutate 's/            if (display_trace_has_samples(ts, r)) {/            if (1) {/' "une radio pas a l'ecoute montree comme silencieuse"
-          mutate 's/    int rank = display_traces_rank(ts, f->radio);/    int rank = 0;/' "la derniere trame attribuee a la mauvaise radio"
-          mutate 's/    case DISPLAY_SCREEN_RADIO:   draw_radio(sc, y0, buf); break;/    case DISPLAY_SCREEN_RADIO:   break;/' "des courbes jamais dessinees"
-          # Volet
-          mutate 's/        int cover = (pct \* inner + 50) \/ 100;/        int cover = inner \/ 2;/' "des lames qui ne suivent pas la position"
-          mutate 's/DISPLAY_MOVE_OPENING ? i : ARROW_H - 1 - i;/DISPLAY_MOVE_OPENING ? ARROW_H - 1 - i : i;/' "une fleche dans le mauvais sens"
-          mutate 's/    if (sc->shutter.move == DISPLAY_MOVE_STILL) return;/    (void)0;/' "une fleche sur un volet a l'arret"
-          mutate 's/"%d%% OUVERT", 100 - pct);/"%d%% OUVERT", pct);/' "le pourcentage de fermeture montre comme ouverture"
-          # Copie d'ecran (display_png.c) : agrandissement, ordre des octets, format
-          mutate 's/            for (int s = 0; s < scale; s++) put(\&o, px, 3, 1, 1);/            put(\&o, px, 3, 1, 1);/' "une copie d'ecran qui n'agrandit pas les points" display_png.c
-          mutate 's|src + (size_t)(y / (uint32_t)scale)|src + (size_t)(y % (uint32_t)h)|' "une copie d'ecran dont les rangees ne suivent pas l'agrandissement" display_png.c
-          mutate 's/(uint16_t)(row\[2 \* x\] << 8 | row\[2 \* x + 1\])/(uint16_t)(row[2 * x + 1] << 8 | row[2 * x])/' "une copie d'ecran aux octets RGB565 inverses" display_png.c
-          mutate 's/(uint8_t)(g6 << 2 | g6 >> 4)/(uint8_t)(g6 << 2)/' "un vert qui n'atteint jamais 255" display_png.c
-          mutate 's/    0xEDB88320, 0xF00F9344,/    0xEDB88321, 0xF00F9344,/' "un CRC de bloc PNG faux" display_png.c
-          mutate 's/o->b = (o->b + o->a) % ADLER_MOD; }/o->b = (o->b + o->a + 1) % ADLER_MOD; }/' "un Adler-32 faux" display_png.c
-          mutate 's/(uint8_t)~len, (uint8_t)(~len >> 8) };/(uint8_t)len, (uint8_t)(len >> 8) };/' "un bloc stored sans son complement" display_png.c
-          mutate 's/    return PNG_SIG_LEN + (CHUNK_OVERHEAD + IHDR_LEN) + (CHUNK_OVERHEAD + idat_len(w, h, scale)) + CHUNK_OVERHEAD;/    return PNG_SIG_LEN + idat_len(w, h, scale);/' "une taille annoncee fausse" display_png.c
-          mutate 's/    bool out = o == DISPLAY_ORIGIN_TX;/    bool out = o != DISPLAY_ORIGIN_TX;/' "une fleche d'origine dans le mauvais sens"
-          mutate 's/^    draw_origin(sc, y0, buf);$/    (void)0;/' "une fleche d'origine jamais dessinee"
-          mutate 's/s->shutter.origin != DISPLAY_ORIGIN_NONE ? " " : ""/""/' "pas de place reservee pour la fleche d'origine"
-          mutate 's/        el = room > ellipsis ? ellipsis : 0;.*$/        el = 0;/' "un nom coupe net, sans marque"
-          mutate 's/        while (el \&\& ll > 0 \&\& left\[ll - 1\] == . .) ll--;.*$/        (void)0;/' "une espace laissee avant la marque"
-          mutate 's/^    put_two(v, row, buf, c, "", c);$/    put_line(v, row, buf, c);/' "un nom de volet tranche en bas de la radio, sans la coupe testee"
-          mutate 's/    if (f->name\[0\]) display_ascii(f->name, what, sizeof what);/    if (0) display_ascii(f->name, what, sizeof what);/' "le protocole au lieu du nom du volet associe"
-          mutate 's/    put_two(v, 0, name, DISPLAY_COLOR_VALUE, /    put_line(v, 0, name, DISPLAY_COLOR_VALUE); put_two(v, 1, "", DISPLAY_COLOR_VALUE, /' "le nom du volet qui ne passe plus par la coupe testee"
-          mutate 's/? DISPLAY_COLOR_SLAT_GAP : DISPLAY_COLOR_SLAT));/? DISPLAY_COLOR_SLAT : DISPLAY_COLOR_SLAT));/' "des lames collees, sans lisere"
-          mutate 's/^    \[DISPLAY_COLOR_GLASS\]    = 0x0010,.*$/    [DISPLAY_COLOR_GLASS]    = 0x19CD,/' "le ciel bleu nuit que la photo confondait"
-          mutate 's/^    \[DISPLAY_COLOR_SLAT\]     = 0xFFFF,.*$/    [DISPLAY_COLOR_SLAT]     = 0xC618,/' "des lames gris clair que la photo confondait"
-
-      - name: declarations croisees de la carte et de l'ecran (gen_board.py), et ses temoins de mutation
-        working-directory: firmware/test/display
-        run: |
-          python3 check_gen.py
-          mutate() {   # mutate <expression sed sur gen_board.py> <ce que le controle aurait du voir>
-            m=$(mktemp -d); cp ../../../tools/gen_board.py "$m/"
-            sed -i "$1" "$m/gen_board.py"
-            if cmp -s ../../../tools/gen_board.py "$m/gen_board.py"; then echo "mutation non appliquee ($2) : motif a mettre a jour"; exit 1; fi
-            if python3 check_gen.py "$m/gen_board.py"; then echo "le controle n'a pas vu : $2"; exit 1; fi
-          }
-          mutate 's/^        if mb\[p\] in used:$/        if False:/' "un mikroBUS qui reprend un GPIO des radios"
-          mutate 's/^    host = MIKROBUS_SPI_HOST_BY_MCU.get(d.get("mcu"))$/    host = "SPI3_HOST"/' "une puce sans second bus SPI"
-          mutate 's/^    taken = \[roles\[r\] for r in DISPLAY_ROLES\] + \["sck", "mosi"\]$/    taken = []/' "deux roles sur la meme broche"
-          mutate 's/"#define DISPLAY_PIN_%-7s MIKROBUS_PIN_%s   \/\* %s \*\/" % (r.upper(), roles\[r\].upper(), roles\[r\])/"#define DISPLAY_PIN_%-7s MIKROBUS_PIN_%s   \/* %s *\/" % (r.upper(), r.upper(), roles[r])/' "un role pris sur la broche de son nom, pas sur celle que l'ecran declare"
-
-      # Le banc prouve la vue, ce controle prouve qu'elle est APPELEE (ordre de volet, demarrage, reglage, tache).
-      - name: cablage de l'ecran, et ses temoins de mutation
-        working-directory: firmware/test/display
-        run: |
-          python3 check_wiring.py
-          mutate() {   # mutate <fichier> <expression sed> <ce que le controle aurait du voir>
-            m=$(mktemp -d); cp -r ../../main/. "$m"
-            sed -i "$2" "$m/$1"
-            if cmp -s "../../main/$1" "$m/$1"; then echo "mutation non appliquee ($3) : motif a mettre a jour"; exit 1; fi
-            if python3 check_wiring.py "$m"; then echo "le controle n'a pas vu : $3"; exit 1; fi
-          }
-          mutate shutters.c 's/^    if (rc == 0) display_note_command(id, cmd, value);.*$/    (void)0;/' "l'ordre envoye jamais montre a l'ecran"
-          mutate shutters.c 's/^    if (rc == 0) display_note_command(id, cmd, value);/    display_note_command(id, cmd, value);/' "un ordre refuse montre comme envoye"
-          mutate main.c 's/^    if (s_display) display_set_enabled(true);$/    (void)0;/' "l'ecran jamais allume au demarrage"
-          mutate main.c 's/^    if (s_display) display_set_enabled(true);$/    display_set_enabled(true);/' "l'ecran allume sans le reglage"
-          mutate main.c 's/^static bool s_display    = false;/static bool s_display    = true; /' "l'option activee par defaut"
-          mutate web_ui.c 's/^            display_set_enabled(on);.*$/            (void)0;/' "le reglage enregistre sans etre applique"
-          mutate display.c 's/^            \&\& display_scene_build(\&st, .*$/            \&\& false/' "une tache qui ne passe plus par la scene testee"
-          mutate display.c 's/^            for (int b = 0; b < DISPLAY_BANDS \&\& ok; b++) ok = draw_band(\&s_scene, b);$/            (void)0;/' "une scene jamais dessinee"
-          mutate display.c 's/^    display_render_band(sc, band, s_band);$/    memset(s_band, 0, 1);/' "des bandes qui ne sont pas les pixels testes"
-          mutate display.c 's/^        display_screen_t screen = display_pick_screen(\&pick);$/        display_screen_t screen = DISPLAY_SCREEN_RADIO;/' "un choix d'ecran qui n'est pas la logique testee"
-          mutate display.c 's/^        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }$/        (void)0;/' "des courbes jamais echantillonnees"
-          mutate display.c '/^        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }$/d; s/^        display_screen_t screen = display_pick_screen(\&pick);$/\&\n        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }/' "des courbes echantillonnees hors du verrou du rendu (copie d'ecran incoherente)"
-          mutate display.c 's/^        uint32_t seq = cc1101_rx_level(s_traces.t\[r\].radio, \&dbm);$/        uint32_t seq = r + 1; dbm = cc1101_get_rssi();/' "un ecran qui lit la puce radio lui-meme"
-          mutate display.c 's/^            if (shutters_motion(st.cmd_name, \&pct, \&dir) == 0) {$/            if (0) {/' "un volet dont la position n'est jamais relue"
-          mutate display.c 's/^    cc1101_rx_level_enable(on);.*$/    (void)0;/' "un niveau jamais releve, ou releve ecran coupe"
-          mutate display.c 's/^    s_activity_ms = now_ms();   \/\* une trame recue.*$/    (void)0;/' "une trame recue qui ne rallume pas l'ecran"
-          mutate display.c 's/note_shutter(id, a, value, radio_last_tx_radio(), DISPLAY_ORIGIN_TX);/note_shutter(id, a, value, 0, DISPLAY_ORIGIN_TX);/' "la bande d'un ordre devinee au lieu d'etre celle de l'emission"
-          mutate display.c 's/^    note_shutter(id, action, 0, radio_last_rx_radio(), DISPLAY_ORIGIN_RX);.*$/    (void)0;/' "un volet bouge par sa telecommande qui ne prend pas l'ecran"
-          mutate display.c 's/note_shutter(id, a, value, radio_last_tx_radio(), DISPLAY_ORIGIN_TX);/note_shutter(id, a, value, radio_last_tx_radio(), DISPLAY_ORIGIN_RX);/' "un ordre de la carte montre comme une reception"
-          mutate display.c 's/note_shutter(id, action, 0, radio_last_rx_radio(), DISPLAY_ORIGIN_RX);/note_shutter(id, action, 0, radio_last_rx_radio(), DISPLAY_ORIGIN_TX);/' "une telecommande captee montree comme une emission"
-          mutate display.c 's/^    s_cmd.shutter.origin = origin;$/    (void)0;/' "l'origine du mouvement jamais retenue"
-          mutate display.c 's/^    s_shutter_ms = s_activity_ms = now_ms();$/    s_activity_ms = now_ms();/' "un ordre ou un appui qui ne relance pas le maintien de l'ecran du volet"
-          mutate shutters.c 's/^    if (moved.id\[0\]) display_note_remote(moved.id, moved.action);$/    (void)0;/' "l'appui d'une telecommande associee jamais montre a l'ecran"
-          mutate shutters.c '/^    if (moved.id\[0\]) display_note_remote/d; s/^    track_shutter_position(shex, button, 0, 0, 0, \&moved);.*$/&\n    if (moved.id[0]) display_note_remote(moved.id, moved.action);/' "le volet bouge montre sous le LOCK des volets"
-          mutate shutters.c 's/ note_moved(moved, v, DISPLAY_ACTION_OPEN); }/ }/' "une montee par la telecommande qui ne retient pas le volet"
-          mutate shutters.c 's/ note_moved(moved, v, DISPLAY_ACTION_CLOSE); }/ }/' "une descente par la telecommande qui ne retient pas le volet"
-          mutate shutters.c 's/^        strlcpy(f->name, v->id, sizeof f->name);$/        (void)0;/' "la trame d'une telecommande associee sans le nom de son volet"
-          mutate shutters.c 's/^    if (moved->id\[0\]) return;.*$/    (void)0;/' "une telecommande generale qui montre le dernier volet, pas le premier"
-          mutate shutters.c 's/^    display_note_frame(\&df);.*$/    (void)0;/' "une trame recue jamais montree a l'ecran"
-          mutate shutters.c '/^    display_note_frame(\&df);/d; s/^    frame_for_display(shex, button, rssi, DISPLAY_PROTO_KEELOQ, \&df);$/&\n    display_note_frame(\&df);/' "une trame notee pour l'ecran sous le LOCK des volets"
-          mutate cc1101.c 's/^            if (!got) { level_track(\&peak); continue; }.*$/            if (!got) continue;/' "un niveau jamais releve pendant l'ecoute"
-          mutate cc1101.c '0,/^        if (!got) { level_track(\&peak); continue; }.*$/s//        level_track(\&peak); if (!got) continue;/' "le niveau lu avant de traiter l'evenement et de rearmer (relecture de la PR #201)"
-          mutate cc1101.c 's/^    level_track(\&peak); level_publish(peak);.*$/    (void)0;/' "un niveau releve mais jamais publie"
-          mutate cc1101.c 's/^    if (s_live) { level_track(\&peak); level_publish(peak); }.*$/    (void)0;/' "l'ecoute continue de la Super qui ne publie plus le niveau"
-          mutate cc1101.c '/^    level_track(\&peak); level_publish(peak);/d; s|^    gpio_set_direction(CC1101_PIN_GDO0, GPIO_MODE_INPUT_OUTPUT);   /\* restaure pour le TX bit-bang \*/$|\&\n    level_track(\&peak); level_publish(peak);|' "un niveau publie apres la sortie de RX"
-          mutate cc1101.c 's/^        level_track_all(peaks);.*$/        (void)0;/' "l'ecoute de toutes les radios qui ne releve plus le niveau"
-          mutate cc1101.c '/^        level_track_all(peaks);/d; s/^        xSemaphoreTake(s_rx_sig, pdMS_TO_TICKS(100));$/\&\n        level_track_all(peaks);/' "l'ecoute de toutes les radios qui lit le niveau avant de vider et de rearmer"
-          mutate cc1101.c 's/^    if (s_live) for (int k = 0; k < CC1101_COUNT; k++) level_publish_radio(k, peaks\[k\]);$/    (void)0;/' "l'ecoute de toutes les radios qui ne publie plus le niveau"
-          mutate cc1101.c 's/^    if (!s_level_on) return;$/    (void)0;/' "le RSSI lu meme sans ecran"
-          mutate radio.c 's/^            s_rx_radio = radio;$/            (void)0;/' "la radio d'une trame recue jamais retenue"
-          mutate shutters.c 's/^    display_note_frame(\&df);   \/\* hors du LOCK, comme shutters_on_rx \*\/$/    (void)0;/' "une trame 433 jamais montree a l'ecran"
-          mutate shutters.c 's/frame_for_display(shex, button, rssi, PROTO_OF\[decoder\], \&df);/frame_for_display(shex, button, rssi, DISPLAY_PROTO_KEELOQ, \&df);/' "une trame 433 montree comme une KeeLoq"
-          mutate shutters.c 's/^    if (moved.id\[0\]) display_note_remote(moved.id, moved.action);   \/\* le volet que la telecommande 433 bouge \*\/$/    (void)0;/' "un volet bouge par une telecommande 433 qui ne prend pas l'ecran"
-          mutate radio.c 's/^    s_tx_radio = idx;$/    (void)0;/' "la radio d'une emission 433 jamais retenue"
-          mutate display.c 's/        .dc_gpio_num = DISPLAY_PIN_DC,/        .dc_gpio_num = 38,/' "la broche D\/C ecrite en dur"
-          mutate display.c 's/^        for (int b = 0; b < DISPLAY_BANDS; b++) display_render_band(\&s_scene, b, fb .*$/        memset(fb, 0, fb_len);/' "une copie d'ecran qui ne redessine pas la scene affichee"
-          mutate display.c '0,/^    xSemaphoreTake(s_render_lock, portMAX_DELAY);$/s//    (void)0;/' "une copie d'ecran prise sans le verrou du rendu"
-          mutate display.c 's/^    heap_caps_free(fb);$/    (void)0;/' "un tampon de copie d'ecran jamais libere"
-          mutate shutters.c 's/^    resume_listen_after_cmd();.*$/    (void)0;/' "l'ecoute coupee pendant toute la course d'un ordre (trou dans les courbes)"
-          mutate shutters.c 's/w->own_move \&\& w->dir \&\& w->target > 0 \&\& w->target < 100/w->own_move \&\& w->dir/' "l'ecoute coupee aussi pour une pleine course"
-          mutate shutters.c 's/^    if (!timed_stop_pending()) radio_pause_rx(false);$/    (void)0;/' "une reprise de l'ecoute qui ne rend rien"
-          mutate shutters.c 's/? -1 : (int)(v->position + 0.5f);/? -1 : v->target;/' "une vue du volet qui part de la cible au lieu de la position suivie"
-          mutate display.c 's/^            s_shown = ok;$/            s_shown = true;/' "une copie d'ecran d'une scene envoyee a moitie"
-          mutate web_ui.c 's|^    reg(s, "/api/display.png", HTTP_GET, h_display_png);|    reg_open(s, "/api/display.png", HTTP_GET, h_display_png);|' "une copie d'ecran sans mot de passe"
-          mutate web_ui.c 's/^    case DISPLAY_CAPTURE_OFF: .*$/    case DISPLAY_CAPTURE_OFF: break;/' "pas de 404 sans ecran"
-          mutate display.c 's/ s_io = NULL; hw_release(true); return false; }/ s_io = NULL; return false; }/' "un echec de la liaison qui garde le bus et la memoire"
-          mutate display.c 's/^    if (bus) spi_bus_free(MIKROBUS_SPI_HOST);$/    (void)bus;/' "un bus SPI jamais rendu"
+      - name: chaque evenement est retenu, et ses temoins de mutation
+        run: firmware/test/box-state/run.sh
+      - name: mikroBUS tire de la declaration de chaque carte
+        run: firmware/test/mikrobus/run.sh
 
 env:
   # Version epinglee : une montee d'IDF se decide, elle ne se subit pas au

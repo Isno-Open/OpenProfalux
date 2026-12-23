@@ -16,10 +16,10 @@ static const char *const NOT_YET[] = {
 };
 static entities_state_t s = {
     .box = {
-        .net = DISPLAY_NET_CONNECTED, .ip = "192.168.1.42", .host = "openprofalux",
-        .has_cmd = true, .cmd_name = "Salon", .action = DISPLAY_ACTION_CLOSE, .cmd_time = 1798000000, .cmd_uptime_s = 100,
-        .shutter = { .radio = 0, .closed_pct = 30, .move = DISPLAY_MOVE_CLOSING, .origin = DISPLAY_ORIGIN_TX },
-        .frame = { .has = true, .radio = 1, .proto = DISPLAY_PROTO_SOMFY_RTS, .name = "Cuisine", .action = DISPLAY_ACTION_OPEN, .button = 4, .rssi_dbm = -61 },
+        .net = BOX_NET_CONNECTED, .ip = "192.168.1.42", .host = "openprofalux",
+        .has_cmd = true, .cmd_name = "Salon", .action = BOX_ACTION_CLOSE, .cmd_time = 1798000000, .cmd_uptime_s = 100,
+        .shutter = { .radio = 0, .closed_pct = 30, .move = BOX_MOVE_CLOSING, .origin = BOX_ORIGIN_TX },
+        .frame = { .has = true, .radio = 1, .proto = BOX_PROTO_SOMFY_RTS, .name = "Cuisine", .action = BOX_ACTION_OPEN, .button = 4, .rssi_dbm = -61 },
         .frame_time = 1798000060, .frame_uptime_s = 160,
     },
     .rssi = -55,
@@ -59,16 +59,22 @@ int main(void) {
     CHECK(says("order.time", "04:26") && says("rx.last.time", "04:27"), "l'heure se dit");
     CHECK(number("order.time") == 101 && number("rx.last.time") == 161, "et change a chaque evenement");
 
+    /* L'ordre tel qu'il circule, et le sens du volet. */
+    CHECK(box_action_from_cmd(SH_CMD_UP) == BOX_ACTION_OPEN && box_action_from_cmd(SH_CMD_DOWN) == BOX_ACTION_CLOSE
+          && box_action_from_cmd(SH_CMD_STOP) == BOX_ACTION_STOP && box_action_from_cmd(SH_CMD_POS) == BOX_ACTION_POSITION, "chaque ordre a son action");
+    CHECK(box_action_from_cmd("prog") == BOX_ACTION_NONE && box_action_from_cmd(NULL) == BOX_ACTION_NONE, "une programmation n'est pas un ordre de mouvement");
+    CHECK(box_move_from_dir(+1) == BOX_MOVE_OPENING && box_move_from_dir(-1) == BOX_MOVE_CLOSING && box_move_from_dir(0) == BOX_MOVE_STILL, "le sens du volet");
+
     /* Les rangs suivent les listes d'entities.yaml. */
     static const char *const ACTIONS[] = { "none", "open", "close", "stop", "position" }, *const PROTOCOLS[] = { "none", "keeloq", "somfy_rts", "came_top432" },
-                             *const NETS[] = { [DISPLAY_NET_SETUP] = "setup", [DISPLAY_NET_SEARCHING] = "searching", [DISPLAY_NET_CONNECTED] = "connected", [DISPLAY_NET_FALLBACK] = "fallback" };
-    static const display_action_t A[] = { DISPLAY_ACTION_NONE, DISPLAY_ACTION_OPEN, DISPLAY_ACTION_CLOSE, DISPLAY_ACTION_STOP, DISPLAY_ACTION_POSITION };
-    static const display_proto_t P[] = { DISPLAY_PROTO_NONE, DISPLAY_PROTO_KEELOQ, DISPLAY_PROTO_SOMFY_RTS, DISPLAY_PROTO_CAME_TOP432 };
+                             *const NETS[] = { [BOX_NET_SETUP] = "setup", [BOX_NET_SEARCHING] = "searching", [BOX_NET_CONNECTED] = "connected", [BOX_NET_FALLBACK] = "fallback" };
+    static const box_action_t A[] = { BOX_ACTION_NONE, BOX_ACTION_OPEN, BOX_ACTION_CLOSE, BOX_ACTION_STOP, BOX_ACTION_POSITION };
+    static const box_proto_t P[] = { BOX_PROTO_NONE, BOX_PROTO_KEELOQ, BOX_PROTO_SOMFY_RTS, BOX_PROTO_CAME_TOP432 };
     for (int i = 0; i < 5; i++) { s.box.action = s.box.frame.action = A[i]; CHECK(word("order.action", ACTIONS[i]) && word("rx.last.action", ACTIONS[i]), "action %s", ACTIONS[i]); }
     for (int i = 0; i < 4; i++) { s.box.frame.proto = P[i]; CHECK(word("rx.last.protocol", PROTOCOLS[i]), "protocole %s", PROTOCOLS[i]); }
-    for (int i = 0; i < 4; i++) { s.box.net = (display_net_t)i; CHECK(word("network.state", NETS[i]), "reseau %s", NETS[i]); }
+    for (int i = 0; i < 4; i++) { s.box.net = (box_net_t)i; CHECK(word("network.state", NETS[i]), "reseau %s", NETS[i]); }
     CHECK(word("order.move", "closing") && word("order.origin", "sent"), "mouvement et origine");
-    s.box.shutter.move = DISPLAY_MOVE_OPENING; s.box.shutter.origin = DISPLAY_ORIGIN_RX;
+    s.box.shutter.move = BOX_MOVE_OPENING; s.box.shutter.origin = BOX_ORIGIN_RX;
     CHECK(word("order.move", "opening") && word("order.origin", "remote"), "mouvement et origine, l'autre sens");
 
     /* Ce qui manque se dit, rien n'est invente. */
