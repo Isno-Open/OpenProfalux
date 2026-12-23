@@ -838,7 +838,6 @@ export const DICT = {
   'Ordre refusé': ['Order refused'],
   'Carte sur le mikroBUS': ['Board on the mikroBUS'],
   '{0} : {1} {2}': ['{0}: {1} {2}'],
-  '{0} : {1} %': ['{0}: {1}%'],
   'Une carte Click de MikroElektronika. Ses mesures arrivent aussi dans Home Assistant.': ['A MikroElektronika Click board. Its readings also show up in Home Assistant.'],
   'Carte': ['Board'],
   'Automatique : le boîtier reconnaît un capteur et télécharge son pilote. Un écran, un relais ou une lumière se choisit ici.': ['Automatic: the box recognises a sensor and downloads its driver. A screen, a relay or a light is chosen here.'],

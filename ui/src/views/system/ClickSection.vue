@@ -18,6 +18,8 @@ import RichText from '../../components/RichText.vue';
 
 const REFRESH_MS = 5000;
 const ORDER_SETTLE_MS = 400;
+/* Une lumiere donne sa luminosite sans unite ; un reglage d'ecran, la sienne (min, %). */
+const unitOf = (v: ClickValue): string => v.unit || '%';
 const choice = ref<string | number>(CLICK_CHOICE.auto);   // le type d'OpSelect
 const saved = ref<string>(CLICK_CHOICE.auto);
 const status = ref<ClickStatus | null>(null);
@@ -106,8 +108,8 @@ onUnmounted(() => clearInterval(timer));
         <template v-if="status.state === CLICK_STATE.running">
           <div v-for="v in controls" :key="v.order" class="control">
             <OpSwitch v-if="v.kind === CLICK_KIND.switch" :model-value="v.value === CLICK_ORDER.on" :disabled="ordering" @update:model-value="on => order(v, on ? CLICK_ORDER.on : CLICK_ORDER.off)">{{ labelOf(v) }}</OpSwitch>
-            <label v-else class="level"><span>{{ t('{0} : {1} %', labelOf(v), v.value) }}</span>
-              <input type="range" min="0" max="100" step="5" :value="Number(v.value) || 0" :disabled="ordering" @change="e => order(v, levelOf(e))"></label>
+            <label v-else class="level"><span>{{ t('{0} : {1} {2}', labelOf(v), v.value, unitOf(v)) }}</span>
+              <input type="range" min="0" max="100" step="1" :value="Number(v.value) || 0" :disabled="ordering" @change="e => order(v, levelOf(e))"></label>
           </div>
         </template>
         <OpStatline v-else>{{ stateTexts()[status.state] }}</OpStatline>
