@@ -43,6 +43,10 @@ const tabs = computed<Tab[]>(() => allTabs().map(x => (x.id === TAB.ota && state
 
 /* Statut relu a chaque changement d'onglet ou de section, comme aujourd'hui (ex. RF debug). */
 watch(() => `${route.tab}/${route.section}`, () => refresh());
+/* Une page ouverte par adresse IP cherche a cette adresse : si la box en a donne une autre au boitier, elle ne le
+   retrouvera jamais seule. Dit apres une bonne minute, le temps d'un redemarrage. */
+const MOVED_AFTER_TRIES = 12;
+const maybeMoved = computed(() => state.failedTries >= MOVED_AFTER_TRIES);
 const lastOkTime = computed(() => (state.statusOkAt ? new Date(state.statusOkAt).toLocaleTimeString(locale()) : ''));
 
 /* Ou se lit le detail d'une radio absente (PARTNUM, VERSION, test d'emission). */
@@ -63,7 +67,7 @@ onMounted(start);
   </OpLogin>
   <div v-else class="page">
     <AppHeader :theme="theme" @toggle-theme="chooseTheme(theme === THEME.dark ? THEME.light : THEME.dark)" />
-    <OpNotice v-if="state.offline">{{ t('Boîtier injoignable : nouvelle tentative toutes les 3 s.') }}<template v-if="lastOkTime"> {{ t('Affiché : l\'état de {0}.', lastOkTime) }}</template></OpNotice>
+    <OpNotice v-if="state.offline">{{ t('Boîtier injoignable : recherche en cours, essai {0}.', state.failedTries) }}<template v-if="lastOkTime"> {{ t('Affiché : l\'état de {0}.', lastOkTime) }}</template><template v-if="maybeMoved"> {{ t('Si le boîtier est bien allumé, son adresse a peut-être changé : regarde-la dans ta box internet.') }}</template></OpNotice>
     <OpNotice v-for="r in state.missingRadios" :key="r.idx">
       {{ t('Radio {0} MHz non détectée : le module ne répond pas, vérifie son câblage. Rien ne peut être capté ni émis sur cette bande.', r.band) }}
       <a :href="`#${RADIO_PATH}`" @click.prevent="navigate(RADIO_PATH)">{{ t('Voir le diagnostic') }}</a>
