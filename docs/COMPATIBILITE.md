@@ -90,9 +90,9 @@ Les deux méthodes sont confirmées sur Eveno. azriek pilote ses volets par **re
 **enrôlé** une télécommande virtuelle avec le profil Profalux (issue #3). Chez mahikan54, le rejeu
 ne fait pas bouger le volet, mais l'enrôlement réussit après un calage à **868,43 MHz** (issue
 #100). Si le rejeu reste sans effet, passer donc à l'enrôlement. vincentleray pilote cinq volets par
-rejeu, chaque interrupteur mural étant cloné sur un LILYGO T-Embed CC1101 (issue #195). Pour cloner
-une télécommande Eveno, choisir **Profalux** puis **Cloner** : la marque Eveno ne propose que
-l'enrôlement.
+rejeu, chaque interrupteur mural étant cloné sur un LILYGO T-Embed CC1101 (issue #195). Jusqu'à la
+version 0.2.23, pour cloner une télécommande Eveno, choisir **Profalux** puis **Cloner** ; ensuite, la
+marque **Eveno** le propose directement.
 
 **Interrupteurs muraux Eveno, suivi de position** : ils n'émettent qu'**une seule trame** par
 appui, même bouton tenu. Jusqu'à la version 0.2.23, le boîtier les apprend mais ne suit pas leurs

@@ -81,6 +81,18 @@
       "note": "Genere une identite virtuelle 0x067 neuve. te_us=400 nominal HCS300. repeat_bit=true = defaut famille KeeLoq (INVERSE l'usine, ne touche QUE les nouveaux enrolements). rmt=true = implementation."
     },
     {
+      "type": "volet", "marque": "Eveno", "nom": "Cloner ma télécommande Eveno",
+      "description": "Tu as la télécommande ou l'interrupteur mural d'origine : le boîtier copie ses commandes, une capture par bouton.",
+      "en": { "nom": "Clone my Eveno remote",
+              "description": "You have the original remote or wall switch: the box copies its commands, one capture per button." },
+      "mecanisme": "cloner", "modulation": "OOK", "code": "roulant", "band": "868",
+      "flow": "learn",
+      "freq_khz": 868330,
+      "rx": { "decoder": "keeloq", "frame_symbols": 78 },
+      "tx": { "te_us": 400, "repeat_bit": true, "rmt": true },
+      "note": "Meme parcours que Profalux, cloner, sur la porteuse Eveno. Rejeu confirme par azriek (#3) et vincentleray (#195 : cinq murales clonees). Il manquait : il fallait passer par la marque Profalux."
+    },
+    {
       "type": "volet", "marque": "Eveno", "nom": "Nouvelle télécommande Eveno",
       "description": "Le boîtier devient une nouvelle télécommande, que le moteur Eveno apprend. La télécommande d'origine sert au geste de validation.",
       "en": { "nom": "New Eveno remote",

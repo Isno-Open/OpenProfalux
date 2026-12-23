@@ -44,10 +44,12 @@ test('bande 433 + code fixe connu : CAME seul, Somfy ecarte (code incompatible)'
   assert.equal(dansRanked(r, 'Somfy RTS'), false);
 });
 
-test('bande 868 : toute la famille KeeLoq 868 proposee (Profalux cloner+nouvelle, Eveno, NeoSol)', () => {
+test('bande 868 : toute la famille KeeLoq 868 proposee (Profalux et Eveno cloner+nouvelle, NeoSol)', () => {
   const r = rankProfiles({ band: '868' }, DOC);
-  assert.equal(r.proposed.length, 4);
+  assert.equal(r.proposed.length, 5);
   assert.ok(r.proposed.every((c) => c.profil.band === '868'));
+  // Une murale Eveno se clone comme une Profalux, sur SA porteuse (#195).
+  assert.deepEqual(r.proposed.filter((c) => c.profil.mecanisme === 'cloner').map((c) => [c.profil.marque, c.profil.freq_khz]), [['Profalux', 868425], ['Eveno', 868330]]);
 });
 
 test('bande inconnue : aucune proposition forcee', () => {
