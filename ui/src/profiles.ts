@@ -60,23 +60,30 @@ export function deviceIcon(device: Device): IconName {
 /* Mecanisme d'un appareil : enrole (virtuel), rejeu brut, ou clone (KeeLoq capture). */
 export const mechanism = (device: Device): Mechanism => (device.virt ? MECHANISM.enrolment : device.rejeu ? MECHANISM.replay : MECHANISM.clone);
 export const isSomfy = (device: Pick<Device, 'proto'> | null | undefined): boolean => device?.proto === PROTOCOL.somfy;
+export const isIo = (device: Pick<Device, 'proto'> | null | undefined): boolean => device?.proto === PROTOCOL.io;
+/* Parcours d'ajout propre a un protocole : une marque peut en porter plusieurs (Somfy : RTS 433 et io 868), le
+   protocole grave dans la fiche leve l'ambiguite. */
+const PROTOCOL_FLOW: Partial<Record<string, string>> = { [PROTOCOL.somfy]: FLOW.createSomfy, [PROTOCOL.io]: FLOW.pairIo };
 
 /* Ce qu'est l'appareil, en mots, et s'il porte des reglages d'emission. */
 export function kindOf(device: Device): { label: string; hasTx: boolean } {
   if (device.central) return { label: t('centrale'), hasTx: false };
   if (device.zone) return { label: t('zone'), hasTx: false };
   if (device.rejeu) return { label: t('rejeu (code fixe)'), hasTx: true };
+  if (device.virt && isIo(device)) return { label: 'io-homecontrol 1W', hasTx: true };
   if (device.virt) return { label: isSomfy(device) ? 'Somfy RTS' : t('télécommande virtuelle'), hasTx: true };
   return { label: t('télécommande clonée'), hasTx: true };
 }
 
 /* Marque d'un appareil : celle gravee dans sa fiche, sinon deduite du protocole. Ne depend pas de profiles.json. */
 export const brandOf = (device: Device): string => device.marque || (isSomfy(device) ? BRAND.somfy : device.rejeu ? BRAND.came : BRAND.profalux);
-/* Profil d'un appareil : celui de sa marque et de son mecanisme. */
+/* Profil d'un appareil : celui de sa marque et de son protocole, sinon de son mecanisme. */
 export function profileOf(device: Device): Profile | null {
   const brand = brandOf(device);
   const mech = mechanism(device);
-  return profiles().find(p => p.marque === brand && p.mecanisme === mech) ?? profiles().find(p => p.marque === brand) ?? null;
+  const flow = device.proto ? PROTOCOL_FLOW[device.proto] : undefined;
+  const ofBrand = profiles().filter(p => p.marque === brand);
+  return (flow ? ofBrand.find(p => p.flow === flow) : undefined) ?? ofBrand.find(p => p.mecanisme === mech) ?? ofBrand[0] ?? null;
 }
 
 /* Un champ d'emission reglable d'un profil. */
@@ -123,6 +130,7 @@ export function methodRoute(profile: Profile): string {
   if (profile.flow === FLOW.learn || profile.flow === FLOW.replay) return `${TAB.remotes}/${SECTION.learn}/${i}`;
   if (profile.flow === FLOW.enrolPfx) return `${TAB.remotes}/${SECTION.enrol}/${i}`;
   if (profile.flow === FLOW.createSomfy) return `${TAB.remotes}/${SECTION.somfy}/${i}`;
+  if (profile.flow === FLOW.pairIo) return `${TAB.remotes}/${SECTION.io}/${i}`;
   return `${TAB.remotes}/${SECTION.add}`;
 }
 
@@ -133,6 +141,7 @@ const methodSentences = (): Record<string, string> => ({
   [FLOW.replay]: t('Le boîtier enregistre le signal de ta télécommande et le rejoue à l\'identique.'),
   [FLOW.enrolPfx]: t('Le boîtier devient une nouvelle télécommande, que le moteur apprend. La télécommande d\'origine sert au geste de validation.'),
   [FLOW.createSomfy]: t('Pas besoin de télécommande d\'origine : le boîtier choisit une adresse et le moteur l\'apprend en mode appairage.'),
+  [FLOW.pairIo]: t('Ta télécommande io d\'origine autorise, le boîtier s\'ajoute comme une télécommande de plus. Elle continue de fonctionner.'),
 });
 export const methodSentence = (flow: string): string => methodSentences()[flow] ?? '';
 

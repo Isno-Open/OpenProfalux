@@ -2,6 +2,7 @@
  * radio_profile.c : profils de frequence (voir radio_profile.h). Pur, teste sur PC.
  */
 #include "radio_profile.h"
+#include "cc1101_regs.h"
 #include <string.h>
 
 static const struct { const char *name; uint32_t khz; } s_profiles[RADIO_PROFILE_COUNT] = {
@@ -41,10 +42,10 @@ bool radio_profile_resolve(int profile, uint32_t custom_khz, uint32_t lo_khz, ui
 
 uint32_t radio_cc1101_freq_word(uint32_t khz) {
     /* f_hz * 2^16 / 26e6 = khz * 65536 / 26000, en 64 bits, arrondi au plus proche. */
-    return (uint32_t)(((uint64_t)khz * 65536u + 13000u) / 26000u);
+    return (uint32_t)(((uint64_t)khz * 65536u + CC1101_XOSC_HZ / 2000u) / (CC1101_XOSC_HZ / 1000u));
 }
 
 uint32_t radio_cc1101_word_khz(uint32_t word) {
     /* khz = f_hz / 1000 = word * 26e6 / 2^16 / 1000 = word * 26000 / 65536, arrondi : meme quartz que ci-dessus. */
-    return (uint32_t)(((uint64_t)word * 26000u + 32768u) / 65536u);
+    return (uint32_t)(((uint64_t)word * (CC1101_XOSC_HZ / 1000u) + 32768u) / 65536u);
 }

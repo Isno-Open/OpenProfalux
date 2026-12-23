@@ -30,6 +30,8 @@ const EXCEPTIONS = new Set([
   '-----BEGIN CERTIFICATE-----', '-----BEGIN PRIVATE KEY-----',
   // valeurs du fil et de profiles.json (domain.ts)
   'volet', 'portail', 'rejeu', 'cloner', 'essai',
+  // reperes ecrits dans le journal du boitier, qui reste en francais (IO_BANNER)
+  'PROG telecommande', 'passerelle',
   // contenu du fichier de sauvegarde fabrique par les fausses donnees
   'fausses données',
 ]);
@@ -78,7 +80,7 @@ describe('le dictionnaire', () => {
 });
 
 /* Dans profiles.json, tout objet qui porte l'un de ces champs les redit en anglais dans son bloc « en ». */
-const TEXT_FIELDS = ['label', 'members_label', 'nom', 'description', 'dpad'];
+const TEXT_FIELDS = ['label', 'members_label', 'nom', 'description', 'dpad', 'learn', 'appaire_note'];
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 function untranslated(node: unknown, path: string): string[] {
   if (Array.isArray(node)) return node.flatMap((n, i) => untranslated(n, `${path}[${i}]`));
@@ -119,7 +121,11 @@ function asPattern(format: string): string {
 }
 describe('les textes du firmware', () => {
   const code = REFUSAL_SOURCES.map(f => readFileSync(FIRMWARE + f, 'utf8')).join('\n').replace(/ESP_LOG\w\([^;]*;/g, '');
-  const refusals = REFUSALS.flatMap(re => [...code.matchAll(re)].map(m => asPattern(m[1] ?? ''))).filter(text => text.includes(' '));
+  /* L'appairage io rend ses refus en texte simple (postWithText) : ceux de sa route, et eux seuls. */
+  const pairIo = code.slice(code.indexOf('io_pair_1w_run(httpd_req_t *r) {'), code.indexOf('h_io_listen(httpd_req_t *r) {'));
+  const ioRefusals = [...pairIo.matchAll(/httpd_resp_send_err\(r, HTTPD_\w+, "([^"]*)"\)/g)].map(m => m[1] ?? '').filter(text => text.includes(' '));
+  it('lisent les refus de l\'appairage io', () => { expect(ioRefusals.length).toBeGreaterThan(3); });
+  const refusals = REFUSALS.flatMap(re => [...code.matchAll(re)].map(m => asPattern(m[1] ?? ''))).filter(text => text.includes(' ')).concat(ioRefusals);
   const table: Table = FIRMWARE_TEXTS;
   it('ont tous leur anglais', () => {
     expect(refusals.length).toBeGreaterThan(40);

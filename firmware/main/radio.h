@@ -13,6 +13,8 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>    /* size_t (radio_phy_selfcheck) : radio.h se compile aussi sur l'hote (bancs) */
+#include "io/io_store.h"   /* io_profile_t (appairage 1W io, #87) */
 
 /* Callback appele (hors mutex) pour chaque trame recue. bits = chaine '0'/'1' ordre du fil. */
 typedef void (*radio_frame_cb_t)(const char *bits, uint32_t serial, uint8_t button,
@@ -62,6 +64,29 @@ int  radio_capture_raw_on_freq(int idx, uint32_t freq_khz, uint32_t timeout_ms, 
 int  radio_last_tx_radio(void);
 void radio_pause_rx(bool pause);       /* pause TEMPORAIRE pendant nos TX (stream maintien) */
 void radio_set_listening(bool on);     /* interrupteur MAITRE : l'ecoute permanente (case UI "capture") */
+
+/* ── io-homecontrol (2-FSK 868, experimental #87). EXCLUSIF de l'ecoute PFX : tant que l'ecoute io
+ * est ON, le chemin OOK/PFX est suspendu ; a l'arret l'OOK est restaure. Captures/emissions dediees
+ * passent la radio en FSK io sous mutex, puis restaurent l'OOK et la porteuse. ── */
+void radio_set_io_listening(bool on);  /* ecoute permanente io : journalise chaque trame captee */
+bool radio_is_io_listening(void);
+/* Ce qu'une capture attend : une commande 0x00 (geste 1) ou le 0x30 d'enrolement (geste 2, PROG). La
+ * validite est jugee par la meme fonction que l'enrolement (io_profile_from_capture / io_enroll_from_capture),
+ * source unique du controle. */
+typedef enum { IO_SNIFF_CMD = 0, IO_SNIFF_ENROLL = 1 } io_sniff_kind_t;
+/* freq_khz : porteuse d'ecoute par appareil (0 = canal par defaut). Geste 1 ecoute au defaut et MESURE
+ * la porteuse reelle (io_radio_last_carrier_khz) ; geste 2 ecoute le 0x30 a cette porteuse apprise. */
+/* `src` : la telecommande dont on attend le PROG (geste 2), NULL = n'importe laquelle. */
+int  radio_io_sniff(uint8_t *buf, int max, uint32_t timeout_ms, io_sniff_kind_t kind, uint32_t freq_khz, const uint8_t *src);
+int  radio_io_send(const uint8_t src[3], io_action_t action, uint32_t freq_khz);  /* emet UNE action io 1W (rejeu verbatim) ; freq_khz != 0 = porteuse PAR APPAREIL (offset carte en plus) */
+int  radio_phy_selfcheck(char *io_desc, size_t io_len, char *ook_desc, size_t ook_len);   /* autotest des couches radio io et OOK, sans emission ; 0 = conformes */
+int  radio_io_erase(void);   /* purge sous le meme mutex que les compteurs TX */
+/* Range l'identite puis emet notre 0x30. freq_khz : porteuse par appareil (0 = canal par defaut), apprise de la
+ * capture (geste 1). Un appairage qui n'aboutit pas oublie l'identite. */
+int  radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uint8_t key[16],
+                     uint32_t freq_khz, bool wait_ceremony_end);
+bool radio_io_forget(const uint8_t src[3]);   /* oublie l'identite d'un volet supprime (cle, profil, compteur) */
+bool radio_io_set_profile(const uint8_t src[3], const io_profile_t *p);   /* sous le mutex des compteurs, sans y toucher */
 
 /* Auto-calibration du gain RX : balaie les gains, verrouille le 1er qui capte une trame
  * valide pendant que l'utilisateur appuie sur sa telecommande. Non bloquant (tache de fond). */

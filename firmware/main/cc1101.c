@@ -6,6 +6,7 @@
  * asynchronous serial mode with GDO0 output on TX and GDO0 input on RX.
  */
 #include "cc1101.h"
+#include "cc1101_regs.h"
 #include "radio_profile.h"
 #include "tx_te.h"
 #include "hardware_config.h"
@@ -71,7 +72,7 @@ int cc1101_radio_for_khz(uint32_t khz) {
 
 /* Frequence porteuse : cache de la radio active (s_freq_khz) et valeur figee de chaque
  * radio (s_chip_khz), car chaque puce garde ses propres registres FREQ. */
-static uint32_t s_freq_khz = PROFALUX_FREQ_HZ / 1000;   /* 868 au boot (s_regs) */
+static uint32_t s_freq_khz = PROFALUX_FREQ_HZ / 1000;   /* 868 au boot (CC1101_OOK_REGS) */
 static uint32_t s_chip_khz[CC1101_COUNT];
 /* PARTNUM/VERSION lus a l'init pour CHAQUE radio (presence + diagnostic par puce, issue #95). */
 static uint8_t s_part[CC1101_COUNT], s_ver[CC1101_COUNT];
@@ -158,6 +159,7 @@ void cc1101_get_diag(int *tx_ok, uint8_t *partnum, uint8_t *version) {
 }
 int g_tx_marc = -1;   /* MARCSTATE lu juste apres le dernier STX (0x13=TX). Diagnostic expose via HTTP. */
 static spi_device_handle_t s_spi = NULL;
+static uint32_t s_phy_checks, s_phy_bad;   /* relectures de la couche radio, et celles non conformes */
 static rmt_channel_handle_t s_cap = NULL;
 static QueueHandle_t s_capq = NULL;
 /* Buffer de reception RMT. Sur ESP32-S3 avec DMA, ce buffer DOIT etre en RAM
@@ -257,40 +259,6 @@ static cc1101_rx_cb_t     s_rx_cb = NULL;
 static TaskHandle_t       s_rx_task = NULL;
 static volatile bool      s_rx_running = false;
 
-/* --- Registers CC1101 --- */
-#define CC_IOCFG2   0x00
-#define CC_IOCFG0   0x02
-#define CC_FIFOTHR  0x03
-#define CC_PKTLEN   0x06
-#define CC_PKTCTRL0 0x08
-#define CC_FREQ2    0x0D
-#define CC_FREQ1    0x0E
-#define CC_FREQ0    0x0F
-#define CC_MDMCFG4  0x10
-#define CC_MDMCFG3  0x11
-#define CC_MDMCFG2  0x12
-#define CC_MDMCFG1  0x13
-#define CC_MDMCFG0  0x14
-#define CC_DEVIATN  0x15
-#define CC_MCSM0    0x18
-#define CC_FOCCFG   0x19
-#define CC_WORCTRL  0x20
-#define CC_FSCAL3   0x23
-#define CC_FSCAL2   0x24
-#define CC_FSCAL1   0x25
-#define CC_FSCAL0   0x26
-#define CC_TEST2    0x2C
-#define CC_TEST1    0x2D
-#define CC_TEST0    0x2E
-#define CC_PARTNUM  0x30
-#define CC_FREQEST  0x32   /* offset de frequence estime du signal recu (signed) */
-#define CC_RSSI     0x34
-#define CC_MARCSTATE 0x35   /* etat machine radio (0x0D=RX, 0x13=TX, 0x01=IDLE) */
-#define CC_MCSM1    0x17
-#define CC_FREND1   0x21
-#define CC_FREND0   0x22    /* PA_POWER : bit0..2 = index PATABLE utilise */
-#define CC_PATABLE  0x3E
-
 /* Strobes */
 #define CC_SRES     0x30
 #define CC_SIDLE    0x36
@@ -307,36 +275,7 @@ static volatile bool      s_rx_running = false;
 #define CC_AGCCTRL0_OOK_8DB       0x91
 #define CC_AGCCTRL0_OOK_8DB_HYST  0xD1
 
-/* Config array: OOK 868.425 MHz ~1550 baud asynchronous mode */
-static const struct { uint8_t reg, val; } s_regs[] = {
-    {CC_IOCFG2,   0x0D},  /* Serial data output */
-    {CC_IOCFG0,   0x0D},  /* Serial data output on GDO0 */
-    {CC_FIFOTHR,  0x47},
-    {CC_PKTLEN,   0xFF},
-    {CC_PKTCTRL0, 0x32},  /* Async serial, no CRC, infinite packet */
-    {CC_FREQ2,    0x21},  /* 868.425 MHz (mesure 2026-08-10, etait 868.35 = hors bande) */
-    {CC_FREQ1,    0x66},
-    {CC_FREQ0,    0xA5},
-    {CC_MDMCFG4,  0xC6},  /* RX BW 102 kHz (mesure) */
-    {CC_MDMCFG3,  0x83},
-    {CC_MDMCFG2,  0x30},  /* OOK/ASK modulation, no preamble/sync */
-    {CC_MDMCFG1,  0x22},
-    {CC_MDMCFG0,  0xF8},
-    {CC_DEVIATN,  0x15},
-    {CC_MCSM1,    0x3C},   /* reste en RX apres reception (comme le sniffer) */
-    {CC_MCSM0,    0x18},   /* FS_AUTOCAL: calibre le PLL a IDLE->TX/RX */
-    {CC_FREND1,   0xB6},   /* front analogique (ref sniffer qui capte) */
-    {CC_FREND0,   0x11},   /* PA_POWER=1 => OOK utilise PATABLE[0] et [1] */
-    {CC_FOCCFG,   0x14},
-    {CC_WORCTRL,  0xFB},
-    {CC_FSCAL3,   0xE9},
-    {CC_FSCAL2,   0x2A},
-    {CC_FSCAL1,   0x00},
-    {CC_FSCAL0,   0x1F},
-    {CC_TEST2,    0x81},
-    {CC_TEST1,    0x35},
-    {CC_TEST0,    0x09},
-};
+/* La table OOK (CC1101_OOK_REGS) et les adresses de registres vivent dans cc1101_regs.h. */
 
 static void cs_low(void)  { gpio_set_level(CC1101_PIN_CS, 0); }
 static void cs_high(void) { gpio_set_level(CC1101_PIN_CS, 1); }
@@ -454,15 +393,61 @@ void cc1101_read_burst(uint8_t addr, uint8_t *buf, size_t len) {
     for (size_t i = 0; i < len; i++) buf[i] = rx[i + 1];
 }
 
-/* Reapplique la config OOK/Profalux (restaure la modulation apres un passage FSK). */
+/* Table de puissance, ecrite a partir de l'index 0 puis RELUE (meme politique que cc1101_write_reg :
+ * une ecriture perdue donnerait une emission a puissance nulle, sans aucun message). */
+void cc1101_write_patable(const uint8_t *levels, size_t n) {
+    if (!levels || n == 0 || n > CC1101_PATABLE_SIZE) return;
+    for (int i = 0; ; i++) {
+        cc1101_write_burst(CC_PATABLE, levels, n);
+        uint8_t back[CC1101_PATABLE_SIZE];
+        cc1101_read_burst(CC_PATABLE, back, n);
+        if (!memcmp(back, levels, n)) return;
+        if (i == 5) {
+            s_spi_fails++;
+            ESP_LOGE(TAG, "PATABLE non prise apres %d essais (lu %02X) : puissance d'emission fausse", i + 1, back[0]);
+            return;
+        }
+        s_spi_retries++;
+        esp_rom_delay_us(1000);
+    }
+}
+
+static const cc1101_bus_t CHIP_BUS = { .write_reg = cc1101_write_reg, .write_patable = cc1101_write_patable };
+
+void cc1101_apply_phy(radio_phy_t phy) { radio_phy_apply(phy, &CHIP_BUS); }
+
+/* Relit sur la puce les registres de configuration et la table de puissance, les decode, et rend
+ * l'ecart a la couche radio `phy` (0 = conforme). Compte les ecarts pour /api/diag. */
+unsigned cc1101_verify_phy(radio_phy_t phy, cc1101_modem_t *out) {
+    uint8_t regs[CC1101_CFG_REG_COUNT], patable[CC1101_PATABLE_SIZE];
+    /* Deux lectures : cc1101_read_burst plafonne a 31 octets par transaction. */
+    cc1101_read_burst(0x00, regs, 31);
+    cc1101_read_burst(31, regs + 31, sizeof(regs) - 31);
+    cc1101_read_burst(CC_PATABLE, patable, sizeof(patable));
+    cc1101_modem_t m;
+    cc1101_modem_decode(regs, patable, &m);
+    const unsigned bad = cc1101_modem_check(&m, phy);
+    s_phy_checks++;
+    if (bad) s_phy_bad++;
+    if (out) *out = m;
+    return bad;
+}
+
+void cc1101_phy_stats(uint32_t *checks, uint32_t *bad) {
+    if (checks) *checks = s_phy_checks;
+    if (bad)    *bad    = s_phy_bad;
+}
+
+/* Reapplique la config OOK/Profalux (restaure la modulation apres un passage FSK io). */
+void cc1101_gdo0_to_chip(bool chip_drives) {
+    cc1101_rx_listen_stop();   /* elle rend GDO0 a l'ESP32 : d'abord, sinon elle deferait le reglage */
+    gpio_set_direction(CC1101_PIN_GDO0, chip_drives ? GPIO_MODE_INPUT : GPIO_MODE_INPUT_OUTPUT);
+}
+
 void cc1101_apply_config_ook(void) {
     cc1101_rx_listen_stop();   /* la puce n'ecoute plus : voir s_live */
     strobe(CC_SIDLE);
-    for (size_t i = 0; i < sizeof(s_regs) / sizeof(s_regs[0]); i++)
-        cc1101_write_reg(s_regs[i].reg, s_regs[i].val);
-    /* PATABLE OOK (burst) : index0=eteint 0x00, index1=puissance 0xC0 (comme l'init) */
-    uint8_t tx[3] = { CC_PATABLE | 0x40, 0x00, 0xC0 }, rx[3];
-    cs_low(); spi_xfer(tx, rx, 3); cs_high();
+    cc1101_apply_phy(RADIO_PHY_OOK_ASYNC);
 }
 
 /* Configure la radio ACTIVE : GPIO (CS/GDO0), reset, registres, PATABLE, porteuse.
@@ -481,8 +466,8 @@ static int cc1101_configure_active_chip(void) {
     /* Reset + configure */
     strobe(CC_SRES);
     vTaskDelay(pdMS_TO_TICKS(10));
-    for (size_t i = 0; i < sizeof(s_regs) / sizeof(s_regs[0]); i++) {
-        cc1101_write_reg(s_regs[i].reg, s_regs[i].val);
+    for (size_t i = 0; i < CC1101_OOK_REG_COUNT; i++) {
+        cc1101_write_reg(CC1101_OOK_REGS[i].reg, CC1101_OOK_REGS[i].val);
     }
     /* PATABLE (burst) pour OOK : index0=eteint (bit 0), index1=puissance (bit 1). */
     for (int i = 0; ; i++) {   /* ecriture verifiee (relue en burst), voir cc1101_write_reg */
@@ -499,7 +484,7 @@ static int cc1101_configure_active_chip(void) {
         s_spi_retries++;
         esp_rom_delay_us(1000);
     }
-    /* La radio primaire (index 0) garde la porteuse Profalux de s_regs (868,425 MHz) ; une
+    /* La radio primaire (index 0) garde la porteuse Profalux de CC1101_OOK_REGS (868,425 MHz) ; une
      * radio secondaire (p.ex. 433) pose la porteuse declaree par la carte. */
     if (s_active != 0 && s_radios[s_active].carrier_khz)
         cc1101_set_freq_khz(s_radios[s_active].carrier_khz);
@@ -1188,9 +1173,9 @@ static void listen_arm_chip(void) {
 static void cc1101_ook_rx_regs(uint32_t drate_baud, uint32_t bw_khz, uint8_t *mdmcfg4, uint8_t *mdmcfg3);
 static void cc1101_ook_rx_values(uint8_t mdmcfg4, uint8_t mdmcfg3, uint32_t *bw_khz, uint32_t *drate_baud);
 
-/* Valeur d'origine d'un registre (s_regs, la configuration posee a l'init). */
+/* Valeur d'origine d'un registre (CC1101_OOK_REGS, la configuration posee a l'init). */
 static uint8_t reg_default(uint8_t reg) {
-    for (size_t i = 0; i < sizeof(s_regs) / sizeof(s_regs[0]); i++) if (s_regs[i].reg == reg) return s_regs[i].val;
+    for (size_t i = 0; i < sizeof(CC1101_OOK_REGS) / sizeof(CC1101_OOK_REGS[0]); i++) if (CC1101_OOK_REGS[i].reg == reg) return CC1101_OOK_REGS[i].val;
     return 0;
 }
 
@@ -1718,7 +1703,7 @@ void cc1101_set_capture_rx(uint32_t drate_baud, uint32_t bw_khz) {
  * 0xC6 rend 101,6 kHz). MDMCFG4 = CHANBW_E<<6 | CHANBW_M<<4 | DRATE_E ; MDMCFG3 = DRATE_M.
  * BW = fosc/(8*(4+M)*2^E) ; DRATE = (256+M)*2^E/2^28*fosc. On cherche les (E,M) les plus proches. */
 /* Quartz du CC1101 : la seule definition des calculs de demodulation (voir radio_profile.c pour FREQ). */
-#define CC1101_FOSC_HZ 26000000.0
+#define CC1101_FOSC_HZ ((double)CC1101_XOSC_HZ)
 /* Bande passante (kHz) et debit (baud) que donnent MDMCFG4/MDMCFG3 : l'inverse de cc1101_ook_rx_regs,
  * pour le diagnostic. */
 static void cc1101_ook_rx_values(uint8_t mdmcfg4, uint8_t mdmcfg3, uint32_t *bw_khz, uint32_t *drate_baud) {
