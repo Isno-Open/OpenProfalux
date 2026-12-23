@@ -25,6 +25,9 @@ const DOC = JSON.parse(
 const marques = (r) => r.proposed.map((c) => c.profil.marque).sort();
 const dansRanked = (r, marque) => r.ranked.some((c) => c.profil.marque === marque);
 
+/* Les mecanismes de profiles.json dont ces essais parlent (memes noms que ui/src/domain.ts). */
+const MECHANISM = Object.freeze({ clone: 'cloner' });
+
 test('schema : traits certains filtrants, mais seule la bande est detectable', () => {
   const t = traits(DOC);
   assert.deepEqual(t.certain.sort(), ['band', 'code', 'mecanisme', 'modulation']);
@@ -49,7 +52,7 @@ test('bande 868 : toute la famille KeeLoq 868 proposee (Profalux et Eveno cloner
   assert.equal(r.proposed.length, 5);
   assert.ok(r.proposed.every((c) => c.profil.band === '868'));
   // Une murale Eveno se clone comme une Profalux, sur SA porteuse (#195).
-  assert.deepEqual(r.proposed.filter((c) => c.profil.mecanisme === 'cloner').map((c) => [c.profil.marque, c.profil.freq_khz]), [['Profalux', 868425], ['Eveno', 868330]]);
+  assert.deepEqual(r.proposed.filter((c) => c.profil.mecanisme === MECHANISM.clone).map((c) => [c.profil.marque, c.profil.freq_khz]), [['Profalux', 868425], ['Eveno', 868330]]);
 });
 
 test('bande inconnue : aucune proposition forcee', () => {
