@@ -345,6 +345,18 @@ int main(void) {
     v = rx_accept(&c, &lone, other, 66, -80, true, t0 + 510000, out, &out_rssi);
     check(v == RXA_CONFIRMED && !rx_press_newer(&applied, lone.confirmed_us), "T8s la suite de la rafale de B ne defait pas A");
 
+    /* T8t : un appui confirme, puis, plus tard, un autre dont la 1re trame est abimee et les deux
+     * suivantes intactes : il porte SA date, pas celle du precedent (revue Codex de la PR #214). */
+    char press2_hurt[67]; strcpy(press2_hurt, next_hop()); press2_hurt[5] = press2_hurt[5] == '1' ? '0' : '1';
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -80, true, t0, out, &out_rssi);
+    v = rx_accept(&c, &lone, BASE "01", 66, -80, true, t0 + 125000, out, &out_rssi);
+    check(v == RXA_CONFIRMED && lone.confirmed_us == t0, "T8t 1er appui, sa date");
+    rx_accept(&c, &lone, press2_hurt, 66, -80, true, t0 + 11000000, out, &out_rssi);
+    rx_accept(&c, &lone, next_hop(), 66, -80, true, t0 + 11125000, out, &out_rssi);
+    v = rx_accept(&c, &lone, next_hop(), 66, -80, true, t0 + 11250000, out, &out_rssi);
+    check(v == RXA_CONFIRMED && lone.confirmed_us == t0 + 11125000, "T8t 2e appui a 1re trame abimee : sa date a lui");
+
     /* T8f : trame isolee incomplete ou a deux boutons : jamais livree. */
     rx_confirm_reset(&c); rx_lone_reset(&lone);
     rx_accept(&c, &lone, BASE, 64, -90, true, 0, out, &out_rssi);

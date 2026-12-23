@@ -168,8 +168,12 @@ unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_
         if (!me) me = remote_take(l, bits);
         /* Le moment de l'APPUI : une autre telecommande entendue au milieu de la rafale ouvre une serie
          * de plus, mais c'est toujours le meme appui (meme code tournant). */
-        bool ongoing = me->press_us && now_us - me->burst_us <= RXC_WINDOW_MAX_US && memcmp(me->burst, bits, RXC_CMP_BITS) == 0;
-        if (!ongoing) me->press_us = c->first_us;
+        bool ongoing = me->press[0] && now_us - me->press_seen_us <= RXC_WINDOW_MAX_US && memcmp(me->press, bits, RXC_CMP_BITS) == 0;
+        if (!ongoing) {
+            memcpy(me->press, bits, RXC_CMP_BITS); me->press[RXC_CMP_BITS] = 0;
+            me->press_us = c->first_us;
+        }
+        me->press_seen_us = now_us;
         l->confirmed_us = me->press_us;
         burst_note(me, bits, now_us);
         r |= RXA_CONFIRMED;

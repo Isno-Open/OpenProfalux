@@ -116,7 +116,7 @@ fresh; mutate "$m/rx_confirm.c" "        bool copy = hop_flips(bits, me->bits) <
 expect_fail "trame abimee livree quand sa repetition intacte arrive apres l'echeance (revue Codex)"
 fresh; mutate "$m/rx_confirm.c" "    if (at_us < *last_us) return false;" "    (void)0;"
 expect_fail "un appui plus ancien defait le plus recent (revue Codex)"
-fresh; mutate "$m/rx_confirm.c" "        if (!ongoing) me->press_us = c->first_us;" "        (void)ongoing; me->press_us = c->first_us;"
+fresh; mutate "$m/rx_confirm.c" "        if (!ongoing) {" "        if (true) { (void)ongoing;"
 expect_fail "la suite d'une rafale passe pour un nouvel appui"
 fresh; mutate "$m/rx_confirm.c" "    l->lone_us = l->due[0].since_us;" "    (void)0;"
 expect_fail "appui isole livre sans sa date"
@@ -129,5 +129,8 @@ expect_fail "une zone defait l'appui plus recent d'un suiveur"
 fresh; mutate "$m/shutters.c" "        v->press_us = esp_timer_get_time();
         zone_follow(v, 0);" "        zone_follow(v, 0);"
 expect_fail "un STOP de la carte ne date pas le suivi"
+
+fresh; mutate "$m/rx_confirm.c" "memcmp(me->press, bits, RXC_CMP_BITS) == 0;" "memcmp(me->burst, bits, RXC_CMP_BITS) == 0;"
+expect_fail "un appui a 1re trame abimee garde la date du precedent (revue Codex)"
 
 exit "$fail"

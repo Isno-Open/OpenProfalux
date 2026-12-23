@@ -108,7 +108,10 @@ typedef struct {
     int8_t  rssi;                      /* son RSSI, livre avec elle */
     char    burst[RXC_CMP_BITS + 1];   /* derniere trame de sa rafale ("" = aucune) */
     int64_t burst_us;                  /* derniere trame vue de cette rafale */
-    int64_t press_us;                  /* 1re reception de son dernier appui confirme */
+    char    press[RXC_CMP_BITS + 1];   /* son dernier appui CONFIRME ("" = aucun). A part de burst, qu'une
+                                        * trame abimee remplace : sa date passerait a l'appui suivant */
+    int64_t press_us;                  /* 1re reception de cet appui */
+    int64_t press_seen_us;             /* sa derniere trame confirmee */
 } rx_remote_t;
 
 /* Un appui isole a livrer. */
