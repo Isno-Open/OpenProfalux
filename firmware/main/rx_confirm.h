@@ -60,3 +60,93 @@ bool rx_confirm_push_bits(rx_confirm_t *c, const char *bits, int n, int cmp_bits
  * journal (revue Codex de la PR #200). */
 bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bits, int full_bits,
                             int64_t window_max_us, int64_t now_us);
+
+/* --- Trame isolee d'une telecommande connue (issue #195) -------------------------------------
+ *
+ * Les murales Eveno n'emettent qu'UNE trame par appui, meme bouton tenu : la paire identique
+ * n'arrive jamais. Une trame isolee peut donc etre livree, mais seulement si :
+ *  - elle est complete (66 bits), d'une telecommande deja enregistree et non ignoree (`known`),
+ *    et porte un bouton simple (un seul bit parmi 60..63) : rx_confirm_single ;
+ *  - elle RESTE seule : aucune autre trame de la meme telecommande pendant RXC_LONE_HOLD_US.
+ *    Une autre telecommande qui parle ne prouve rien : chaque telecommande a sa propre attente
+ *    (RXC_LONE_REMOTES a la fois), qui court jusqu'a l'echeance (revue Codex de la PR #196) ;
+ *  - la carte n'a rien emis depuis : un ordre de la carte (STOP depuis HA, par exemple) est plus
+ *    recent que l'appui en attente, qui est abandonne (rx_lone_drop_held, revue Codex de la PR #196).
+ *
+ * Une telecommande qui repete (Profalux) garde la garantie de #39 : sa 2e trame arrive ~125 ms
+ * apres la 1re, bien avant RXC_LONE_HOLD_US. Identique, la paire confirme et la trame en attente
+ * est oubliee ; differente (l'une des deux abimee), aucune n'est livree. Seule une trame
+ * restee seule est livree : environ RXC_LONE_HOLD_US de latence, pour les murales seulement.
+ * L'echeance est jugee a l'arrivee de la trame suivante, meme si elle tombe pendant la fenetre
+ * d'ecoute : une trame de la meme telecommande arrivee apres RXC_LONE_HOLD_US est un appui
+ * suivant, et la trame en attente est livree avant elle.
+ *
+ * Apres une paire confirmee, ou deux trames differentes de la meme telecommande, les trames
+ * suivantes d'elle, a moins de RXC_LONE_HOLD_US l'une de l'autre, sont la suite de la meme
+ * rafale : jamais mises en attente. Sans cela, une copie abimee (code tournant faux) serait
+ * livree comme un appui de plus (vu sur une murale Eveno, trois trames pour un appui ; revue
+ * Codex de la PR #196 pour deux trames). Plus tard, jusqu'a RXC_WINDOW_MAX_US (reception
+ * clairsemee, repetitions perdues), une trame de la meme telecommande dont le code tournant ne
+ * differe que de RXC_COPY_MAX_FLIPS bits au plus est aussi une copie abimee, que l'appui ait ete livre
+ * par une paire ou seul : le code tournant
+ * d'un nouvel appui est chiffre, il en change ~16 sur 32 ; en tomber a 4 ou moins arrive
+ * environ une fois sur 100 000 (somme des C(32,k), k <= 4, sur 2^32). */
+
+/* Une trame dure ~125 ms : 300 ms couvrent la repetition suivante, meme si une est perdue. */
+#define RXC_LONE_HOLD_US   300000
+/* Copie abimee d'une rafale : au plus 4 bits du code tournant differents (vu : 2 sur le terrain). */
+#define RXC_COPY_MAX_FLIPS 4
+/* Telecommandes suivies a la fois (attente et rafale), par radio. Au-dela, la plus ancienne
+ * sans trame en attente cede sa place. */
+#define RXC_LONE_REMOTES   4
+
+typedef struct {
+    char    serial[28 + 1];            /* bits 32..59 de la telecommande ("" = place libre) */
+    char    bits[RXC_FULL_BITS + 1];   /* trame isolee en attente ("" = aucune) */
+    int64_t since_us;                  /* sa reception */
+    int8_t  rssi;                      /* son RSSI, livre avec elle */
+    char    burst[RXC_CMP_BITS + 1];   /* derniere trame de sa rafale ("" = aucune) */
+    int64_t burst_us;                  /* derniere trame vue de cette rafale */
+} rx_remote_t;
+
+/* Un appui isole a livrer. */
+typedef struct {
+    char    bits[RXC_FULL_BITS + 1];
+    int64_t since_us;                  /* sa reception : l'ordre de livraison */
+    int8_t  rssi;
+} rx_due_t;
+
+typedef struct {
+    rx_remote_t remote[RXC_LONE_REMOTES];
+    rx_due_t    due[RXC_LONE_REMOTES];   /* appuis restes seuls, du plus ancien au plus recent */
+    int         ndue;
+} rx_lone_t;
+
+/* Verdicts de rx_accept : des drapeaux, les deux peuvent venir ensemble (une attente echue
+ * pendant qu'une autre telecommande confirme sa paire). */
+enum {
+    RXA_NONE      = 0,   /* rien a livrer */
+    RXA_CONFIRMED = 1,   /* la trame presentee confirme la precedente (#39) : la livrer */
+    RXA_LONE      = 2,   /* une trame isolee en attente est restee seule : livrer lone_out */
+};
+
+void rx_lone_reset(rx_lone_t *l);
+/* La carte va emettre : les trames en attente, plus anciennes que son ordre, sont abandonnees. */
+void rx_lone_drop_held(rx_lone_t *l);
+
+/* L'appui isole suivant a livrer, du plus ancien au plus recent. false : plus aucun. A appeler jusqu'a
+ * false apres chaque RXA_LONE, AVANT de livrer une trame confirmee : elle est plus recente qu'eux. */
+bool rx_lone_next(rx_lone_t *l, char *lone_out, int8_t *lone_rssi);
+
+/* Regle de la trame isolee : 66 bits, telecommande connue, un seul bit de bouton. */
+bool rx_confirm_single(const char *bits, int n, bool known_serial);
+
+/* Decision de la tache d'ecoute, a appeler apres CHAQUE fenetre, trame recue ou non (bits NULL
+ * ou n < 64 : aucune trame). `known` dit si la telecommande de cette trame est connue (ignore
+ * sans trame). Rend des drapeaux, ensemble possibles : RXA_CONFIRMED : livrer la trame presentee ; RXA_LONE : livrer lone_out
+ * (RXC_FULL_BITS + 1 octets) et *lone_rssi. Une trame en attente plus vieille que
+ * RXC_WINDOW_MAX_US (ecoute en pause) est oubliee, jamais livree en retard. lone_out est le plus
+ * ancien des appuis echus ; les autres suivent par rx_lone_next, dans l'ordre de leur reception.
+ * Un appui isole (plus ancien) se livre avant la trame confirmee. */
+unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_t rssi,
+                   bool known, int64_t now_us, char *lone_out, int8_t *lone_rssi);

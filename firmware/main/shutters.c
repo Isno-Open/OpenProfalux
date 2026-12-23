@@ -1434,6 +1434,15 @@ bool shutters_remote_ignored(uint32_t serial) {
     UNLOCK();
     return on;
 }
+/* Pour l'ecoute permanente (radio_set_known_serial) : true si ce serial est celui d'une
+ * telecommande deja enregistree (et non ignoree). Appele par la tache radio, hors LOCK. */
+static bool known_remote_serial(uint32_t serial) {
+    char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof(shex), "0x%07X", (unsigned)serial);
+    LOCK();
+    bool known = !ignored(shex) && shutters_heard_serial_used(serial);
+    UNLOCK();
+    return known;
+}
 bool shutters_virt_name_for_serial(uint32_t serial, char *out, size_t cap) {
     if (cap) out[0] = 0;
     for (int i = 0; i < s_nvolets; i++)
@@ -3489,6 +3498,7 @@ void shutters_init(void) {
     }
     radio_init();
     radio_set_proto_cb(shutters_on_rx_proto);   /* Somfy RTS, CAME : journal RF */
+    radio_set_known_serial(known_remote_serial);   /* trame isolee d'une telecommande connue (murales Eveno) */
     radio_start(on_air);   /* tache radio prete (arbitre TX) */
     update_listening();    /* ecoute si des volets sont deja appris (suivi position) ou si capture ON */
     ESP_LOGI(TAG, "init : %d volets, %d telecommandes, ecoute permanente=%s", s_nvolets, s_nremotes, s_log_frames ? "ON" : "OFF");

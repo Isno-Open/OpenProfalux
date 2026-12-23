@@ -19,7 +19,8 @@ Sur isno.fr, chaque article n'affiche que sa langue ; ici sur GitHub, les deux s
 | Profalux | NeoSol, télécommande murale NeoSol One (3 volets) // NeoSol, NeoSol One wall remote (3 shutters) |  | 868 MHz (profil NeoSol R8), bit de répétition // 868 MHz (NeoSol R8 profile), repeat bit | non | oui | XIAO ESP32C3 + CC1101 M115 |
 | Profalux | VISIO Monobloc (MAI-EMPX-B1) | ![Profalux MAI-EMPX-B1, photo @MaxFrakass](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/mai-empx-b1.webp) | 868,350 MHz, profil R6 // 868.350 MHz, R6 profile | non | oui | #35 |
 | Profalux | Monobloc E4 (vers 2010) : moteur filaire Somfy LT et platine radio séparée LF10-20 7175020 // E4 monobloc (around 2010): wired Somfy LT motor and separate LF10-20 7175020 radio board | ![Platine radio Profalux LF10-20 7175020, photo @X1334200](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/profalux-platine-lf10-20.webp) | 868,357 MHz, profil R7 (MAI-RDPX / RDTELPX), télécommande MAI-EMPX // 868.357 MHz, R7 profile (MAI-RDPX / RDTELPX), MAI-EMPX remote | non | oui | #137 |
-| Eveno | Zuni-R (OPY Zuni R) | ![Eveno Zuni-R, photo @azriek](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/eveno-zuni-r.webp) | 868,33 MHz (profil Eveno), à trouver au calage // 868.33 MHz (Eveno profile), found by auto-tuning | oui | NA | #3, #100 |
+| Eveno | Zuni-R (OPY Zuni R) | ![Eveno Zuni-R, photo @azriek](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/eveno-zuni-r.webp) | 868,33 MHz (profil Eveno), à trouver au calage // 868.33 MHz (Eveno profile), found by auto-tuning | oui | oui | #3, #100 |
+| Eveno | interrupteur mural sans fil à trois boutons (modèle non indiqué), volets Profalux // three-button wireless wall switch (no model number), Profalux shutters | ![Interrupteur mural Eveno, photo @vincentleray](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/eveno-murale.webp) | 868,33 MHz // 868.33 MHz | oui | NA | #195 |
 | FranciaFlex | M4G | ![FranciaFlex M4g, photo @lecanard38](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/m4g.webp) | 868 MHz | NA | oui | forum HACF // HACF forum |
 | Somfy | récepteur Soliris RTS + moteur J4 WT (appairage PROG) // Soliris RTS receiver + J4 WT motor (PROG pairing) | ![Somfy Situo RTS, photo @Machin77](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/somfy-situo-rts.webp) | 433,42 MHz (Somfy RTS) // 433.42 MHz (Somfy RTS) | NA | oui | #73 |
 | CAME | portail, récepteur AF43S // gate, AF43S receiver | TOP-432 (EV/EE/NA) | 433,92 MHz (code fixe OOK) // 433.92 MHz (fixed OOK code) | oui | NA | #102 |
@@ -84,6 +85,19 @@ elles ne sont pas captées, même collées à l'antenne. Choisir le profil radio
 Système > Appareil (ou `"radio_profile":"eveno"` dans `POST /api/config`). Pour une autre
 marque, le profil **personnalisé** prend une fréquence en kHz, dans la plage autorisée de la
 carte.
+
+Les deux méthodes sont confirmées sur Eveno. azriek pilote ses volets par **rejeu**, et a aussi
+**enrôlé** une télécommande virtuelle avec le profil Profalux (issue #3). Chez mahikan54, le rejeu
+ne fait pas bouger le volet, mais l'enrôlement réussit après un calage à **868,43 MHz** (issue
+#100). Si le rejeu reste sans effet, passer donc à l'enrôlement. vincentleray pilote cinq volets par
+rejeu, chaque interrupteur mural étant cloné sur un LILYGO T-Embed CC1101 (issue #195). Pour cloner
+une télécommande Eveno, choisir **Profalux** puis **Cloner** : la marque Eveno ne propose que
+l'enrôlement.
+
+**Interrupteurs muraux Eveno, suivi de position** : ils n'émettent qu'**une seule trame** par
+appui, même bouton tenu. Jusqu'à la version 0.2.23, le boîtier les apprend mais ne suit pas leurs
+appuis. La version suivante les suit, une fois l'interrupteur enregistré (issue #195, relevé et
+corrigé par vincentleray, PR #196).
 
 **Profalux, fréquence selon la génération** : la porteuse Profalux n'est pas unique, elle a
 baissé au fil des générations. Récente ≈ **868,425 MHz** (profil `profalux` par défaut), vers

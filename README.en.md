@@ -74,7 +74,7 @@ Hardware confirmed by user reports (conditions and details in
 | Brand | Models | Confirmed method |
 |---|---|---|
 | Profalux | PFX range, NeoSol S300, MOT-PX3R10 solar motor | replay and/or enrollment depending on generation |
-| Eveno | Zuni-R | replay (Eveno radio profile, 868.33 MHz) |
+| Eveno | Zuni-R | replay or enrollment (868.33 MHz, auto-tune if needed) |
 | FranciaFlex | M4G | enrollment (the motor limits the number of remotes) |
 | CAME (gates) | AF43S receiver + TOP-432 remote | replay (fixed OOK code, 433.92 MHz) |
 
