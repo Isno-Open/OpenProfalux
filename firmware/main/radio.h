@@ -27,6 +27,8 @@ typedef void (*radio_proto_cb_t)(int radio, int decoder, const char *bits, int8_
 void radio_set_proto_cb(radio_proto_cb_t cb);
 /* Radio (index de la carte) de la derniere trame confirmee par l'ecoute permanente. */
 int radio_last_rx_radio(void);
+/* Moment (esp_timer) de l'appui dont la trame vient d'etre livree : sa 1re reception, pas sa livraison. */
+int64_t radio_last_rx_press_us(void);
 
 /* Optionnel : dit si un serial est celui d'une telecommande deja connue. L'ecoute permanente
  * accepte alors une trame isolee de cette telecommande, restee seule (cf rx_accept). Appele hors

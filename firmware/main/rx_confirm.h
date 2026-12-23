@@ -36,6 +36,7 @@ typedef struct {
     int64_t last_us;
     char    full[RXC_FULL_BITS + 1];   /* derniere trame de 66 bits de la serie confirmee ("" = aucune) */
     bool    weak;                      /* derniere confirmation obtenue par la fenetre longue (reception faible) */
+    int64_t first_us;                  /* reception de la 1re trame de la serie en cours : le moment de l'appui */
     uint32_t series;                   /* numero de la serie en cours : change a chaque nouvel appui (un code
                                         * fixe, CAME, n'a pas de code tournant pour distinguer deux appuis) */
 } rx_confirm_t;
@@ -107,6 +108,10 @@ typedef struct {
     int8_t  rssi;                      /* son RSSI, livre avec elle */
     char    burst[RXC_CMP_BITS + 1];   /* derniere trame de sa rafale ("" = aucune) */
     int64_t burst_us;                  /* derniere trame vue de cette rafale */
+    char    press[RXC_CMP_BITS + 1];   /* son dernier appui CONFIRME ("" = aucun). A part de burst, qu'une
+                                        * trame abimee remplace : sa date passerait a l'appui suivant */
+    int64_t press_us;                  /* 1re reception de cet appui */
+    int64_t press_seen_us;             /* sa derniere trame confirmee */
 } rx_remote_t;
 
 /* Un appui isole a livrer. */
@@ -120,6 +125,8 @@ typedef struct {
     rx_remote_t remote[RXC_LONE_REMOTES];
     rx_due_t    due[RXC_LONE_REMOTES];   /* appuis restes seuls, du plus ancien au plus recent */
     int         ndue;
+    int64_t     lone_us;                 /* moment de l'appui isole rendu en dernier (RXA_LONE, rx_lone_next) */
+    int64_t     confirmed_us;            /* moment de l'appui de la derniere trame confirmee (RXA_CONFIRMED) */
 } rx_lone_t;
 
 /* Verdicts de rx_accept : des drapeaux, les deux peuvent venir ensemble (une attente echue
@@ -137,6 +144,12 @@ void rx_lone_drop_held(rx_lone_t *l);
 /* L'appui isole suivant a livrer, du plus ancien au plus recent. false : plus aucun. A appeler jusqu'a
  * false apres chaque RXA_LONE, AVANT de livrer une trame confirmee : elle est plus recente qu'eux. */
 bool rx_lone_next(rx_lone_t *l, char *lone_out, int8_t *lone_rssi);
+
+/* Deux telecommandes du meme volet : un appui isole n'est livre qu'apres RXC_LONE_HOLD_US, donc parfois
+ * APRES un appui plus recent, confirme entre-temps par une paire. Le suivi s'en tient au dernier appui
+ * FAIT, pas au dernier livre. Rend false si l'appui fait a at_us est plus ancien que le dernier applique
+ * (*last_us) ; sinon le retient. Les repetitions d'un appui portent le moment de l'appui : acceptees. */
+bool rx_press_newer(int64_t *last_us, int64_t at_us);
 
 /* Regle de la trame isolee : 66 bits, telecommande connue, un seul bit de bouton. */
 bool rx_confirm_single(const char *bits, int n, bool known_serial);

@@ -82,6 +82,7 @@ typedef struct {
     int   target;            /* -1 = aucun, sinon 0..100 */
     bool  own_move;          /* true = notre commande (on stream) ; false = externe (on suit sans emettre) */
     int64_t last_tick_us;
+    int64_t press_us;        /* moment du dernier appui (ou ordre de la carte) applique au suivi */
     int   pub_pos;           /* derniere position publiee MQTT (evite le spam) */
     int   pub_dir;           /* derniere direction publiee MQTT */
 } volet_t;

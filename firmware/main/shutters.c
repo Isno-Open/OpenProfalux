@@ -39,6 +39,7 @@
 #include "cJSON.h"
 #include "cc1101.h"
 #include "radio.h"
+#include "rx_confirm.h"   /* rx_press_newer */
 #include "rx_decoders.h"
 #include "somfy_rts.h"   /* boutons Somfy par defaut du suivi de position */
 #include "esp_random.h"   /* base des appuis CAME (shutters_on_rx_proto) */
@@ -850,7 +851,7 @@ static void start_move(volet_t *v, int dir, int target) {
     }
     v->target = target;
     v->dir = dir; v->own_move = true;
-    v->last_tick_us = esp_timer_get_time();
+    v->last_tick_us = v->press_us = esp_timer_get_time();   /* notre ordre est plus recent que tout appui deja recu */
     zone_follow(v, dir);
 }
 static void do_stop(volet_t *v) {
@@ -868,6 +869,7 @@ static void do_stop(volet_t *v) {
          * Ils continuent donc eux aussi jusqu'a leur butee, et gardent leur suivi en cours. */
     } else {
         v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true;   /* fin mouvement : suivi telecommande OK + retenir la position */
+        v->press_us = esp_timer_get_time();
         zone_follow(v, 0);
     }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
@@ -977,6 +979,7 @@ static void zone_follow(volet_t *z, int dir) {
     for (const char *p = cfg_members_next(z->members, mid); p; p = cfg_members_next(p, mid)) {
         volet_t *m = find_volet(mid);
         if (!m || m == z || m->central || is_zone(m)) continue;   /* volets simples seulement */
+        if (!rx_press_newer(&m->press_us, z->press_us)) continue;   /* il a obei depuis a un appui plus recent */
         /* Seuls les suiveurs qui changent d'etat sont publies : un STOP arrive en rafale. */
         if (dir == 0) { if (m->dir == 0) continue; freeze(m); }
         else { if (m->dir == dir) continue; track_move(m, dir); }   /* deja en route dans ce sens (suivi ou notre commande) : inchange */
@@ -2080,6 +2083,10 @@ static void track_shutter_position(const char *shex, uint8_t button, uint8_t def
         const uint8_t up_btn = v->up_btn ? v->up_btn : def_up;
         const uint8_t down_btn = v->down_btn ? v->down_btn : def_down;
         const uint8_t stop_btn = v->stop_btn ? v->stop_btn : def_stop;
+        /* Un appui isole (murale Eveno) est livre en differe : plus ancien que le dernier applique a ce
+         * volet, il relancerait le suivi d'un moteur deja arrete (revue Codex de la PR #196). */
+        const bool order = (stop_btn && button == stop_btn) || (up_btn && button == up_btn) || (down_btn && button == down_btn);
+        if (!order || !rx_press_newer(&v->press_us, radio_last_rx_press_us())) continue;
         /* Profalux = appui + stop : ▲/▼ lance le moteur vers la butee, STOP le fige.
          * On demarre le suivi au 1er appui (repetitions du burst ignorees), on fige au STOP. */
         if (stop_btn && button == stop_btn) {
