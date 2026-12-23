@@ -104,7 +104,7 @@ fresh; mutate "$m/cc1101.c" "    s_live = true; s_live_all = true;
     return 0;" "    s_live_all = true;
     return 0;"
 expect_fail "ecoute de toutes les radios jamais dite armee (re-armee a chaque fenetre)"
-fresh; mutate "$m/radio.c" "        rx_confirm_t *c = frame ? &s_conf[radio][dec] : NULL;" "        rx_confirm_t *c = frame ? &s_conf[0][dec] : NULL;"
+fresh; mutate "$m/radio.c" "        rx_confirm_t *c = (frame && !keeloq) ? &s_conf[radio][dec] : NULL;" "        rx_confirm_t *c = (frame && !keeloq) ? &s_conf[0][dec] : NULL;"
 expect_fail "confirmation partagee entre radios (une trame 433 confirmerait une 868)"
 fresh; mutate "$m/cc1101.c" "                int n = rx_stream_decode(&s_lrs[k], s_lring[k], s_work, sev.is_last, &s_listen_decs[k], &which," "                int n = rx_stream_decode(&s_lrs[k], s_lring[k], s_work, sev.is_last, &s_listen_decs[0], &which,"
 expect_fail "flux 433 decode avec les decodeurs de la radio 868"
