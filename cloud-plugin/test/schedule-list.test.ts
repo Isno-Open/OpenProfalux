@@ -5,7 +5,7 @@ import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { family } from "../src/index.js";
 import { DEVICES_MAX } from "../src/kinds.generated.js";
-import { SCHED_LIST, SCHED_LIST_ID, LIST_KEY, FW_FIELD, WRITE_REFUSAL, clearScheduleBoxes, noteScheduleDevice, BOX_DEVICES_MAX, noteScheduleState, writeScheduleList, readScheduleList, fitsBox } from "../src/schedule-list.js";
+import { SCHED_LIST, SCHED_LIST_ID, LIST_KEY, FW_FIELD, WRITE_REFUSAL, clearScheduleBoxes, noteScheduleDevice, SCHEDULE_DEVICES_CAP, noteScheduleState, writeScheduleList, readScheduleList, fitsBox } from "../src/schedule-list.js";
 import { SCHED_ACTION, SCHED_LIST_PAYLOAD_MAX, SCHED_MAX, SCHED_POS_MAX, SCHED_TOPIC } from "../src/sched.generated.js";
 import { schedOf, readSchedSources, SCHED_SOURCES, type SchedSources } from "../scripts/gen-sched.js";
 import { FACT, type ListItem } from "../opencloudapp/server/src/family-contract.js";
@@ -258,15 +258,14 @@ test("faits : la liste et le refus portent l'identifiant declare", () => {
   assert.deepEqual(f.map((x) => [x.fact, x.fact === FACT.list && x.list]), [[FACT.list, SCHED_LIST_ID]]);
 });
 
-test("un boitier qui annonce trop d'appareils : le portail et le plugin s'arretent au double du firmware", () => {
+test("un boitier qui annonce trop d'appareils : le portail s'arrete au nombre du firmware, le plugin ne garde pas le reste", () => {
   clearDeviceFamilies(); clearScheduleBoxes();
   registerDeviceFamily(family);
   const f = familyById(family.id)!;
-  assert.equal(f.devicesMax, BOX_DEVICES_MAX);
-  assert.ok(BOX_DEVICES_MAX > DEVICES_MAX, "une marge pour les appareils disparus que le broker retient encore");
+  assert.equal(f.devicesMax, DEVICES_MAX);
   const attrs = (i: number): string => JSON.stringify({ type: "volet", positional: true, name: `V${i}` });
   for (let i = 0; i < 4 * DEVICES_MAX; i++) applyMessage(`${ROOT}/${BOX}/cover/V${i}/attrs`, attrs(i), true, 0);
-  assert.equal(boxState(family.id, BOX)!.devices.size, BOX_DEVICES_MAX);
+  assert.equal(boxState(family.id, BOX)!.devices.size, DEVICES_MAX);
   const fact = noteScheduleDevice(BOX, "inconnu", null);
-  assert.equal(fact.fact === FACT.list ? fact.options?.[LIST_KEY.device]?.length : -1, BOX_DEVICES_MAX);
+  assert.equal(fact.fact === FACT.list ? fact.options?.[LIST_KEY.device]?.length : -1, SCHEDULE_DEVICES_CAP);
 });

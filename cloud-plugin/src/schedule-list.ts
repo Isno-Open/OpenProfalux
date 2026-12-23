@@ -156,15 +156,14 @@ export function deviceOptions(b: BoxSchedule): ListChoiceOption[] {
 }
 const optionsFact = (b: BoxSchedule): Fact => ({ fact: FACT.list, list: SCHED_LIST_ID, options: { [LIST_KEY.device]: deviceOptions(b) } });
 
-/** Appareils admis par boitier : le double de ce que porte le firmware. Le broker peut retenir des appareils que le
- *  boitier n'a plus (supprimes cloud coupe, sauvegarde restauree sous d'autres noms) : comptes au plus juste, ils
- *  prendraient la place de vrais volets. Au-dela, le boitier n'est pas un des notres. */
-export const BOX_DEVICES_MAX = 2 * DEVICES_MAX;
+/** Appareils gardes par boitier : le double de ce que porte le firmware, car un renommage annonce le nouveau nom
+ *  avant de retirer l'ancien. Au-dela, le boitier n'est pas un des notres : rien de plus n'est garde. */
+export const SCHEDULE_DEVICES_CAP = 2 * DEVICES_MAX;
 /** Description d'un appareil lue (null : appareil retire) -> les options du choix « Appareil » a jour. */
 export function noteScheduleDevice(box: string, device: string, d: ScheduleDevice | null): Fact {
   const b = boxOf(box);
   if (!d) b.devices.delete(device);
-  else if (b.devices.has(device) || b.devices.size < BOX_DEVICES_MAX) b.devices.set(device, d);
+  else if (b.devices.has(device) || b.devices.size < SCHEDULE_DEVICES_CAP) b.devices.set(device, d);
   return optionsFact(b);
 }
 
