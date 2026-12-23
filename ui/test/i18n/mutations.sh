@@ -68,7 +68,7 @@ expect_fail "mot seul, sans accent ni majuscule, ecrit en dur dans un script" "$
 fresh; mutate ui/src/components/domain/LiveFramesTable.vue "t('reçue par la radio {0} MHz', band)" "\`reçue par la radio \${band} MHz\`"
 expect_fail "gabarit de chaine ecrit en dur" "$visible"
 
-fresh; mutate ui/src/views/system/ClickSection.vue "{{ t('{0} : {1} %', labelOf(v), v.value) }}" "{{ labelOf(v) }} : {{ v.value }} %"
+fresh; mutate ui/src/views/system/ClickSection.vue "{{ t('{0} : {1} {2}', labelOf(v), v.value, unitOf(v)) }}" "{{ labelOf(v) }} : {{ v.value }} %"
 expect_fail "ponctuation francaise ecrite en dur entre deux valeurs" "$visible"
 
 fresh; mutate ui/src/nav.ts "export const allTabs = (): Tab[] => [" "const FIXED: Tab[] = ["

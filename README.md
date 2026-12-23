@@ -74,7 +74,7 @@ Matériel confirmé par des retours d'utilisateurs (conditions et détails dans
 | Marque | Modèles | Méthode confirmée |
 |---|---|---|
 | Profalux | gamme PFX, NeoSol S300, moteur solaire MOT-PX3R10 | rejeu et/ou enrôlement selon la génération |
-| Eveno | Zuni-R | rejeu (profil radio Eveno, 868,33 MHz) |
+| Eveno | Zuni-R | rejeu ou enrôlement (868,33 MHz, à caler si besoin) |
 | FranciaFlex | M4G | enrôlement (le moteur limite le nombre de télécommandes) |
 | CAME (portails) | récepteur AF43S + télécommande TOP-432 | rejeu (code fixe OOK, 433,92 MHz) |
 
@@ -197,7 +197,7 @@ broches, il n'en connaît aucune. Ajouter une carte, c'est ajouter un
 | `arduino-nano-esp32` | Arduino Nano ESP32 + CC1101 externe (SPI sur D10-D13, GDO0 sur D2) | `esp32s3` |
 | `xiao-esp32c3` | Seeed XIAO ESP32C3 + CC1101 868 externe (module M115 soudé) | `esp32c3` |
 | `lilygo-t-embed-cc1101` | LILYGO T-Embed (CC1101 868 intégré, écran TFT + SD sur le même bus SPI, [#112](https://github.com/Isno-Open/OpenProfalux/issues/112)) | `esp32s3` |
-| `xiao-esp32s3` | Seeed XIAO ESP32S3 + CC1101 868 externe (dépannage, [#1](https://github.com/Isno-Open/OpenProfalux/issues/1)) | `esp32s3` |
+| `xiao-esp32s3` | Seeed XIAO ESP32S3 ou DevKit ESP32-S3-WROOM-1 + CC1101 868 externe ([câblage](docs/WIRING.md), [#1](https://github.com/Isno-Open/OpenProfalux/issues/1)) | `esp32s3` |
 
 ```bash
 tools/build_ui.sh   # l'interface web (ui/, Vue) : npm s'il est installé, sinon Docker

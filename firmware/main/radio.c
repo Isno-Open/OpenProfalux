@@ -35,6 +35,9 @@ static radio_proto_cb_t  s_pcb = NULL;   /* trames d'un autre protocole que KeeL
 static volatile int      s_rx_radio = 0;
 
 int radio_last_rx_radio(void) { return s_rx_radio; }
+/* Moment de l'appui que cette trame porte (esp_timer) : ecrit avant chaque livraison, par la tache qui livre. */
+static int64_t           s_rx_press_us = 0;
+int64_t radio_last_rx_press_us(void) { return s_rx_press_us; }
 void radio_set_proto_cb(radio_proto_cb_t cb) { s_pcb = cb; }
 static volatile bool     s_run     = false;
 static volatile bool     s_paused  = false;  /* pause temporaire (pendant nos TX stream) */
@@ -43,6 +46,7 @@ static volatile bool     s_io_listen = false; /* ecoute permanente io (2-FSK) : 
 /* Radio de la derniere emission : l'ecran du mikroBUS dit sur quelle bande elle est passee. Ecrite
  * sous s_mtx, lue sans verrou (un int). s_rx_radio et radio_last_rx_radio : plus haut. */
 static volatile int      s_tx_radio = 0;
+static volatile uint32_t s_take_gen = 0;   /* +1 a chaque radio_take : la carte a pris la main (TX...) */
 
 int radio_last_tx_radio(void) { return s_tx_radio; }
 
@@ -53,6 +57,7 @@ int radio_last_tx_radio(void) { return s_tx_radio; }
 static void radio_take(void) {
     xSemaphoreTake(s_mtx, portMAX_DELAY);
     cc1101_rx_listen_stop();
+    s_take_gen++;   /* rx_task abandonne ses trames isolees en attente, plus anciennes (revue PR #196) */
 }
 
 /* Lecture LSB-first d'un champ de la trame (ordre du fil). */
@@ -168,7 +173,7 @@ static int listen_confirmed_locked(uint32_t timeout_ms, char *buf, int max, bool
      * La double trame reste de rigueur pour l'ecoute permanente (telecommandes fantomes, #39) ;
      * ici la capture est explicite, une trame bien formee suffit (issue #1). */
     if (r < 0 && repli[0]) { strlcpy(buf, repli, (size_t)max); r = (int)strlen(buf); }
-    if (r >= 0) s_rx_radio = cc1101_active_radio();   /* l'apprentissage la montre aussi (shutters_on_rx) */
+    if (r >= 0) { s_rx_radio = cc1101_active_radio(); s_rx_press_us = esp_timer_get_time(); }   /* l'apprentissage la montre aussi (shutters_on_rx) */
     return r;
 }
 
@@ -719,10 +724,24 @@ void radio_set_listening(bool on) {
  * trame KeeLoq de la 868, ni l'inverse. */
 static rx_confirm_t s_conf[CC1101_COUNT][RX_DEC_COUNT];
 
+static volatile radio_known_serial_fn_t s_known = NULL;
+void radio_set_known_serial(radio_known_serial_fn_t fn) { s_known = fn; }
+
+static void deliver(const char *bits, int8_t rssi) {
+    uint32_t serial = lsb(bits, 32, 28);
+    uint32_t hop    = lsb(bits, 0, 32);
+    uint8_t  button = (uint8_t)lsb(bits, 60, 4);
+    s_cb(bits, serial, button, hop, rssi);
+}
+
 static void rx_task(void *arg) {
     (void)arg;
     char bits[80];
     for (int r = 0; r < CC1101_COUNT; r++) for (int d = 0; d < RX_DEC_COUNT; d++) rx_confirm_reset(&s_conf[r][d]);
+    static rx_lone_t lone[CC1101_COUNT];   /* trame isolee KeeLoq en attente, par radio (issue #195) */
+    char lone_bits[RXC_FULL_BITS + 1];
+    for (int r = 0; r < CC1101_COUNT; r++) rx_lone_reset(&lone[r]);
+    uint32_t seen_gen = s_take_gen;
     while (s_run) {
         /* Une fenetre io complete sous mutex, restauration OOK avant de le rendre. */
         if (s_io_listen && !s_paused) {
@@ -771,22 +790,53 @@ static void rx_task(void *arg) {
         int8_t rssi = frame ? cc1101_get_rssi_radio(radio) : 0;
         xSemaphoreGive(s_mtx);
         if (frame) bits[n] = 0;
-        /* Confirmee = identique a la precedente de la meme radio et du meme protocole : la 1re trame
-         * d'un appui attend la 2e. Les suivantes de la rafale passent toutes (le suivi de position et
-         * le journal RF dedupliquent). */
-        rx_confirm_t *c = frame ? &s_conf[radio][dec] : NULL;
-        if (frame && rx_confirm_push_window(c, bits, n, d->cmp_bits, d->frame_bits,
-                                            d->fixed_code ? RXC_WINDOW_US : RXC_WINDOW_MAX_US, esp_timer_get_time())) {
+        /* La carte a pris la main depuis (un ordre, un STOP depuis HA...) : un appui en attente est
+         * plus ancien que cet ordre, le livrer relancerait le suivi a tort. Abandonne. */
+        if (s_take_gen != seen_gen) {
+            seen_gen = s_take_gen;
+            for (int r = 0; r < CC1101_COUNT; r++) rx_lone_drop_held(&lone[r]);
+        }
+        bool delivered = false;
+        /* KeeLoq : la decision de chaque radio (rx_accept, rx_confirm.h). Confirmee = identique a la
+         * precedente de la meme radio : la 1re trame d'un appui attend la 2e, les suivantes de la rafale
+         * passent toutes (le suivi de position et le journal RF dedupliquent). Une trame isolee d'une
+         * telecommande connue (murale Eveno) n'est livree que restee seule. Appele a CHAQUE fenetre,
+         * meme vide : c'est ce qui libere une trame isolee. */
+        const bool keeloq = frame && dec == RX_DEC_KEELOQ;
+        radio_known_serial_fn_t known_fn = s_known;
+        const bool known = keeloq && known_fn && known_fn(lsb(bits, 32, 28));
+        const int64_t now_us = esp_timer_get_time();
+        for (int r = 0; r < CC1101_COUNT; r++) {
+            const bool mine = keeloq && r == radio;
+            rx_confirm_t *kc = &s_conf[r][RX_DEC_KEELOQ];
+            int8_t lone_rssi = 0;
+            unsigned verdict = rx_accept(kc, &lone[r], mine ? bits : NULL, n, rssi, mine && known,
+                                         now_us, lone_bits, &lone_rssi);
+            /* Les deux peuvent venir ensemble : les appuis isoles, plus anciens, d'abord, dans leur ordre. */
+            for (bool more = verdict & RXA_LONE; more; more = rx_lone_next(&lone[r], lone_bits, &lone_rssi)) {
+                ESP_LOGI(TAG, "trame isolee livree : telecommande connue, restee seule");
+                s_rx_radio = r; delivered = true;
+                s_rx_press_us = lone[r].lone_us;
+                if (s_cb) deliver(lone_bits, lone_rssi);
+            }
+            if (verdict & RXA_CONFIRMED) {
+                if (kc->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
+                s_rx_radio = r; delivered = true;
+                s_rx_press_us = lone[r].confirmed_us;
+                if (s_cb) deliver(bits, rssi);
+            }
+        }
+        /* Autres protocoles (Somfy RTS, CAME) : la paire identique, de la meme radio et du meme protocole. */
+        rx_confirm_t *c = (frame && !keeloq) ? &s_conf[radio][dec] : NULL;
+        if (c && rx_confirm_push_window(c, bits, n, d->cmp_bits, d->frame_bits,
+                                        d->fixed_code ? RXC_WINDOW_US : RXC_WINDOW_MAX_US, now_us)) {
             if (c->weak) ESP_LOGW(TAG, "trame confirmee en reception faible (repetition lente)");
             s_rx_radio = radio;
-            if (dec == RX_DEC_KEELOQ) {
-                if (s_cb) s_cb(bits, lsb(bits, 32, 28), (uint8_t)lsb(bits, 60, 4), lsb(bits, 0, 32), rssi);
-            } else if (s_pcb) {
-                s_pcb(radio, dec, bits, rssi, c->series);
-            }
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(5));   /* cede la main entre 2 fenetres */
+            s_rx_press_us = c->first_us;
+            delivered = true;
+            if (s_pcb) s_pcb(radio, dec, bits, rssi, c->series);
         }
+        if (!delivered) vTaskDelay(pdMS_TO_TICKS(5));   /* cede la main entre 2 fenetres */
     }
     vTaskDelete(NULL);
 }
