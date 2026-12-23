@@ -75,12 +75,12 @@ fresh; mutate "$m/rx_confirm.c" "        if (m->bits[0] && now_us - m->since_us 
 expect_fail "trame isolee livree sans attendre de rester seule"
 fresh; mutate "$m/rx_confirm.c" "    if (age <= RXC_WINDOW_MAX_US) {" "    if (true) {"
 expect_fail "trame en attente livree en retard apres une longue pause"
-fresh; mutate "$m/rx_confirm.c" "        r = RXA_LONE;
-    }
-    m->bits[0] = 0;" "        r = RXA_LONE;
-    }"
+fresh; mutate "$m/rx_confirm.c" "    }
+    m->bits[0] = 0;
+}" "    }
+}"
 expect_fail "trame isolee livree plusieurs fois"
-fresh; mutate "$m/rx_confirm.c" "        bool in_burst = burst_age >= 0 && burst_age <= RXC_LONE_HOLD_US;" "        bool in_burst = false;"
+fresh; mutate "$m/rx_confirm.c" "        bool in_burst = burst_age >= 0 && burst_age < RXC_LONE_HOLD_US;" "        bool in_burst = false;"
 expect_fail "copie abimee apres une paire livree comme un appui de plus"
 fresh; mutate "$m/rx_confirm.c" "            if (!repeat) burst_note(me, bits, now_us);" "            (void)0;"
 expect_fail "deux trames differentes de la meme telecommande : la 2e livree seule (revue Codex)"
@@ -96,11 +96,20 @@ fresh; mutate "$m/rx_confirm.c" "    for (int i = 0; i < RXC_LONE_REMOTES; i++) 
 expect_fail "rx_lone_drop_held n'abandonne rien"
 fresh; mutate "$m/rx_confirm.c" "        if (m->bits[0] && now_us - m->since_us >= RXC_LONE_HOLD_US)" "        if (m->bits[0] && (frame || now_us - m->since_us >= RXC_LONE_HOLD_US))"
 expect_fail "une autre telecommande libere l'attente avant l'echeance (revue Codex)"
-fresh; mutate "$m/rx_confirm.c" "    for (int i = 0; i < RXC_LONE_REMOTES && !(r & RXA_LONE); i++) {" "    for (int i = 0; i < RXC_LONE_REMOTES && !(r & RXA_LONE) && frame; i++) {"
+fresh; mutate "$m/rx_confirm.c" "        if (m->bits[0] && now_us - m->since_us >= RXC_LONE_HOLD_US)" "        if (frame && m->bits[0] && now_us - m->since_us >= RXC_LONE_HOLD_US)"
 expect_fail "attente jamais livree sans trame"
 fresh; mutate "$m/rx_confirm.c" "        r |= RXA_CONFIRMED;" "        return RXA_CONFIRMED;"
 expect_fail "une paire confirmee retient les attentes echues (revue Codex)"
 fresh; mutate "$m/rx_confirm.c" "        } else if (known) {" "        } else if (false) {"
 expect_fail "premiere trame de 64 bits sans rafale : la suivante abimee livree seule (revue Codex)"
+
+fresh; mutate "$m/rx_confirm.c" "        burst_note(m, m->bits, m->since_us);" "        (void)0;"
+expect_fail "repetition abimee tardive d'un appui livre seul, livree comme un appui de plus (revue Codex)"
+fresh; mutate "$m/rx_confirm.c" "    while (at > 0 && l->due[at - 1].since_us > m->since_us) { l->due[at] = l->due[at - 1]; at--; }" "    (void)0;"
+expect_fail "appuis echus ensemble livres dans l'ordre des cases, pas des appuis (revue Codex)"
+fresh; mutate "$m/rx_confirm.c" "    l->ndue = 0;" "    (void)0;"
+expect_fail "un ordre de la carte laisse des appuis dans la file"
+fresh; mutate "$m/radio.c" "            for (bool more = verdict & RXA_LONE; more; more = rx_lone_next(&lone[r], lone_bits, &lone_rssi)) {" "            if (verdict & RXA_LONE) {"
+expect_fail "rx_task ne vide pas la file avant la trame confirmee"
 
 exit "$fail"

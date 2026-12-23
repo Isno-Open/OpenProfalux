@@ -261,6 +261,48 @@ int main(void) {
     }
     check(a_out == 1 && b_conf > 30, "T8o A livree une fois pendant que B repete, et B confirme toujours");
 
+    /* T8p : appui livre SEUL, puis sa repetition abimee (code tournant) arrive tard : une copie, jamais
+     * un appui de plus (revue Codex de la PR #196). Un vrai nouvel appui, lui, passe. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -95, true, 0, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 500000, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, BASE "00") == 0, "T8p l'appui reste seul est livre");
+    rx_accept(&c, &lone, flip(4), 66, -97, true, 625000, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 625000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_NONE, "T8p sa copie abimee tardive n'est jamais livree");
+    rx_accept(&c, &lone, next_hop(), 66, -95, true, 1500000, out, &out_rssi);
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 1500000 + RXC_LONE_HOLD_US, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, next_hop()) == 0, "T8p un vrai nouvel appui est livre");
+
+    /* T8q : deux telecommandes du meme volet, attentes echues au meme appel : l'ordre des APPUIS, pas des
+     * cases (revue Codex de la PR #196). A occupe deja la case 0 ; B descend, puis A fait STOP. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
+    rx_accept(&c, &lone, BASE "01", 66, -90, true, 125000, out, &out_rssi);        /* A connue, case 0 */
+    rx_accept(&c, &lone, other, 66, -80, true, 5000000, out, &out_rssi);            /* B, l'appui le plus ancien */
+    rx_accept(&c, &lone, next_hop(), 66, -90, true, 5100000, out, &out_rssi);       /* A, juste apres */
+    out[0] = 0;
+    v = rx_accept(&c, &lone, NULL, -1, 0, false, 5500000, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, other) == 0, "T8q B, appuye le premier, livre le premier");
+    check(rx_lone_next(&lone, out, &out_rssi) && strcmp(out, next_hop()) == 0 && out_rssi == -90, "T8q puis A, au meme appel");
+    check(!rx_lone_next(&lone, out, &out_rssi), "T8q puis plus rien");
+    /* La case de A se libere par A elle-meme (appui suivant) : B, plus ancien, passe quand meme avant. */
+    char third[67]; strcpy(third, flip(2)); for (int i = 1; i < 32; i += 3) third[i] = third[i] == '1' ? '0' : '1';
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, other, 66, -80, true, 0, out, &out_rssi);
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, 100000, out, &out_rssi);
+    out[0] = 0;
+    v = rx_accept(&c, &lone, third, 66, -90, true, 450000, out, &out_rssi);
+    check(v == RXA_LONE && strcmp(out, other) == 0, "T8q appui suivant de A : B, plus ancien, d'abord");
+    check(rx_lone_next(&lone, out, &out_rssi) && strcmp(out, BASE "00") == 0, "T8q puis le premier appui de A");
+    /* Un ordre de la carte abandonne aussi ce qui attend dans la file. */
+    rx_confirm_reset(&c); rx_lone_reset(&lone);
+    rx_accept(&c, &lone, BASE "00", 66, -90, true, 0, out, &out_rssi);
+    rx_accept(&c, &lone, other, 66, -80, true, 1000, out, &out_rssi);
+    rx_accept(&c, &lone, NULL, -1, 0, false, 400000, out, &out_rssi);
+    rx_lone_drop_held(&lone);
+    check(!rx_lone_next(&lone, out, &out_rssi), "T8q ordre de la carte : la file est videe");
+
     /* T8f : trame isolee incomplete ou a deux boutons : jamais livree. */
     rx_confirm_reset(&c); rx_lone_reset(&lone);
     rx_accept(&c, &lone, BASE, 64, -90, true, 0, out, &out_rssi);
@@ -314,8 +356,8 @@ int main(void) {
      * livre avant B, puis B a son tour (revue Codex de la PR #196). */
     rx_confirm_reset(&c); rx_lone_reset(&lone);
     char press_b[67];
-    strcpy(press_b, flip(61));   /* autre bouton, meme serial */
-    press_b[63] = press_b[63] == '1' ? '0' : '1';   /* bouton 0001 -> 0100 */
+    strcpy(press_b, next_hop());   /* autre appui : autre code tournant, autre bouton, meme serial */
+    press_b[61] = press_b[61] == '1' ? '0' : '1'; press_b[63] = press_b[63] == '1' ? '0' : '1';   /* 0001 -> 0100 */
     rx_accept(&c, &lone, BASE "00", 66, -81, true, 0, out, &out_rssi);
     v = rx_accept(&c, &lone, NULL, -1, 0, false, 250000, out, &out_rssi);
     check(v == RXA_NONE, "T8j fenetre vide avant l'echeance : toujours en attente");

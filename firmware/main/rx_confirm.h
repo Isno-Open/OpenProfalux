@@ -87,7 +87,8 @@ bool rx_confirm_push_window(rx_confirm_t *c, const char *bits, int n, int cmp_bi
  * livree comme un appui de plus (vu sur une murale Eveno, trois trames pour un appui ; revue
  * Codex de la PR #196 pour deux trames). Plus tard, jusqu'a RXC_WINDOW_MAX_US (reception
  * clairsemee, repetitions perdues), une trame de la meme telecommande dont le code tournant ne
- * differe que de RXC_COPY_MAX_FLIPS bits au plus est aussi une copie abimee : le code tournant
+ * differe que de RXC_COPY_MAX_FLIPS bits au plus est aussi une copie abimee, que l'appui ait ete livre
+ * par une paire ou seul : le code tournant
  * d'un nouvel appui est chiffre, il en change ~16 sur 32 ; en tomber a 4 ou moins arrive
  * environ une fois sur 100 000 (somme des C(32,k), k <= 4, sur 2^32). */
 
@@ -108,8 +109,17 @@ typedef struct {
     int64_t burst_us;                  /* derniere trame vue de cette rafale */
 } rx_remote_t;
 
+/* Un appui isole a livrer. */
+typedef struct {
+    char    bits[RXC_FULL_BITS + 1];
+    int64_t since_us;                  /* sa reception : l'ordre de livraison */
+    int8_t  rssi;
+} rx_due_t;
+
 typedef struct {
     rx_remote_t remote[RXC_LONE_REMOTES];
+    rx_due_t    due[RXC_LONE_REMOTES];   /* appuis restes seuls, du plus ancien au plus recent */
+    int         ndue;
 } rx_lone_t;
 
 /* Verdicts de rx_accept : des drapeaux, les deux peuvent venir ensemble (une attente echue
@@ -124,6 +134,10 @@ void rx_lone_reset(rx_lone_t *l);
 /* La carte va emettre : les trames en attente, plus anciennes que son ordre, sont abandonnees. */
 void rx_lone_drop_held(rx_lone_t *l);
 
+/* L'appui isole suivant a livrer, du plus ancien au plus recent. false : plus aucun. A appeler jusqu'a
+ * false apres chaque RXA_LONE, AVANT de livrer une trame confirmee : elle est plus recente qu'eux. */
+bool rx_lone_next(rx_lone_t *l, char *lone_out, int8_t *lone_rssi);
+
 /* Regle de la trame isolee : 66 bits, telecommande connue, un seul bit de bouton. */
 bool rx_confirm_single(const char *bits, int n, bool known_serial);
 
@@ -131,8 +145,8 @@ bool rx_confirm_single(const char *bits, int n, bool known_serial);
  * ou n < 64 : aucune trame). `known` dit si la telecommande de cette trame est connue (ignore
  * sans trame). Rend des drapeaux, ensemble possibles : RXA_CONFIRMED : livrer la trame presentee ; RXA_LONE : livrer lone_out
  * (RXC_FULL_BITS + 1 octets) et *lone_rssi. Une trame en attente plus vieille que
- * RXC_WINDOW_MAX_US (ecoute en pause) est oubliee, jamais livree en retard. Une seule livraison
- * isolee par appel : si deux attentes echoient ensemble, la seconde part a l'appel suivant.
- * La trame isolee (plus ancienne) se livre avant la trame confirmee. */
+ * RXC_WINDOW_MAX_US (ecoute en pause) est oubliee, jamais livree en retard. lone_out est le plus
+ * ancien des appuis echus ; les autres suivent par rx_lone_next, dans l'ordre de leur reception.
+ * Un appui isole (plus ancien) se livre avant la trame confirmee. */
 unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_t rssi,
                    bool known, int64_t now_us, char *lone_out, int8_t *lone_rssi);

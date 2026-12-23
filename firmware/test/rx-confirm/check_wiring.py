@@ -68,7 +68,7 @@ check(task.count("rx_accept(") == 1 and "rx_confirm_push(" not in task
 
 # W2
 confirmed = branch_after(task, "if (verdict & RXA_CONFIRMED)")
-lone = branch_after(task, "if (verdict & RXA_LONE)")
+lone = branch_after(task, "for (bool more = verdict & RXA_LONE; more; more = rx_lone_next(&lone[r], lone_bits, &lone_rssi))")
 call = re.search(r"unsigned\s+verdict\s*=\s*rx_accept\(([^;]*)\);", task)
 args = [a.strip() for a in call.group(1).split(",")] if call else []
 check("deliver(bits, rssi)" in confirmed, "W2 RXA_CONFIRMED livre la trame lue")
@@ -76,7 +76,7 @@ check(len(args) == 9 and "deliver(" + args[7] + ", " + args[8].lstrip("&") + ")"
       "W2 RXA_LONE livre la trame en attente et son RSSI, rendus par rx_accept")
 check(re.search(r"\bs_rx_radio\s*=\s*r\s*;", confirmed) is not None and re.search(r"\bs_rx_radio\s*=\s*r\s*;", lone) is not None,
       "W2 les deux verdicts retiennent la radio de la trame (s_rx_radio)")
-check(re.search(r"else\s+if\s*\(\s*verdict", task) is None and 0 <= task.find("if (verdict & RXA_LONE)") < task.find("if (verdict & RXA_CONFIRMED)"),
+check(re.search(r"else\s+if\s*\(\s*verdict", task) is None and 0 <= task.find("for (bool more = verdict & RXA_LONE; more; more = rx_lone_next(&lone[r], lone_bits, &lone_rssi))") < task.find("if (verdict & RXA_CONFIRMED)"),
       "W2 les deux verdicts, ensemble possibles, sont livres tous deux : la trame isolee d'abord")
 
 # W3

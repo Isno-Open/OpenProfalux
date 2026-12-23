@@ -41,6 +41,7 @@ void rx_lone_reset(rx_lone_t *l) {
 
 void rx_lone_drop_held(rx_lone_t *l) {
     for (int i = 0; i < RXC_LONE_REMOTES; i++) l->remote[i].bits[0] = 0;
+    l->ndue = 0;
 }
 
 bool rx_confirm_single(const char *bits, int n, bool known_serial) {
@@ -64,16 +65,43 @@ static int hop_flips(const char *a, const char *b) {
     return d;
 }
 
-/* Trame en attente restee seule : livree (66 bits et RSSI), sauf trop vieille (ecoute en pause). */
-static unsigned release_lone(rx_remote_t *m, int64_t age, char *lone_out, int8_t *lone_rssi) {
-    unsigned r = RXA_NONE;
+static void burst_note(rx_remote_t *m, const char *bits, int64_t now_us) {
+    memcpy(m->burst, bits, RXC_CMP_BITS); m->burst[RXC_CMP_BITS] = 0;
+    m->burst_us = now_us;
+}
+
+/* Range un appui a livrer a sa place, par heure de RECEPTION : deux telecommandes du meme volet dont les
+ * attentes echoient ensemble se livrent dans l'ordre des appuis, pas dans celui des cases. */
+static void due_push(rx_lone_t *l, const rx_remote_t *m) {
+    if (l->ndue == RXC_LONE_REMOTES) {   /* l'appelant ne vide pas la file : le plus ancien est perdu */
+        memmove(&l->due[0], &l->due[1], sizeof l->due[0] * (size_t)(l->ndue - 1));
+        l->ndue--;
+    }
+    int at = l->ndue;
+    while (at > 0 && l->due[at - 1].since_us > m->since_us) { l->due[at] = l->due[at - 1]; at--; }
+    memcpy(l->due[at].bits, m->bits, sizeof l->due[at].bits);
+    l->due[at].since_us = m->since_us;
+    l->due[at].rssi = m->rssi;
+    l->ndue++;
+}
+
+bool rx_lone_next(rx_lone_t *l, char *lone_out, int8_t *lone_rssi) {
+    if (l->ndue == 0) return false;
+    memcpy(lone_out, l->due[0].bits, RXC_FULL_BITS + 1);
+    if (lone_rssi) *lone_rssi = l->due[0].rssi;
+    l->ndue--;
+    memmove(&l->due[0], &l->due[1], sizeof l->due[0] * (size_t)l->ndue);
+    return true;
+}
+
+/* Trame en attente restee seule : a livrer (66 bits et RSSI), sauf trop vieille (ecoute en pause). Livree,
+ * elle devient la reference de sa rafale : sa repetition abimee, arrivee plus tard, est une copie. */
+static void release_lone(rx_lone_t *l, rx_remote_t *m, int64_t age) {
     if (age <= RXC_WINDOW_MAX_US) {
-        memcpy(lone_out, m->bits, RXC_FULL_BITS + 1);
-        if (lone_rssi) *lone_rssi = m->rssi;
-        r = RXA_LONE;
+        due_push(l, m);
+        burst_note(m, m->bits, m->since_us);
     }
     m->bits[0] = 0;
-    return r;
 }
 
 /* La place suivie de cette telecommande, ou NULL. */
@@ -104,11 +132,6 @@ static rx_remote_t *remote_take(rx_lone_t *l, const char *bits) {
     return best;
 }
 
-static void burst_note(rx_remote_t *m, const char *bits, int64_t now_us) {
-    memcpy(m->burst, bits, RXC_CMP_BITS); m->burst[RXC_CMP_BITS] = 0;
-    m->burst_us = now_us;
-}
-
 unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_t rssi,
                    bool known, int64_t now_us, char *lone_out, int8_t *lone_rssi) {
     unsigned r = RXA_NONE;
@@ -122,7 +145,7 @@ unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_
         if (!repeat && age >= RXC_LONE_HOLD_US) {
             /* Echue pendant la fenetre d'ecoute : elle est restee seule, c'est un appui. La trame
              * de la meme telecommande est un appui suivant, traite plus bas. */
-            r |= release_lone(me, age, lone_out, lone_rssi);
+            release_lone(l, me, age);
         } else {
             /* La meme telecommande reparle a temps : sa repetition (la paire confirme, comme
              * avant) ou une autre trame d'elle (l'une des deux est abimee). Pas de livraison,
@@ -141,7 +164,7 @@ unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_
          * jusqu'a RXC_WINDOW_MAX_US), une trame dont le code tournant ne differe que de quelques
          * bits est une copie abimee : un nouvel appui chiffre en change une quinzaine en moyenne. */
         int64_t burst_age = me && me->burst[0] ? now_us - me->burst_us : -1;
-        bool in_burst = burst_age >= 0 && burst_age <= RXC_LONE_HOLD_US;
+        bool in_burst = burst_age >= 0 && burst_age < RXC_LONE_HOLD_US;
         bool late_copy = burst_age >= 0 && burst_age <= RXC_WINDOW_MAX_US
                       && hop_flips(bits, me->burst) <= RXC_COPY_MAX_FLIPS;
         if (in_burst || late_copy) {
@@ -161,12 +184,13 @@ unsigned rx_accept(rx_confirm_t *c, rx_lone_t *l, const char *bits, int n, int8_
         }
     }
     /* Les autres attentes echues (rien d'elles pendant RXC_LONE_HOLD_US), meme si la trame de cet
-     * appel confirme une paire : une autre telecommande qui repete ne doit pas les retenir. Une
-     * livraison isolee par appel ; une autre telecommande qui parle ne les libere pas plus tot. */
-    for (int i = 0; i < RXC_LONE_REMOTES && !(r & RXA_LONE); i++) {
+     * appel confirme une paire : une autre telecommande qui repete ne doit pas les retenir. Une autre
+     * telecommande qui parle ne les libere pas plus tot. */
+    for (int i = 0; i < RXC_LONE_REMOTES; i++) {
         rx_remote_t *m = &l->remote[i];
         if (m->bits[0] && now_us - m->since_us >= RXC_LONE_HOLD_US)
-            r |= release_lone(m, now_us - m->since_us, lone_out, lone_rssi);
+            release_lone(l, m, now_us - m->since_us);
     }
+    if (rx_lone_next(l, lone_out, lone_rssi)) r |= RXA_LONE;
     return r;
 }

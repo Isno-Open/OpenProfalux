@@ -471,8 +471,8 @@ static void rx_task(void *arg) {
             int8_t lone_rssi = 0;
             unsigned verdict = rx_accept(kc, &lone[r], mine ? bits : NULL, n, rssi, mine && known,
                                          now_us, lone_bits, &lone_rssi);
-            /* Les deux peuvent venir ensemble : la trame isolee, plus ancienne, d'abord. */
-            if (verdict & RXA_LONE) {
+            /* Les deux peuvent venir ensemble : les appuis isoles, plus anciens, d'abord, dans leur ordre. */
+            for (bool more = verdict & RXA_LONE; more; more = rx_lone_next(&lone[r], lone_bits, &lone_rssi)) {
                 ESP_LOGI(TAG, "trame isolee livree : telecommande connue, restee seule");
                 s_rx_radio = r; delivered = true;
                 if (s_cb) deliver(lone_bits, lone_rssi);
