@@ -343,7 +343,7 @@ static void test_backup(const uint8_t src[3], const uint8_t key[16], const io_pr
     const std::string sh = source_of("../../main/shutters.c");
     assert(count_of(sh, "const bool io_ok = backup_add_io_locked(root);") == 1 && count_of(sh, "root && backup_add_io_locked(root) ?") == 1);
     const size_t read = sh.find("!backup_read_io(root, io_next, &n_next)"), copy = sh.find("!save_prev_copy_locked(PREV_CFG_FILE)");
-    const size_t swap = sh.find("!radio_io_replace(io_next, n_next, io_now, n_now)"), model = sh.find("    reset_state();\n    cfg_model_import(&s_model, root);");
+    const size_t swap = sh.find("= radio_io_replace(io_next, n_next, io_now, n_now)"), model = sh.find("    reset_state();\n    cfg_model_import(&s_model, root);");
     assert(read < copy && copy < swap && swap < model && model != std::string::npos);
     assert(count_of(sh, "mqtt_pass") == 0);
     saved = before; pending = before;

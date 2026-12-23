@@ -2700,8 +2700,10 @@ int shutters_import_json(char *js, const char **err) {
     else if (!save_prev_copy_locked(PREV_CFG_FILE) && s_nvolets > 0) *err = "copie";
     /* Les cles io AVANT les volets : un volet io sans la sienne se voit dans la liste et ne commande rien. Celles qui ne
      * tiennent pas sont retirees, et les anciennes remises : rien n'a change. */
-    else if (!radio_io_replace(io_next, n_next, io_now, n_now)) *err = "io";
-    else *err = NULL;
+    else {
+        const radio_io_replace_t r = radio_io_replace(io_next, n_next, io_now, n_now);
+        *err = r == RADIO_IO_REPLACED ? NULL : r == RADIO_IO_KEPT ? "io" : "cles";   /* cles : seule la copie d'avant les a encore */
+    }
     io_identities_free(io_next); io_identities_free(io_now);
     if (*err) {
         UNLOCK(); cJSON_Delete(root);
