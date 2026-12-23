@@ -1076,8 +1076,7 @@ static esp_err_t restore_reply(httpd_req_t *r, int rc, const char *err) {
 static esp_err_t h_restore(httpd_req_t *r) {
     char *body = read_body_max(r, RESTORE_MAX_BODY); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     const char *err = NULL;
-    int rc = shutters_import_json(body, &err);
-    free(body);
+    int rc = shutters_import_json(body, &err);   /* body libere la */
     return restore_reply(r, rc, err);
 }
 /* ── /api/restore/undo : la config d'avant la derniere restauration (GET : existe-t-elle,

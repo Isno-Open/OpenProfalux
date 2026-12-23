@@ -2540,15 +2540,18 @@ esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
 static void io_src_of(uint32_t serial, uint8_t src[3]) {
     src[0] = (uint8_t)(serial >> 16); src[1] = (uint8_t)(serial >> 8); src[2] = (uint8_t)serial;
 }
-/* Les identites io des volets presents, sous LOCK. Rend leur nombre ; *missing : volets io sans cle utilisable. */
+/* Les identites io des volets presents, sous LOCK. Rend leur nombre, -1 si la NVS n'a pas repondu (jamais une liste
+ * incomplete : une cle qui y manque serait effacee). *missing : volets io sans cle utilisable. */
 static int io_identities_locked(io_identity_t *out, int *missing) {
     int n = 0, lost = 0;
     for (int i = 0; i < s_nvolets; i++) {
         if (!s_volets[i].virt || s_volets[i].proto != VOLET_PROTO_IO) continue;
         uint8_t src[3]; io_identity_t one;
         io_src_of(s_volets[i].virt_serial, src);
-        if (!io_store_export(src, out ? &out[n] : &one)) lost++; else n++;
+        const io_store_read_t r = io_store_export(src, out ? &out[n] : &one);
         if (!out) memset(&one, 0, sizeof one);
+        if (r == IO_STORE_ERROR) return -1;
+        if (r == IO_STORE_FOUND) n++; else lost++;
     }
     if (missing) *missing = lost;
     return n;
@@ -2568,7 +2571,7 @@ static bool backup_add_io_locked(cJSON *root) {
     io_identity_t *ids = calloc(SH_MAX_VOLETS, sizeof *ids);
     if (!ids) return false;
     const int n = io_identities_locked(ids, NULL);
-    cJSON *arr = n ? cJSON_AddArrayToObject(root, BK_IO) : NULL;   /* sans volet io : fichier inchange */
+    cJSON *arr = n > 0 ? cJSON_AddArrayToObject(root, BK_IO) : NULL;   /* sans volet io : fichier inchange */
     bool ok = n == 0 || arr != NULL;
     for (int i = 0; ok && i < n; i++) {
         char line[IO_IDENTITY_TEXT_MAX];
@@ -2595,9 +2598,11 @@ static bool backup_read_io(const cJSON *root, io_identity_t *out, int *n) {
         bool found = false;
         cJSON_ArrayForEach(line, lines)
             if (io_identity_parse(cJSON_GetStringValue(line), &id) && memcmp(id.src, src, 3) == 0) {
-                id.rolling = io_store_restored_rolling(src, id.rolling); found = true; break;
+                found = true; break;
             }
-        if (found || io_store_export(src, &id)) out[(*n)++] = id;
+        const io_store_read_t r = found ? IO_STORE_FOUND : io_store_export(src, &id);
+        if (r == IO_STORE_ERROR || (found && !io_store_restored_rolling(src, id.rolling, &id.rolling))) return false;
+        if (r == IO_STORE_FOUND) out[(*n)++] = id;
     }
     memset(&id, 0, sizeof id);
     return true;
@@ -2671,9 +2676,10 @@ char *shutters_export_json(void) {
 #define PREV_CFG_FILE "/spiffs/config-avant.json"
 #define PREV_CFG_MAX  (24 * 1024)   /* = RESTORE_MAX_BODY (web_ui.c) */
 
-int shutters_import_json(const char *js, const char **err) {
+int shutters_import_json(char *js, const char **err) {
     *err = "format";
     cJSON *root = js ? cJSON_Parse(js) : NULL;
+    free(js);   /* des Ko dont la suite a besoin : l'arbre suffit */
     /* Une sauvegarde, et rien d'autre : l'export des trames (meme onglet), {} ou []
      * passaient, et remettaient toute la config a zero avant de n'importer rien. */
     if (!cfg_model_is_backup(root)) { cJSON_Delete(root); return -1; }
@@ -2687,8 +2693,8 @@ int shutters_import_json(const char *js, const char **err) {
     io_identity_t *io_next = calloc(SH_MAX_VOLETS, sizeof *io_next), *io_now = calloc(SH_MAX_VOLETS, sizeof *io_now);
     int n_next = 0;
     LOCK();
-    const int n_now = io_now ? io_identities_locked(io_now, NULL) : 0;
-    if (!io_next || !io_now || !backup_read_io(root, io_next, &n_next)) *err = "io";
+    const int n_now = io_now ? io_identities_locked(io_now, NULL) : -1;
+    if (!io_next || n_now < 0 || !backup_read_io(root, io_next, &n_next)) *err = "io";
     /* Copie de la config courante, pour pouvoir revenir en arriere. Sans copie, on ne
      * remplace pas une config qui a des volets ; sans volet, il n'y a rien a perdre. */
     else if (!save_prev_copy_locked(PREV_CFG_FILE) && s_nvolets > 0) *err = "copie";
@@ -2751,9 +2757,7 @@ int shutters_import_json(const char *js, const char **err) {
 int shutters_restore_undo(const char **err) {
     char *js = cfg_read_file(PREV_CFG_FILE, PREV_CFG_MAX, NULL);
     if (!js) { *err = "absente"; return -1; }
-    int rc = shutters_import_json(js, err);
-    free(js);
-    return rc;
+    return shutters_import_json(js, err);   /* js libere la */
 }
 bool shutters_prev_cfg_time(time_t *t) {
     struct stat st;

@@ -67,11 +67,15 @@ bool io_store_next_rolling(const uint8_t src[3], uint16_t *out);
 /* Rend true et remplit p si un profil est enregistre pour cette source. */
 bool io_store_get_profile(const uint8_t src[3], io_profile_t *p);
 
-/* L'identite entiere, pour la sauvegarde. false si elle manque, est incomplete ou a son compteur epuise. */
-bool io_store_export(const uint8_t src[3], io_identity_t *out);
+/* Lecture d'une identite. ABSENT : elle n'existe pas, ou ne peut plus servir (profil d'une ancienne version, compteur
+ * epuise). ERROR : la NVS n'a pas repondu (memoire). ⚠️ Les confondre EFFACE une cle qui marchait : une restauration
+ * retire de la NVS les identites qu'elle ne retrouve pas. */
+typedef enum { IO_STORE_FOUND = 0, IO_STORE_ABSENT, IO_STORE_ERROR } io_store_read_t;
+/* L'identite entiere, pour la sauvegarde. *out n'est rempli que pour FOUND. */
+io_store_read_t io_store_export(const uint8_t src[3], io_identity_t *out);
 /* Compteur a donner a une identite lue dans une sauvegarde : en avance sur la photo, jamais sous celui deja reserve ici
  * pour cette source. A calculer AVANT io_store_replace. */
-uint32_t io_store_restored_rolling(const uint8_t src[3], uint32_t saved);
+bool io_store_restored_rolling(const uint8_t src[3], uint32_t saved, uint32_t *out);   /* false : NVS illisible */
 /* Remplace TOUTES les identites par celles-ci (compteurs ecrits tels quels). La NVS est petite et partagee avec la
  * config : ajouter les identites restaurees par-dessus les anciennes la remplissait, et plus rien ne s'enregistrait.
  * false : une ecriture a echoue, la memoire io est dans un etat partiel (rappeler avec les anciennes). Sous mutex radio. */

@@ -18,7 +18,7 @@
 
 using namespace iohome;
 static std::map<std::string, std::vector<uint8_t>> saved, pending;
-static bool commit_ok = true, radio_ok = true;
+static bool commit_ok = true, radio_ok = true, read_ok = true;
 static std::vector<std::vector<uint8_t>> sent;
 static std::vector<int64_t> sent_at;
 
@@ -27,6 +27,7 @@ int nvs_open(const char *, int, nvs_handle_t *h) { *h = 1; pending = saved; retu
 void nvs_close(nvs_handle_t) {}
 int nvs_commit(nvs_handle_t) { if (!commit_ok) return ESP_ERR_INVALID_STATE; saved = pending; return ESP_OK; }
 int nvs_get_blob(nvs_handle_t, const char *key, void *out, size_t *n) {
+    if (!read_ok) return ESP_ERR_NO_MEM;
     auto it = pending.find(key);
     if (it == pending.end()) return ESP_ERR_NVS_NOT_FOUND;
     if (*n < it->second.size()) return ESP_ERR_INVALID_STATE;
@@ -290,14 +291,14 @@ static void test_backup(const uint8_t src[3], const uint8_t key[16], const io_pr
     assert(io_store_set(src, key, &profile, 0x0200));
     io_identity_t id, back;
     char line[IO_IDENTITY_TEXT_MAX];
-    assert(io_store_export(src, &id) && id.rolling == 0x0200);
+    assert(io_store_export(src, &id) == IO_STORE_FOUND && id.rolling == 0x0200);
     assert(io_identity_format(&id, line, sizeof line) && io_identity_parse(line, &back));
     { char again[IO_IDENTITY_TEXT_MAX]; assert(io_identity_format(&back, again, sizeof again) && std::string(again) == line); }
     // L'autre boitier : rien en memoire, l'ordre est refuse ; apres restauration il part, compteur en avance.
     saved.clear(); pending.clear();
     sent.clear(); sent_at.clear();
     assert(io_hc_send_shutter_1w(src, key, IO_ACTION_UP) == -1 && sent.empty());
-    back.rolling = io_store_restored_rolling(src, back.rolling);
+    assert(io_store_restored_rolling(src, back.rolling, &back.rolling));
     assert(back.rolling == 0x0200 + IO_RESTORE_ROLLING_JUMP);
     const uint8_t other[3] = {0x05, 0x66, 0x66};
     assert(io_store_set(other, key, &profile, 1) && io_store_replace(&back, 1));
@@ -305,13 +306,18 @@ static void test_backup(const uint8_t src[3], const uint8_t key[16], const io_pr
     assert(!io_store_get_key(other, k2) && saved.size() == 3);   // les anciennes identites ne s'accumulent pas
     assert(io_store_get_key(src, k2) && memcmp(k2, key, 16) == 0 && io_store_get_profile(src, &p2) && memcmp(&p2, &profile, sizeof p2) == 0);
     assert(io_hc_send_shutter_1w(src, k2, IO_ACTION_UP) == 0 && !sent.empty());
-    uint16_t seq;
+    uint16_t seq; uint32_t roll;
     assert(io_store_next_rolling(src, &seq) && seq == 0x0200 + IO_RESTORE_ROLLING_JUMP + 1);
+    // NVS sans memoire : ERREUR, jamais « absente » (une cle absente est effacee par la restauration).
+    read_ok = false;
+    assert(io_store_export(src, &back) == IO_STORE_ERROR && io_store_export(other, &back) == IO_STORE_ERROR && !io_store_restored_rolling(src, 1, &roll));
+    read_ok = true;
+    assert(io_store_export(other, &back) == IO_STORE_ABSENT);
     // Une vieille sauvegarde ne fait jamais reculer le compteur ; en fin de course il plafonne, et l'identite
     // epuisee ne bloque pas la sauvegarde des autres.
-    assert(io_store_set(src, key, &profile, 0x4000) && io_store_restored_rolling(src, 0x0200) == 0x4000);
-    assert(io_store_restored_rolling(other, 65530) == 65535);
-    assert(io_store_set(src, key, &profile, 65535) && io_store_next_rolling(src, &seq) && !io_store_export(src, &back));
+    assert(io_store_set(src, key, &profile, 0x4000) && io_store_restored_rolling(src, 0x0200, &roll) && roll == 0x4000);
+    assert(io_store_restored_rolling(other, 65530, &roll) && roll == 65535);
+    assert(io_store_set(src, key, &profile, 65535) && io_store_next_rolling(src, &seq) && io_store_export(src, &back) == IO_STORE_ABSENT);
     commit_ok = false; assert(!io_store_replace(&id, 1)); commit_ok = true;
     assert(io_store_replace(nullptr, 0) && saved.empty());
     // Le plus long profil tient dans la ligne ; une identite incomplete ne s'exporte pas.
@@ -319,7 +325,7 @@ static void test_backup(const uint8_t src[3], const uint8_t key[16], const io_pr
     for (int a = 0; a < IO_ACTION_COUNT; a++) { memset(big.profile.payload[a], 0xAB, IO_PAYLOAD_SEND_MAX); big.profile.payload_len[a] = IO_PAYLOAD_SEND_MAX; }
     assert(io_identity_format(&big, line, sizeof line) && io_identity_parse(line, &back) && back.rolling == 65535);
     const uint8_t unknown[3] = {0x05, 0x55, 0x55};
-    assert(!io_store_export(unknown, &back) && !io_identity_format(&id, line, 20));
+    assert(io_store_export(unknown, &back) == IO_STORE_ABSENT && !io_identity_format(&id, line, 20));
     // Tout ou rien : chaque alteration est refusee.
     assert(io_identity_format(&id, line, sizeof line));
     const std::string good = line;

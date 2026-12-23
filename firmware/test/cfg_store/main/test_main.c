@@ -586,8 +586,8 @@ int main(void) {
         }
         reboot();
         io_identity_t seen; int found = 0;
-        for (int i = 0; i < n; i++) if (io_store_export(here[i].src, &seen) && memcmp(seen.key, here[i].key, 16) == 0) found++;
-        const bool other = io_store_export((here == set[0] ? set[1] : set[0])[0].src, &seen);
+        for (int i = 0; i < n; i++) if (io_store_export(here[i].src, &seen) == IO_STORE_FOUND && memcmp(seen.key, here[i].key, 16) == 0) found++;
+        const bool other = io_store_export((here == set[0] ? set[1] : set[0])[0].src, &seen) != IO_STORE_ABSENT;
         CHECK(swapped == 20 && saves == 20 && found == n && !other, "%d volets io : %d/20 restaurations, %d/20 sauvegardes, %d/%d cles, ancienne cle %s",
               n, swapped, saves, found, n, other ? "restee" : "partie");
         printf("  %d volets io : 20 restaurations d'affilee, config enregistree a chaque fois, aucune cle en trop\n", n);

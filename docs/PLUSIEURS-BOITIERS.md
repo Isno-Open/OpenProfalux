@@ -46,8 +46,10 @@ Domoticz n'en voient qu'un exemplaire.
 - Sans broker commun, il n'y a pas de synchronisation : deux boîtiers qui portent la même
   télécommande virtuelle finiraient avec des compteurs décalés, et le moteur ignorerait celui qui
   est en retard.
-- **Volets io-homecontrol (Velux) : pas de partage.** Leur compteur n'est pas synchronisé entre boîtiers. La
+- **Volets io-homecontrol (Velux) : pas de partage.** Leur compteur n'est pas encore synchronisé entre boîtiers,
+  même avec un broker commun (il l'est pour les volets virtuels Profalux et Somfy RTS). La
   sauvegarde sert à **remplacer** un boîtier. Pour en utiliser deux, appairer le volet sur chacun : chaque boîtier a
-  alors sa propre identité.
+  alors sa propre identité. Restaurer un fichier **récent** : le compteur repart 64 ordres après celui du fichier. Si
+  l'ancien boîtier a émis davantage depuis, le volet peut ignorer le nouveau.
 - Un volet ajouté **après** la restauration n'existe que sur le boîtier où il a été créé.
   Pour l'avoir partout, refaire la sauvegarde et la restauration.

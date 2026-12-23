@@ -60,7 +60,7 @@ function onFileChosen(f: File | null): void { file.value = f; confirm.value = CO
 
 <template>
   <OpCard :title="t('Sauvegarde')" :sub="t('Télécommandes, trames de référence et calibration. À garder hors de l\'ESP32 pour tout restaurer après un reset.')">
-    <p class="hint">{{ t('Ce fichier contient de quoi commander tes volets, clés io comprises : garde-le pour toi. Le mot de passe MQTT n\'y est pas, ni la correction de fréquence, propre à chaque module radio.') }}</p>
+    <p class="hint">{{ t('Ce fichier contient de quoi commander tes volets, clés io comprises : garde-le pour toi. Le mot de passe MQTT n\'y est pas, ni la correction de fréquence, propre à chaque module radio. Refais-le de temps en temps : un volet io peut ignorer une carte restaurée depuis un fichier trop ancien.') }}</p>
     <div class="backup">
       <div class="row"><OpButton :variant="BUTTON.primary" @click="save">{{ t('⬇ Télécharger') }}</OpButton></div>
       <h3 class="section-title">{{ t('Restaurer') }}</h3>
