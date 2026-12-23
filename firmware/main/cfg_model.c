@@ -75,70 +75,88 @@ int cfg_model_ensure_uids(const cfg_model_t *m) {
 }
 
 /* ── Modele -> JSON ── */
+/* Chaque ajout est verifie : sans memoire, cJSON laisse le champ de cote sans rien dire, et un document incomplet serait
+ * enregistre ou sauvegarde comme un bon. Au moindre refus : NULL. */
+static cJSON *whole_or_null(cJSON *o, bool ok) {
+    if (ok) return o;
+    cJSON_Delete(o);
+    return NULL;
+}
 static cJSON *volet_to_json(const volet_t *v) {
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "id", v->id);
+    bool ok = o != NULL;
+    ok &= NULL != cJSON_AddStringToObject(o, "id", v->id);
     /* Identifiant stable : omis tant qu'il vaut le slug du nom (jamais renomme), pour garder les
      * sauvegardes existantes a l'identique ; au chargement, un volet sans ce champ le retrouve tel quel. */
     char slug[SH_ID_LEN];
     cover_slug(slug, sizeof(slug), v->id);
-    if (v->uid[0] && strcmp(v->uid, slug)) cJSON_AddStringToObject(o, "uid", v->uid);
+    if (v->uid[0] && strcmp(v->uid, slug)) ok &= NULL != cJSON_AddStringToObject(o, "uid", v->uid);
     cJSON *sr = cJSON_AddArrayToObject(o, "serials");
-    for (int j = 0; j < v->n_serials; j++) cJSON_AddItemToArray(sr, cJSON_CreateString(v->serials[j]));
+    for (int j = 0; j < v->n_serials; j++) {
+        cJSON *s = cJSON_CreateString(v->serials[j]);
+        if (!s || !cJSON_AddItemToArray(sr, s)) { cJSON_Delete(s); ok = false; }
+    }
+    ok &= sr != NULL;
     cJSON *cmd = cJSON_AddObjectToObject(o, "cmd");
-    cJSON_AddStringToObject(cmd, "up", v->up);
-    cJSON_AddStringToObject(cmd, "down", v->down);
-    cJSON_AddStringToObject(cmd, "stop", v->stop);
-    cJSON_AddNumberToObject(o, "up_btn", v->up_btn);
-    cJSON_AddNumberToObject(o, "down_btn", v->down_btn);
-    cJSON_AddNumberToObject(o, "stop_btn", v->stop_btn);
-    cJSON_AddNumberToObject(o, "travel_up_ms", v->travel_up_ms);
-    cJSON_AddNumberToObject(o, "travel_down_ms", v->travel_down_ms);
-    cJSON_AddNumberToObject(o, "orientation", v->orientation);
-    cJSON_AddNumberToObject(o, "order", v->order);   /* rang d'affichage UI (-1 = non range) */
-    cJSON_AddNumberToObject(o, "position", (int)(v->position + 0.5f));
+    ok &= NULL != cJSON_AddStringToObject(cmd, "up", v->up);
+    ok &= NULL != cJSON_AddStringToObject(cmd, "down", v->down);
+    ok &= NULL != cJSON_AddStringToObject(cmd, "stop", v->stop);
+    ok &= NULL != cJSON_AddNumberToObject(o, "up_btn", v->up_btn);
+    ok &= NULL != cJSON_AddNumberToObject(o, "down_btn", v->down_btn);
+    ok &= NULL != cJSON_AddNumberToObject(o, "stop_btn", v->stop_btn);
+    ok &= NULL != cJSON_AddNumberToObject(o, "travel_up_ms", v->travel_up_ms);
+    ok &= NULL != cJSON_AddNumberToObject(o, "travel_down_ms", v->travel_down_ms);
+    ok &= NULL != cJSON_AddNumberToObject(o, "orientation", v->orientation);
+    ok &= NULL != cJSON_AddNumberToObject(o, "order", v->order);   /* rang d'affichage UI (-1 = non range) */
+    ok &= NULL != cJSON_AddNumberToObject(o, "position", (int)(v->position + 0.5f));
     if (v->virt) {   /* volet virtuel : identite 0x067 + compteur roulant persiste */
-        cJSON_AddBoolToObject(o, "virt", true);
-        cJSON_AddNumberToObject(o, "virt_serial", v->virt_serial);
-        cJSON_AddNumberToObject(o, "virt_counter", v->virt_counter);
+        ok &= NULL != cJSON_AddBoolToObject(o, "virt", true);
+        ok &= NULL != cJSON_AddNumberToObject(o, "virt_serial", v->virt_serial);
+        ok &= NULL != cJSON_AddNumberToObject(o, "virt_counter", v->virt_counter);
         /* Protocole : omis quand il vaut Profalux (0), pour garder le JSON et les
          * sauvegardes existantes a l'identique. */
         if (v->proto != VOLET_PROTO_PROFALUX)
-            cJSON_AddNumberToObject(o, "proto", v->proto);
+            ok &= NULL != cJSON_AddNumberToObject(o, "proto", v->proto);
     }
     /* Type d'appareil (dev_type_t) : attribut GENERAL, pas reserve aux virtuels. Un rejeu (CAME)
      * portail doit aussi persister son type, sinon il retombe en volet au reboot. Omis quand = volet (0). */
     if (v->type != TYPE_VOLET)
-        cJSON_AddNumberToObject(o, "type", v->type);
-    if (v->central) cJSON_AddBoolToObject(o, "central", true);
+        ok &= NULL != cJSON_AddNumberToObject(o, "type", v->type);
+    if (v->central) ok &= NULL != cJSON_AddBoolToObject(o, "central", true);
     /* Centrale : volets membres. Zone : volets suiveurs. Toujours ecrit pour une
      * centrale (meme vide, comme avant) ; pour un volet, seulement s'il en a. */
-    if (v->central || v->members) cJSON_AddStringToObject(o, "members", v->members ? v->members : "");
-    if (v->rejeu) cJSON_AddStringToObject(o, "rejeu", v->rejeu);   /* rejeu brut par commande */
+    if (v->central || v->members) ok &= NULL != cJSON_AddStringToObject(o, "members", v->members ? v->members : "");
+    if (v->rejeu) ok &= NULL != cJSON_AddStringToObject(o, "rejeu", v->rejeu);   /* rejeu brut par commande */
     /* Parametres d'emission par appareil (etage 2, issue #111). Omis quand ils valent le defaut
      * (0 = heriter), pour garder les sauvegardes existantes a l'identique et rester compatible dans
      * les deux sens : une version anterieure ignore ces cles, celle-ci les retrouve a 0 si absentes. */
-    if (v->freq_khz) cJSON_AddNumberToObject(o, "freq_khz", v->freq_khz);
-    if (v->te_us)    cJSON_AddNumberToObject(o, "te_us", v->te_us);
-    if (v->tx_rpt)   cJSON_AddNumberToObject(o, "tx_rpt", v->tx_rpt);
-    if (v->tx_rmt)   cJSON_AddNumberToObject(o, "tx_rmt", v->tx_rmt);
-    if (v->frame_bits) cJSON_AddNumberToObject(o, "frame_bits", v->frame_bits);
-    if (v->marque[0]) cJSON_AddStringToObject(o, "marque", v->marque);
-    return o;
+    if (v->freq_khz) ok &= NULL != cJSON_AddNumberToObject(o, "freq_khz", v->freq_khz);
+    if (v->te_us)    ok &= NULL != cJSON_AddNumberToObject(o, "te_us", v->te_us);
+    if (v->tx_rpt)   ok &= NULL != cJSON_AddNumberToObject(o, "tx_rpt", v->tx_rpt);
+    if (v->tx_rmt)   ok &= NULL != cJSON_AddNumberToObject(o, "tx_rmt", v->tx_rmt);
+    if (v->frame_bits) ok &= NULL != cJSON_AddNumberToObject(o, "frame_bits", v->frame_bits);
+    if (v->marque[0]) ok &= NULL != cJSON_AddStringToObject(o, "marque", v->marque);
+    return whole_or_null(o, ok);
 }
 /* En-tete : tout ce qui n'est pas un volet. */
 static cJSON *hdr_to_json(const cfg_model_t *m) {
     cJSON *root = cJSON_CreateObject();
-    cJSON_AddBoolToObject(root, "log_frames", *m->log_frames);   /* ecoute permanente : restauree au boot */
+    bool ok = root != NULL;
+    ok &= NULL != cJSON_AddBoolToObject(root, "log_frames", *m->log_frames);   /* ecoute permanente : restauree au boot */
     cJSON *rem = cJSON_AddObjectToObject(root, "remotes");
-    for (int i = 0; i < *m->nremotes; i++) cJSON_AddStringToObject(rem, m->remotes[i].serial, m->remotes[i].name);
-    return root;
+    ok &= rem != NULL;
+    for (int i = 0; i < *m->nremotes; i++) ok &= NULL != cJSON_AddStringToObject(rem, m->remotes[i].serial, m->remotes[i].name);
+    return whole_or_null(root, ok);
 }
 char *cfg_model_export(const cfg_model_t *m) {
     cJSON *root = hdr_to_json(m);
     cJSON *vols = cJSON_AddArrayToObject(root, "volets");
-    for (int i = 0; i < *m->nvolets; i++) cJSON_AddItemToArray(vols, volet_to_json(&m->volets[i]));
-    char *js = cJSON_PrintUnformatted(root);
+    bool ok = vols != NULL;
+    for (int i = 0; ok && i < *m->nvolets; i++) {
+        cJSON *v = volet_to_json(&m->volets[i]);
+        if (!v || !cJSON_AddItemToArray(vols, v)) { cJSON_Delete(v); ok = false; }
+    }
+    char *js = ok ? cJSON_PrintUnformatted(root) : NULL;
     cJSON_Delete(root);
     return js;
 }
@@ -158,7 +176,11 @@ esp_err_t cfg_model_save(const cfg_model_t *m, char *failed_key) {
         cfg_store_put_hdr(&tx, d); free(d);
         for (int i = 0; i < *m->nvolets; i++) {
             d = print_and_free(volet_to_json(&m->volets[i]));
-            cfg_store_put_volet(&tx, d); free(d);
+            cfg_store_put_volet(&tx, d);
+            /* Document impossible a produire : on s'arrete la. Apres une suppression, les volets sont decales d'un rang :
+             * ecrire les suivants effacerait celui qui manque. Les anciens restent, un doublon est ignore au chargement. */
+            if (!d) break;
+            free(d);
         }
     }
     esp_err_t e = cfg_store_end(&tx);

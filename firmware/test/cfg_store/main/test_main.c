@@ -403,6 +403,10 @@ static int kept_by(const store_t *s, size_t cap) {
     return count_found(s, cut);
 }
 
+/* Allocateur de cJSON qui refuse UNE demande, la s_refuse-ieme. */
+static int s_allocs, s_refuse = -1;
+static void *json_malloc(size_t n) { return s_allocs++ == s_refuse ? NULL : malloc(n); }
+
 int main(void) {
     esp_log_level_set("*", ESP_LOG_NONE);   /* les erreurs provoquees font partie du test */
     ESP_ERROR_CHECK(nvs_flash_init());
@@ -1007,6 +1011,51 @@ int main(void) {
         printf("  %s apres %d volets de plus ; estimation au depart : %d ; pire ecart : %+d (surestimation max %d)\n",
                full ? "NVS pleine" : "plafond de volets atteint", added, est[0], worst, over);
         CHECK(full ? abs(worst) <= 1 : est[0] >= added, "estimation : pire ecart %+d volet(s)", worst);
+    }
+
+    /* ── T13 bis. Memoire pleine pendant l'export : un document complet, ou rien ── */
+    printf("\n[T13 bis] Export sans memoire : jamais un document incomplet\n");
+    {
+        model_init(&g_ref);
+        char *whole = cfg_model_export(&g_ref.m);
+        cJSON_Hooks hooks = { json_malloc, free };
+        cJSON_InitHooks(&hooks);
+        s_allocs = 0; s_refuse = -1;
+        free(cfg_model_export(&g_ref.m));
+        const int points = s_allocs;
+        int refused = 0, partial = 0;
+        for (int i = 0; i < points; i++) {
+            s_allocs = 0; s_refuse = i;
+            char *js = cfg_model_export(&g_ref.m);
+            if (!js) refused++; else if (!whole || strcmp(js, whole)) partial++;
+            free(js);
+        }
+        /* Supprimer le premier volet decale tous les autres : un document refuse ne doit en faire disparaitre aucun. */
+        int tries = 0, lost = 0, claimed = 0;
+        for (int i = 0; ; i++) {
+            s_refuse = -1; use_snapshot(g_migrated); store_copy(&g_ref, &g_sat_ref);
+            cfg_volet_release(&g_ref.volets[0]);
+            memmove(&g_ref.volets[0], &g_ref.volets[1], (size_t)(g_ref.nvolets - 1) * sizeof(volet_t));
+            memset(&g_ref.volets[--g_ref.nvolets], 0, sizeof(volet_t));
+            s_allocs = 0; s_refuse = i;
+            const esp_err_t e = save_ref(NULL);
+            const bool done = s_allocs <= i;   /* plus rien a refuser */
+            s_refuse = -1; reboot(); load_seen();
+            if (done) { CHECK(e == ESP_OK && g_seen.nvolets == g_ref.nvolets, "suppression sans refus : KO"); break; }
+            tries++;
+            if (e == ESP_OK) claimed++;
+            for (int v = 0; v < g_ref.nvolets; v++) {
+                bool here = false;
+                for (int w = 0; w < g_seen.nvolets; w++) here |= volet_equal(&g_ref.volets[v], &g_seen.volets[w]);
+                if (!here) { lost++; break; }
+            }
+        }
+        CHECK(tries > 50 && lost == 0 && claimed == 0, "suppression : %d refus, %d fois un autre volet perdu, %d faux succes", tries, lost, claimed);
+        printf("  supprimer un volet, %d refus un a un : %d fois un autre volet perdu\n", tries, lost);
+        s_refuse = -1; cJSON_InitHooks(NULL);
+        CHECK(points > 100 && refused == points && partial == 0, "export : %d points, %d refus, %d documents incomplets", points, refused, partial);
+        printf("  %d refus de memoire essayes un a un : %d exports refuses, %d incomplets\n", points, refused, partial);
+        free(whole);
     }
 
     /* ── T14. Restauration : seul le format de sauvegarde passe, copie de la config d'avant ── */

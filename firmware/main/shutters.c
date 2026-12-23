@@ -2618,13 +2618,21 @@ static bool save_prev_copy_locked(const char *path) {
     free(js);
     return ok;
 }
+/* Un reglage texte ; vide s'il n'existe pas ou ne tient pas. false : la NVS n'a pas repondu, ce n'est pas « pas de
+ * broker ». */
+static bool nvs_text(nvs_handle_t h, const char *key, char *out, size_t size) {
+    const esp_err_t e = nvs_get_str(h, key, out, &size);
+    if (e != ESP_OK) out[0] = 0;
+    return e == ESP_OK || e == ESP_ERR_NVS_NOT_FOUND || e == ESP_ERR_NVS_INVALID_LENGTH;
+}
 static bool backup_add_mqtt(cJSON *root) {
     char uri[MQTT_URI_MAX] = "", user[MQTT_USER_MAX] = "", pub[MQTT_URI_MAX];
     nvs_handle_t h;
-    if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK) return true;
-    size_t sz = sizeof uri;  if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
-    sz = sizeof user;        if (nvs_get_str(h, "mqtt_user", user, &sz) != ESP_OK) user[0] = 0;
+    const esp_err_t e = nvs_open("cfg", NVS_READONLY, &h);
+    if (e != ESP_OK) return e == ESP_ERR_NVS_NOT_FOUND;
+    const bool read = nvs_text(h, "mqtt_uri", uri, sizeof uri) && nvs_text(h, "mqtt_user", user, sizeof user);
     nvs_close(h);
+    if (!read) return false;
     if (!mqtt_uri_public(uri, pub, sizeof pub)) return true;   /* pas de broker */
     cJSON *o = cJSON_AddObjectToObject(root, BK_MQTT);
     return o && cJSON_AddStringToObject(o, "uri", pub) && cJSON_AddStringToObject(o, "user", user);
@@ -2662,7 +2670,8 @@ char *shutters_export_json(void) {
     cJSON *root = js ? cJSON_Parse(js) : NULL;
     if (!root) { cJSON_Delete(h); free(js); return NULL; }   /* memoire : refaite, jamais incomplete */
     free(js);
-    cJSON_AddItemToObject(root, "pfx_enrol", pfx_enrol_export());
+    cJSON *pfx = pfx_enrol_export();
+    if (!pfx || !cJSON_AddItemToObject(root, "pfx_enrol", pfx)) { cJSON_Delete(pfx); cJSON_Delete(h); cJSON_Delete(root); return NULL; }
     if (h && !cJSON_AddItemToObject(root, "horaires", h)) { cJSON_Delete(h); cJSON_Delete(root); return NULL; }
     LOCK();
     const bool io_ok = backup_add_io_locked(root);
@@ -2700,8 +2709,10 @@ int shutters_import_json(char *js, const char **err) {
     else if (!save_prev_copy_locked(PREV_CFG_FILE) && s_nvolets > 0) *err = "copie";
     /* Les cles io AVANT les volets : un volet io sans la sienne se voit dans la liste et ne commande rien. Celles qui ne
      * tiennent pas sont retirees, et les anciennes remises : rien n'a change. */
-    else if (!radio_io_replace(io_next, n_next, io_now, n_now)) *err = "io";
-    else *err = NULL;
+    else {
+        const radio_io_replace_t r = radio_io_replace(io_next, n_next, io_now, n_now);
+        *err = r == RADIO_IO_REPLACED ? NULL : r == RADIO_IO_KEPT ? "io" : "cles";   /* cles : seule la copie d'avant les a encore */
+    }
     io_identities_free(io_next); io_identities_free(io_now);
     if (*err) {
         UNLOCK(); cJSON_Delete(root);

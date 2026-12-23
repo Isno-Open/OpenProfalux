@@ -20,6 +20,7 @@ const restoreErrors = (): Record<string, string> => ({
   nvs: t('Config restaurée mais pas enregistrée (mémoire pleine) : elle sera perdue au redémarrage.'),
   horaires: t('Les horaires de cette sauvegarde sont illisibles : restauration annulée, rien n\'a été modifié.'),
   absente: t('Aucune config d\'avant à restaurer.'),
+  cles: t('Mémoire pleine : les clés io n\'ont pas pu être remises en place. Ne relance pas la restauration : redémarre le boîtier, puis reviens à la config d\'avant, qui les contient.'),
   io: t('Les clés io de cette sauvegarde sont illisibles, ou la mémoire est pleine : restauration annulée, rien n\'a été modifié.'),
 });
 const CONFIRM = { none: '', restore: 'restore', undo: 'undo' } as const;

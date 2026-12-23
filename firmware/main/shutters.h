@@ -186,8 +186,9 @@ bool shutters_update_waiting(void);
 char *shutters_export_json(void);
 /* Restaure la config depuis un JSON (remplace tout). Retourne 0 si OK ; sinon *err dit
  * pourquoi : "format" (pas une sauvegarde de config, rien n'est touche), "copie" (la
- * config actuelle n'a pas pu etre copiee, rien n'est touche) ou "nvs" (restauree mais
- * pas enregistree). Avant de remplacer, copie la config courante : voir undo. */
+ * config actuelle n'a pas pu etre copiee, rien n'est touche), "horaires" (horaires illisibles),
+ * "io" (cles io illisibles ou sans place, rien n'est touche), "cles" (cles io perdues : seule la
+ * copie d'avant les a encore) ou "nvs" (restauree mais pas enregistree). Avant de remplacer, copie la config courante : voir undo. */
 int  shutters_import_json(char *js, const char **err);   /* prend js (malloc) et le libere */
 /* Apres une restauration : volets io restes sans cle (a reappairer) ; adresse du broker reprise (mot de passe a saisir). */
 int  shutters_io_without_key(void);

@@ -41,6 +41,7 @@ les tailles voisines de celles mesurées.
 | T10 | Même retour, mais l'ancien firmware n'a pu écrire qu'une config vide | Les volets des clés par volet sont conservés |
 | T11 | Le fichier du dataset ne peut pas être écrit ; puis coupure de courant pendant son écriture | Config intacte, dataset gardé en NVS, jamais de fichier incomplet pris pour le dataset ; tout se termine au démarrage suivant |
 | T12 | Centrale de 23 membres aux identifiants les plus longs ; limite de la liste ; parcours de listes piégées ; suppressions d'un volet placé avant une centrale et d'une centrale suivie d'une autre ; pire cas qu'une NVS de 16 Ko enregistre (17 volets enrôlés et leur centrale) ; même config dans l'ancien format | Tous les membres gardés, en mémoire, après export → import et après redémarrage ; 576 caractères acceptés, 577 refusés ; mêmes volets désignés que l'ancien parcours ; aucune liste perdue ni partagée ; l'ancien format ne pouvait pas l'enregistrer |
+| T13 bis | Export, puis suppression d'un volet, chaque demande de mémoire refusée tour à tour | Un document complet ou rien ; aucun autre volet ne disparaît après redémarrage |
 
 ## Comment la coupure est simulée
 
