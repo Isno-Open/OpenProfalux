@@ -124,9 +124,16 @@ fresh; mutate "$m/shutters.c" "    if (decoder == RX_DEC_SOMFY_RTS) track_shutte
 expect_fail "telecommande Somfy associee qui ne fait plus suivre son volet"
 
 # Les autres operations doivent arreter l'ecoute continue avant de toucher la puce.
-fresh; mutate "$m/radio.c" "    xSemaphoreTake(s_mtx, portMAX_DELAY);
-    cc1101_rx_listen_stop();" "    xSemaphoreTake(s_mtx, portMAX_DELAY);"
+fresh; mutate "$m/radio.c" "static void radio_take(void) {
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    cc1101_rx_listen_stop();" "static void radio_take(void) {
+    xSemaphoreTake(s_mtx, portMAX_DELAY);"
 expect_fail "radio_take sans arreter l'ecoute"
+fresh; mutate "$m/radio.c" "static void trace_radio_lock(void) {
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    cc1101_rx_listen_stop();" "static void trace_radio_lock(void) {
+    xSemaphoreTake(s_mtx, portMAX_DELAY);"
+expect_fail "ecriture de la trace io sans arreter l'ecoute"
 fresh; mutate "$m/radio.c" "    if (!s_mtx || !levels || !us || n <= 0) return -1;
     bool was = s_paused; s_paused = true;
     radio_take();" "    if (!s_mtx || !levels || !us || n <= 0) return -1;
