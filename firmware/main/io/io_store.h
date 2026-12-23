@@ -67,11 +67,15 @@ bool io_store_next_rolling(const uint8_t src[3], uint16_t *out);
 /* Rend true et remplit p si un profil est enregistre pour cette source. */
 bool io_store_get_profile(const uint8_t src[3], io_profile_t *p);
 
-/* L'identite entiere, pour la sauvegarde. false si elle manque ou est incomplete. */
+/* L'identite entiere, pour la sauvegarde. false si elle manque, est incomplete ou a son compteur epuise. */
 bool io_store_export(const uint8_t src[3], io_identity_t *out);
-/* Range une identite restauree. Le compteur ne recule jamais sous celui deja reserve ici pour cette source. Sous mutex
- * radio. */
-bool io_store_import(const io_identity_t *id);
+/* Compteur a donner a une identite lue dans une sauvegarde : en avance sur la photo, jamais sous celui deja reserve ici
+ * pour cette source. A calculer AVANT io_store_replace. */
+uint32_t io_store_restored_rolling(const uint8_t src[3], uint32_t saved);
+/* Remplace TOUTES les identites par celles-ci (compteurs ecrits tels quels). La NVS est petite et partagee avec la
+ * config : ajouter les identites restaurees par-dessus les anciennes la remplissait, et plus rien ne s'enregistrait.
+ * false : une ecriture a echoue, la memoire io est dans un etat partiel (rappeler avec les anciennes). Sous mutex radio. */
+bool io_store_replace(const io_identity_t *ids, int n);
 
 /* Oublie UNE identite (cle, profil, compteur) : volet supprime, ou appairage qui n'a pas abouti. Absente = true.
  * Sous mutex radio. */

@@ -297,16 +297,23 @@ static void test_backup(const uint8_t src[3], const uint8_t key[16], const io_pr
     saved.clear(); pending.clear();
     sent.clear(); sent_at.clear();
     assert(io_hc_send_shutter_1w(src, key, IO_ACTION_UP) == -1 && sent.empty());
-    assert(io_store_import(&back));
+    back.rolling = io_store_restored_rolling(src, back.rolling);
+    assert(back.rolling == 0x0200 + IO_RESTORE_ROLLING_JUMP);
+    const uint8_t other[3] = {0x05, 0x66, 0x66};
+    assert(io_store_set(other, key, &profile, 1) && io_store_replace(&back, 1));
     uint8_t k2[16]; io_profile_t p2;
+    assert(!io_store_get_key(other, k2) && saved.size() == 3);   // les anciennes identites ne s'accumulent pas
     assert(io_store_get_key(src, k2) && memcmp(k2, key, 16) == 0 && io_store_get_profile(src, &p2) && memcmp(&p2, &profile, sizeof p2) == 0);
     assert(io_hc_send_shutter_1w(src, k2, IO_ACTION_UP) == 0 && !sent.empty());
     uint16_t seq;
     assert(io_store_next_rolling(src, &seq) && seq == 0x0200 + IO_RESTORE_ROLLING_JUMP + 1);
-    // Une vieille sauvegarde ne fait jamais reculer le compteur ; en fin de course il plafonne.
-    assert(io_store_set(src, key, &profile, 0x4000) && io_store_import(&back) && io_store_next_rolling(src, &seq) && seq == 0x4000);
-    back.rolling = 65530; assert(io_store_import(&back) && io_store_next_rolling(src, &seq) && seq == 65535);
-    commit_ok = false; assert(!io_store_import(&back)); commit_ok = true;
+    // Une vieille sauvegarde ne fait jamais reculer le compteur ; en fin de course il plafonne, et l'identite
+    // epuisee ne bloque pas la sauvegarde des autres.
+    assert(io_store_set(src, key, &profile, 0x4000) && io_store_restored_rolling(src, 0x0200) == 0x4000);
+    assert(io_store_restored_rolling(other, 65530) == 65535);
+    assert(io_store_set(src, key, &profile, 65535) && io_store_next_rolling(src, &seq) && !io_store_export(src, &back));
+    commit_ok = false; assert(!io_store_replace(&id, 1)); commit_ok = true;
+    assert(io_store_replace(nullptr, 0) && saved.empty());
     // Le plus long profil tient dans la ligne ; une identite incomplete ne s'exporte pas.
     io_identity_t big = id; big.rolling = 65535;
     for (int a = 0; a < IO_ACTION_COUNT; a++) { memset(big.profile.payload[a], 0xAB, IO_PAYLOAD_SEND_MAX); big.profile.payload_len[a] = IO_PAYLOAD_SEND_MAX; }
@@ -328,9 +335,10 @@ static void test_backup(const uint8_t src[3], const uint8_t key[16], const io_pr
     assert(!mqtt_uri_public("", uri, sizeof uri) && !mqtt_uri_public(nullptr, uri, sizeof uri) && !mqtt_uri_public("mqtt://u:p@", uri, sizeof uri) && !mqtt_uri_public("mqtt://192.168.1.2", uri, 8));
     // Cablage : la sauvegarde les ecrit, la restauration lit tout avant de ranger, et avant de toucher aux volets.
     const std::string sh = source_of("../../main/shutters.c");
-    assert(count_of(sh, "if (!backup_add_io(root) || !backup_add_mqtt(root)) { cJSON_Delete(root); return NULL; }") == 1);
-    const size_t check = sh.find("if (!backup_read_io(root, false) || !backup_read_io(root, true)) {");
-    assert(check != std::string::npos && check < sh.find("    reset_state();\n    cfg_model_import(&s_model, root);"));
+    assert(count_of(sh, "const bool io_ok = backup_add_io_locked(root);") == 1 && count_of(sh, "root && backup_add_io_locked(root) ?") == 1);
+    const size_t read = sh.find("!backup_read_io(root, io_next, &n_next)"), copy = sh.find("!save_prev_copy_locked(PREV_CFG_FILE)");
+    const size_t swap = sh.find("!radio_io_replace(io_next, n_next, io_now, n_now)"), model = sh.find("    reset_state();\n    cfg_model_import(&s_model, root);");
+    assert(read < copy && copy < swap && swap < model && model != std::string::npos);
     assert(count_of(sh, "mqtt_pass") == 0);
     saved = before; pending = before;
 }

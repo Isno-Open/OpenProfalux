@@ -813,7 +813,7 @@ export const DICT = {
   'Les horaires de cette sauvegarde sont illisibles : restauration annulée, rien n\'a été modifié.': ['The schedules of this backup cannot be read: restore cancelled, nothing was changed.'],
   'Les clés io de cette sauvegarde sont illisibles, ou la mémoire est pleine : restauration annulée, rien n\'a été modifié.': ['The io keys of this backup cannot be read, or the memory is full: restore cancelled, nothing was changed.'],
   '{0} volet(s) io sans clé : supprime-les et appaire-les de nouveau (sauvegarde d\'une version ancienne).': ['{0} io blind(s) without a key: delete them and pair them again (backup from an older version).'],
-  'Adresse MQTT reprise : saisis son mot de passe dans Réseau.': ['MQTT address restored: enter its password in Network.'],
+  'Adresse MQTT reprise : ouvre Réseau, complète le mot de passe et les certificats si besoin, puis enregistre. Le boîtier redémarre.': ['MQTT address restored: open Network, fill in the password and the certificates if needed, then save. The box restarts.'],
   'Ce fichier contient de quoi commander tes volets, clés io comprises : garde-le pour toi. Le mot de passe MQTT n\'y est pas, ni la correction de fréquence, propre à chaque module radio.': ['This file holds what it takes to control your blinds, io keys included: keep it to yourself. It does not contain the MQTT password, nor the frequency correction, which belongs to each radio module.'],
   'Aucune config d\'avant à restaurer.': ['No previous configuration to restore.'],
   'Sauvegarde restaurée.': ['Backup restored.'],

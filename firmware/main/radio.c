@@ -549,10 +549,11 @@ bool radio_io_forget(const uint8_t src[3]) {
     return ok;
 }
 
-bool radio_io_restore(const io_identity_t *id) {
-    if (!s_mtx || !id) return false;
+bool radio_io_replace(const io_identity_t *next, int n, const io_identity_t *now, int m) {
+    if (!s_mtx) return false;
     radio_take();
-    const bool ok = io_store_import(id);
+    const bool ok = io_store_replace(next, n);
+    if (!ok && !io_store_replace(now, m)) ESP_LOGE(TAG, "identites io : ni les nouvelles ni les anciennes n'ont pu etre rangees");
     xSemaphoreGive(s_mtx);
     return ok;
 }

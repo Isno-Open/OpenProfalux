@@ -35,24 +35,24 @@ const when = (time: number | undefined): string => (time && time > MIN_VALID_TIM
 
 const save = (): Promise<void> => download(DOWNLOAD.backup, 'openprofalux-backup.json', () => JSON.stringify({ version: 1, note: 'fausses données' }, null, 2));
 /* Ce qui reste a faire a la main apres une restauration reussie. */
-function outcome(r: RestoreReply): { tone: Tone; text: string } {
+function outcome(r: RestoreReply, done: string): { tone: Tone; text: string } {
   const todo = [
     ...(r.io_missing ? [t('{0} volet(s) io sans clé : supprime-les et appaire-les de nouveau (sauvegarde d\'une version ancienne).', r.io_missing)] : []),
-    ...(r.mqtt ? [t('Adresse MQTT reprise : saisis son mot de passe dans Réseau.')] : []),
+    ...(r.mqtt ? [t('Adresse MQTT reprise : ouvre Réseau, complète le mot de passe et les certificats si besoin, puis enregistre. Le boîtier redémarre.')] : []),
   ];
-  return { tone: r.io_missing ? TONE.warning : TONE.ok, text: [t('Sauvegarde restaurée.'), ...todo].join(' ') };
+  return { tone: r.io_missing ? TONE.warning : TONE.ok, text: [done, ...todo].join(' ') };
 }
 async function restore(): Promise<void> {
   confirm.value = CONFIRM.none;
   if (!file.value) return;
   const r = await api.restore(await file.value.text()).catch(() => ({ ok: 0, err: '' }));
-  result.value = r.ok ? outcome(r) : { tone: TONE.danger, text: restoreErrors()[r.err ?? ''] ?? t('Échec de la restauration.') };
+  result.value = r.ok ? outcome(r, t('Sauvegarde restaurée.')) : { tone: TONE.danger, text: restoreErrors()[r.err ?? ''] ?? t('Échec de la restauration.') };
   readUndo(); refresh();
 }
 async function undoRestore(): Promise<void> {
   confirm.value = CONFIRM.none;
   const r = await api.undoRestore().catch(() => ({ ok: 0, err: '' }));
-  result.value = r.ok ? { tone: TONE.ok, text: t('Config d\'avant restaurée. La config remplacée est gardée à sa place.') } : { tone: TONE.danger, text: restoreErrors()[r.err ?? ''] ?? t('Échec.') };
+  result.value = r.ok ? outcome(r, t('Config d\'avant restaurée. La config remplacée est gardée à sa place.')) : { tone: TONE.danger, text: restoreErrors()[r.err ?? ''] ?? t('Échec.') };
   readUndo(); refresh();
 }
 function onFileChosen(f: File | null): void { file.value = f; confirm.value = CONFIRM.none; }

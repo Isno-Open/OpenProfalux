@@ -30,6 +30,7 @@ les tailles voisines de celles mesurées.
 | T0 | Export → import → export ; ancien export sans rang d'affichage ; volet en double ; zone et ses suiveurs | Config identique champ par champ ; `order` absent → -1 ; doublon ignoré ; suiveurs relus, `members` absent des volets qui n'en ont pas |
 | T1 | Ancien format (une chaîne unique), dataset qui grossit | Le bug d'origine est reproduit : les sauvegardes échouent |
 | T2 | Premier démarrage du nouveau firmware sur cette NVS | Migration réussie, chaque champ identique, anciennes clés effacées |
+| T2 bis | 20 restaurations d'affilée d'autres identités io, de 2 à 8 volets io, sur cette NVS | Config enregistrée à chaque fois, clés présentes après redémarrage, aucune ancienne clé restée |
 | T3 | 10 000 mouvements de volets | Aucun échec |
 | T4 | Volets ajoutés jusqu'à saturation | Un refus laisse `nv` cohérent ; un ajout refusé n'est pas annoncé |
 | T5 | Coupure de courant à **chaque** point d'écriture de la migration | Config toujours lisible et intacte ; migration terminée au démarrage suivant |

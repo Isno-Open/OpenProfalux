@@ -2537,61 +2537,84 @@ esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
 /* ── Sauvegarde / restauration (telecommandes + noms + trames de reference + calibration) ── */
 #define BK_IO       "io_ids"     /* identites io, une ligne chacune (io_backup.h) */
 #define BK_MQTT     "mqtt"       /* adresse et utilisateur du broker local, jamais le mot de passe */
-#define BK_URI_MAX  160
-#define BK_USER_MAX 64
 static void io_src_of(uint32_t serial, uint8_t src[3]) {
     src[0] = (uint8_t)(serial >> 16); src[1] = (uint8_t)(serial >> 8); src[2] = (uint8_t)serial;
 }
-/* Les sources des volets io, copiees sous LOCK : leurs cles se lisent apres. */
-static int io_sources(uint8_t out[SH_MAX_VOLETS][3]) {
-    int n = 0;
-    LOCK();
-    for (int i = 0; i < s_nvolets && n < SH_MAX_VOLETS; i++)
-        if (s_volets[i].virt && s_volets[i].proto == VOLET_PROTO_IO) io_src_of(s_volets[i].virt_serial, out[n++]);
-    UNLOCK();
+/* Les identites io des volets presents, sous LOCK. Rend leur nombre ; *missing : volets io sans cle utilisable. */
+static int io_identities_locked(io_identity_t *out, int *missing) {
+    int n = 0, lost = 0;
+    for (int i = 0; i < s_nvolets; i++) {
+        if (!s_volets[i].virt || s_volets[i].proto != VOLET_PROTO_IO) continue;
+        uint8_t src[3]; io_identity_t one;
+        io_src_of(s_volets[i].virt_serial, src);
+        if (!io_store_export(src, out ? &out[n] : &one)) lost++; else n++;
+        if (!out) memset(&one, 0, sizeof one);
+    }
+    if (missing) *missing = lost;
     return n;
+}
+static void io_identities_free(io_identity_t *ids) {
+    if (ids) memset(ids, 0, SH_MAX_VOLETS * sizeof *ids);   /* des cles : jamais laissees dans le tas */
+    free(ids);
 }
 /* Volets io dont la cle manque ici : listes, mais incapables de commander (sauvegarde d'avant la 0.2.24). */
 int shutters_io_without_key(void) {
-    uint8_t src[SH_MAX_VOLETS][3], key[16];
     int missing = 0;
-    for (int i = io_sources(src) - 1; i >= 0; i--) if (!io_store_get_key(src[i], key)) missing++;
-    memset(key, 0, sizeof key);
+    LOCK(); io_identities_locked(NULL, &missing); UNLOCK();
     return missing;
 }
-/* Ajoute les identites io. false = memoire : la sauvegarde echoue au lieu de partir sans elles. */
-static bool backup_add_io(cJSON *root) {
-    uint8_t src[SH_MAX_VOLETS][3];
-    const int n = io_sources(src);
-    if (n == 0) return true;   /* sans volet io : fichier inchange */
-    cJSON *arr = cJSON_AddArrayToObject(root, BK_IO);
-    bool ok = arr != NULL;
+/* Ajoute les identites io (sous LOCK). false = memoire : la sauvegarde echoue au lieu de partir sans elles. */
+static bool backup_add_io_locked(cJSON *root) {
+    io_identity_t *ids = calloc(SH_MAX_VOLETS, sizeof *ids);
+    if (!ids) return false;
+    const int n = io_identities_locked(ids, NULL);
+    cJSON *arr = n ? cJSON_AddArrayToObject(root, BK_IO) : NULL;   /* sans volet io : fichier inchange */
+    bool ok = n == 0 || arr != NULL;
     for (int i = 0; ok && i < n; i++) {
-        io_identity_t id; char line[IO_IDENTITY_TEXT_MAX];
-        if (!io_store_export(src[i], &id)) continue;   /* deja sans cle ici : rien a sauver */
-        ok = io_identity_format(&id, line, sizeof line);
-        cJSON *s = ok ? cJSON_CreateString(line) : NULL;
+        char line[IO_IDENTITY_TEXT_MAX];
+        cJSON *s = io_identity_format(&ids[i], line, sizeof line) ? cJSON_CreateString(line) : NULL;
         if (!s || !cJSON_AddItemToArray(arr, s)) { cJSON_Delete(s); ok = false; }
-        memset(&id, 0, sizeof id); memset(line, 0, sizeof line);
+        memset(line, 0, sizeof line);
     }
+    io_identities_free(ids);
     return ok;
 }
-/* Range les identites (apply), ou verifie seulement qu'elles se lisent toutes. Absentes : rien a faire. */
-static bool backup_read_io(const cJSON *root, bool apply) {
-    const cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, BK_IO), *line;
-    if (!arr) return true;
-    if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) > SH_MAX_VOLETS) return false;
-    bool ok = true;
-    cJSON_ArrayForEach(line, arr) {
-        io_identity_t id;
-        ok = io_identity_parse(cJSON_GetStringValue(line), &id) && (!apply || radio_io_restore(&id));
-        memset(&id, 0, sizeof id);
-        if (!ok) break;
+/* Les identites que la config a restaurer utilise : celle du fichier, sinon celle deja ici pour la meme source (ancienne
+ * sauvegarde remise sur sa propre carte). false : une ligne illisible, tout est refuse. */
+static bool backup_read_io(const cJSON *root, io_identity_t *out, int *n) {
+    const cJSON *lines = cJSON_GetObjectItemCaseSensitive(root, BK_IO), *line, *v;
+    *n = 0;
+    if (lines && (!cJSON_IsArray(lines) || cJSON_GetArraySize(lines) > SH_MAX_VOLETS)) return false;
+    io_identity_t id;
+    cJSON_ArrayForEach(line, lines) if (!io_identity_parse(cJSON_GetStringValue(line), &id)) return false;
+    cJSON_ArrayForEach(v, cJSON_GetObjectItemCaseSensitive(root, "volets")) {
+        const cJSON *serial = cJSON_GetObjectItem(v, "virt_serial"), *proto = cJSON_GetObjectItem(v, "proto");
+        if (!cJSON_IsTrue(cJSON_GetObjectItem(v, "virt")) || !cJSON_IsNumber(serial) || !cJSON_IsNumber(proto)
+            || (int)proto->valuedouble != VOLET_PROTO_IO || *n >= SH_MAX_VOLETS) continue;
+        uint8_t src[3]; io_src_of((uint32_t)serial->valuedouble, src);
+        bool found = false;
+        cJSON_ArrayForEach(line, lines)
+            if (io_identity_parse(cJSON_GetStringValue(line), &id) && memcmp(id.src, src, 3) == 0) {
+                id.rolling = io_store_restored_rolling(src, id.rolling); found = true; break;
+            }
+        if (found || io_store_export(src, &id)) out[(*n)++] = id;
     }
+    memset(&id, 0, sizeof id);
+    return true;
+}
+/* Copie de la config courante, cles io comprises : revenir en arriere rend aussi leurs cles. */
+static bool save_prev_copy_locked(const char *path) {
+    char *js = cfg_model_export(&s_model);
+    cJSON *root = js ? cJSON_Parse(js) : NULL;
+    free(js);
+    js = root && backup_add_io_locked(root) ? cJSON_PrintUnformatted(root) : NULL;
+    cJSON_Delete(root);
+    const bool ok = js && cfg_write_file(path, js, strlen(js));
+    free(js);
     return ok;
 }
 static bool backup_add_mqtt(cJSON *root) {
-    char uri[BK_URI_MAX] = "", user[BK_USER_MAX] = "", pub[BK_URI_MAX];
+    char uri[MQTT_URI_MAX] = "", user[MQTT_USER_MAX] = "", pub[MQTT_URI_MAX];
     nvs_handle_t h;
     if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK) return true;
     size_t sz = sizeof uri;  if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
@@ -2610,8 +2633,8 @@ static void backup_take_mqtt(const cJSON *root) {
     const cJSON *o = cJSON_GetObjectItemCaseSensitive(root, BK_MQTT);
     const char *uri = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "uri"));
     const char *user = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "user"));
-    char pub[BK_URI_MAX];
-    if (!mqtt_uri_public(uri, pub, sizeof pub) || (user && strlen(user) >= BK_USER_MAX)) return;
+    char pub[MQTT_URI_MAX];
+    if (!mqtt_uri_public(uri, pub, sizeof pub) || (user && strlen(user) >= MQTT_USER_MAX)) return;
     nvs_handle_t h;
     if (nvs_open("cfg", NVS_READWRITE, &h) != ESP_OK) return;
     size_t sz = 0;
@@ -2636,7 +2659,10 @@ char *shutters_export_json(void) {
     free(js);
     cJSON_AddItemToObject(root, "pfx_enrol", pfx_enrol_export());
     if (h && !cJSON_AddItemToObject(root, "horaires", h)) { cJSON_Delete(h); cJSON_Delete(root); return NULL; }
-    if (!backup_add_io(root) || !backup_add_mqtt(root)) { cJSON_Delete(root); return NULL; }
+    LOCK();
+    const bool io_ok = backup_add_io_locked(root);
+    UNLOCK();
+    if (!io_ok || !backup_add_mqtt(root)) { cJSON_Delete(root); return NULL; }
     js = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return js;
@@ -2658,20 +2684,23 @@ int shutters_import_json(const char *js, const char **err) {
         cJSON_Delete(root);
         *err = "horaires"; return -1;
     }
-    /* Les cles io ensuite, lues toutes AVANT d'en ranger une, et rangees AVANT de toucher aux volets : un volet io sans
-     * sa cle se voit dans la liste et ne commande rien. Une cle rangee en trop ne sert a rien et ne gene rien. */
-    if (!backup_read_io(root, false) || !backup_read_io(root, true)) {
-        cJSON_Delete(root);
-        ESP_LOGE(TAG, "restauration annulee : cles io illisibles, ou pas la place de les ranger");
-        *err = "io"; return -1;
-    }
+    io_identity_t *io_next = calloc(SH_MAX_VOLETS, sizeof *io_next), *io_now = calloc(SH_MAX_VOLETS, sizeof *io_now);
+    int n_next = 0;
     LOCK();
+    const int n_now = io_now ? io_identities_locked(io_now, NULL) : 0;
+    if (!io_next || !io_now || !backup_read_io(root, io_next, &n_next)) *err = "io";
     /* Copie de la config courante, pour pouvoir revenir en arriere. Sans copie, on ne
      * remplace pas une config qui a des volets ; sans volet, il n'y a rien a perdre. */
-    if (!cfg_model_save_copy(&s_model, PREV_CFG_FILE) && s_nvolets > 0) {
+    else if (!save_prev_copy_locked(PREV_CFG_FILE) && s_nvolets > 0) *err = "copie";
+    /* Les cles io AVANT les volets : un volet io sans la sienne se voit dans la liste et ne commande rien. Celles qui ne
+     * tiennent pas sont retirees, et les anciennes remises : rien n'a change. */
+    else if (!radio_io_replace(io_next, n_next, io_now, n_now)) *err = "io";
+    else *err = NULL;
+    io_identities_free(io_next); io_identities_free(io_now);
+    if (*err) {
         UNLOCK(); cJSON_Delete(root);
-        ESP_LOGE(TAG, "restauration annulee : copie de la config actuelle impossible");
-        *err = "copie"; return -1;
+        ESP_LOGE(TAG, "restauration annulee (%s) : la config actuelle est gardee", *err);
+        return -1;
     }
     /* Compteurs des telecommandes virtuelles en place : la sauvegarde en est une photo plus
      * ancienne, elle ne doit pas les faire reculer sous ce que le moteur a deja vu (virt_counter.h). */

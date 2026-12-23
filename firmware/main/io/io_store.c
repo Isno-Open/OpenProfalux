@@ -110,17 +110,22 @@ bool io_store_export(const uint8_t src[3], io_identity_t *out) {
     memset(out, 0, sizeof *out);
     memcpy(out->src, src, 3);
     if (io_store_get_key(src, out->key) && io_store_get_profile(src, &out->profile) && profile_valid(&out->profile)
-        && read_rolling(src, &out->rolling)) return true;
+        && read_rolling(src, &out->rolling) && out->rolling <= UINT16_MAX) return true;
     memset(out, 0, sizeof *out);
     return false;
 }
 
-bool io_store_import(const io_identity_t *id) {
-    if (!id || id->rolling > UINT16_MAX) return false;
-    uint32_t here = 0, next = id->rolling + IO_RESTORE_ROLLING_JUMP;
+uint32_t io_store_restored_rolling(const uint8_t src[3], uint32_t saved) {
+    uint32_t here = 0, next = saved + IO_RESTORE_ROLLING_JUMP;
     if (next > UINT16_MAX) next = UINT16_MAX;
-    if (read_rolling(id->src, &here) && here > next) next = here;
-    return io_store_set(id->src, id->key, &id->profile, (int)next);
+    return src && read_rolling(src, &here) && here > next ? here : next;
+}
+
+bool io_store_replace(const io_identity_t *ids, int n) {
+    if (n < 0 || (n > 0 && !ids) || io_store_erase_all() < 0) return false;
+    for (int i = 0; i < n; i++)
+        if (ids[i].rolling > UINT16_MAX || !io_store_set(ids[i].src, ids[i].key, &ids[i].profile, (int)ids[i].rolling)) return false;
+    return true;
 }
 
 bool io_store_erase(const uint8_t src[3]) {

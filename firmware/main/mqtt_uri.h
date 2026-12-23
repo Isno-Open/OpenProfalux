@@ -6,6 +6,10 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Tailles des reglages du broker en NVS (cfg/mqtt_uri, cfg/mqtt_user), zero final compris. */
+#define MQTT_URI_MAX  160
+#define MQTT_USER_MAX 128
+
 static inline bool mqtt_uri_public(const char *uri, char *out, size_t n) {
     const char *scheme = uri ? strstr(uri, "://") : NULL;
     const char *host = scheme ? scheme + 3 : uri;
