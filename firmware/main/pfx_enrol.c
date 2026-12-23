@@ -257,15 +257,17 @@ void pfx_enrol_note_counter(uint32_t serial, uint16_t next) {
  * effacement de la NVS faisait capter un moteur deja enrole comme un inconnu. */
 cJSON *pfx_enrol_export(void) {
     cJSON *arr = cJSON_CreateArray();
-    for (int i = 0; i < s_map_n; i++) {
+    bool ok = arr != NULL;
+    for (int i = 0; ok && i < s_map_n; i++) {
         cJSON *o = cJSON_CreateObject();
         char rx[12]; snprintf(rx, sizeof(rx), "0x%07X", (unsigned)s_map[i].remote);
-        cJSON_AddStringToObject(o, "remote", rx);
-        cJSON_AddNumberToObject(o, "slot", s_map[i].slot);
-        cJSON_AddNumberToObject(o, "counter", s_map[i].counter);
-        cJSON_AddItemToArray(arr, o);
+        ok = o && cJSON_AddStringToObject(o, "remote", rx) && cJSON_AddNumberToObject(o, "slot", s_map[i].slot)
+            && cJSON_AddNumberToObject(o, "counter", s_map[i].counter) && cJSON_AddItemToArray(arr, o);
+        if (!ok) cJSON_Delete(o);
     }
-    return arr;
+    if (ok) return arr;
+    cJSON_Delete(arr);
+    return NULL;   /* memoire : la sauvegarde echoue, au lieu de partir sans une partie de la table */
 }
 /* Restauration : fusion avec la table en place. Une sauvegarde est une photo : le moteur a pu
  * avancer depuis. On garde le compteur le plus avance, et une entree qui vient de la sauvegarde

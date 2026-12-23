@@ -176,7 +176,11 @@ esp_err_t cfg_model_save(const cfg_model_t *m, char *failed_key) {
         cfg_store_put_hdr(&tx, d); free(d);
         for (int i = 0; i < *m->nvolets; i++) {
             d = print_and_free(volet_to_json(&m->volets[i]));
-            cfg_store_put_volet(&tx, d); free(d);
+            cfg_store_put_volet(&tx, d);
+            /* Document impossible a produire : on s'arrete la. Apres une suppression, les volets sont decales d'un rang :
+             * ecrire les suivants effacerait celui qui manque. Les anciens restent, un doublon est ignore au chargement. */
+            if (!d) break;
+            free(d);
         }
     }
     esp_err_t e = cfg_store_end(&tx);
