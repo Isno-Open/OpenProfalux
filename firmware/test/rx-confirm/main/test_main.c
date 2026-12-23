@@ -352,10 +352,10 @@ int main(void) {
     rx_accept(&c, &lone, BASE "00", 66, -80, true, t0, out, &out_rssi);
     v = rx_accept(&c, &lone, BASE "01", 66, -80, true, t0 + 125000, out, &out_rssi);
     check(v == RXA_CONFIRMED && lone.confirmed_us == t0, "T8t 1er appui, sa date");
-    rx_accept(&c, &lone, press2_hurt, 66, -80, true, t0 + 11000000, out, &out_rssi);
-    rx_accept(&c, &lone, next_hop(), 66, -80, true, t0 + 11125000, out, &out_rssi);
-    v = rx_accept(&c, &lone, next_hop(), 66, -80, true, t0 + 11250000, out, &out_rssi);
-    check(v == RXA_CONFIRMED && lone.confirmed_us == t0 + 11125000, "T8t 2e appui a 1re trame abimee : sa date a lui");
+    rx_accept(&c, &lone, press2_hurt, 66, -80, true, t0 + 2000000, out, &out_rssi);
+    rx_accept(&c, &lone, next_hop(), 66, -80, true, t0 + 2125000, out, &out_rssi);
+    v = rx_accept(&c, &lone, next_hop(), 66, -80, true, t0 + 2250000, out, &out_rssi);
+    check(v == RXA_CONFIRMED && lone.confirmed_us == t0 + 2125000, "T8t 2e appui a 1re trame abimee : sa date a lui");
 
     /* T8f : trame isolee incomplete ou a deux boutons : jamais livree. */
     rx_confirm_reset(&c); rx_lone_reset(&lone);
