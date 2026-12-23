@@ -201,6 +201,8 @@ jobs:
               # (tools/gen_board.py --sdkconfig), qu'un build ulterieur ne reecrirait pas.
               idf.py -B build-ci -DBOARD=${{ matrix.carte.board }} set-target ${{ matrix.carte.target }}
               idf.py -B build-ci -DBOARD=${{ matrix.carte.board }} build
+              # Le chargeur des pilotes Click coupe le cache : rien de lui ne doit rester en flash (OpenIsnoClick).
+              python ../click/test/iram.py build-ci
             "
 
       - name: Budgets memoire de la carte appliques
