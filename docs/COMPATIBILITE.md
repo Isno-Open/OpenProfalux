@@ -23,6 +23,7 @@ Sur isno.fr, chaque article n'affiche que sa langue ; ici sur GitHub, les deux s
 | Eveno | interrupteur mural sans fil à trois boutons (modèle non indiqué), volets Profalux // three-button wireless wall switch (no model number), Profalux shutters | ![Interrupteur mural Eveno, photo @vincentleray](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/eveno-murale.webp) | 868,33 MHz // 868.33 MHz | oui | NA | #195 |
 | FranciaFlex | M4G | ![FranciaFlex M4g, photo @lecanard38](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/m4g.webp) | 868 MHz | NA | oui | forum HACF // HACF forum |
 | Somfy | récepteur Soliris RTS + moteur J4 WT (appairage PROG) // Soliris RTS receiver + J4 WT motor (PROG pairing) | ![Somfy Situo RTS, photo @Machin77](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/somfy-situo-rts.webp) | 433,42 MHz (Somfy RTS) // 433.42 MHz (Somfy RTS) | NA | oui | #73 |
+| Velux | volets roulants io-homecontrol, solaire et filaires (dès la version 0.2.24) // io-homecontrol roller shutters, solar and wired (from version 0.2.24) | 3UR B01, 3ZR B01 | 868,95 MHz (io-homecontrol) // 868.95 MHz (io-homecontrol) | NA | oui | #87, #118 |
 | CAME | portail, récepteur AF43S // gate, AF43S receiver | TOP-432 (EV/EE/NA) | 433,92 MHz (code fixe OOK) // 433.92 MHz (fixed OOK code) | oui | NA | #102 |
 
 Colonnes Rejeu et Enrôlement : « oui » = confirmé par un retour, « non » = testé sans succès,
@@ -126,6 +127,13 @@ ordre ne passe pas toujours, activer le bit de répétition sur l'appareil.
 ![Étiquette du volet monobloc E4, photo @X1334200](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/profalux-e4-etiquette-volet.webp)
 
 ![Tête du moteur Somfy LT avec sa manœuvre de secours, photo @X1334200](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/somfy-lt-manoeuvre-secours.webp)
+
+**Velux io-homecontrol** : dans **Ajouter un appareil**, choisir **Velux**, puis suivre les trois étapes
+avec la télécommande d'origine. Le bouton **RESET** se tient environ 10 secondes, jusqu'au va-et-vient du
+volet. Certaines télécommandes n'envoient alors que la trame de fin : le boîtier l'accepte. La télécommande
+d'origine continue de marcher. Le volet ne renvoie rien : sa position est estimée par le temps de course,
+et le boîtier ne suit pas les appuis faits sur la télécommande d'origine. Confirmé par vodhash (solaire, 3UR
+B01) et joe288 (trois volets filaires, 3ZR B01).
 
 ## À compléter
 

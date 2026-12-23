@@ -28,7 +28,7 @@ export type DeviceType = ValueOf<typeof DEVICE_TYPE>;
 export const DEVICE_TYPE_CODE = { shutter: 0, gate: 1 } as const;
 
 /* Protocole d'un appareil virtuel (champ proto). */
-export const PROTOCOL = { somfy: 'somfy', profalux: 'profalux' } as const;
+export const PROTOCOL = { somfy: 'somfy', profalux: 'profalux', io: 'io' } as const;
 export type Protocol = ValueOf<typeof PROTOCOL>;
 
 /* Mecanisme d'un profil (profiles.json « mecanisme ») et d'un appareil. */
@@ -36,7 +36,7 @@ export const MECHANISM = { enrolment: 'enrolement', replay: 'rejeu', clone: 'clo
 export type Mechanism = ValueOf<typeof MECHANISM>;
 
 /* Parcours d'ajout d'un profil (profiles.json « flow »). */
-export const FLOW = { learn: 'learn', replay: 'rejeu', enrolPfx: 'enrol-pfx', createSomfy: 'create-somfy' } as const;
+export const FLOW = { learn: 'learn', replay: 'rejeu', enrolPfx: 'enrol-pfx', createSomfy: 'create-somfy', pairIo: 'pair-io' } as const;
 export type Flow = ValueOf<typeof FLOW>;
 
 /* Marques nommees par le code (profiles.json « marque »). */
@@ -109,7 +109,7 @@ export const TAB = {
 export type TabId = ValueOf<typeof TAB>;
 export const SECTION = {
   add: 'add', devices: 'devices', central: 'central', calibration: 'calib', captured: 'list',
-  learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy',
+  learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy', io: 'io',
   wifi: 'wifi', mqtt: 'mqtt', cloud: 'cloud',
   device: 'device', click: 'click', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;
@@ -146,6 +146,22 @@ export const isFlagOn = (flag: Flag | undefined, absent: boolean): boolean => (f
 /* Tri-etat d'un reglage oui / non d'une fiche (tx_rpt, tx_rmt) : 0 = celui du profil. */
 export const TRISTATE = { inherit: 0, no: 1, yes: 2 } as const;
 
+/* io-homecontrol (1W, io/ du firmware). Ce qu'on ecoute avec /api/io/sniff (champ kind) : une commande 0x00 de la
+   telecommande (geste 1), ou le 0x30 de son PROG (geste 2). */
+export const IO_SNIFF = { command: 'cmd', enrolment: 'enroll' } as const;
+export type IoSniffKind = ValueOf<typeof IO_SNIFF>;
+/* Releves io d'un volet (champs de /api/status, ecrits par /api/volet/txparams) : destinations, charges utiles et
+   octets captes, en hexadecimal. Le firmware n'applique l'edition que si les huit sont presents. */
+export const IO_FIELD = {
+  target: 'io_target', enrolment: 'io_enroll', payloadUp: 'io_payload_up', payloadStop: 'io_payload_stop',
+  payloadDown: 'io_payload_down', lowPower: 'io_low_power', manufacturer: 'io_man_id', pairStatus: 'io_pair_status',
+} as const;
+export type IoFieldName = ValueOf<typeof IO_FIELD>;
+/* Correction de frequence io du quartz (/api/config, champ io_freq_offset_khz) : memes bornes que le firmware
+   (h_config_post refuse hors de -100..100). */
+export const IO_OFFSET_KHZ = { min: -100, max: 100 } as const;
+/* Reperes de phase que l'on pose dans le journal avant un geste (/api/io/banner?label=). */
+export const IO_BANNER = { remoteProg: 'PROG telecommande', gateway: 'passerelle' } as const;
 /* La carte branchee sur le mikroBUS (/api/click, champ click de /api/config) : ce qu'on demande au boitier, ou l'id
    d'une Click publiee. L'ecran n'est pas un choix du firmware (il a son option, display) : c'en est un de l'interface. */
 export const CLICK_CHOICE = { auto: 'auto', none: 'none', screen: 'screen' } as const;

@@ -5,17 +5,18 @@
 // appuyait bien sur la telecommande.
 import profilesTable from '../../../firmware/main/web/profiles.json';   // la vraie table, source unique
 import {
-  ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, FOLLOW, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
-  TX_FIELD, type Command, type TargetKind,
+  ALL_DAYS_MASK, BAND, BRAND, COMMAND, FLAG, FLOW, FOLLOW, PROTOCOL, SCHED_ACTION, SCHED_LIMITS, TARGET_KIND, TRISTATE,
+  TX_FIELD, type Command, type IoSniffKind, type TargetKind,
 } from '../domain';
 import { isIntIn, targetKindOf } from '../schedules';
 import type realApi from './real';
 import type { CaptureRequest, CaptureResult } from './real';
 import type {
-  Device, LearnedCommand, OkReply, PfxSaveReply, PfxState, Profiles, RadioSummary, RfFrame, SchedNext, SchedProgram, SchedStatus, SchedUpdate,
+  Device, IoPairRequest, LearnedCommand, OkReply, PfxSaveReply, PfxState, Profiles, RadioSummary, RfFrame, SchedNext, SchedProgram, SchedStatus, SchedUpdate,
   Session, ShutterOrder, Status,
 } from './types';
 
+let ioListening = false;   // l'ecoute io du faux boitier
 const WRONG_PASSWORD = 'faux';   // le seul mot de passe refuse en mode mock (essai de l'ecran de connexion)
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const startedAt = Date.now();
@@ -326,6 +327,25 @@ export default {
     return reply;
   },
   async pfxForget() { pfx = null; clearSessionTx(); return ok(); },
+
+  /* io-homecontrol : la telecommande est captee a 868 950 kHz, l'appairage cree un volet io-XXXXXX. */
+  async ioSniff(_kind: IoSniffKind, freq_khz: number, _cmd?: string) {
+    await wait(1500);
+    return okWith({ len: 24, frame: '00'.repeat(24), freq_khz: freq_khz || 868950 });
+  },
+  async ioPair(body: IoPairRequest) {
+    await wait(800);
+    const id = `io-${hex7(nextIdentity++).slice(-6)}`;
+    newDevice({ id, virt: true, proto: PROTOCOL.io, marque: profilesTable.profils.find(p => p.flow === FLOW.pairIo)?.marque, virt_serial: `0x${id.slice(3)}`, freq_khz: body.freq_khz,
+      io_target: '00 00 3F', io_enroll: '00 00 3F', io_payload_up: '01 E7 00 00 00 00', io_payload_stop: '01 E7 D2 00 00 00',
+      io_payload_down: '01 E7 C8 00 00 00', io_low_power: '0x00', io_man_id: '0x02', io_pair_status: '0x00' });
+    return okWith({ id });
+  },
+  async ioTrace() { return 'trace io (mode mock)\n'; },
+  async ioListen(on: boolean) { ioListening = on; return okWith({ on: on ? 1 : 0 }); },
+  async ioListenState() { return okWith({ on: ioListening ? 1 : 0 }); },
+  async ioErase() { return okWith({ erased: 0 }); },
+  async ioBanner() { return ok(); },
 
   /* Somfy RTS */
   async somfyCreate({ id, address }: { id: string; address: string }) {

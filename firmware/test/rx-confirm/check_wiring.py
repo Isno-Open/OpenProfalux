@@ -119,7 +119,7 @@ check(0 <= gate < min(track.find("zone_follow(v, 0)"), track.find("track_move(v,
       "W8 le suivi ecarte un appui plus ancien que le dernier applique")
 follow = body(shutters, "static void zone_follow(volet_t *z, int dir) {")
 check(0 <= follow.find("rx_press_newer(&m->press_us, z->press_us)") < follow.find("freeze(m)"), "W8 les suiveurs d'une zone aussi")
-check("v->press_us = esp_timer_get_time();" in body(shutters, "static void start_move(")
-      and "v->press_us = esp_timer_get_time();" in body(shutters, "static void do_stop("), "W8 un ordre de la carte date le suivi")
+check("v->press_us = esp_timer_get_time();" in body(shutters, "static bool start_move(")
+      and "v->press_us = esp_timer_get_time();" in body(shutters, "static bool do_stop("), "W8 un ordre de la carte date le suivi")
 
 sys.exit(1 if fails else 0)

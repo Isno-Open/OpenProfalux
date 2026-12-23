@@ -13,6 +13,8 @@
 #include "pfx_enrol.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
 #include "virt_counter.h"   /* compteur des telecommandes virtuelles a la restauration */
+#include "io/io_store.h"   /* io_store_get_profile : destination + charge utile captees, pour la fiche d'un appareil io */
+#include "io/io_pair.h"    /* io_man_name : marque (Somfy/Velux) d'un volet io depuis le man_id capte du 0x30 */
 #include "sched_task.h"
 #include "mdns_name.h"       /* DEVICE_NAME_DEFAULT, DEVICE_LABEL_DEFAULT */
 #include "sched_text.h"     /* horaires vers HA et le portail : libelles, topics, commandes */
@@ -39,6 +41,7 @@
 #include "cJSON.h"
 #include "cc1101.h"
 #include "radio.h"
+#include "io/io_send.h"
 #include "rx_confirm.h"   /* rx_press_newer */
 #include "rx_decoders.h"
 #include "somfy_rts.h"   /* boutons Somfy par defaut du suivi de position */
@@ -822,6 +825,11 @@ static bool emit_virt(volet_t *v, uint8_t button) {
         return emit_virt_profalux(v, button);
     case VOLET_PROTO_SOMFY_RTS:
         return emit_virt_somfy(v, button);
+    case VOLET_PROTO_IO: {
+        const uint8_t src[3] = { (uint8_t)(v->virt_serial >> 16), (uint8_t)(v->virt_serial >> 8), (uint8_t)v->virt_serial };
+        io_action_t act = button == PFX_BTN_UP ? IO_ACTION_UP : button == PFX_BTN_DOWN ? IO_ACTION_DOWN : IO_ACTION_STOP;
+        return radio_io_send(src, act, v->freq_khz) == 0;
+    }
     default:
         ESP_LOGW(TAG, "volet '%s' : protocole %u pas encore cable, rien emis",
                  v->id, (unsigned)v->proto);
@@ -837,7 +845,7 @@ static void zone_follow(volet_t *z, int dir);   /* (defini plus bas) : les suive
  * qu'une fois la rafale partie : ecrite avant, une commande qui echoue (code roulant non enregistre)
  * changeait la cible d'un mouvement EN COURS, que la boucle de tick croyait alors atteinte, et le
  * suivi s'arretait pendant que le moteur continuait (revue de la PR #131). */
-static void start_move(volet_t *v, int dir, int target) {
+static bool start_move(volet_t *v, int dir, int target) {
     radio_pause_rx(true);   /* le temps de nos rafales, l'ecoute permanente ne doit pas bloquer le TX */
     bool sent;
     if (v->virt) sent = emit_virt(v, dir > 0 ? PFX_BTN_UP : PFX_BTN_DOWN);
@@ -847,14 +855,15 @@ static void start_move(volet_t *v, int dir, int target) {
         /* Rien n'est parti (protocole non cable) : ne pas enclencher le suivi, sinon la boucle de
          * tick ferait avancer et publier une position que le moteur n'a jamais recue. */
         radio_pause_rx(false);
-        return;
+        return false;
     }
     v->target = target;
     v->dir = dir; v->own_move = true;
     v->last_tick_us = v->press_us = esp_timer_get_time();   /* notre ordre est plus recent que tout appui deja recu */
     zone_follow(v, dir);
+    return true;
 }
-static void do_stop(volet_t *v) {
+static bool do_stop(volet_t *v) {
     bool sent = true;
     if (v->virt) sent = emit_virt(v, PFX_BTN_STOP);
     else if (v->rejeu) rejeu_emit(v, "stop");   /* rejeu brut par commande */
@@ -873,6 +882,7 @@ static void do_stop(volet_t *v) {
         zone_follow(v, 0);
     }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
+    return sent;
 }
 /* Fin d'un ordre (shutters_cmd), rafales parties : l'ecoute permanente reprend, sauf si un STOP doit
  * partir a l'heure. start_move la coupe pour que nos rafales ne l'attendent pas ; elle restait coupee
@@ -919,7 +929,9 @@ _Static_assert(COVER_NAME_MAX == SH_ID_LEN - 1, "COVER_NAME_MAX (profiles.json n
 static int volet_rank(const volet_t *v) { return v->order >= 0 ? v->order + 1 : 0; }
 
 static bool volet_positional(const volet_t *v) {
-    return s_log_frames && !v->central && !is_zone(v)
+    /* io : pas d'ecoute PFX, l'estimation vient de nos propres commandes ; l'etalonnage reste
+     * exige comme pour les autres. */
+    return (s_log_frames || v->proto == VOLET_PROTO_IO) && !v->central && !is_zone(v)
         && cover_travel_ok(v->travel_up_ms) && cover_travel_ok(v->travel_down_ms);
 }
 
@@ -1151,6 +1163,7 @@ int shutters_delete_volet(const char *id) {
      * survivre au volet, sinon un re-enrolement du meme moteur repart en retard (issue #45). */
     bool pfx_virt = is_pfx_virt(&s_volets[idx]);   /* seul l'enrolement Profalux tient un compteur */
     uint32_t vser = s_volets[idx].virt_serial; uint16_t vcnt = s_volets[idx].virt_counter;
+    const bool io_virt = s_volets[idx].virt && s_volets[idx].proto == VOLET_PROTO_IO;
     clear_one(&s_volets[idx]);         /* retire l'entite HA (discovery retenu) AVANT de perdre le volet */
     cfg_model_remove(&s_model, idx);   /* libere la liste d'une centrale */
     save_cfg();
@@ -1158,6 +1171,10 @@ int shutters_delete_volet(const char *id) {
     UNLOCK();
     pub_flush();          /* pousse l'effacement MQTT hors LOCK */
     if (pfx_virt) pfx_enrol_note_counter(vser, vcnt);   /* table d'enrolement, hors LOCK */
+    if (io_virt) {   /* son identite ne sert plus : la memoire est partagee avec les compteurs Profalux et RTS */
+        const uint8_t src3[3] = { (uint8_t)(vser >> 16), (uint8_t)(vser >> 8), (uint8_t)vser };
+        if (!radio_io_forget(src3)) ESP_LOGE(TAG, "identite io de '%s' non effacee", id);
+    }
     ESP_LOGW(TAG, "volet '%s' supprime", id);
     return 0;
 }
@@ -1199,22 +1216,24 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         ESP_LOGW(TAG, "CMD pos refusee : '%s' est une zone", id);
         UNLOCK(); return -1;
     }
+    bool sent = true;
     /* position = % de FERMETURE (0 = ouvert/haut, 100 = ferme/bas). */
-    if (!strcmp(cmd, "up"))        start_move(v, +1, 0);     /* ouvrir : monter vers 0 */
-    else if (!strcmp(cmd, "down")) start_move(v, -1, 100);   /* fermer : descendre vers 100 */
-    else if (!strcmp(cmd, "stop")) { do_stop(v); }
+    if (!strcmp(cmd, "up"))        sent = start_move(v, +1, 0);     /* ouvrir : monter vers 0 */
+    else if (!strcmp(cmd, "down")) sent = start_move(v, -1, 100);   /* fermer : descendre vers 100 */
+    else if (!strcmp(cmd, "stop")) { sent = do_stop(v); }
     else if (!strcmp(cmd, "pos"))  {   /* value = % de fermeture voulu */
         if (value < 0) value = 0;
         if (value > 100) value = 100;
-        if (value > v->position + 1)      start_move(v, -1, value);   /* plus ferme -> descendre */
-        else if (value < v->position - 1) start_move(v, +1, value);   /* plus ouvert -> monter */
+        if (value > v->position + 1)      sent = start_move(v, -1, value);   /* plus ferme -> descendre */
+        else if (value < v->position - 1) sent = start_move(v, +1, value);   /* plus ouvert -> monter */
         else { v->target = value; v->dir = 0; }
     }
+    int rc = (v->proto == VOLET_PROTO_IO && !sent) ? -1 : 0;
     resume_listen_after_cmd();   /* rafales parties : l'ecoute reprend, sauf STOP chronometre en attente */
     publish_volet_state(v);
     UNLOCK();
     pub_flush();
-    return 0;
+    return rc;
 }
 
 /* ── Synchro inter-cartes : compteur roulant PARTAGE + verrou d'emission, par MQTT.
@@ -1245,7 +1264,7 @@ static void sync_pub_busy(uint32_t serial, bool on) {
 static int sync_idx_by_serial(uint32_t serial) {
     int idx = -1; LOCK();
     for (int i = 0; i < s_nvolets; i++)
-        if (s_volets[i].virt && s_volets[i].virt_serial == serial) { idx = i; break; }
+        if (s_volets[i].virt && s_volets[i].proto != VOLET_PROTO_IO && s_volets[i].virt_serial == serial) { idx = i; break; }
     UNLOCK(); return idx;
 }
 
@@ -1257,7 +1276,7 @@ int shutters_cmd_synced(const char *id, const char *cmd, int value) {
     uint32_t serial = 0; int idx = -1;
     LOCK();
     volet_t *v = find_volet(id);
-    if (v && v->virt) { serial = v->virt_serial; idx = (int)(v - s_volets); }
+    if (v && v->virt && v->proto != VOLET_PROTO_IO) { serial = v->virt_serial; idx = (int)(v - s_volets); }
     UNLOCK();
     if (idx >= 0 && !s_self_emit[idx] && s_busy_until[idx] && sync_now_ms() < s_busy_until[idx])
         return SH_CMD_BUSY;                              /* une emission de ce serial est deja en cours */
@@ -1537,6 +1556,35 @@ sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address
     pub_flush();
     ESP_LOGW(TAG, "volet Somfy '%s' cree : adresse 0x%06X", id, (unsigned)address);
     return SH_SOMFY_CREATED;
+}
+
+/* Ne convertit jamais un appareil existant d'un autre protocole. */
+bool shutters_has_room(void) {
+    LOCK();
+    const bool room = s_nvolets < SH_MAX_VOLETS;
+    UNLOCK();
+    return room;
+}
+int shutters_create_io_volet(const char *id, uint32_t src) {
+    if (!id || !*id || strlen(id) >= SH_ID_LEN || src > 0xFFFFFF || !(src >> 16)) return -1;
+    LOCK();
+    volet_t *v = find_volet(id);
+    if (v && (!v->virt || v->proto != VOLET_PROTO_IO || v->virt_serial != src)) {
+        UNLOCK(); return -1;
+    }
+    bool created = v == NULL;
+    if (!v) v = get_or_create(id);
+    if (!v) { UNLOCK(); return -1; }
+    v->virt = true;
+    v->proto = VOLET_PROTO_IO;
+    v->virt_serial = src;
+    v->virt_counter = 0;   /* io_store est l'unique proprietaire du compteur io. */
+    esp_err_t e = save_cfg();
+    if (e == ESP_OK) announce_one(v);
+    else if (created) cfg_model_remove(&s_model, (int)(v - s_volets));
+    UNLOCK();
+    pub_flush();
+    return e == ESP_OK ? 0 : -1;
 }
 
 /* Cree (ou convertit) un appareil a REJEU BRUT : ni clone bit-string, ni virtuel. Les cadres
@@ -1831,6 +1879,24 @@ int shutters_set_tx_params(const char *id, uint32_t freq_khz, uint32_t te_us,
     save_cfg();
     UNLOCK();
     return 0;
+}
+
+/* Edition PAR APPAREIL du profil io capte (panneau avance : voir ET modifier les releves). On repart de
+ * la cle deja persistee (jamais reecrite) et du compteur courant ; seul le profil (cibles, charges utiles,
+ * basse conso, fabricant, statut) est remplace par les valeurs editees. L'appelant a deja valide/parse le
+ * hexa. Rend 0, -1 si volet introuvable/non io, -2 si pas de cle (volet pas encore appaire). */
+int shutters_set_io_profile(const char *id, const io_profile_t *p) {
+    if (!p) return -1;
+    LOCK();
+    volet_t *v = find_volet(id);
+    if (!v || v->proto != VOLET_PROTO_IO) { UNLOCK(); return -1; }
+    uint32_t serial = v->virt_serial;
+    UNLOCK();
+    uint8_t src3[3] = { (uint8_t)(serial >> 16), (uint8_t)(serial >> 8), (uint8_t)serial };
+    uint8_t key[16];
+    if (!io_store_get_key(src3, key)) return -2;         /* pas encore appaire : rien a editer */
+    memset(key, 0, sizeof key);
+    return radio_io_set_profile(src3, p) ? 0 : -1;       /* sous le mutex radio : un ordre peut partir en meme temps */
 }
 
 /* Renomme un volet : change son id ET met a jour toutes les references (membres de centrale, suiveurs
@@ -2260,12 +2326,41 @@ static cJSON *status_device_json(const volet_t *v) {
     if (v->virt) {   /* volet a telecommande virtuelle -> pas d'apprentissage */
         cJSON_AddBoolToObject(o, "virt", true);
         bool somfy = (volet_proto_t)v->proto == VOLET_PROTO_SOMFY_RTS;
-        cJSON_AddStringToObject(o, "proto", somfy ? "somfy" : "profalux");
+        bool io = (volet_proto_t)v->proto == VOLET_PROTO_IO;
+        cJSON_AddStringToObject(o, "proto", io ? "io" : somfy ? "somfy" : "profalux");
         char vhex[SH_SERIAL_LEN];
-        /* Profalux : identite 0x067 sur 7 quartets. Somfy : adresse 24 bits sur 6 quartets. */
-        snprintf(vhex, sizeof(vhex), somfy ? "0x%06X" : "0x%07X",
+        /* Profalux : identite 0x067 sur 7 quartets. Somfy et io : adresse 24 bits sur 6 quartets. */
+        snprintf(vhex, sizeof(vhex), (somfy || io) ? "0x%06X" : "0x%07X",
                  (unsigned)(somfy ? (v->virt_serial & SOMFY_RTS_ADDR_MAX) : v->virt_serial));
         cJSON_AddStringToObject(o, "virt_serial", vhex);
+        if (io) {   /* releve de capture, panneau avance : TOUT est capte, rien en dur */
+            io_profile_t iop;
+            uint8_t src3[3] = { (uint8_t)(v->virt_serial >> 16), (uint8_t)(v->virt_serial >> 8), (uint8_t)v->virt_serial };
+            if (io_store_get_profile(src3, &iop)) {
+                char th[12];
+                snprintf(th, sizeof th, "%02X %02X %02X", iop.cmd_target[0], iop.cmd_target[1], iop.cmd_target[2]);
+                cJSON_AddStringToObject(o, "io_target", th);        /* dest des commandes, captee du 0x00 */
+                snprintf(th, sizeof th, "%02X %02X %02X", iop.enroll_target[0], iop.enroll_target[1], iop.enroll_target[2]);
+                cJSON_AddStringToObject(o, "io_enroll", th);        /* dest d'enrolement, captee du 0x30 */
+                static const char *const act_key[IO_ACTION_COUNT] = { "io_payload_up", "io_payload_stop", "io_payload_down" };
+                for (int a = 0; a < IO_ACTION_COUNT; a++) {
+                    char ph[3 * IO_PROFILE_PAYLOAD_MAX + 1]; int pp = 0;
+                    for (int b = 0; b < iop.payload_len[a] && pp < (int)sizeof(ph) - 3; b++)
+                        pp += snprintf(ph + pp, sizeof(ph) - pp, "%s%02X", b ? " " : "", iop.payload[a][b]);
+                    cJSON_AddStringToObject(o, act_key[a], ph);     /* charge reelle PAR action, rejouee verbatim */
+                }
+                char hx[6];
+                snprintf(hx, sizeof hx, "0x%02X", iop.low_power);
+                cJSON_AddStringToObject(o, "io_low_power", hx);     /* basse conso captee (solaire vs secteur) */
+                snprintf(hx, sizeof hx, "0x%02X", iop.man_id);
+                cJSON_AddStringToObject(o, "io_man_id", hx);        /* fabricant capte du 0x30 */
+                snprintf(hx, sizeof hx, "0x%02X", iop.pair_status);
+                cJSON_AddStringToObject(o, "io_pair_status", hx);   /* statut d'enrolement capte du 0x30 */
+                /* Marque DEDUITE du man_id capte, seulement si aucune n'est stockee (sinon doublon de cle "marque"). */
+                const char *mq = !v->marque[0] ? io_man_name(iop.man_id) : NULL;
+                if (mq) cJSON_AddStringToObject(o, "marque", mq);   /* resout le profil io (Somfy/Velux) a l'edition */
+            }
+        }
     }
     if (v->central) cJSON_AddBoolToObject(o, "central", true);
     if (v->central || v->members) cJSON_AddStringToObject(o, "members", v->members ? v->members : "");   /* centrale : membres ; zone : suiveurs */
@@ -3044,7 +3139,7 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
         uint16_t rx = (uint16_t)atoi(nb);
         LOCK();
         for (int i = 0; i < s_nvolets; i++)
-            if (s_volets[i].virt && s_volets[i].virt_serial == serial) {
+            if (s_volets[i].virt && s_volets[i].proto != VOLET_PROTO_IO && s_volets[i].virt_serial == serial) {
                 uint16_t keep = vc_keep(rx, s_volets[i].virt_counter);
                 if (keep != s_volets[i].virt_counter) { s_volets[i].virt_counter = keep; save_cfg(); }
                 break;

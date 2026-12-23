@@ -1,5 +1,9 @@
 # io-homecontrol : etude de faisabilite et avancement
 
+> **Au 2026-12-23** : **Velux** est confirme sur de vrais volets par deux utilisateurs (#118, #87) et entre
+> dans la version 0.2.24. **Somfy io** : un moteur a accepte l'appairage, mais n'obeit pas encore aux ordres.
+> La suite de cette note est l'etude d'origine, gardee pour l'historique.
+
 Note d'exploration, pas un engagement. Objectif : evaluer si OpenProfalux peut piloter
 des volets et fenetres **io-homecontrol** (Velux, moteurs Somfy recents) depuis la meme
 carte radio, sans ajouter de puce. Depuis la premiere version de cette note, on a mesure
