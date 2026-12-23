@@ -14,6 +14,7 @@ const STATUS_PERIOD_MS = 3000;          // comme app.js
 const STATUS_TIMEOUT_MS = 4000;         // au-dela, la requete est abandonnee
 const PROFILES_TIMEOUT_MS = 4000;       // de meme pour profiles.json
 const OFFLINE_AFTER_FAILURES = 2;       // bandeau « injoignable » apres deux echecs de suite
+const OFFLINE_RETRY_MS = 1000;          // boitier injoignable : l'essai suivant part 1 s apres l'echec du precedent
 const UPDATE_CHECK_PERIOD_MS = 30 * 60 * 1000; // relecture de la verification GitHub du boitier
 
 interface AppState {
@@ -24,6 +25,7 @@ interface AppState {
   isProtected: boolean;                 // /api/session : interface protegee par mot de passe
   loggedIn: boolean;
   offline: boolean;                     // le boitier ne repond plus
+  failedTries: number;                  // relectures echouees de suite : le bandeau les compte, pour montrer qu'on cherche
   missingRadios: RadioDetail[];         // radios declarees par la carte qui ne repondent pas (module absent ou mal cable)
   hasMikrobus: boolean;                 // la carte a un mikroBUS : Systeme > Carte Click
   radioBusy: boolean;                   // une emission ou une capture est en cours : la radio est une ressource unique
@@ -32,7 +34,7 @@ interface AppState {
 }
 
 export const state = reactive<AppState>({
-  ready: false, status: null, statusOkAt: null, profiles: null, isProtected: false, loggedIn: false, offline: false,
+  ready: false, status: null, statusOkAt: null, profiles: null, isProtected: false, loggedIn: false, offline: false, failedTries: 0,
   missingRadios: [], hasMikrobus: false,
   radioBusy: false, sending: null, updateAvailable: false,
 });
@@ -41,7 +43,7 @@ export const state = reactive<AppState>({
    jamais state.profiles, pour que deux lectures rendent les memes objets. */
 export const profilesDoc = computed<Profiles | null>(() => state.profiles && localizedProfiles(state.profiles, i18n.lang));
 
-let failures = 0, refreshing = false, launched = false;
+let refreshing = false, launched = false;
 let loadingProfiles: Promise<void> | null = null;
 
 /* Le message bref en bas de l'ecran (OpToast) : celui d'isno-ui, que les ecrans prennent ici avec le reste. */
@@ -79,16 +81,19 @@ export async function refresh(): Promise<void> {
     if (state.status && s.uptime < state.status.uptime) toast(t('Le boîtier a redémarré'));
     state.status = s;
     state.statusOkAt = Date.now();
-    failures = 0;
+    state.failedTries = 0;
     state.offline = false;
     if (!state.profiles) loadProfiles();
     checkRadios();
     checkMikrobus();
   } catch (e) {
-    if (e !== HTTP_UNAUTHORIZED && ++failures >= OFFLINE_AFTER_FAILURES) state.offline = true;
+    if (e !== HTTP_UNAUTHORIZED && ++state.failedTries >= OFFLINE_AFTER_FAILURES) state.offline = true;
   } finally {
     clearTimeout(timer);
     refreshing = false;
+    /* Un boitier debranche ne repond pas du tout : chaque essai dure jusqu'a STATUS_TIMEOUT_MS, plus long que
+       STATUS_PERIOD_MS, et la relecture periodique tombait pendant l'essai, donc un tour sur deux etait saute. */
+    if (state.offline && !document.hidden) setTimeout(refresh, OFFLINE_RETRY_MS);
   }
 }
 

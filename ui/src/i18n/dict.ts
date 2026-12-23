@@ -37,8 +37,9 @@ export const DICT = {
   /* App.vue */
   'Mise à jour disponible': ['Update available'],
   'Fausses données : n\'importe quel mot de passe, sauf « faux ».': ['Mock data: any password works, except “faux”.'],
-  'Boîtier injoignable : nouvelle tentative toutes les 3 s.': ['Box unreachable: trying again every 3 s.'],
+  'Boîtier injoignable : recherche en cours, essai {0}.': ['Box unreachable: searching, attempt {0}.'],
   'Affiché : l\'état de {0}.': ['Shown: the state at {0}.'],
+  'Si le boîtier est bien allumé, son adresse a peut-être changé : regarde-la dans ta box internet.': ['If the box is powered on, its address may have changed: check it in your internet router.'],
   'Radio {0} MHz non détectée : le module ne répond pas, vérifie son câblage. Rien ne peut être capté ni émis sur cette bande.': ['{0} MHz radio not detected: the module does not answer, check its wiring. Nothing can be received or sent on this band.'],
   'Voir le diagnostic': ['See the diagnostics'],
   /* profiles.ts */
