@@ -23,8 +23,9 @@ PY
 copy="$ui/.mutation-src"
 trap 'rm -rf "$copy"' EXIT
 fresh() { rm -rf "$copy"; cp -r "$ui/src" "$copy"; }
+# Les seuls essais de cet ecran : un defaut vu par un autre (traduction) ne prouverait rien ici.
 bench() {
-  (cd "$ui" && npx vitest run --dir .mutation-src >/dev/null 2>&1) && python3 "$here/check_wiring.py" "$copy" >/dev/null 2>&1
+  (cd "$ui" && npx vitest run --dir .mutation-src lib/enrolFollow >/dev/null 2>&1) && python3 "$here/check_wiring.py" "$copy" >/dev/null 2>&1
 }
 expect_fail() {
   if bench; then echo "FAIL temoin : $1, passe inapercu"; fail=1; else echo "ok   temoin : $1, vu"; fi

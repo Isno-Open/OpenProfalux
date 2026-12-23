@@ -10,6 +10,7 @@ import { BUTTON, DOWNLOAD } from '../../domain';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import LiveFramesTable from '../../components/domain/LiveFramesTable.vue';
+import { t } from '../../i18n/index';
 
 const MAX_SHOWN = 300;
 const table = ref<InstanceType<typeof LiveFramesTable> | null>(null);
@@ -25,20 +26,20 @@ const exportJson = (): Promise<void> => download(DOWNLOAD.frames, 'openprofalux-
 
 <template>
   <div class="grid">
-    <OpCard title="Trames en direct" sub="Chaque commande RF captée : télécommandes et nos rejeux. Outil de diagnostic.">
-      <template #actions><OpButton small :variant="BUTTON.ghost" @click="table?.reload()">↻ Actualiser</OpButton></template>
+    <OpCard :title="t('Trames en direct')" :sub="t('Chaque commande RF captée : télécommandes et nos rejeux. Outil de diagnostic.')">
+      <template #actions><OpButton small :variant="BUTTON.ghost" @click="table?.reload()">{{ t('↻ Actualiser') }}</OpButton></template>
       <LiveFramesTable ref="table" />
     </OpCard>
-    <OpCard title="Dataset des trames enregistrées" sub="Hoppings distincts mémorisés par télécommande (avec « Écoute RF permanente »).">
+    <OpCard :title="t('Dataset des trames enregistrées')" :sub="t('Hoppings distincts mémorisés par télécommande (avec « Écoute RF permanente »).')">
       <div class="dataset">
-        <div class="row"><OpButton small :variant="BUTTON.ghost" @click="load">↻ Charger</OpButton><OpButton small @click="exportJson">📥 Exporter (JSON)</OpButton></div>
-        <p v-if="!dataset" class="hint">Chargement…</p>
-        <p v-else-if="!Object.keys(dataset).length" class="hint">Aucune trame enregistrée (active « Écoute RF permanente » puis presse une télécommande).</p>
+        <div class="row"><OpButton small :variant="BUTTON.ghost" @click="load">{{ t('↻ Charger') }}</OpButton><OpButton small @click="exportJson">{{ t('📥 Exporter (JSON)') }}</OpButton></div>
+        <p v-if="!dataset" class="hint">{{ t('Chargement…') }}</p>
+        <p v-else-if="!Object.keys(dataset).length" class="hint">{{ t('Aucune trame enregistrée (active « Écoute RF permanente » puis presse une télécommande).') }}</p>
         <div v-for="(info, serial) in dataset ?? {}" :key="serial" class="remote">
-          <div><b>{{ remoteName(String(serial)) }}</b> <span class="hint">· {{ info.count }} trame(s) distincte(s) · hop + bouton + t</span></div>
+          <div><b>{{ remoteName(String(serial)) }}</b> <span class="hint">{{ t('· {0} trame(s) distincte(s) · hop + bouton + t', info.count) }}</span></div>
           <div class="hops">
-            <code v-for="f in info.frames.slice(0, MAX_SHOWN)" :key="f.hop + f.t" :title="`bouton ${f.button}`">{{ f.hop }}</code>
-            <span v-if="info.frames.length > MAX_SHOWN" class="hint">+{{ info.frames.length - MAX_SHOWN }} autres</span>
+            <code v-for="f in info.frames.slice(0, MAX_SHOWN)" :key="f.hop + f.t" :title="t('bouton {0}', f.button)">{{ f.hop }}</code>
+            <span v-if="info.frames.length > MAX_SHOWN" class="hint">{{ t('+{0} autres', info.frames.length - MAX_SHOWN) }}</span>
           </div>
         </div>
       </div>

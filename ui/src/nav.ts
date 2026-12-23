@@ -4,6 +4,7 @@
 import { SECTION, TAB, type SectionId, type TabId } from './domain';
 import { ICON } from './icons';
 import type { TabItem } from '#isno-ui/nav';
+import { t } from './i18n/index';
 
 export interface Section {
   id: SectionId;
@@ -16,40 +17,42 @@ export interface Tab extends TabItem<TabId> {
   sections?: Section[];
 }
 
-export const TABS: Tab[] = [
-  { id: TAB.control, label: 'Volets', icon: ICON.shutter },
-  { id: TAB.schedule, label: 'Programmations', short: 'Horaires', icon: ICON.schedule },
+/* Une fonction : les libelles suivent la langue choisie. */
+export const allTabs = (): Tab[] => [
+  { id: TAB.control, label: t('Volets'), icon: ICON.shutter },
+  { id: TAB.schedule, label: t('Programmations'), short: t('Horaires'), icon: ICON.schedule },
   {
-    id: TAB.remotes, label: 'Appareils', icon: ICON.devices,
+    id: TAB.remotes, label: t('Appareils'), icon: ICON.devices,
     sections: [
-      { id: SECTION.add, label: 'Ajouter un appareil' },
-      { id: SECTION.devices, label: 'Mes appareils' },
-      { id: SECTION.central, label: 'Centrale' },
-      { id: SECTION.calibration, label: 'Calibration' },
-      { id: SECTION.captured, label: 'Captées' },
+      { id: SECTION.add, label: t('Ajouter un appareil') },
+      { id: SECTION.devices, label: t('Mes appareils') },
+      { id: SECTION.central, label: t('Centrale') },
+      { id: SECTION.calibration, label: t('Calibration') },
+      { id: SECTION.captured, label: t('Captées') },
       // Les parcours d'ajout : pas de sous-onglet a eux, ils allument « Ajouter un appareil ».
-      { id: SECTION.learn, label: 'Capturer', hidden: true, parent: SECTION.add },
-      { id: SECTION.replay, label: 'Capturer', hidden: true, parent: SECTION.add },
-      { id: SECTION.enrol, label: 'Télécommande virtuelle', hidden: true, parent: SECTION.add },
+      { id: SECTION.learn, label: t('Capturer'), hidden: true, parent: SECTION.add },
+      { id: SECTION.replay, label: t('Capturer'), hidden: true, parent: SECTION.add },
+      { id: SECTION.enrol, label: t('Télécommande virtuelle'), hidden: true, parent: SECTION.add },
       { id: SECTION.somfy, label: 'Somfy RTS', hidden: true, parent: SECTION.add },
     ],
   },
   {
-    id: TAB.network, label: 'Réseau', icon: ICON.network,
+    id: TAB.network, label: t('Réseau'), icon: ICON.network,
     sections: [{ id: SECTION.wifi, label: 'Wi-Fi' }, { id: SECTION.mqtt, label: 'MQTT' }, { id: SECTION.cloud, label: 'Cloud' }],
   },
   { id: TAB.ota, label: 'OTA', icon: ICON.ota },
   {
-    id: TAB.system, label: 'Système', icon: ICON.system,
+    id: TAB.system, label: t('Système'), icon: ICON.system,
     sections: [
-      { id: SECTION.device, label: 'Appareil' },
-      { id: SECTION.health, label: 'État' },
+      { id: SECTION.device, label: t('Appareil') },
+      { id: SECTION.click, label: t('Carte Click') },   // seulement si la carte a un mikroBUS (App.vue)
+      { id: SECTION.health, label: t('État') },
       { id: SECTION.radio, label: 'Radio' },
-      { id: SECTION.backup, label: 'Sauvegarde' },
+      { id: SECTION.backup, label: t('Sauvegarde') },
       { id: SECTION.rf, label: 'RF (debug)' },
-      { id: SECTION.log, label: 'Journal' },
+      { id: SECTION.log, label: t('Journal') },
     ],
   },
-  { id: TAB.support, label: 'Support', icon: ICON.support },
-  { id: TAB.about, label: 'À propos', icon: ICON.info },
+  { id: TAB.support, label: t('Support'), icon: ICON.support },
+  { id: TAB.about, label: t('À propos'), icon: ICON.info },
 ];

@@ -111,7 +111,7 @@ export const SECTION = {
   add: 'add', devices: 'devices', central: 'central', calibration: 'calib', captured: 'list',
   learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy',
   wifi: 'wifi', mqtt: 'mqtt', cloud: 'cloud',
-  device: 'device', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
+  device: 'device', click: 'click', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;
 export type SectionId = ValueOf<typeof SECTION>;
 /* Suite d'adresse qui ouvre la capture sur un appareil existant (#remotes/learn/-/<nom>). */
@@ -146,6 +146,17 @@ export const isFlagOn = (flag: Flag | undefined, absent: boolean): boolean => (f
 /* Tri-etat d'un reglage oui / non d'une fiche (tx_rpt, tx_rmt) : 0 = celui du profil. */
 export const TRISTATE = { inherit: 0, no: 1, yes: 2 } as const;
 
+/* La carte branchee sur le mikroBUS (/api/click, champ click de /api/config) : ce qu'on demande au boitier, ou l'id
+   d'une Click publiee. L'ecran n'est pas un choix du firmware (il a son option, display) : c'en est un de l'interface. */
+export const CLICK_CHOICE = { auto: 'auto', none: 'none', screen: 'screen' } as const;
+/* Ou en est le boitier avec elle (click.c, STATE_NAME). */
+export const CLICK_STATE = { off: 'off', missing: 'missing', waiting: 'waiting', noRoom: 'no_room', fetching: 'fetching', running: 'running' } as const;
+export type ClickState = (typeof CLICK_STATE)[keyof typeof CLICK_STATE];
+/* Une entite qui se commande : sa nature (celle de Home Assistant, oic_ha.c) et les ordres d'une marche-arret. */
+export const CLICK_KIND = { switch: 'switch', light: 'light', number: 'number' } as const;
+export type ClickKind = (typeof CLICK_KIND)[keyof typeof CLICK_KIND];
+export const CLICK_ORDER = { on: 'ON', off: 'OFF' } as const;
+
 /* Fichiers telecharges (liens directs du boitier). */
 export const DOWNLOAD = { backup: 'backup', frames: 'frames', log: 'log' } as const;
 export type DownloadKey = ValueOf<typeof DOWNLOAD>;
@@ -159,6 +170,15 @@ export const OTA_SOURCE = { github: 'github', file: 'file' } as const;
 export type OtaSource = ValueOf<typeof OTA_SOURCE>;
 export const OTA_CONFIRM = { none: '', github: 'github', file: 'file', rollback: 'rollback' } as const;
 export type OtaConfirm = ValueOf<typeof OTA_CONFIRM>;
+
+/* Langues de l'interface, et la locale de chacune pour les dates. */
+export const LANG = { fr: 'fr', en: 'en' } as const;
+export type Lang = ValueOf<typeof LANG>;
+export const LOCALE = { [LANG.fr]: 'fr-FR', [LANG.en]: 'en-GB' } as const satisfies Record<Lang, string>;
+/* Langue d'une interface ouverte depuis un navigateur dans une autre langue. */
+export const FALLBACK_LANG: Lang = LANG.en;
+/* Cle de la langue choisie dans le navigateur. */
+export const LANG_STORAGE_KEY = 'opfx_lang';
 
 /* Cle du theme choisi dans le navigateur (THEME, attribut data-theme ; lue aussi par index.html). */
 export const THEME_STORAGE_KEY = 'opfx_theme';

@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "vite",
     "dev:mock": "vite --mode mock",
-    "typecheck": "vue-tsc --noEmit -p tsconfig.json && vue-tsc --noEmit -p tsconfig.node.json",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json && vue-tsc --noEmit -p tsconfig.node.json && vue-tsc --noEmit -p tsconfig.test.json",
     "build": "npm run typecheck && vite build",
     "build:mock": "npm run typecheck && vite build --mode mock",
     "test": "vitest run --dir src"

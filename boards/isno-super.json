@@ -83,6 +83,19 @@
     "pwm": 38,
     "int": 39
   },
+  "_mikrobus_link": [
+    "Ce qui arrive jusqu'au connecteur mikroBUS, lu par OpenIsnoClick pour refuser une Click qui ne",
+    "peut pas marcher. `i2c` nomme le bloc du bus cable : SDA et SCL relient J2 (mikroBUS) et J4",
+    "(Qwiic) au meme bus, constat du 2026-11-23 sur la v1.1.",
+    "`max_ma_3v3` et `max_ma_5v` : courant disponible pour la Click. BUDGET CALCULE, PAS MESURE",
+    "(environ 255 et 459 mA sous les 500 mA de l'USB), arrondi vers le bas. Une Click plus",
+    "gourmande demande une alimentation externe. Pas d'`uart` declare : cablage non releve."
+  ],
+  "mikrobus_link": {
+    "i2c": "i2c",
+    "max_ma_3v3": 250,
+    "max_ma_5v": 450
+  },
   "_ui": [
     "Releve le 2026-12-12 dans boards/super/openprofalux-pcb.kicad_pcb (OpenHardware,",
     "master, HW REV 1.1), en suivant les reseaux jusqu'aux broches du module :",
@@ -116,7 +129,7 @@
     "rapport cyclique (PWM, LEDC), PAR CANAL. Equilibre du 2026-12-18 sur la carte 2 : a",
     "8 % partout, le « magenta » sortait tres bleu, le bleu (R1, 33 ohms) dominant le rouge",
     "(R90, 330 ohms). D'ou rouge 8, bleu 3 : le magenta (rouge et bleu) s'equilibre, et le",
-    "bleu seul reste lisible a 3 %, c'est voulu. Vert 0 : aucun etat ne l'allume. 0 est",
+    "bleu seul reste lisible a 3 %, c'est voulu. Vert 0 : aucun etat du launcher ne l'allume ; le chargeur, lui, l'allume plein en GPIO simple pendant sa fenetre (board_boot_led.h). 0 est",
     "permis, un canal eteint ; check.py borne de 0 a 100. Ce ne sont pas des broches :",
     "check.py ne les compte pas comme telles."
   ],

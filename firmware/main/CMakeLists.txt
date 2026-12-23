@@ -30,6 +30,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     if(NOT r EQUAL 0)
         message(FATAL_ERROR "gen_board.py a refuse ${BOARD_JSON}")
     endif()
+    # Le meme chemin, ecrit pareil, que celui donne a OpenIsnoClick (../CMakeLists.txt) : ninja refuse deux ecritures.
+    get_filename_component(BOARD_JSON "${BOARD_JSON}" ABSOLUTE)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${BOARD_JSON}" "${DISPLAY_JSON}" "${CMAKE_CURRENT_LIST_DIR}/../../tools/gen_board.py")
     # rx_frames.h : depuis le catalogue des protocoles et la carte, le plan de l'ecoute permanente
     # (decodeurs par radio, reglage d'ecoute) et la plus courte trame de la radio 0, dont rx_dma.h
@@ -131,8 +133,10 @@ idf_component_register(
         "log_ring.c"
         "crash_trace.c"
         "cloud_grant.c"
+        "click.c"
         "display.c"
         "display_view.c"
+        "display_png.c"
         "font5x7.c"
     INCLUDE_DIRS "." "${BOARD_HDR_DIR}"
     EMBED_FILES
@@ -159,6 +163,7 @@ idf_component_register(
         esp_driver_rmt
         esp_driver_ledc   # LED d'etat RGB (status_led_target.c)
         esp_lcd              # ecran du mikroBUS : esp_lcd_panel_io_spi gere CS et D/C (display.c)
+        openisnoclick        # carte Click du mikroBUS (sous-module click/)
         esp_http_server
         app_update
         esp_https_ota

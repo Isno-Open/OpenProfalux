@@ -4,3 +4,6 @@
 [submodule "ui/shared"]
 	path = ui/shared
 	url = https://github.com/Isno-Open/isno-ui.git
+[submodule "click"]
+	path = click
+	url = https://github.com/Isno-Open/OpenIsnoClick.git

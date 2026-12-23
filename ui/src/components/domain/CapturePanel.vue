@@ -12,6 +12,8 @@ import { ICON } from '../../icons';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
+import { t } from '../../i18n/index';
+import RichText from '../../components/RichText.vue';
 const props = defineProps<{ multi?: boolean; replay?: boolean }>();
 const emit = defineEmits<{ capture: [count: number] }>();
 interface Message { tone: Tone; text: string; running?: boolean }
@@ -24,8 +26,8 @@ onMounted(async () => {
 });
 async function capture(r: RadioSummary): Promise<void> {
   message.value = { tone: TONE.neutral, running: true, text: props.multi
-    ? `Presse ta télécommande ${r.band} MHz plusieurs fois pendant 15 s (chaque pression distincte est gardée)…`
-    : `Presse ta télécommande ${r.band} MHz maintenant (15 s au plus)…` };
+    ? t('Presse ta télécommande {0} MHz plusieurs fois pendant 15 s (chaque pression distincte est gardée)…', r.band)
+    : t('Presse ta télécommande {0} MHz maintenant (15 s au plus)…', r.band) };
   try {
     const count = await withRadio(async () => (props.multi ? (await api.multiCapture(r.idx)).nframes : (await api.rawCapture(r.idx)).n));
     /* Un nombre strictement positif : le firmware rend un code negatif quand rien n'a ete recu (-3), et la
@@ -33,30 +35,28 @@ async function capture(r: RadioSummary): Promise<void> {
     if (!(typeof count === 'number' && count > 0)) throw FAILURE.nothing;
     if (props.replay) last.value = await api.lastCapture();
     /* En mode rejeu, la ligne « Derniere capture » dit deja tout. */
-    message.value = props.replay ? null : { tone: TONE.ok, text: props.multi
-      ? `${count} trame${count > 1 ? 's' : ''} captée${count > 1 ? 's' : ''}. ${count > 1 ? 'Toutes seront jointes' : 'Elle sera jointe'} au rapport.`
-      : 'Capturé.' };
+    message.value = props.replay ? null : { tone: TONE.ok, text: !props.multi ? t('Capturé.')
+      : count > 1 ? t('{0} trames captées. Toutes seront jointes au rapport.', count) : t('{0} trame captée. Elle sera jointe au rapport.', count) };
     emit('capture', count);
   } catch (e) {
-    message.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: `Rien capté en 15 s sur la radio ${r.band} MHz. Vérifie la bande, l'antenne et la distance (moins d'un mètre).` };
+    message.value = e === FAILURE.busy ? null : { tone: TONE.danger, text: t('Rien capté en 15 s sur la radio {0} MHz. Vérifie la bande, l\'antenne et la distance (moins d\'un mètre).', r.band) };
   }
 }
 async function replayLast(): Promise<void> {
   const r = await withRadio(() => api.replayCapture()).catch(() => null);
-  message.value = r && r.ok ? { tone: TONE.ok, text: 'Rejoué. Ton récepteur a-t-il réagi ?' } : { tone: TONE.danger, text: 'Rejeu échoué (radio occupée ?).' };
+  message.value = r && r.ok ? { tone: TONE.ok, text: t('Rejoué. Ton récepteur a-t-il réagi ?') } : { tone: TONE.danger, text: t('Rejeu échoué (radio occupée ?).') };
 }
 </script>
 
 <template>
   <div class="capture">
     <div class="row">
-      <OpButton v-for="r in list" :key="r.idx" :icon="ICON.remote" :disabled="!!message?.running" @click="capture(r)">Capturer {{ r.band ? `${r.band} MHz` : '' }}</OpButton>
+      <OpButton v-for="r in list" :key="r.idx" :icon="ICON.remote" :disabled="!!message?.running" @click="capture(r)">{{ r.band ? t('Capturer {0} MHz', r.band) : t('Capturer') }}</OpButton>
     </div>
-    <OpProgress v-if="message?.running" label="Capture en cours" />
+    <OpProgress v-if="message?.running" :label="t('Capture en cours')" />
     <OpStatline v-if="message" :tone="message.tone">{{ message.text }}</OpStatline>
-    <OpStatline v-if="replay && last" :tone="TONE.ok">Dernière capture : <b>{{ last.n }} impulsions</b> sur la radio {{ last.band }} MHz
-      à {{ mhz(last.freq_khz ?? 0) }}, RSSI {{ last.rssi }} dBm.
-      <OpButton small :variant="BUTTON.primary" @click="replayLast">▶ Rejouer</OpButton></OpStatline>
+    <OpStatline v-if="replay && last" :tone="TONE.ok"><RichText :text="t('Dernière capture : <b>{0} impulsions</b> sur la radio {1} MHz à {2}, RSSI {3} dBm.')" :args="[last.n, last.band ?? '', mhz(last.freq_khz ?? 0), last.rssi ?? '']" />{{ ' ' }}
+      <OpButton small :variant="BUTTON.primary" @click="replayLast">{{ t('▶ Rejouer') }}</OpButton></OpStatline>
   </div>
 </template>
 

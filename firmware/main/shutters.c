@@ -8,6 +8,7 @@
 #include "tx_te.h"
 #include "cfg_store.h"
 #include "cfg_model.h"
+#include "click.h"          /* carte Click du mikroBUS : annonces HA */
 #include "remote_battery.h"
 #include "pfx_enrol.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
@@ -871,6 +872,23 @@ static void do_stop(volet_t *v) {
     }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
 }
+/* Fin d'un ordre (shutters_cmd), rafales parties : l'ecoute permanente reprend, sauf si un STOP doit
+ * partir a l'heure. start_move la coupe pour que nos rafales ne l'attendent pas ; elle restait coupee
+ * jusqu'a la butee, soit toute la course (19 s), et pendant ce temps ni telecommande suivie ni niveau
+ * pour les courbes de l'ecran (trou constate sur la Super le 2026-12-21). Seul un mouvement vers une
+ * position INTERMEDIAIRE a un STOP chronometre (do_stop depuis tick_task) : une fenetre d'ecoute
+ * en cours le retarderait (RX_WINDOW_MS) et le volet s'arreterait trop loin. Il garde donc la pause.
+ * Sous LOCK. */
+static bool timed_stop_pending(void) {
+    for (int i = 0; i < s_nvolets; i++) {
+        const volet_t *w = &s_volets[i];
+        if (w->own_move && w->dir && w->target > 0 && w->target < 100) return true;
+    }
+    return false;
+}
+static void resume_listen_after_cmd(void) {
+    if (!timed_stop_pending()) radio_pause_rx(false);
+}
 /* Sync depuis une commande EXTERNE (vraie telecommande) : suit sans emettre.
  * Le moteur part vers la butee (target) ; l'arret intermediaire vient du STOP (freeze). */
 static void track_move(volet_t *v, int dir) {
@@ -1189,6 +1207,7 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         else if (value < v->position - 1) start_move(v, +1, value);   /* plus ouvert -> monter */
         else { v->target = value; v->dir = 0; }
     }
+    resume_listen_after_cmd();   /* rafales parties : l'ecoute reprend, sauf STOP chronometre en attente */
     publish_volet_state(v);
     UNLOCK();
     pub_flush();
@@ -2802,6 +2821,7 @@ static void pub_bulk(const int *count, bulk_fn fn, bool cloud_only) {
  * tache a part (bulk_task), pendant que l'envoi vide la file au fil des lots. */
 static volatile bool s_announce_pending = false;
 static volatile bool s_resync_pending = false;
+static volatile bool s_click_pending = false;
 
 void shutters_mqtt_announce(const char *device) {
     LOCK();
@@ -2825,6 +2845,7 @@ static void announce_all(void) {
     s_sched_announced = SCHED_MAX;
     publish_sched(true, false);
     memstage("A-horaires");
+    s_click_pending = true;   /* -> oic_service_announce, au tour suivant de sh_bulk */
     /* NB : plus de flush en masse du ring ici. Les frames/log/<slot> sont QoS1 RETAINED
      * (le broker les garde deja) + persistees en SPIFFS ; re-pousser tout le ring (jusqu'a
      * 1000 QoS1) SOUS LOCK dans la tache MQTT tenait le LOCK trop longtemps -> httpd/commandes
@@ -2836,6 +2857,19 @@ static void announce_all(void) {
  * qui ne bouge pas ne republie rien. On republie description et etat de chaque appareil. */
 void shutters_cloud_resync(void) { s_resync_pending = true; bulk_spawn(); }   /* -> resync_all, dans sh_bulk */
 
+void shutters_click_changed(void) { s_click_pending = true; bulk_spawn(); }   /* -> oic_service_announce, dans sh_bulk */
+bool shutters_mqtt_names(char *device, size_t cap, char *label, size_t label_cap) {
+    if (!s_mqtt_ready) return false;
+    LOCK(); strlcpy(device, s_device, cap); UNLOCK();
+    strlcpy(label, ha_device_label(), label_cap);
+    return true;
+}
+bool shutters_publish(const char *topic, const char *payload, bool retain) {
+    if (!s_mqtt_ready) return false;
+    LOCK(); const bool kept = pub_defer(topic, payload, 0, retain); UNLOCK();
+    pub_flush();
+    return kept;
+}
 static void resync_all(void) {
     /* tout part vers le cloud seul, espace (voir pub_flush), par lots (voir pub_bulk) */
     pub_bulk(&s_nvolets, resync_volet_at, true);
@@ -2878,10 +2912,11 @@ static void bulk_task(void *arg) {
         if (s_announce_pending) { s_announce_pending = false; announce_all(); }
         if (s_resync_pending)   { s_resync_pending = false; resync_all(); }
         if (s_sched_pending)    { s_sched_pending = false; publish_sched(true, false); }   /* horaires changes */
+        if (s_click_pending)    { s_click_pending = false; oic_service_announce(); }   /* carte Click */
         /* fin decidee sous la meme section que la creation : une demande posee entre-temps
          * trouve soit cette tache encore la (elle boucle), soit la place libre (nouvelle tache) */
         taskENTER_CRITICAL(&s_bulk_mux);
-        bool more = s_announce_pending || s_resync_pending || s_sched_pending;
+        bool more = s_announce_pending || s_resync_pending || s_sched_pending || s_click_pending;
         if (!more) s_bulk_task = NULL;
         taskEXIT_CRITICAL(&s_bulk_mux);
         if (!more) break;
@@ -2894,7 +2929,7 @@ static void bulk_task(void *arg) {
 /* Lance la tache si une demande attend et qu'aucune ne tourne. Sans memoire, la demande reste
  * posee : tick_task rappelle cette fonction a chaque tour, la publication part des que possible. */
 static void bulk_spawn(void) {
-    if (!s_announce_pending && !s_resync_pending && !s_sched_pending) return;
+    if (!s_announce_pending && !s_resync_pending && !s_sched_pending && !s_click_pending) return;
     taskENTER_CRITICAL(&s_bulk_mux);
     bool busy = s_bulk_task != NULL;
     if (!busy) s_bulk_task = (TaskHandle_t)1;   /* reserve la place avant de creer, hors section */

@@ -4,6 +4,7 @@
 import OpChip from '#isno-ui/components/OpChip.vue';
 import { NEW_DEVICE } from '../../domain';
 import type { IconName } from '../../icons';
+import { t } from '../../i18n/index';
 
 export interface ChipOption { value: string; label: string; icon?: IconName }
 const model = defineModel<string | string[]>({ default: '' });
@@ -14,7 +15,7 @@ const props = withDefaults(defineProps<{
   empty?: string;
   label?: string;
   disabled?: boolean;   // pendant une operation (capture) : le choix ne bouge pas
-}>(), { add: '', empty: 'Rien à choisir pour l\'instant.', label: '' });
+}>(), { add: '', empty: '', label: '' });
 const list = (): string[] => (Array.isArray(model.value) ? model.value : []);
 const isChosen = (value: string): boolean => (props.multiple ? list().includes(value) : model.value === value);
 function toggle(value: string): void {
@@ -30,7 +31,7 @@ function toggle(value: string): void {
   <div class="chip-picker" role="group" :aria-label="label || undefined">
     <OpChip v-for="o in options" :key="o.value" :on="isChosen(o.value)" :icon="o.icon" :disabled="disabled" @click="toggle(o.value)">{{ o.label }}</OpChip>
     <OpChip v-if="add" add :on="isChosen(NEW_DEVICE)" :disabled="disabled" @click="toggle(NEW_DEVICE)">{{ add }}</OpChip>
-    <span v-if="!options.length && !add" class="hint">{{ empty }}</span>
+    <span v-if="!options.length && !add" class="hint">{{ empty || t('Rien à choisir pour l\'instant.') }}</span>
   </div>
 </template>
 

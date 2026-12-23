@@ -45,6 +45,27 @@ Standard électronique universel : rouge/noir pour alim, signaux SPI dans ordre 
 | GDO0 | 🟠 Orange | 15 | GPIO4 |
 | GDO2 | 🟣 Violet | 14 | GPIO2 |
 
+## Table complète : ESP32-S3 DevKit et XIAO ESP32S3 (`-DBOARD=xiao-esp32s3`)
+
+Pour un DevKit **ESP32-S3-WROOM-1**, l'image `xiao-esp32s3` convient : le firmware raisonne en numéros de
+GPIO, et ceux-ci existent sur les deux cartes. Montage confirmé le 23/12/2026 par CeDbh sur le
+[fil HACF](https://forum.hacf.fr/t/82811/117), avec des volets Profalux 868. Le brochage du DevKit ESP32 classique
+ne s'applique pas à un S3 (voir `boards/xiao-esp32s3.json`).
+
+| Signal | Couleur | GPIO |
+|--------|---------|------|
+| VCC | 🔴 Rouge | 3V3, jamais 5 V |
+| GND | ⚫ Noir | GND |
+| MOSI | 🟡 Jaune | 9 |
+| MISO | 🟢 Vert | 8 |
+| SCK | 🔵 Bleu | 7 |
+| CSN | ⚪ Blanc | 5 |
+| GDO0 | 🟠 Orange | 4 |
+| GDO2 (facultatif) | 🟣 Violet | 2 |
+
+« Radio 868 MHz non détectée » avec `PARTNUM 0xFF` et `VERSION 0xFF` : le CC1101 ne répond pas. Vérifier les
+soudures et la masse ; si tout est bon, essayer un autre module, c'était la cause sur ce montage.
+
 ## Table complète : D1 mini ESP32 (`-DBOARD=d1-mini`)
 
 Même bus SPI que le DevKit, mais **GDO0 sur IO26** : sur la carte de référence, IO4 n'est

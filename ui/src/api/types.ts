@@ -1,7 +1,7 @@
 // Les contrats echanges avec le firmware (web_ui.c, shutters.c, ota.c...) : un type par reponse ou par corps
 // envoye. Les noms de champs sont ceux du JSON du firmware (des donnees, pas des identifiants : ils restent tels
 // quels). Les fausses donnees (mock*.ts) sont verifiees contre ces memes types.
-import type { Command, Flag, Follow, RxDecoder, SchedAction, TargetKind, TxFieldName } from '../domain';
+import type { ClickKind, ClickState, Command, Flag, Follow, RxDecoder, SchedAction, TargetKind, TxFieldName } from '../domain';
 
 /* Refus metier commun a beaucoup de routes : { ok: 0, err }. */
 import type { OkReply } from '#isno-ui/lib/http';
@@ -96,7 +96,8 @@ export interface TypeEntry {
   positional?: boolean;
   dpad?: Partial<Record<Command, string>>;
   travel_s?: { min: number; max: number };
-  capture?: { cmd: string; label: string }[];
+  capture?: { cmd: string; label: string; en?: { label: string } }[];
+  en?: { label: string; dpad?: Partial<Record<Command, string>> };   // les memes textes, en anglais
 }
 export interface ProfileTx { te_us?: number; repeat_bit?: boolean; rmt?: boolean; frame_bits?: number }
 export interface Profile {
@@ -110,8 +111,9 @@ export interface Profile {
   description?: string;
   rx?: { datarate_baud?: number; bandwidth_khz?: number; frame_symbols?: number; decoder?: string };
   tx?: ProfileTx;
+  en?: { nom: string; description?: string };
 }
-export interface RoleEntry { label?: string; icon?: string; members_label?: string; members?: string[]; positional_only?: boolean; list_first?: boolean }
+export interface RoleEntry { label?: string; icon?: string; members_label?: string; members?: string[]; positional_only?: boolean; list_first?: boolean; en?: { label?: string; members_label?: string } }
 export interface Profiles {
   types: Record<string, TypeEntry>;   // cles : DEVICE_TYPE, et celles qu'une version future ajoutera
   profils: Profile[];
@@ -222,10 +224,17 @@ export type ConfigUpdate = Partial<Omit<Config, ConfigLength | ConfigFlag>>
   mqtt_cert?: string;
   mqtt_key?: string;
   ui_pass?: string;
+  click?: string;
   reboot?: boolean;
 };
 export interface ConfigReply extends OkReply { radio_applied?: number }
 export interface MqttDiscovery { uri?: string }
+
+/* /api/click et /api/click/catalog : la carte du mikroBUS. choice : un CLICK_CHOICE, ou l'id d'une Click. */
+/* label_en : le pilote de la carte nomme ses mesures dans les deux langues (absent d'un firmware d'avant). */
+export interface ClickValue { label: string; label_en?: string; value: string; unit: string; order?: string; kind?: ClickKind }
+export interface ClickStatus { choice: string; state: ClickState; id?: string; name?: string; values: ClickValue[] }
+export interface ClickCatalog { clicks: { id: string; name: string }[] }
 
 /* Cloud ISNO. */
 export interface CloudStatus { paired: boolean; enabled: boolean; connected: boolean; name: string; device_id: string }

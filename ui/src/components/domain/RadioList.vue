@@ -5,6 +5,7 @@ import OpBadge from '#isno-ui/components/OpBadge.vue';
 import { mhz } from '../../profiles';
 import type { RadioDetail } from '../../api/types';
 import { TONE } from '../../domain';
+import { t } from '../../i18n/index';
 defineProps<{ radios: RadioDetail[] }>();
 </script>
 
@@ -12,10 +13,10 @@ defineProps<{ radios: RadioDetail[] }>();
   <ul class="radios">
     <li v-for="r in radios" :key="r.idx" :class="{ missing: !r.present }">
       <span class="dot" aria-hidden="true" />
-      <b>Radio {{ r.band }} MHz</b>
+      <b>{{ t('Radio {0} MHz', r.band) }}</b>
       <span class="meta">{{ r.freq_khz ? mhz(r.freq_khz) : '?' }}</span>
-      <OpBadge :tone="r.primary ? TONE.accent : TONE.neutral">{{ r.primary ? 'primaire' : 'secondaire' }}</OpBadge>
-      <OpBadge :tone="r.present ? TONE.ok : TONE.danger">{{ r.present ? 'détectée' : 'absente' }}</OpBadge>
+      <OpBadge :tone="r.primary ? TONE.accent : TONE.neutral">{{ r.primary ? t('primaire') : t('secondaire') }}</OpBadge>
+      <OpBadge :tone="r.present ? TONE.ok : TONE.danger">{{ r.present ? t('détectée') : t('absente') }}</OpBadge>
     </li>
   </ul>
 </template>

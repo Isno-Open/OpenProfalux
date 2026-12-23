@@ -137,6 +137,11 @@ jobs:
           (cd ui && npm test)
           python3 ui/test/enrol-follow/check_wiring.py
           ui/test/enrol-follow/mutations.sh
+      # L'anglais de l'interface : src/i18n/i18n.test.ts (lance par npm test ci-dessus) refuse un texte visible hors de
+      # t(), une entree du dictionnaire morte, une valeur {0} perdue, un texte de profiles.json ou un refus du firmware
+      # sans anglais. Chaque temoin injecte un de ces defauts dans une copie et exige que l'essai vise echoue.
+      - name: Traduction de l'interface, temoins
+        run: ui/test/i18n/mutations.sh
       - name: Poids de l'interface (gzip)
         run: |
           for f in ui/dist/*; do
@@ -166,7 +171,10 @@ jobs:
       matrix:
         carte: ${{ fromJSON(needs.cartes.outputs.matrice) }}
     steps:
+      # click/ : OpenIsnoClick, les cartes du mikroBUS (sous-module git).
       - uses: actions/checkout@v7
+        with:
+          submodules: true
 
       # Construite par la tache interface : l'image ESP-IDF n'a pas Node.
       - uses: actions/download-artifact@v7
@@ -193,6 +201,8 @@ jobs:
               # (tools/gen_board.py --sdkconfig), qu'un build ulterieur ne reecrirait pas.
               idf.py -B build-ci -DBOARD=${{ matrix.carte.board }} set-target ${{ matrix.carte.target }}
               idf.py -B build-ci -DBOARD=${{ matrix.carte.board }} build
+              # Le chargeur des pilotes Click coupe le cache : rien de lui ne doit rester en flash (OpenIsnoClick).
+              python ../click/test/iram.py build-ci
             "
 
       - name: Budgets memoire de la carte appliques
@@ -226,6 +236,20 @@ jobs:
         run: |
           bin=$(ls firmware/build-ci/*.bin | grep -vE 'bootloader|partition' | head -1)
           echo "::notice title=${{ matrix.carte.board }}::$(basename "$bin") = $(stat -c%s "$bin") octets"
+          # Le pilote d'une carte Click vit dans les 64 derniers Ko de la partition du firmware (click/openisnoclick,
+          # oic_store.h) : sur une carte a mikroBUS, l'image doit les laisser libres.
+          python3 - "boards/${{ matrix.carte.board }}.json" "$bin" <<'PY'
+          import csv, json, os, sys
+          APP_PARTITION = "app"        # type des partitions de firmware (ESP-IDF, partitions.csv)
+          DRIVER_ROOM = 0x10000        # OIC_PLUGIN_MAX_SIZE (click/plugin/oic_plugin.h)
+          MIKROBUS_BLOCK = "mikrobus_link"
+          if MIKROBUS_BLOCK in json.load(open(sys.argv[1])):
+              rows = [[c.strip() for c in r] for r in csv.reader(open("firmware/partitions.csv")) if r and not r[0].startswith("#")]
+              room = min(int(r[4], 0) for r in rows if r[1] == APP_PARTITION) - DRIVER_ROOM - os.path.getsize(sys.argv[2])
+              if room < 0:
+                  raise SystemExit("::error::l'image deborde de %d octets sur la place du pilote de la carte Click" % -room)
+              print("::notice::%d octets libres avant la place du pilote de la carte Click" % room)
+          PY
 
       - uses: actions/upload-artifact@v7
         with:
@@ -1061,13 +1085,14 @@ jobs:
           # Les radios de la Super viennent de sa declaration, pas d'une copie dans le banc
           python3 gen_board_radios.py ../../../boards/isno-super.json board_radios.h
           build() { cc -std=gnu11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-                       -I "$1" -I . main/test_main.c "$1/display_view.c" "$1/font5x7.c" -o "$2"; }
+                       -I "$1" -I . main/test_main.c "$1/display_view.c" "$1/display_png.c" "$1/font5x7.c" -o "$2"; }
           build ../../main display_host_test
           ./display_host_test
           mutate() {   # mutate <expression sed sur display_view.c> <ce que le banc aurait du voir>
             m=$(mktemp -d); cp -r ../../main/. "$m"
-            sed -i "$1" "$m/display_view.c"
-            if cmp -s ../../main/display_view.c "$m/display_view.c"; then echo "mutation non appliquee ($2) : motif a mettre a jour"; exit 1; fi
+            f="${3:-display_view.c}"   # fichier mute : la vue, ou l'encodeur PNG
+            sed -i "$1" "$m/$f"
+            if cmp -s "../../main/$f" "$m/$f"; then echo "mutation non appliquee ($2) : motif a mettre a jour"; exit 1; fi
             build "$m" display_mut
             if ./display_mut > /dev/null; then echo "le banc n'a pas vu : $2"; exit 1; fi
           }
@@ -1094,6 +1119,15 @@ jobs:
           mutate 's/DISPLAY_MOVE_OPENING ? i : ARROW_H - 1 - i;/DISPLAY_MOVE_OPENING ? ARROW_H - 1 - i : i;/' "une fleche dans le mauvais sens"
           mutate 's/    if (sc->shutter.move == DISPLAY_MOVE_STILL) return;/    (void)0;/' "une fleche sur un volet a l'arret"
           mutate 's/"%d%% OUVERT", 100 - pct);/"%d%% OUVERT", pct);/' "le pourcentage de fermeture montre comme ouverture"
+          # Copie d'ecran (display_png.c) : agrandissement, ordre des octets, format
+          mutate 's/            for (int s = 0; s < scale; s++) put(\&o, px, 3, 1, 1);/            put(\&o, px, 3, 1, 1);/' "une copie d'ecran qui n'agrandit pas les points" display_png.c
+          mutate 's|src + (size_t)(y / (uint32_t)scale)|src + (size_t)(y % (uint32_t)h)|' "une copie d'ecran dont les rangees ne suivent pas l'agrandissement" display_png.c
+          mutate 's/(uint16_t)(row\[2 \* x\] << 8 | row\[2 \* x + 1\])/(uint16_t)(row[2 * x + 1] << 8 | row[2 * x])/' "une copie d'ecran aux octets RGB565 inverses" display_png.c
+          mutate 's/(uint8_t)(g6 << 2 | g6 >> 4)/(uint8_t)(g6 << 2)/' "un vert qui n'atteint jamais 255" display_png.c
+          mutate 's/    0xEDB88320, 0xF00F9344,/    0xEDB88321, 0xF00F9344,/' "un CRC de bloc PNG faux" display_png.c
+          mutate 's/o->b = (o->b + o->a) % ADLER_MOD; }/o->b = (o->b + o->a + 1) % ADLER_MOD; }/' "un Adler-32 faux" display_png.c
+          mutate 's/(uint8_t)~len, (uint8_t)(~len >> 8) };/(uint8_t)len, (uint8_t)(len >> 8) };/' "un bloc stored sans son complement" display_png.c
+          mutate 's/    return PNG_SIG_LEN + (CHUNK_OVERHEAD + IHDR_LEN) + (CHUNK_OVERHEAD + idat_len(w, h, scale)) + CHUNK_OVERHEAD;/    return PNG_SIG_LEN + idat_len(w, h, scale);/' "une taille annoncee fausse" display_png.c
           mutate 's/    bool out = o == DISPLAY_ORIGIN_TX;/    bool out = o != DISPLAY_ORIGIN_TX;/' "une fleche d'origine dans le mauvais sens"
           mutate 's/^    draw_origin(sc, y0, buf);$/    (void)0;/' "une fleche d'origine jamais dessinee"
           mutate 's/s->shutter.origin != DISPLAY_ORIGIN_NONE ? " " : ""/""/' "pas de place reservee pour la fleche d'origine"
@@ -1143,6 +1177,7 @@ jobs:
           mutate display.c 's/^    display_render_band(sc, band, s_band);$/    memset(s_band, 0, 1);/' "des bandes qui ne sont pas les pixels testes"
           mutate display.c 's/^        display_screen_t screen = display_pick_screen(\&pick);$/        display_screen_t screen = DISPLAY_SCREEN_RADIO;/' "un choix d'ecran qui n'est pas la logique testee"
           mutate display.c 's/^        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }$/        (void)0;/' "des courbes jamais echantillonnees"
+          mutate display.c '/^        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }$/d; s/^        display_screen_t screen = display_pick_screen(\&pick);$/\&\n        if (now - last_sample_ms >= DISPLAY_SAMPLE_MS) { last_sample_ms = now; traces_sample(); }/' "des courbes echantillonnees hors du verrou du rendu (copie d'ecran incoherente)"
           mutate display.c 's/^        uint32_t seq = cc1101_rx_level(s_traces.t\[r\].radio, \&dbm);$/        uint32_t seq = r + 1; dbm = cc1101_get_rssi();/' "un ecran qui lit la puce radio lui-meme"
           mutate display.c 's/^            if (shutters_motion(st.cmd_name, \&pct, \&dir) == 0) {$/            if (0) {/' "un volet dont la position n'est jamais relue"
           mutate display.c 's/^    cc1101_rx_level_enable(on);.*$/    (void)0;/' "un niveau jamais releve, ou releve ecran coupe"
@@ -1176,6 +1211,16 @@ jobs:
           mutate shutters.c 's/^    if (moved.id\[0\]) display_note_remote(moved.id, moved.action);   \/\* le volet que la telecommande 433 bouge \*\/$/    (void)0;/' "un volet bouge par une telecommande 433 qui ne prend pas l'ecran"
           mutate radio.c 's/^    s_tx_radio = idx;$/    (void)0;/' "la radio d'une emission 433 jamais retenue"
           mutate display.c 's/        .dc_gpio_num = DISPLAY_PIN_DC,/        .dc_gpio_num = 38,/' "la broche D\/C ecrite en dur"
+          mutate display.c 's/^        for (int b = 0; b < DISPLAY_BANDS; b++) display_render_band(\&s_scene, b, fb .*$/        memset(fb, 0, fb_len);/' "une copie d'ecran qui ne redessine pas la scene affichee"
+          mutate display.c '0,/^    xSemaphoreTake(s_render_lock, portMAX_DELAY);$/s//    (void)0;/' "une copie d'ecran prise sans le verrou du rendu"
+          mutate display.c 's/^    heap_caps_free(fb);$/    (void)0;/' "un tampon de copie d'ecran jamais libere"
+          mutate shutters.c 's/^    resume_listen_after_cmd();.*$/    (void)0;/' "l'ecoute coupee pendant toute la course d'un ordre (trou dans les courbes)"
+          mutate shutters.c 's/w->own_move \&\& w->dir \&\& w->target > 0 \&\& w->target < 100/w->own_move \&\& w->dir/' "l'ecoute coupee aussi pour une pleine course"
+          mutate shutters.c 's/^    if (!timed_stop_pending()) radio_pause_rx(false);$/    (void)0;/' "une reprise de l'ecoute qui ne rend rien"
+          mutate shutters.c 's/? -1 : (int)(v->position + 0.5f);/? -1 : v->target;/' "une vue du volet qui part de la cible au lieu de la position suivie"
+          mutate display.c 's/^            s_shown = ok;$/            s_shown = true;/' "une copie d'ecran d'une scene envoyee a moitie"
+          mutate web_ui.c 's|^    reg(s, "/api/display.png", HTTP_GET, h_display_png);|    reg_open(s, "/api/display.png", HTTP_GET, h_display_png);|' "une copie d'ecran sans mot de passe"
+          mutate web_ui.c 's/^    case DISPLAY_CAPTURE_OFF: .*$/    case DISPLAY_CAPTURE_OFF: break;/' "pas de 404 sans ecran"
           mutate display.c 's/ s_io = NULL; hw_release(true); return false; }/ s_io = NULL; return false; }/' "un echec de la liaison qui garde le bus et la memoire"
           mutate display.c 's/^    if (bus) spi_bus_free(MIKROBUS_SPI_HOST);$/    (void)bus;/' "un bus SPI jamais rendu"
 
