@@ -28,7 +28,7 @@ import type { Plugin } from "../opencloudapp/server/src/plugin-types.js";
 import { PLUGIN_CATEGORY } from "../opencloudapp/server/src/plugin-contract.js";
 import { FACT, EVENT_LEVEL, FAMILY_CONTRACT, BOX_FILE_TYPE, UPDATE_PERCENT_MAX, type Fact, type FamilyDecl, type FamilyMessage } from "../opencloudapp/server/src/family-contract.js";
 import { isNewerVersion } from "../opencloudapp/server/src/version.js";
-import { KINDS } from "./kinds.generated.js";
+import { KINDS, DEVICES_MAX } from "./kinds.generated.js";
 import { CONTROL_ID, SETTING_ID, roleKindId } from "./ids.js";
 import { REMOTE_KINDS, REMOTE_NAME, readRemote, remoteCommand, remoteConfigure } from "./remotes.js";
 import { SCHED_KINDS, readSchedule, scheduleCommand } from "./schedules.js";
@@ -244,6 +244,7 @@ export const family: FamilyDecl = {
   contract: FAMILY_CONTRACT,
   topicRoot: "openprofalux",
   kinds: [...KINDS, ...REMOTE_KINDS, ...SCHED_KINDS],
+  devicesMax: DEVICES_MAX,
   boxControls: [
     { id: UPDATE_INSTALL.control, label: { fr: "Installer la dernière version", en: "Install the latest version" }, update: true,
       confirm: { fr: "Le boîtier va télécharger la nouvelle version et redémarrer (environ une minute). En cas de problème, il revient seul à la version actuelle.",

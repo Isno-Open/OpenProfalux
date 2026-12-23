@@ -53,11 +53,17 @@ export function nameMaxOf(profiles: unknown): number {
   return n;
 }
 
+/** Nombre d'appareils que porte le firmware (profiles.json devices_max). */
+export function devicesMaxOf(profiles: unknown): number {
+  const n = isObj(profiles) ? profiles.devices_max : undefined;
+  if (typeof n !== "number" || !Number.isInteger(n) || n < 1) throw new Error("profiles.json : devices_max (nombre maximal d'appareils) requis");
+  return n;
+}
+
 /** Les types d'appareils du firmware, dans le vocabulaire du portail. */
 export function kindsOf(profiles: unknown, sprite: string): unknown[] {
   if (!isObj(profiles) || !isObj(profiles.types)) throw new Error("profiles.json : objet types attendu");
-  const devicesMax = profiles.devices_max;
-  if (typeof devicesMax !== "number" || devicesMax < 1) throw new Error("profiles.json : devices_max (nombre maximal d'appareils) requis");
+  const devicesMax = devicesMaxOf(profiles);
   const simple: Simple[] = Object.entries(profiles.types).map(([id, t]) => {
     if (!isObj(t) || typeof t.label !== "string" || !isDpad(t.dpad)) throw new Error(`type ${id} : label et dpad requis`);
     const en = t.en;
@@ -140,6 +146,8 @@ import type { KindDecl } from "../opencloudapp/server/src/family-contract.js";
 export const KINDS = ${JSON.stringify(kinds, null, 2)} satisfies readonly KindDecl[];
 /** Plus long nom d'un appareil ou d'une telecommande (profiles.json name_max, COVER_NAME_MAX). */
 export const NAME_MAX = ${nameMaxOf(profiles)};
+/** Nombre d'appareils que porte un boitier (profiles.json devices_max). */
+export const DEVICES_MAX = ${devicesMaxOf(profiles)};
 /** Icone des telecommandes : le dessin de la planche du projet, comme sur le boitier. */
 export const REMOTE_ICON = ${JSON.stringify(remoteIconOf(sprite))};
 /** Icone des horaires : le dessin de l'onglet Horaires du boitier. */

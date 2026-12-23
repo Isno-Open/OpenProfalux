@@ -23,6 +23,7 @@
 // refuse un sched/set dont la generation n'est pas la sienne (changement arrive entre la lecture et l'envoi).
 import { FACT, LIST_FIELD, WEEKDAY_PRESET, type BoxListDecl, type Fact, type FamilyCommand, type ListChoiceOption, type ListItem, type ListValue } from "../opencloudapp/server/src/family-contract.js";
 import { FEATURE } from "./features.js";
+import { DEVICES_MAX } from "./kinds.generated.js";
 import { DEVICE_ROLE, SCHED_ACTION, SCHED_ACTION_TEXT, SCHED_GENERATION_FIELD, SCHED_JITTER, SCHED_LIST_PAYLOAD_MAX, SCHED_MAX, SCHED_POS_MAX, SCHED_TARGET_KIND, SCHED_TOPIC, SHUTTER_TYPE } from "./sched.generated.js";
 
 /** Texte affiche : en francais, y compris dans le champ `en` que le contrat exige (comme schedules.ts). */
@@ -155,10 +156,14 @@ export function deviceOptions(b: BoxSchedule): ListChoiceOption[] {
 }
 const optionsFact = (b: BoxSchedule): Fact => ({ fact: FACT.list, list: SCHED_LIST_ID, options: { [LIST_KEY.device]: deviceOptions(b) } });
 
+/** Appareils gardes par boitier : le double de ce que porte le firmware, car un renommage annonce le nouveau nom
+ *  avant de retirer l'ancien. Au-dela, le boitier n'est pas un des notres : rien de plus n'est garde. */
+export const SCHEDULE_DEVICES_CAP = 2 * DEVICES_MAX;
 /** Description d'un appareil lue (null : appareil retire) -> les options du choix « Appareil » a jour. */
 export function noteScheduleDevice(box: string, device: string, d: ScheduleDevice | null): Fact {
   const b = boxOf(box);
-  if (d) b.devices.set(device, d); else b.devices.delete(device);
+  if (!d) b.devices.delete(device);
+  else if (b.devices.has(device) || b.devices.size < SCHEDULE_DEVICES_CAP) b.devices.set(device, d);
   return optionsFact(b);
 }
 

@@ -32,6 +32,8 @@ EOF
   mv "$file.orig" "$file"
 }
 
+mutate src/index.ts "  devicesMax: DEVICES_MAX," "" "le nombre maximal d'appareils"
+mutate src/schedule-list.ts "b.devices.has(device) || b.devices.size < SCHEDULE_DEVICES_CAP" "true" "la borne des appareils gardes pour les horaires"
 mutate src/index.ts "  if (list) return list;" "  if (list) void 0;" "la lecture de sched/list"
 mutate src/index.ts "  if (refusal) return refusal;" "  if (refusal) void 0;" "la lecture du refus (sched/refused)"
 mutate src/index.ts "noteScheduleDevice(box, device, { name, type, role })" "...[]" "les appareils du boitier comme options"
