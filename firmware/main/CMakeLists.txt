@@ -134,6 +134,7 @@ idf_component_register(
         "crash_trace.c"
         "cloud_grant.c"
         "click.c"
+        "entities.c"
         "display.c"
         "display_view.c"
         "display_png.c"

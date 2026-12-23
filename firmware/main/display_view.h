@@ -195,6 +195,8 @@ typedef struct {
     uint32_t cmd_uptime_s;               /* secondes depuis le demarrage, a l'ordre */
     display_shutter_t shutter;           /* le volet de l'ordre, pour l'ecran du volet */
     display_frame_t frame;               /* la derniere trame recue, pour l'ecran de la radio */
+    time_t frame_time;                   /* son heure (horloge du boitier) */
+    uint32_t frame_uptime_s;             /* et les secondes depuis le demarrage */
 } display_state_t;
 
 /* Le texte de l'ecran, en grille de cellules. Une ligne a deux couleurs au plus : color jusqu'a la

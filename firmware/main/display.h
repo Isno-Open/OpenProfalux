@@ -21,6 +21,9 @@
 
 /* La carte a un mikroBUS, donc l'option a un sens (l'interface ne la montre que dans ce cas). */
 bool display_available(void);
+/* L'etat du boitier : reseau, dernier ordre et position de son volet, derniere trame. Ecran allume ou non. Tout a zero
+ * sans mikroBUS. */
+void display_state(display_state_t *out);
 /* Allume (premier appel : prend les broches et le bus) ou eteint l'ecran. Sans effet sans mikroBUS. */
 void display_set_enabled(bool on);
 /* Un ordre de volet vient de partir (shutters_cmd_synced) : il s'affiche, et l'ecran se rallume.

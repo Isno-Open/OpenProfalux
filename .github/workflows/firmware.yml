@@ -1073,6 +1073,19 @@ jobs:
   # l'ecran (tools/gen_board.py) ; et le cablage, qui prouve que le firmware s'en SERT. Chaque controle a ses
   # temoins de mutation : retirer l'appel qui met l'ecran a jour doit le faire echouer. Voir
   # firmware/test/display.
+  banc-entites:
+    name: Banc des valeurs d'entites
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - name: chaque entite declaree a sa valeur, et ses temoins de mutation
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --break-system-packages PyYAML
+          firmware/test/entities/run.sh
+
   banc-display:
     name: Banc de l'ecran du mikroBUS
     runs-on: ubuntu-latest

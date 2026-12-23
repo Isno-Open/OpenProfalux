@@ -286,6 +286,19 @@ static void read_state(display_state_t *s) {
     strlcpy(s->host, wifi_bridge_hostname(), sizeof s->host);
 }
 
+/* Position et sens du volet du dernier ordre. Prend le LOCK des volets un instant. */
+static void read_motion(display_state_t *s) {
+    int pct = -1, dir = 0;
+    if (shutters_motion(s->cmd_name, &pct, &dir) != 0) return;
+    s->shutter.closed_pct = pct;
+    s->shutter.move = display_move_from_dir(dir);
+}
+
+void display_state(display_state_t *out) {
+    read_state(out);
+    if (out->has_cmd) read_motion(out);
+}
+
 static void apply_power(display_power_t p) {
     if (p == DISPLAY_POWER_OFF) { cmd(SSD1351_SLEEP_ON, NULL, 0); return; }
     cmd1(SSD1351_MASTER_CONTRAST_CMD, p == DISPLAY_POWER_DIM ? SSD1351_MASTER_CONTRAST_DIM : SSD1351_MASTER_CONTRAST);
@@ -334,11 +347,7 @@ static void display_task(void *arg) {
         /* Position et sens du volet, seulement tant que son ecran est en jeu (le LOCK des volets
          * n'est pris que la) ; s'il bouge encore, il garde la main. */
         if (display_pick_screen(&pick) == DISPLAY_SCREEN_SHUTTER) {
-            int pct = -1, dir = 0;
-            if (shutters_motion(st.cmd_name, &pct, &dir) == 0) {
-                st.shutter.closed_pct = pct;
-                st.shutter.move = display_move_from_dir(dir);
-            }
+            read_motion(&st);
             pick.moving = st.shutter.move != DISPLAY_MOVE_STILL;
             if (pick.moving) s_shutter_ms = s_activity_ms = now;
         }
@@ -453,8 +462,12 @@ void display_note_remote(const char *id, display_action_t action) {
 
 void display_note_frame(const display_frame_t *f) {
     if (!f) return;
+    time_t t = time(NULL);   /* hors de la section critique : time() prend un verrou */
+    uint32_t up = (uint32_t)(esp_timer_get_time() / 1000000);
     portENTER_CRITICAL(&s_cmd_lock);
     s_cmd.frame = *f;
+    s_cmd.frame_time = t;
+    s_cmd.frame_uptime_s = up;
     portEXIT_CRITICAL(&s_cmd_lock);
     s_activity_ms = now_ms();   /* une trame recue est une activite : l'ecran se rallume */
     if (s_task) xTaskNotifyGive(s_task);
@@ -463,6 +476,7 @@ void display_note_frame(const display_frame_t *f) {
 #else   /* carte sans mikroBUS : l'option n'existe pas */
 
 bool display_available(void) { return false; }
+void display_state(display_state_t *out) { memset(out, 0, sizeof *out); }
 void display_set_enabled(bool on) { (void)on; }
 void display_note_command(const char *id, const char *cmd, int value) { (void)id; (void)cmd; (void)value; }
 void display_note_frame(const display_frame_t *f) { (void)f; }
