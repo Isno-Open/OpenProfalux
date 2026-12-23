@@ -263,7 +263,8 @@ static void test_logs_use_mask() {
     assert(count_of(web, "io_enroll_defaults(&profile);") == 1);
     // Aucune place : refus AVANT d'emettre. Appairage rate ou volet supprime : identite oubliee.
     assert(web.find("if (!shutters_has_room())") < web.find("radio_io_enroll(&profile"));
-    assert(count_of(radio, "if (r != 0) io_store_erase(src);") == 1);
+    assert(count_of(radio, "    }\n    /* Un nouvel essai tire une autre identite") == 1 && count_of(radio, "\n    if (r != 0) io_store_erase(src);") == 1);
+    assert(count_of(web, "radio_io_forget(src);") == 1);   // emis mais volet non cree
     const std::string shutters = source_of("../../main/shutters.c"), trace = source_of("../../main/io/io_trace.c");
     assert(count_of(shutters, "radio_io_forget(src3)") == 1);
     // Releves edites : sous le mutex des compteurs, jamais par io_store directement.
@@ -274,7 +275,7 @@ static void test_logs_use_mask() {
     // Un boitier sans io ne trace pas ses emissions OOK ; l'ecriture differee attend le silence et la radio.
     assert(count_of(radio, "if (!io_trace_active()) return;") == 1);
     assert(count_of(trace, ">= IO_TRACE_QUIET_US") == 1 && trace.find("if (s_radio_lock) s_radio_lock();") < trace.find("        io_trace_flush();\n        if (s_radio_unlock)"));
-    assert(count_of(radio, "io_trace_set_radio_lock(radio_take, trace_radio_unlock);") == 1);
+    assert(count_of(radio, "io_trace_set_radio_lock(trace_radio_lock, trace_radio_unlock);") == 1);
     // Le 0x2e n'est accepte que de la telecommande du geste 1, a l'ecoute comme a l'appairage.
     assert(count_of(radio, "io_prog_from_capture(buf, k, src, &probe) == 0") == 1);
     assert(count_of(web, "has_src ? src : NULL") == 1 && count_of(web, "io_prog_from_capture(frame, n, remote, &profile) == 0") == 1);

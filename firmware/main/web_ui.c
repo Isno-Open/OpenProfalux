@@ -2155,11 +2155,11 @@ static esp_err_t h_io_sniff(httpd_req_t *r) {
  * geste 2 (/api/io/sniff kind=enroll) capte le 0x30 du PROG sans emission ; geste 3 ICI presente
  * notre identite au clic humain distinct. Rien en dur dans le code
  * (les codes d'action vivent dans profiles.json). Corps JSON :
- *   { "index":N, "tx":0|1, "rolling":N, "freq_khz":N,
+ *   { "freq_khz":N,
  *     "cmd":"<hex 0x00 d'un bouton quelconque>",
  *     "overlay":{ "up":[[2,"0x00"]], "stop":[[2,"0xD2"]], "down":[[2,"0xC8"]] } }
- * "enroll" contient le 0x30 deja capture. Sans ce champ, l'ancien flux fusionne reste accepte.
- * (tx=0, reprise sans emission : rolling et enroll obligatoires.)
+ * "enroll" contient la trame du PROG deja capturee, ou "moved" dit que le volet a bouge sans qu'on l'entende.
+ * Sans l'un ni l'autre, l'ancien flux fusionne (ecoute puis appairage) reste accepte.
  * La commande 0x00 donne cmd_target + le gabarit de charge utile + basse conso (variable de l'appareil) ;
  * l'overlay (lu de profiles.json par le navigateur, declare par marque) pose les octets d'action sur le
  * gabarit pour former monter/stop/descendre ; le 0x30 capte donne enroll_target + man_id + basse conso +
@@ -2293,8 +2293,9 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
     snprintf(id, sizeof id, "io-%02X%02X%02X", src[0], src[1], src[2]);
     uint32_t serial = ((uint32_t)src[0] << 16) | ((uint32_t)src[1] << 8) | src[2];
     if (shutters_create_io_volet(id, serial) != 0) {
-        io_trace_event("GESTE 3 : ECHEC APRES emission, l'identite %s est en memoire mais son volet n'a pas pu etre cree", id);
-        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "identite enregistree mais volet non cree");
+        io_trace_event("GESTE 3 : ECHEC APRES emission, le volet %s n'a pas pu etre enregistre, son identite est oubliee", id);
+        radio_io_forget(src);   /* rien ne la piloterait */
+        return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "appairage emis mais volet non cree : recommence l'appairage");
     }
     io_trace_event("GESTE 3 : volet %s cree (0x30 emis)", id);
     /* Range la porteuse apprise dans le parametre frequence par appareil (meme champ que Profalux) :

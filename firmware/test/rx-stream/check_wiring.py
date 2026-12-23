@@ -92,8 +92,11 @@ check(first.startswith("cc1101_rx_listen_stop()") and gdo_in > arm.rfind("cc1101
 take = body(radio, "static void radio_take(void)")
 check("cc1101_rx_listen_stop()" in take, "S2a radio_take arrete l'ecoute continue")
 task = body(radio, "static void rx_task(void *arg)")
-direct = radio.count("xSemaphoreTake(s_mtx") - take.count("xSemaphoreTake(s_mtx") - task.count("xSemaphoreTake(s_mtx")
-check(direct == 0, f"S2b hors rx_task, le mutex radio ne se prend que par radio_take ({direct} prise(s) directe(s))")
+# trace_radio_lock : la seule autre prise. Elle arrete aussi l'ecoute, mais n'emet rien (s_take_gen inchange).
+trace = body(radio, "static void trace_radio_lock(void)")
+direct = radio.count("xSemaphoreTake(s_mtx") - sum(b.count("xSemaphoreTake(s_mtx") for b in (take, task, trace))
+check(direct == 0 and "cc1101_rx_listen_stop()" in trace and "s_take_gen" not in trace,
+      f"S2b hors rx_task, le mutex radio ne se prend que par radio_take, ou trace_radio_lock ({direct} prise(s) directe(s))")
 
 # S2c : une seule profondeur de file, pour la file et pour la zone sure de l'anneau.
 depths = re.findall(r"xQueueCreate\(\s*([^,]+?)\s*,", cc)

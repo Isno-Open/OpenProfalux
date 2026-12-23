@@ -532,10 +532,11 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
         io_radio_restore_ook();
         cc1101_set_freq_khz(back);
         s_paused = was;
-        /* Un nouvel essai tire une autre identite : celle-ci ne servira plus, elle remplirait la memoire que
-         * partagent les compteurs Profalux et Somfy RTS. */
-        if (r != 0) io_store_erase(src);
     }
+    /* Un nouvel essai tire une autre identite : celle-ci ne servira plus, elle remplirait la memoire que
+     * partagent les compteurs Profalux et Somfy RTS. Meme quand c'est le rangement qui a echoue : la cle peut
+     * etre deja ecrite, et le profil n'avoir plus tenu. */
+    if (r != 0) io_store_erase(src);
     xSemaphoreGive(s_mtx);
     return r;
 }
@@ -861,11 +862,16 @@ static void rx_task(void *arg) {
 }
 
 /* L'ecriture differee de la trace io tient la radio : aucune emission ne commence pendant qu'elle ecrit. */
+/* Sans toucher a s_take_gen : la carte n'emet rien, un appui isole en attente (murale Eveno) reste valable. */
+static void trace_radio_lock(void) {
+    xSemaphoreTake(s_mtx, portMAX_DELAY);
+    cc1101_rx_listen_stop();
+}
 static void trace_radio_unlock(void) { xSemaphoreGive(s_mtx); }
 
 void radio_start(radio_frame_cb_t cb) {
     if (!s_mtx) radio_init();
-    io_trace_set_radio_lock(radio_take, trace_radio_unlock);
+    io_trace_set_radio_lock(trace_radio_lock, trace_radio_unlock);
     s_cb = cb; s_run = true;
     /* 4096 et non 3072 : la fenetre d'ecoute io ajoute dans cette tache une trame, son hexadecimal et des
      * journaux a nombreux arguments. Plus 512 pour les decodeurs 433 (Somfy : 113 demi-symboles et deux

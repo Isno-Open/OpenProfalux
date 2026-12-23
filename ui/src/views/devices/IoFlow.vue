@@ -99,7 +99,7 @@ async function pair(moved = false): Promise<void> {
   if (!overlay) { toast(t('Profil sans codes de commande (io.cmd) : impossible de générer les ordres')); return; }
   pairMsg.value = { tone: TONE.neutral, text: t('Émission de la nouvelle identité…'), running: true };
   try {
-    const d = await withRadio(() => api.ioPair({ cmd: commandFrame.value, ...(moved ? { moved } : { enroll: enrolFrame.value }), overlay, freq_khz: carrierKhz.value, index: 0, tx: 1 }));
+    const d = await withRadio(() => api.ioPair({ cmd: commandFrame.value, ...(moved ? { moved } : { enroll: enrolFrame.value }), overlay, freq_khz: carrierKhz.value }));
     pairedId.value = d.id;
     name.value = d.id;
     pairMsg.value = { tone: TONE.ok, text: t('Trame d\'appairage envoyée ({0}). L\'io ne renvoie pas d\'accusé : regarde si le volet fait un petit va-et-vient, puis teste les flèches ci-dessous.', d.id) };

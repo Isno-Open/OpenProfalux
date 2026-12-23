@@ -327,8 +327,6 @@ export interface IoPairRequest {
   moved?: boolean;   // PROG non entendu, mais l'utilisateur a vu le volet bouger
   overlay: IoOverlay;
   freq_khz: number;
-  index: number;
-  tx: number;
 }
 export interface IoPairReply extends OkReply { id: string }
 export interface IoListenReply extends OkReply { on?: number }

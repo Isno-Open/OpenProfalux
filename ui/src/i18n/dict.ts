@@ -1065,7 +1065,7 @@ export const FIRMWARE_TEXTS: Readonly<Record<string, Translation>> = {
   'liste des appareils pleine : supprime un appareil avant d\'en appairer un autre': ['device list full: delete a device before pairing another one'],
   'identite io non derivee': ['io identity not derived'],
   'echec io : stockage ou emission ; pas de nouvel essai': ['io failure: storage or transmission; no new try'],
-  'identite enregistree mais volet non cree': ['identity saved but shutter not created'],
+  'appairage emis mais volet non cree : recommence l\'appairage': ['pairing sent but shutter not created: pair again'],
 };
 
 /* Les textes du firmware dont une valeur est elle-meme un texte du firmware (la raison du refus). Les autres valeurs, un

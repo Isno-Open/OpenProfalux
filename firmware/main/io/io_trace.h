@@ -1,6 +1,6 @@
 #pragma once
 /* Trace PERSISTANTE des gestes io : ce que les boutons captent, ce que la radio emet, et pourquoi un
- * appairage echoue. Elle vit dans un fichier SPIFFS, pas dans le journal tournant (/api/log, 16 Ko,
+ * appairage echoue. Elle vit dans un fichier SPIFFS, pas dans le journal tournant (/api/log, 8 Ko,
  * efface en quelques minutes par le bruit radio) : un essai fait par un testeur reste lisible a
  * distance des heures apres, et survit a un redemarrage. */
 #include <stdbool.h>
