@@ -42,7 +42,7 @@ bool io_store_next_rolling(const uint8_t src[3], uint16_t *out) {
 
 static bool profile_valid(const io_profile_t *p) {
     for (int a = 0; a < IO_ACTION_COUNT; a++)
-        if (p->payload_len[a] < 3 || p->payload_len[a] > 13) return false;   /* par action : 32 octets moins en-tete, compteur, MAC et CRC */
+        if (p->payload_len[a] < IO_PAYLOAD_MIN || p->payload_len[a] > IO_PAYLOAD_SEND_MAX) return false;
     return true;
 }
 
@@ -94,6 +94,33 @@ bool io_store_set_profile(const uint8_t src[3], const io_profile_t *p) {
     if (e == ESP_OK) e = nvs_commit(h);
     nvs_close(h);
     return e == ESP_OK;
+}
+
+static bool read_rolling(const uint8_t src[3], uint32_t *roll) {
+    nvs_handle_t h;
+    if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) return false;
+    char nr[8]; key_name(src, 'r', nr);
+    bool ok = nvs_get_u32(h, nr, roll) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+bool io_store_export(const uint8_t src[3], io_identity_t *out) {
+    if (!src || !out) return false;
+    memset(out, 0, sizeof *out);
+    memcpy(out->src, src, 3);
+    if (io_store_get_key(src, out->key) && io_store_get_profile(src, &out->profile) && profile_valid(&out->profile)
+        && read_rolling(src, &out->rolling)) return true;
+    memset(out, 0, sizeof *out);
+    return false;
+}
+
+bool io_store_import(const io_identity_t *id) {
+    if (!id || id->rolling > UINT16_MAX) return false;
+    uint32_t here = 0, next = id->rolling + IO_RESTORE_ROLLING_JUMP;
+    if (next > UINT16_MAX) next = UINT16_MAX;
+    if (read_rolling(id->src, &here) && here > next) next = here;
+    return io_store_set(id->src, id->key, &id->profile, (int)next);
 }
 
 bool io_store_erase(const uint8_t src[3]) {

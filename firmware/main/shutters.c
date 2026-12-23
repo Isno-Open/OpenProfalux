@@ -13,6 +13,8 @@
 #include "pfx_enrol.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
 #include "virt_counter.h"   /* compteur des telecommandes virtuelles a la restauration */
+#include "io/io_backup.h"  /* identites io dans la sauvegarde */
+#include "mqtt_uri.h"
 #include "io/io_store.h"   /* io_store_get_profile : destination + charge utile captees, pour la fiche d'un appareil io */
 #include "io/io_pair.h"    /* io_man_name : marque (Somfy/Velux) d'un volet io depuis le man_id capte du 0x30 */
 #include "sched_task.h"
@@ -2533,6 +2535,92 @@ esp_err_t shutters_status_stream(shutters_emit_t emit, void *ctx) {
 }
 
 /* ── Sauvegarde / restauration (telecommandes + noms + trames de reference + calibration) ── */
+#define BK_IO       "io_ids"     /* identites io, une ligne chacune (io_backup.h) */
+#define BK_MQTT     "mqtt"       /* adresse et utilisateur du broker local, jamais le mot de passe */
+#define BK_URI_MAX  160
+#define BK_USER_MAX 64
+static void io_src_of(uint32_t serial, uint8_t src[3]) {
+    src[0] = (uint8_t)(serial >> 16); src[1] = (uint8_t)(serial >> 8); src[2] = (uint8_t)serial;
+}
+/* Les sources des volets io, copiees sous LOCK : leurs cles se lisent apres. */
+static int io_sources(uint8_t out[SH_MAX_VOLETS][3]) {
+    int n = 0;
+    LOCK();
+    for (int i = 0; i < s_nvolets && n < SH_MAX_VOLETS; i++)
+        if (s_volets[i].virt && s_volets[i].proto == VOLET_PROTO_IO) io_src_of(s_volets[i].virt_serial, out[n++]);
+    UNLOCK();
+    return n;
+}
+/* Volets io dont la cle manque ici : listes, mais incapables de commander (sauvegarde d'avant la 0.2.24). */
+int shutters_io_without_key(void) {
+    uint8_t src[SH_MAX_VOLETS][3], key[16];
+    int missing = 0;
+    for (int i = io_sources(src) - 1; i >= 0; i--) if (!io_store_get_key(src[i], key)) missing++;
+    memset(key, 0, sizeof key);
+    return missing;
+}
+/* Ajoute les identites io. false = memoire : la sauvegarde echoue au lieu de partir sans elles. */
+static bool backup_add_io(cJSON *root) {
+    uint8_t src[SH_MAX_VOLETS][3];
+    const int n = io_sources(src);
+    if (n == 0) return true;   /* sans volet io : fichier inchange */
+    cJSON *arr = cJSON_AddArrayToObject(root, BK_IO);
+    bool ok = arr != NULL;
+    for (int i = 0; ok && i < n; i++) {
+        io_identity_t id; char line[IO_IDENTITY_TEXT_MAX];
+        if (!io_store_export(src[i], &id)) continue;   /* deja sans cle ici : rien a sauver */
+        ok = io_identity_format(&id, line, sizeof line);
+        cJSON *s = ok ? cJSON_CreateString(line) : NULL;
+        if (!s || !cJSON_AddItemToArray(arr, s)) { cJSON_Delete(s); ok = false; }
+        memset(&id, 0, sizeof id); memset(line, 0, sizeof line);
+    }
+    return ok;
+}
+/* Range les identites (apply), ou verifie seulement qu'elles se lisent toutes. Absentes : rien a faire. */
+static bool backup_read_io(const cJSON *root, bool apply) {
+    const cJSON *arr = cJSON_GetObjectItemCaseSensitive(root, BK_IO), *line;
+    if (!arr) return true;
+    if (!cJSON_IsArray(arr) || cJSON_GetArraySize(arr) > SH_MAX_VOLETS) return false;
+    bool ok = true;
+    cJSON_ArrayForEach(line, arr) {
+        io_identity_t id;
+        ok = io_identity_parse(cJSON_GetStringValue(line), &id) && (!apply || radio_io_restore(&id));
+        memset(&id, 0, sizeof id);
+        if (!ok) break;
+    }
+    return ok;
+}
+static bool backup_add_mqtt(cJSON *root) {
+    char uri[BK_URI_MAX] = "", user[BK_USER_MAX] = "", pub[BK_URI_MAX];
+    nvs_handle_t h;
+    if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK) return true;
+    size_t sz = sizeof uri;  if (nvs_get_str(h, "mqtt_uri", uri, &sz) != ESP_OK) uri[0] = 0;
+    sz = sizeof user;        if (nvs_get_str(h, "mqtt_user", user, &sz) != ESP_OK) user[0] = 0;
+    nvs_close(h);
+    if (!mqtt_uri_public(uri, pub, sizeof pub)) return true;   /* pas de broker */
+    cJSON *o = cJSON_AddObjectToObject(root, BK_MQTT);
+    return o && cJSON_AddStringToObject(o, "uri", pub) && cJSON_AddStringToObject(o, "user", user);
+}
+/* Reprend l'adresse et l'utilisateur sur un boitier SANS broker. Un broker deja regle, avec son mot de passe, est
+ * garde : le remplacer a moitie le couperait. */
+static bool s_restored_mqtt;
+bool shutters_restored_mqtt(void) { return s_restored_mqtt; }
+static void backup_take_mqtt(const cJSON *root) {
+    s_restored_mqtt = false;
+    const cJSON *o = cJSON_GetObjectItemCaseSensitive(root, BK_MQTT);
+    const char *uri = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "uri"));
+    const char *user = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(o, "user"));
+    char pub[BK_URI_MAX];
+    if (!mqtt_uri_public(uri, pub, sizeof pub) || (user && strlen(user) >= BK_USER_MAX)) return;
+    nvs_handle_t h;
+    if (nvs_open("cfg", NVS_READWRITE, &h) != ESP_OK) return;
+    size_t sz = 0;
+    if (nvs_get_str(h, "mqtt_uri", NULL, &sz) != ESP_OK || sz <= 1)
+        s_restored_mqtt = nvs_set_str(h, "mqtt_uri", pub) == ESP_OK && nvs_set_str(h, "mqtt_user", user ? user : "") == ESP_OK
+                          && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+}
+
 char *shutters_export_json(void) {
     /* Les horaires (sched_task.c), cle a part et seulement s'il y en a : sans programme, l'export reste identique a
      * l'octet. Faute de memoire pour eux, ou pour les ajouter, la sauvegarde echoue (NULL : build_with_retry la
@@ -2544,13 +2632,11 @@ char *shutters_export_json(void) {
     UNLOCK();
     /* + la table d'enrolement des volets virtuels (cle a part, ignoree par cfg_model_import) */
     cJSON *root = js ? cJSON_Parse(js) : NULL;
-    if (!root) {
-        if (!h) return js;   /* sans horaires a ajouter : comme avant */
-        cJSON_Delete(h); free(js); return NULL;
-    }
+    if (!root) { cJSON_Delete(h); free(js); return NULL; }   /* memoire : refaite, jamais incomplete */
     free(js);
     cJSON_AddItemToObject(root, "pfx_enrol", pfx_enrol_export());
     if (h && !cJSON_AddItemToObject(root, "horaires", h)) { cJSON_Delete(h); cJSON_Delete(root); return NULL; }
+    if (!backup_add_io(root) || !backup_add_mqtt(root)) { cJSON_Delete(root); return NULL; }
     js = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     return js;
@@ -2571,6 +2657,13 @@ int shutters_import_json(const char *js, const char **err) {
     if (sched_backup_check(cJSON_GetObjectItem(root, "horaires"), sched_err, sizeof(sched_err)) != 0) {
         cJSON_Delete(root);
         *err = "horaires"; return -1;
+    }
+    /* Les cles io ensuite, lues toutes AVANT d'en ranger une, et rangees AVANT de toucher aux volets : un volet io sans
+     * sa cle se voit dans la liste et ne commande rien. Une cle rangee en trop ne sert a rien et ne gene rien. */
+    if (!backup_read_io(root, false) || !backup_read_io(root, true)) {
+        cJSON_Delete(root);
+        ESP_LOGE(TAG, "restauration annulee : cles io illisibles, ou pas la place de les ranger");
+        *err = "io"; return -1;
     }
     LOCK();
     /* Copie de la config courante, pour pouvoir revenir en arriere. Sans copie, on ne
@@ -2616,6 +2709,7 @@ int shutters_import_json(const char *js, const char **err) {
     update_listening();
     UNLOCK();
     pub_flush();
+    backup_take_mqtt(root);
     cJSON_Delete(root);
     if (saved == ESP_OK) saved = sched_saved;
     ESP_LOGI(TAG, "config restauree : %d volets, %d telecommandes%s", s_nvolets, s_nremotes,

@@ -86,6 +86,7 @@ int  radio_io_erase(void);   /* purge sous le meme mutex que les compteurs TX */
 int  radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uint8_t key[16],
                      uint32_t freq_khz, bool wait_ceremony_end);
 bool radio_io_forget(const uint8_t src[3]);   /* oublie l'identite d'un volet supprime (cle, profil, compteur) */
+bool radio_io_restore(const io_identity_t *id);   /* identite d'une sauvegarde, sous le mutex des compteurs */
 bool radio_io_set_profile(const uint8_t src[3], const io_profile_t *p);   /* sous le mutex des compteurs, sans y toucher */
 
 /* Auto-calibration du gain RX : balaie les gains, verrouille le 1er qui capte une trame

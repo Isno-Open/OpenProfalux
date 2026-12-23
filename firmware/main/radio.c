@@ -549,6 +549,14 @@ bool radio_io_forget(const uint8_t src[3]) {
     return ok;
 }
 
+bool radio_io_restore(const io_identity_t *id) {
+    if (!s_mtx || !id) return false;
+    radio_take();
+    const bool ok = io_store_import(id);
+    xSemaphoreGive(s_mtx);
+    return ok;
+}
+
 bool radio_io_set_profile(const uint8_t src[3], const io_profile_t *p) {
     if (!s_mtx || !src || !p) return false;
     radio_take();

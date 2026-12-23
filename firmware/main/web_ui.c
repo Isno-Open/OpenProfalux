@@ -1063,7 +1063,11 @@ static esp_err_t h_backup(httpd_req_t *r) {
  * La raison part dans le corps, l'UI l'affiche en clair. */
 static esp_err_t restore_reply(httpd_req_t *r, int rc, const char *err) {
     httpd_resp_set_type(r, "application/json");
-    if (rc == 0) return httpd_resp_sendstr(r, "{\"ok\":1}");
+    if (rc == 0) {
+        char done[56];
+        snprintf(done, sizeof(done), "{\"ok\":1,\"io_missing\":%d,\"mqtt\":%s}", shutters_io_without_key(), shutters_restored_mqtt() ? "true" : "false");
+        return httpd_resp_sendstr(r, done);
+    }
     bool client = !strcmp(err, "format") || !strcmp(err, "absente");
     httpd_resp_set_status(r, client ? "400 Bad Request" : "500 Internal Server Error");
     char out[40]; snprintf(out, sizeof(out), "{\"ok\":0,\"err\":\"%s\"}", err);
