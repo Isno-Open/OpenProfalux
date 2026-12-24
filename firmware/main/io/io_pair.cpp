@@ -15,6 +15,8 @@
 extern "C" {
 }
 #include "esp_mac.h"
+#include "esp_timer.h"
+#include "io_trace.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include <sys/time.h>
@@ -232,6 +234,8 @@ extern "C" const char *io_man_name(uint8_t man_id) {
     return nullptr;
 }
 
+extern "C" bool io_man_is_somfy(uint8_t man_id) { return man_id == MANUFACTURER_SOMFY_PAIR; }
+
 /* Octet de commande d'une trame io a l'offset fixe, ou 0xFF si trop courte (voir io_pair.h). */
 extern "C" uint8_t io_frame_cmd(const uint8_t *frame, int n) {
     if (!frame || n <= OFFSET_COMMAND_ID) return 0xFF;
@@ -254,10 +258,10 @@ extern "C" const char *io_cmd_label(uint8_t cmd) {
 /* Vrai si l'octet est la confirmation de fin de ceremonie (0x2e) (voir io_pair.h). */
 extern "C" bool io_cmd_is_pair_confirm(uint8_t cmd) { return cmd == CMD_PAIR_CONFIRM; }
 
-extern "C" int io_hc_pair_1w(const io_profile_t *profile, const uint8_t src[3],
-                             const uint8_t key[16], uint8_t *out_frame, int *out_len) {
-    if (!profile || !src || !key) return -1;
-    uint8_t f[31] = {0};
+/* Notre 0x30 : cle enveloppee, marque, statut, code roulant, sans MAC. Consomme un code roulant. */
+static bool build_key_transfer(const io_profile_t *profile, const uint8_t src[3], const uint8_t key[16],
+                               uint8_t man_id, uint8_t f[31]) {
+    memset(f, 0, 31);
     f[OFFSET_CTRL_BYTE_0] = 28 | CTRL0_ORDER_MASK | CTRL0_PROTOCOL_MASK;   /* longueur 31 + debut/fin + protocole 1W */
     /* La capture peut tomber sur la premiere copie FC20. La copie de fermeture doit pourtant etre
      * FC00 : on conserve les autres bits captures, mais on force explicitement le bit LPM a zero. */
@@ -265,23 +269,67 @@ extern "C" int io_hc_pair_1w(const io_profile_t *profile, const uint8_t src[3],
     memcpy(&f[OFFSET_DEST_NODE], profile->enroll_target, NODE_ID_SIZE);    /* CAPTE : dest d'enrolement (00 00 3F observe) */
     memcpy(&f[OFFSET_SRC_NODE], src, NODE_ID_SIZE);
     f[OFFSET_COMMAND_ID] = CMD_KEY_TRANSFER_1W;
-    if (!crypto::encrypt_1w_key(key, src, &f[OFFSET_DATA])) return -1;
-    f[OFFSET_PAIR_MAN_ID] = IO_ENROLL_MAN_ID;                             /* marque de l'ENROLEUR (0x01, passerelle de reference + vodhash), PAS le man_id capte du remote (bug io12g/h) */
+    if (!crypto::encrypt_1w_key(key, src, &f[OFFSET_DATA])) return false;
+    f[OFFSET_PAIR_MAN_ID] = man_id;
     f[OFFSET_PAIR_STATUS] = profile->pair_status;                         /* CAPTE : statut */
     uint16_t seq;
-    if (!io_store_next_rolling(src, &seq)) return -1;
+    if (!io_store_next_rolling(src, &seq)) return false;
     f[27] = (uint8_t)(seq >> 8);   /* code roulant (octets 27-28 du 0x30) */
     f[28] = (uint8_t)seq;
     uint16_t crc = crypto::compute_crc16(f, 29);
     f[29] = (uint8_t)crc;          /* CRC16 (octets 29-30), calcule sur NOTRE trame */
     f[30] = (uint8_t)(crc >> 8);
+    return true;
+}
+
+/* Suite d'appairage d'une telecommande Somfy io, en NOTRE nom (IO_SOMFY_PAIR_STEPS). Tout est construit avant la
+ * premiere emission : chaque code roulant s'ecrit en flash, ce qui casserait le rythme. */
+extern "C" int io_hc_pair_1w_somfy(const io_profile_t *profile, const uint8_t src[3], const uint8_t key[16],
+                                   uint8_t *out_frame, int *out_len) {
+    if (!profile || !src || !key) return -1;
+    constexpr size_t steps = sizeof IO_SOMFY_PAIR_STEPS / sizeof IO_SOMFY_PAIR_STEPS[0];
+    struct { uint8_t b[32]; uint8_t n; uint8_t sent; int64_t at; } m[1 + steps] = {};
+    if (!build_key_transfer(profile, src, key, MANUFACTURER_SOMFY_PAIR, m[0].b)) return -1;
+    m[0].n = 31;
+    if (out_frame) memcpy(out_frame, m[0].b, 31);
+    if (out_len) *out_len = 31;
+    for (size_t i = 0; i < steps; i++) {
+        const IoPairStep &s = IO_SOMFY_PAIR_STEPS[i];
+        m[1 + i].n = (uint8_t)io_hc_build_signed_1w(src, key, profile->enroll_target, s.cmd, s.data, s.len, m[1 + i].b, sizeof m[1 + i].b);
+        if (m[1 + i].n == 0) return -1;
+    }
+    const int64_t t0 = esp_timer_get_time() + 60000;   /* place pour la relecture de la puce avant la premiere copie */
+    for (size_t i = 0; i <= steps; i++) {
+        const int64_t burst = t0 + (i ? (int64_t)IO_SOMFY_PAIR_STEPS[i - 1].at_ms * 1000 : 0);
+        for (uint8_t c = 0; c < IO_SOMFY_PAIR_COPIES; c++) {
+            int64_t at = 0;
+            if (io_radio_tx_frame_quiet(m[i].b, m[i].n, burst + (int64_t)c * IO_SOMFY_PAIR_COPY_MS * 1000, &at) != 0) continue;
+            if (m[i].sent++ == 0) m[i].at = at;
+        }
+    }
+    bool ok = true;
+    for (size_t i = 0; i <= steps; i++) {
+        char hex[2 * 32 + 1];
+        io_frame_hex_public(m[i].b, m[i].n, hex, sizeof hex);
+        io_trace_event("TX suite Somfy %u/%u : %u copies sur %u, a +%d ms : %s", (unsigned)(i + 1), (unsigned)(steps + 1),
+                       (unsigned)m[i].sent, (unsigned)IO_SOMFY_PAIR_COPIES, m[i].sent ? (int)((m[i].at - m[0].at) / 1000) : -1, hex);
+        ok = ok && m[i].sent > 0;
+    }
+    return ok ? 0 : -1;   /* une suite a trou n'est pas un succes */
+}
+
+extern "C" int io_hc_pair_1w(const io_profile_t *profile, const uint8_t src[3],
+                             const uint8_t key[16], uint8_t *out_frame, int *out_len) {
+    if (!profile || !src || !key) return -1;
+    uint8_t f[31];
+    /* marque de l'ENROLEUR (0x01, passerelle de reference + vodhash), PAS celle captee sur la telecommande */
+    if (!build_key_transfer(profile, src, key, IO_ENROLL_MAN_ID, f)) return -1;
     if (out_frame) memcpy(out_frame, f, sizeof f);   /* trame exacte, pour le journal de diagnostic */
     if (out_len) *out_len = (int)sizeof f;
     /* Enrolement « nouvelle telecommande » : UN SEUL transfert de cle 0x30, rien d'autre. L'ajout
      * d'une telecommande io se fait PAR PARRAINAGE (doc io « Copy Remote Controller (1W) », #87) :
      * la telecommande deja appairee ouvre l'apprentissage du moteur, nous sommes la nouvelle.
-     * On ne reproduit PAS la ceremonie de la telecommande maitre (0x39 + rafale 0x20 + 0x2e) : la
-     * rafale 0x20 est du REGLAGE DE FINS DE COURSE et dereglerait un moteur deja regle.
+     * La suite complete d'une telecommande Somfy est dans io_hc_pair_1w_somfy.
      * ⚠️ Les deux copies gardent la MEME seq (seuls ctrl1 et son CRC changent) : repasser par le
      *    constructeur incrementerait le code roulant. */
     /* Rafale d'enrolement, ecole passerelle de reference (capture Somfy de lecanard38, 2026-11-08) : DEUX copies a seq

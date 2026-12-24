@@ -191,6 +191,32 @@ constexpr uint16_t IO_PAIR_COPY_GAP_MS       = 14;
 constexpr uint16_t IO_PAIR_DEST_GAP_MS       = 20;
 constexpr uint16_t IO_PAIR_STEP_GAP_MS       = 40;
 
+// Suite d'appairage d'une telecommande Somfy io : 0x30, puis des 0x20 signes, avec un 0x2e signe au milieu.
+// Contenu et depart de chaque salve releves sur la telecommande de lecanard38 (10/11 et 17/12/2026), son
+// 0x39 initial exclu : il retire. somfy-io-bridge rapporte qu'un 0x30 seul fait bouger le moteur mais le
+// laisse ignorer les commandes. Aucune copie en basse consommation, comme la telecommande.
+struct IoPairStep {
+    uint16_t at_ms;        // depart de la salve, depuis celui du 0x30
+    uint8_t  cmd;
+    uint8_t  len;
+    uint8_t  data[5];
+};
+constexpr IoPairStep IO_SOMFY_PAIR_STEPS[] = {
+    { 111, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x0C, 0x00, 0x00}},
+    { 388, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0x02, 0x00}},
+    { 638, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0x03, 0x00}},
+    { 888, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0x04, 0x00}},
+    {1138, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0x05, 0x00}},
+    {1388, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0x06, 0x00}},
+    {1638, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0x07, 0x00}},
+    {1887, CMD_PAIR_CONFIRM, 1, {0x00}},
+    {1988, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0x08, 0x00}},
+    {2137, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0x09, 0x00}},
+    {2348, CMD_PRIVATE_WRITE, 5, {0x02, 0x03, 0x05, 0xFF, 0x00}},
+};
+constexpr uint8_t  IO_SOMFY_PAIR_COPIES      = 4;
+constexpr uint16_t IO_SOMFY_PAIR_COPY_MS     = 25;   // de debut a debut
+
 // NOTE 2026-10-28 : les adresses d'ecriture de la rafale 0x20 (0x0C00, 0x05XX) ont ete
 // RETIREES. C'etait du REGLAGE DE FINS DE COURSE (doc io : enter_settings_mode,
 // save_lower/upper_end_limit, save_settings), emis par la telecommande MAITRE qui parraine,

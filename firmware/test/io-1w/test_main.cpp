@@ -53,6 +53,14 @@ int io_radio_tx_frame_at(const uint8_t *p, uint8_t n, int64_t at, int64_t *actua
 }
 }
 
+static int quiet_fail_from = -1;   // rang de la premiere copie muette refusee par la radio, -1 : aucune
+extern "C" int io_radio_tx_frame_quiet(const uint8_t *p, uint8_t n, int64_t at, int64_t *actual) {
+    if (quiet_fail_from >= 0 && (int)sent.size() >= quiet_fail_from) return -1;
+    return io_radio_tx_frame_at(p, n, at, actual);
+}
+extern "C" int64_t esp_timer_get_time(void) { return 5000000; }
+extern "C" void io_trace_event(const char *, ...) {}
+
 /* CRC de reference ; le double AES expose le compteur donne au MAC, sans tester AES. */
 namespace iohome { namespace crypto {
 bool aes128_encrypt(const uint8_t input[16], const uint8_t key[16], uint8_t output[16]) {
@@ -549,5 +557,42 @@ int main() {
     no_man.man_id = 0;                                                   // pas de 0x30 capte : on ne devine pas
     assert(io_hc_pair_1w_ceremony(&no_man, src, key, NULL, NULL) == -1 && sent.empty());
 
+    // Suite Somfy : les octets de la telecommande 6D1846 (capture du 17/12), dans l'ordre, un code roulant par
+    // trame, quatre copies identiques a 25 ms, aucune basse conso, et jamais de 0x39.
+    {
+        static const struct { int at; uint8_t cmd; std::vector<uint8_t> data; } want[] = {
+            {0, 0x30, {}}, {111, 0x20, {2,3,0x0C,0,0}}, {388, 0x20, {2,3,5,2,0}}, {638, 0x20, {2,3,5,3,0}},
+            {888, 0x20, {2,3,5,4,0}}, {1138, 0x20, {2,3,5,5,0}}, {1388, 0x20, {2,3,5,6,0}}, {1638, 0x20, {2,3,5,7,0}},
+            {1887, 0x2E, {0}}, {1988, 0x20, {2,3,5,8,0}}, {2137, 0x20, {2,3,5,9,0}}, {2348, 0x20, {2,3,5,0xFF,0}}};
+        const size_t steps = sizeof want / sizeof want[0];
+        sent.clear(); sent_at.clear();
+        assert(io_store_set(src, key, &profile, 0x0200));
+        uint8_t f30[31]; int f30_len = 0;
+        assert(io_man_is_somfy(0x02) && !io_man_is_somfy(0x01));
+        assert(io_hc_pair_1w_somfy(&profile, src, key, f30, &f30_len) == 0);
+        assert(sent.size() == 4 * steps);
+        for (size_t i = 0; i < steps; i++) for (size_t c = 0; c < 4; c++) {
+            const auto &f = sent[4 * i + c];
+            const uint16_t seq = (uint16_t)(0x0200 + i);
+            assert(f == sent[4 * i] && f[1] == 0x00 && f[8] == want[i].cmd && f[8] != 0x39);
+            assert(memcmp(&f[2], enroll_dst, 3) == 0 && memcmp(&f[5], src, 3) == 0);
+            assert(sent_at[4 * i + c] - sent_at[0] == (want[i].at + 25 * (int)c) * 1000LL);
+            assert(crypto::verify_crc16(f.data(), f.size()));
+            if (i == 0) {
+                assert(f.size() == 31 && f[0] == 0xFC && f[25] == 0x02 && f[26] == 0x01 && f[27] == (seq >> 8) && f[28] == (seq & 255));
+                continue;
+            }
+            const size_t n = want[i].data.size();
+            assert(f.size() == 9 + n + 2 + 6 + 2 && f[0] == (n == 5 ? 0xF5 : 0xF1));   // en-tetes captes
+            assert(std::equal(want[i].data.begin(), want[i].data.end(), f.begin() + 9));
+            assert(f[9 + n] == (seq >> 8) && f[10 + n] == (seq & 255));
+        }
+        assert(f30_len == 31 && memcmp(f30, sent[0].data(), 31) == 0);
+        sent.clear(); sent_at.clear();
+        quiet_fail_from = 4 * 11;                                            // la derniere salve ne part pas
+        assert(io_store_set(src, key, &profile, 0x0300));
+        assert(io_hc_pair_1w_somfy(&profile, src, key, NULL, NULL) == -1);   // une suite a trou n'est pas un succes
+        quiet_fail_from = -1; sent.clear(); sent_at.clear();
+    }
     puts("banc io 1W : capture par action + enrolement, rejeu verbatim, identite, compteur, rafales et persistance OK");
 }

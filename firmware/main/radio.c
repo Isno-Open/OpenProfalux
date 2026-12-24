@@ -517,11 +517,13 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
          * commandes apres. Cette forme n'avait jamais ete recue lisible avant le 2026-11-29 (bus SPI,
          * quartz) : les essais qui l'avaient « ecartee » ne prouvaient rien. La ceremonie a quatre
          * destinataires (io_hc_pair_1w_ceremony) reste dans io_pair.cpp, non appelee. */
-        io_trace_event("APPAIRAGE : paire 0x30 (FC20 puis FC00) a %u kHz, vers %02X%02X%02X, man_id capte 0x%02X, statut 0x%02X",
+        io_trace_event("APPAIRAGE : 0x30 a %u kHz, vers %02X%02X%02X, man_id capte 0x%02X, statut 0x%02X",
                        (unsigned)emit_khz, profile->enroll_target[0], profile->enroll_target[1],
                        profile->enroll_target[2], profile->man_id, profile->pair_status);
-        r = io_hc_pair_1w(profile, src, key, ourframe, &ourlen);
-        io_trace_event("APPAIRAGE : paire %s, man_id emis 0x%02X", r == 0 ? "emise en entier" : "INTERROMPUE (voir les lignes TX ci-dessus)",
+        const bool somfy = io_man_is_somfy(profile->man_id);
+        io_trace_event("APPAIRAGE : forme %s", somfy ? "Somfy, suite complete (0x30, 0x20, 0x2e)" : "0x30 seul");
+        r = somfy ? io_hc_pair_1w_somfy(profile, src, key, ourframe, &ourlen) : io_hc_pair_1w(profile, src, key, ourframe, &ourlen);
+        io_trace_event("APPAIRAGE : suite %s, man_id emis 0x%02X", r == 0 ? "emise en entier" : "INTERROMPUE (voir les lignes TX ci-dessus)",
                        (ourlen > 25 ? ourframe[25] : 0));
         if (r == 0) {
             /* Banniere d'emission : NOTRE 0x30 est parti (horodatage ESP), sa frequence, sa dest
@@ -531,7 +533,7 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
             int m = ourlen < (int)sizeof(ourframe) ? ourlen : (int)sizeof(ourframe);
             io_frame_hex_public(ourframe, m, ohex, sizeof ohex);
             /* man_id EMIS (octet 25 de notre trame). */
-            ESP_LOGW(TAG, "===== io ETAPE : paire 0x30 emise (FC20 puis FC00) ; NOTRE 0x30 vers %02X%02X%02X (man_id 0x%02X, %u kHz) : %s =====",
+            ESP_LOGW(TAG, "===== io ETAPE : appairage emis ; NOTRE 0x30 vers %02X%02X%02X (man_id 0x%02X, %u kHz) : %s =====",
                      profile->enroll_target[0], profile->enroll_target[1], profile->enroll_target[2],
                      (ourlen > 25 ? ourframe[25] : 0), (unsigned)emit_khz, ohex);
             io_probe_motor_response(emit_khz);   /* DIAG : le moteur repond-il ? (1W vs 2W), + capte le 0x2e de fin, passif */

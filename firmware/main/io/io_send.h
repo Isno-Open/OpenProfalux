@@ -23,6 +23,8 @@ int io_hc_send_frame_lpm_burst(uint8_t *io_bytes, size_t nb, uint8_t copies, uin
 
 /* Construit une trame 1W signee (cmd + charge utile + code roulant + HMAC) vers dst et l'emet en
  * rafale basse conso puis normale. Un code roulant par rafale. Rend 0 si une copie est partie. */
+size_t io_hc_build_signed_1w(const uint8_t src[3], const uint8_t key[16], const uint8_t dst[3],
+                             uint8_t cmd, const uint8_t *payload, size_t n, uint8_t *out, size_t cap);
 int io_hc_send_signed_1w(const uint8_t src[3], const uint8_t key[16], const uint8_t dst[3],
                          uint8_t cmd, const uint8_t *payload, size_t n, uint8_t copies, uint16_t gap_ms);
 

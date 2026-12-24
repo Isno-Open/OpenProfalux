@@ -39,25 +39,31 @@ extern "C" int io_hc_send_frame_lpm_burst(uint8_t *io_bytes, size_t nb, uint8_t 
     return ok ? 0 : -1;
 }
 
-/* Construit une trame 1W signee (un code roulant pour toute la rafale) et l'emet en rafale
- * basse conso puis normale. Sert a la ceremonie d'ajout (0x39 signe). */
-extern "C" int io_hc_send_signed_1w(const uint8_t src[3], const uint8_t key[16], const uint8_t dst[3],
-                                    uint8_t cmd, const uint8_t *payload, size_t n,
-                                    uint8_t copies, uint16_t gap_ms) {
-    if (!src || !key || !dst) return -1;
+/* Construit une trame 1W signee, sans bit basse conso, et consomme un code roulant. Rend sa longueur, 0 si echec. */
+extern "C" size_t io_hc_build_signed_1w(const uint8_t src[3], const uint8_t key[16], const uint8_t dst[3],
+                                        uint8_t cmd, const uint8_t *payload, size_t n, uint8_t *out, size_t cap) {
+    if (!src || !key || !dst || !out) return 0;
     IoFrame f;
     init_frame(&f);
     f.ctrl_byte_1 = 0x00;
     set_source(&f, src);
     set_destination(&f, dst);
-    if (!set_command(&f, cmd, payload, n)) return -1;
+    if (!set_command(&f, cmd, payload, n)) return 0;
     uint16_t seq;
-    if (!io_store_next_rolling(src, &seq)) return -1;
+    if (!io_store_next_rolling(src, &seq)) return 0;
     set_rolling_code(&f, seq);
-    if (!finalize_frame(&f, key)) return -1;
+    if (!finalize_frame(&f, key)) return 0;
+    const size_t nb = serialize_frame(&f, out, cap);
+    return nb > cap ? 0 : nb;
+}
+
+/* Trame 1W signee emise en rafale, basse conso puis normale (un code roulant pour toute la rafale). */
+extern "C" int io_hc_send_signed_1w(const uint8_t src[3], const uint8_t key[16], const uint8_t dst[3],
+                                    uint8_t cmd, const uint8_t *payload, size_t n,
+                                    uint8_t copies, uint16_t gap_ms) {
     uint8_t io_bytes[32];
-    size_t nb = serialize_frame(&f, io_bytes, sizeof io_bytes);
-    if (nb == 0 || nb > sizeof io_bytes) return -1;
+    const size_t nb = io_hc_build_signed_1w(src, key, dst, cmd, payload, n, io_bytes, sizeof io_bytes);
+    if (nb == 0) return -1;
     return io_hc_send_frame_lpm_burst(io_bytes, nb, copies, gap_ms);
 }
 
