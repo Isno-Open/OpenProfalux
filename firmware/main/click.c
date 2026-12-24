@@ -73,10 +73,12 @@ static bool value(const char *entity, oic_value_t *out) {
 
 #define LIST_STACK    3072
 #define LIST_PRIO     2
-#define LIST_TRIES    5
+#define LIST_DELAY_MS 60000   /* apres les connexions MQTT et cloud : elles ont besoin du tour de TLS, la liste peut attendre */
+#define LIST_TRIES    3
 #define LIST_RETRY_MS 60000   /* au demarrage, l'heure ou le reseau peuvent manquer encore */
 static void first_list_task(void *arg) {
     (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(LIST_DELAY_MS));
     for (int i = 0; i < LIST_TRIES; i++) {
         char *list = oic_service_catalog();
         free(list);
