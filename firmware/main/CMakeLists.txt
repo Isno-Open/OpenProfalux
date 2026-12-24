@@ -112,6 +112,7 @@ idf_component_register(
         "pfx_keys.c"
         "pfx_enrol.c"
         "virt_counter.c"
+        "pos_share.c"
         "web_ui.c"
         "req_guard.c"
         "ota.c"

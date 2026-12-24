@@ -82,6 +82,8 @@ typedef struct {
     int   dir;               /* -1 down, 0 stop, +1 up */
     int   target;            /* -1 = aucun, sinon 0..100 */
     bool  own_move;          /* true = notre commande (on stream) ; false = externe (on suit sans emettre) */
+    bool  follows;           /* un autre boitier mene ce volet : on reprend sa position (pos_share.h) */
+    bool  unshared;          /* mouvement ou arret d'ici, pas encore annonce aux autres boitiers */
     int64_t last_tick_us;
     int64_t press_us;        /* moment du dernier appui (ou ordre de la carte) applique au suivi */
     int   pub_pos;           /* derniere position publiee MQTT (evite le spam) */

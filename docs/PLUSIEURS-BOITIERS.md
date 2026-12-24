@@ -23,6 +23,10 @@ C'est ce que fait le firmware, par le broker MQTT :
 |---|---|---|
 | `openprofalux/counter/<serial>` | le compteur, message conservé (*retained*) | après chaque émission, le boîtier publie son compteur ; à la réception, chacun garde **le plus grand**. Un boîtier qui redémarre reprend le niveau. |
 | `openprofalux/busy/<serial>` | `1` puis `0` | verrou posé **avant** d'émettre et levé après. Un boîtier qui le reçoit refuse d'émettre ce volet pendant ce temps. Le verrou expire seul au bout de 3 s si le boîtier émetteur plante : rien ne reste bloqué. |
+| `openprofalux/motion/<volet>` | `{"from":"A1B2C3","dir":0,"closed":532}` : le boîtier (fin de son adresse MAC), le sens (`-1` descend, `0` arrêté, `1` monte) et la fermeture en pour mille | **position partagée** : le boîtier qui lance un volet, l'arrête ou entend sa télécommande l'annonce ; les autres reprennent sa position. Seul l'arrêt est conservé par le broker : un boîtier qui redémarre reprend la dernière position connue. |
+
+Un boîtier qui suit ainsi un volet n'émet rien vers le moteur, et ne publie plus sa propre position sur le broker local
+tant qu'il ne l'a pas lui-même commandé : Home Assistant ne voit qu'une valeur.
 
 Ça vaut quelle que soit l'origine de l'ordre : Home Assistant, Domoticz, Jeedom, ou la page web
 d'un des boîtiers.
@@ -42,6 +46,11 @@ Les boîtiers annoncent alors les mêmes volets, sous les mêmes identifiants : 
 Domoticz n'en voient qu'un exemplaire.
 
 ## Limites
+
+- La position partagée demande la même version sur tous les boîtiers : un boîtier plus ancien ne l'annonce pas et
+  publie toujours la sienne. Les volets se reconnaissent à leur **nom**, qui doit donc être le même partout.
+- Un volet bougé pendant qu'un boîtier est coupé du broker, puis redémarré avant d'y revenir, garde la position du
+  broker.
 
 - Sans broker commun, il n'y a pas de synchronisation : deux boîtiers qui portent la même
   télécommande virtuelle finiraient avec des compteurs décalés, et le moteur ignorerait celui qui

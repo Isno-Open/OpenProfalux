@@ -13,6 +13,8 @@
 #include "pfx_enrol.h"
 #include "pfx_keys.h"   /* pfx_key_for_serial : predicat "serial = identite 0x067 valide ?" */
 #include "virt_counter.h"   /* compteur des telecommandes virtuelles a la restauration */
+#include "pos_share.h"      /* position partagee entre boitiers */
+#include "esp_mac.h"
 #include "io/io_backup.h"  /* identites io dans la sauvegarde */
 #include "mqtt_uri.h"
 #include "io/io_store.h"   /* io_store_get_profile : destination + charge utile captees, pour la fiche d'un appareil io */
@@ -841,6 +843,10 @@ static bool emit_virt(volet_t *v, uint8_t button) {
 
 static void zone_follow(volet_t *z, int dir);   /* (defini plus bas) : les suiveurs d'une zone */
 
+/* Ce boitier vient de lancer, d'entendre ou d'arreter un mouvement : c'est sa position qui fait foi, et elle s'annonce
+ * aux autres a la prochaine publication (publish_volet_state). */
+static void note_led_here(volet_t *v) { v->follows = false; v->unshared = true; }
+
 /* Demarre un mouvement (dir=+1 up / -1 down) : UNE rafale (appui), puis le moteur part seul.
  * On integre juste la position ensuite ; l'arret se fait par do_stop (rafale STOP) au bon moment. */
 /* target : cible du mouvement (% de fermeture, 0 ou 100 pour une pleine course). Elle ne s'ecrit
@@ -861,6 +867,7 @@ static bool start_move(volet_t *v, int dir, int target) {
     }
     v->target = target;
     v->dir = dir; v->own_move = true;
+    note_led_here(v);
     v->last_tick_us = v->press_us = esp_timer_get_time();   /* notre ordre est plus recent que tout appui deja recu */
     zone_follow(v, dir);
     return true;
@@ -875,12 +882,14 @@ static bool do_stop(volet_t *v) {
          * jusqu'a sa butee. On l'y suit, comme un mouvement lance par la vraie telecommande, au lieu
          * de figer une position qu'il a deja depassee (revue de la PR #131). */
         v->target = v->dir > 0 ? 0 : 100; v->own_move = false;
+        note_led_here(v);
         ESP_LOGE(TAG, "volet '%s' : STOP non emis, suivi jusqu'a la butee", v->id);
         /* Pas de zone_follow : les suiveurs d'une zone obeissent a SA trame, qui n'est pas partie.
          * Ils continuent donc eux aussi jusqu'a leur butee, et gardent leur suivi en cours. */
     } else {
         v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true;   /* fin mouvement : suivi telecommande OK + retenir la position */
         v->press_us = esp_timer_get_time();
+        note_led_here(v);
         zone_follow(v, 0);
     }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
@@ -908,8 +917,10 @@ static void resume_listen_after_cmd(void) {
 static void track_move(volet_t *v, int dir) {
     v->dir = dir; v->own_move = false; v->target = (dir > 0) ? 0 : 100;   /* monter -> fermeture 0, descendre -> 100 */
     v->last_tick_us = esp_timer_get_time();
+    note_led_here(v);
 }
-static void freeze(volet_t *v) { v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; }
+static void rest(volet_t *v) { v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; }
+static void freeze(volet_t *v) { rest(v); note_led_here(v); }
 
 /* ── Home Assistant : discovery + etat (MQTT) ── */
 static void ha_state_str(const volet_t *v, char *out) {
@@ -941,6 +952,7 @@ static bool volet_positional(const volet_t *v) {
  * (attrs : type, positionnel) sert au portail cloud pour choisir la carte ; elle part avec l'etat,
  * donc a chaque changement et a chaque resynchronisation. Publie des que le MQTT local OU le cloud
  * est la : un boitier pilote seulement par le cloud doit aussi montrer ses appareils. */
+static void share_motion(volet_t *v, const char *slug);   /* (defini plus bas) : annonce aux autres boitiers */
 static void publish_volet_state(volet_t *v) {
     if (!s_mqtt_ready && !mqtt_cloud_is_connected()) return;
     /* attrs : type, positionnel, reglages (~120 o) + le nom echappe (SH_ID_LEN octets, au pire x6 en
@@ -971,6 +983,10 @@ static void publish_volet_state(volet_t *v) {
         snprintf(topic, sizeof(topic), "openprofalux/cover/%s/attrs", slug);
         pub_defer(topic, attrs, 1, 1);
     }
+    /* Un autre boitier mene ce volet et publie deja sa position sur le broker local : la notre, calculee a cote, ferait
+     * sauter la valeur de Home Assistant. Le cloud, propre a chaque boitier, la recoit toujours. */
+    const bool cloud_only = s_pub_cloud_only;
+    if (v->follows) s_pub_cloud_only = true;
     if (volet_positional(v)) {   /* position publiee seulement si elle se suit (meme regle que la decouverte) */
         snprintf(topic, sizeof(topic), "openprofalux/cover/%s/position", slug);
         snprintf(pl, sizeof(pl), "%d", 100 - (int)(v->position + 0.5f));   /* HA = % d'OUVERTURE (100=ouvert) ; interne = fermeture */
@@ -979,6 +995,8 @@ static void publish_volet_state(volet_t *v) {
     ha_state_str(v, st);
     snprintf(topic, sizeof(topic), "openprofalux/cover/%s/state", slug);
     pub_defer(topic, st, 0, 1);
+    s_pub_cloud_only = cloud_only;
+    share_motion(v, slug);
     v->pub_pos = (int)(v->position + 0.5f); v->pub_dir = v->dir;
 }
 /* ZONE : un volet appris dont la trame fait bouger plusieurs volets a la fois
@@ -1152,6 +1170,8 @@ static void clear_one(volet_t *v) {
     pub_defer(topic, "", 0, 1);
     snprintf(topic, sizeof(topic), "openprofalux/cover/%s/attrs", slug);
     pub_defer(topic, "", 0, 1);   /* vide = appareil retire pour le portail (fait gone) */
+    snprintf(topic, sizeof(topic), "openprofalux/motion/%s", slug);
+    pub_defer(topic, "", 0, 1);
 }
 
 /* ── API commande ── */
@@ -1228,7 +1248,7 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         if (value > 100) value = 100;
         if (value > v->position + 1)      sent = start_move(v, -1, value);   /* plus ferme -> descendre */
         else if (value < v->position - 1) sent = start_move(v, +1, value);   /* plus ouvert -> monter */
-        else { v->target = value; v->dir = 0; }
+        else { v->target = value; v->dir = 0; note_led_here(v); }
     }
     int rc = (v->proto == VOLET_PROTO_IO && !sent) ? -1 : 0;
     resume_listen_after_cmd();   /* rafales parties : l'ecoute reprend, sauf STOP chronometre en attente */
@@ -1268,6 +1288,58 @@ static int sync_idx_by_serial(uint32_t serial) {
     for (int i = 0; i < s_nvolets; i++)
         if (s_volets[i].virt && s_volets[i].proto != VOLET_PROTO_IO && s_volets[i].virt_serial == serial) { idx = i; break; }
     UNLOCK(); return idx;
+}
+
+/* Position partagee (pos_share.h) : openprofalux/motion/<slug>, local seulement. */
+#define MOTION_TOPIC "openprofalux/motion/"
+static const char *motion_id(void) {
+    static char id[POS_SHARE_ID_LEN];
+    if (!id[0]) { uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_WIFI_STA); snprintf(id, sizeof id, "%02X%02X%02X", mac[3], mac[4], mac[5]); }
+    return id;
+}
+/* Annonce un mouvement ou un arret d'ici. Sans broker local, il reste a annoncer : au retour de la connexion il
+ * l'emportera sur la position retenue, plus ancienne. Appele sous LOCK. */
+static void share_motion(volet_t *v, const char *slug) {
+    if (!v->unshared || !s_mqtt_ready || v->central || is_zone(v)) return;
+    pos_share_msg_t m = { .dir = v->dir, .closed = (int)(v->position * (POS_SHARE_CLOSED / 100.0f) + 0.5f) };
+    strlcpy(m.from, motion_id(), sizeof m.from);
+    char topic[96], text[POS_SHARE_TEXT_LEN];
+    snprintf(topic, sizeof topic, MOTION_TOPIC "%s", slug);
+    const bool cloud_only = s_pub_cloud_only;
+    s_pub_cloud_only = false;
+    if (pos_share_format(&m, text, sizeof text) && pub_defer(topic, text, 0, m.dir == 0)) v->unshared = false;
+    s_pub_cloud_only = cloud_only;
+}
+/* Un boitier annonce un mouvement. Rien n'est emis vers le moteur : il a deja obei. */
+static void motion_received(const char *slug, const char *data, int len) {
+    pos_share_msg_t m;
+    if (len <= 0 || !pos_share_parse(data, (size_t)len, &m)) return;
+    const bool self = !strcmp(m.from, motion_id());
+    LOCK();
+    volet_t *v = find_volet_by_slug(slug);
+    if (v && !v->central && !is_zone(v)) {
+        const pos_share_local_t l = { .dir = v->dir, .own_move = v->own_move, .follows = v->follows, .unsent = v->unshared,
+                                      .just_sent = esp_timer_get_time() - v->press_us < POS_SHARE_GUARD_US };
+        const pos_share_act_t act = pos_share_decide(&l, self, m.dir);
+        const float closed = m.closed / (POS_SHARE_CLOSED / 100.0f);
+        const bool changed = v->dir || (int)(closed + 0.5f) != (int)(v->position + 0.5f);
+        if (act != POS_SHARE_IGNORE) { v->position = closed; v->last_tick_us = v->press_us = esp_timer_get_time(); }
+        if (act == POS_SHARE_MOVE) {
+            track_move(v, m.dir);
+            v->follows = true; v->unshared = false;
+            publish_volet_state(v);
+        } else if (act == POS_SHARE_STOP) {
+            if (changed) {
+                rest(v);
+                v->follows = false;   /* publie une fois en local aussi : notre ancienne valeur a pu y partir a la connexion */
+                publish_volet_state(v);
+                resume_listen_after_cmd();   /* notre ordre en cours est fini, son STOP chronometre ne partira pas */
+            }
+            v->follows = !self;
+        }
+    }
+    UNLOCK();
+    pub_flush();
 }
 
 /* Pilotage AVEC synchro : a appeler a la place de shutters_cmd pour un ordre HA ou UI. Pose le
@@ -1386,9 +1458,10 @@ static void tick_task(void *arg) {
             int reached = (v->dir > 0 && (v->position <= 0   || (v->target >= 0 && v->position <= v->target)))
                        || (v->dir < 0 && (v->position >= 100 || (v->target >= 0 && v->position >= v->target)));
             if (reached) {
-                if (!v->own_move) freeze(v);                                /* mouvement externe : on fige le suivi */
+                if (v->follows) rest(v);   /* butee calculee ici ; l'arret s'annonce de l'autre boitier */
+                else if (!v->own_move) freeze(v);                                /* mouvement externe : on fige le suivi */
                 else if (v->target > 0 && v->target < 100) do_stop(v);      /* notre commande vers une position INTERMEDIAIRE : STOP pour figer */
-                else { v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; radio_pause_rx(false); } /* pleine course : butee, own_move false, retenir la position */
+                else { v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; note_led_here(v); radio_pause_rx(false); } /* pleine course : butee, own_move false, retenir la position */
             }
             /* sinon mouvement en cours : le moteur (le notre, lance par une rafale, ou l'externe)
              * tourne tout seul jusqu'au STOP / butee ; on integre juste la position sans re-emettre */
@@ -3285,6 +3358,7 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
         UNLOCK();
         return;
     }
+    if (!strncmp(topic, MOTION_TOPIC, sizeof(MOTION_TOPIC) - 1)) { motion_received(topic + sizeof(MOTION_TOPIC) - 1, data, len); return; }
     /* Verrou d'emission : une AUTRE carte emet ce serial -> on se refuse ~3 s (auto-expire). */
     if (!strncmp(topic, "openprofalux/busy/", 18)) {
         uint32_t serial = strtoul(topic + 18, NULL, 16);
