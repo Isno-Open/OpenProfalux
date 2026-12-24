@@ -18,8 +18,9 @@ bool pos_share_parse(const char *data, size_t len, pos_share_msg_t *m) {
         && m->closed >= 0 && m->closed <= POS_SHARE_CLOSED;
 }
 
-pos_share_act_t pos_share_decide(const pos_share_local_t *l, bool self, int dir) {
+pos_share_act_t pos_share_decide(const pos_share_local_t *l, bool self, bool retained, int dir) {
     if (l->unsent) return POS_SHARE_IGNORE;
+    if (retained && l->dir != 0) return POS_SHARE_IGNORE;   /* un arret ancien n'interrompt pas le mouvement en cours */
     /* Deux boitiers qui ont entendu le meme STOP annoncent chacun leur position : relire la notre, dans l'ordre du
      * broker, laisse les deux sur la derniere. */
     if (self) return dir == 0 && l->dir == 0 ? POS_SHARE_STOP : POS_SHARE_IGNORE;

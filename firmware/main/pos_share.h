@@ -39,5 +39,6 @@ typedef enum {
 bool pos_share_format(const pos_share_msg_t *m, char *out, size_t cap);
 /* Lit une annonce. Rend faux si elle n'a pas exactement la forme attendue ou sort des bornes. */
 bool pos_share_parse(const char *data, size_t len, pos_share_msg_t *m);
-/* Que faire d'une annonce recue. self : elle vient de ce boitier (le broker renvoie la notre). */
-pos_share_act_t pos_share_decide(const pos_share_local_t *l, bool self, int dir);
+/* Que faire d'une annonce recue. self : elle vient de ce boitier (le broker renvoie la notre). retained : conservee par
+ * le broker et relue a la connexion, donc d'age inconnu. */
+pos_share_act_t pos_share_decide(const pos_share_local_t *l, bool self, bool retained, int dir);

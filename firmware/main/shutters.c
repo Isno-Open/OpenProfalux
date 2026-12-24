@@ -1248,7 +1248,7 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         if (value > 100) value = 100;
         if (value > v->position + 1)      sent = start_move(v, -1, value);   /* plus ferme -> descendre */
         else if (value < v->position - 1) sent = start_move(v, +1, value);   /* plus ouvert -> monter */
-        else { v->target = value; v->dir = 0; note_led_here(v); }
+        else { v->target = value; v->dir = 0; }   /* rien ne part au moteur : rien a annoncer */
     }
     int rc = (v->proto == VOLET_PROTO_IO && !sent) ? -1 : 0;
     resume_listen_after_cmd();   /* rafales parties : l'ecoute reprend, sauf STOP chronometre en attente */
@@ -1320,7 +1320,7 @@ static void motion_received(const char *slug, const char *data, int len) {
     if (v && !v->central && !is_zone(v)) {
         const pos_share_local_t l = { .dir = v->dir, .own_move = v->own_move, .follows = v->follows, .unsent = v->unshared,
                                       .just_sent = esp_timer_get_time() - v->press_us < POS_SHARE_GUARD_US };
-        const pos_share_act_t act = pos_share_decide(&l, self, m.dir);
+        const pos_share_act_t act = pos_share_decide(&l, self, mqtt_rx_retained(), m.dir);
         const float closed = m.closed / (POS_SHARE_CLOSED / 100.0f);
         const bool changed = v->dir || (int)(closed + 0.5f) != (int)(v->position + 0.5f);
         if (act != POS_SHARE_IGNORE) { v->position = closed; v->last_tick_us = v->press_us = esp_timer_get_time(); }
@@ -1333,10 +1333,12 @@ static void motion_received(const char *slug, const char *data, int len) {
                 rest(v);
                 v->follows = false;   /* publie une fois en local aussi : notre ancienne valeur a pu y partir a la connexion */
                 publish_volet_state(v);
-                resume_listen_after_cmd();   /* notre ordre en cours est fini, son STOP chronometre ne partira pas */
             }
             v->follows = !self;
         }
+        /* Un ordre d'ici vers une position intermediaire garde l'ecoute coupee jusqu'a son STOP : repris par l'autre
+         * boitier, il n'en aura pas. */
+        if (act == POS_SHARE_MOVE || act == POS_SHARE_STOP) resume_listen_after_cmd();
     }
     UNLOCK();
     pub_flush();
@@ -1458,7 +1460,9 @@ static void tick_task(void *arg) {
             int reached = (v->dir > 0 && (v->position <= 0   || (v->target >= 0 && v->position <= v->target)))
                        || (v->dir < 0 && (v->position >= 100 || (v->target >= 0 && v->position >= v->target)));
             if (reached) {
-                if (v->follows) rest(v);   /* butee calculee ici ; l'arret s'annonce de l'autre boitier */
+                /* Butee calculee ici, sans l'annoncer. La publier en local evite que Home Assistant reste sur
+                 * « ouverture » si l'autre boitier s'est tu en route. */
+                if (v->follows) { rest(v); v->follows = false; }
                 else if (!v->own_move) freeze(v);                                /* mouvement externe : on fige le suivi */
                 else if (v->target > 0 && v->target < 100) do_stop(v);      /* notre commande vers une position INTERMEDIAIRE : STOP pour figer */
                 else { v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true; note_led_here(v); radio_pause_rx(false); } /* pleine course : butee, own_move false, retenir la position */

@@ -42,6 +42,8 @@ static bool mqtt_event_proves_network(esp_mqtt_event_id_t id) {
 static const char *TAG = "mqtt";
 static esp_mqtt_client_handle_t s_mqtt = NULL;
 static mqtt_handlers_t          s_hdl = {0};
+static bool s_rx_retained;   /* message local en cours : conserve par le broker, envoye a l'abonnement */
+bool mqtt_rx_retained(void) { return s_rx_retained; }
 static char s_client_id[32];
 static char s_avail_topic[64];   /* topic de disponibilite HA (LWT) : openprofalux/<device>/status */
 
@@ -479,6 +481,7 @@ static void mqtt_event_cb(void *arg, esp_event_base_t base, int32_t id, void *ev
             /* Un ordre pour la carte Click. Jamais un ordre RETENU : un relais ne doit pas se fermer tout seul parce que
              * le boitier redemarre. */
             if (!evt->retain && evt->total_data_len == evt->data_len && oic_service_message(evt->topic, evt->topic_len, evt->data, evt->data_len)) break;
+            s_rx_retained = evt->retain;
             /* un message en morceaux (plus grand que le tampon d'esp-mqtt) est reassemble avant d'etre traite */
             switch (mqtt_rx_feed(&s_rx_local, evt->topic, evt->topic_len, evt->data, evt->data_len,
                                  evt->current_data_offset, evt->total_data_len, MQTT_RX_MAX)) {

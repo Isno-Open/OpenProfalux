@@ -22,21 +22,24 @@ static void rules(void) {
     const pos_share_local_t idle = { 0 };
     const pos_share_local_t mine = { .dir = 1, .own_move = true }, fresh = { .dir = 1, .own_move = true, .just_sent = true };
     const pos_share_local_t heard = { .dir = 1 }, following = { .dir = 1, .follows = true }, unsent = { .unsent = true };
-    assert(pos_share_decide(&idle, false, 1) == POS_SHARE_MOVE);          /* l'autre lance le volet */
-    assert(pos_share_decide(&idle, false, 0) == POS_SHARE_STOP);          /* position retenue, lue a la connexion */
-    assert(pos_share_decide(&following, false, 0) == POS_SHARE_STOP);
-    assert(pos_share_decide(&following, false, 1) == POS_SHARE_FIX);
-    assert(pos_share_decide(&following, false, -1) == POS_SHARE_MOVE);    /* il change de sens */
-    assert(pos_share_decide(&heard, false, 1) == POS_SHARE_IGNORE);       /* les deux ont entendu la telecommande : chacun suit */
-    assert(pos_share_decide(&heard, false, 0) == POS_SHARE_STOP);         /* STOP entendu par l'autre seulement */
-    assert(pos_share_decide(&mine, false, 0) == POS_SHARE_STOP);          /* l'autre arrete notre mouvement */
-    assert(pos_share_decide(&mine, false, 1) == POS_SHARE_IGNORE);
-    assert(pos_share_decide(&fresh, false, 0) == POS_SHARE_IGNORE);       /* annonce partie avant notre ordre */
-    assert(pos_share_decide(&unsent, false, 0) == POS_SHARE_IGNORE);      /* mouvement fait hors connexion : le notre est plus recent */
-    assert(pos_share_decide(&unsent, false, 1) == POS_SHARE_IGNORE);
-    assert(pos_share_decide(&idle, true, 0) == POS_SHARE_STOP);           /* notre echo, dans l'ordre du broker */
-    assert(pos_share_decide(&mine, true, 0) == POS_SHARE_IGNORE);         /* notre ancien arret ne coupe pas le nouvel ordre */
-    assert(pos_share_decide(&idle, true, 1) == POS_SHARE_IGNORE);
+    assert(pos_share_decide(&idle, false, false, 1) == POS_SHARE_MOVE);          /* l'autre lance le volet */
+    assert(pos_share_decide(&idle, false, false, 0) == POS_SHARE_STOP);          /* il l'arrete */
+    assert(pos_share_decide(&following, false, false, 0) == POS_SHARE_STOP);
+    assert(pos_share_decide(&following, false, false, 1) == POS_SHARE_FIX);
+    assert(pos_share_decide(&following, false, false, -1) == POS_SHARE_MOVE);    /* il change de sens */
+    assert(pos_share_decide(&heard, false, false, 1) == POS_SHARE_IGNORE);       /* les deux ont entendu la telecommande : chacun suit */
+    assert(pos_share_decide(&heard, false, false, 0) == POS_SHARE_STOP);         /* STOP entendu par l'autre seulement */
+    assert(pos_share_decide(&mine, false, false, 0) == POS_SHARE_STOP);          /* l'autre arrete notre mouvement */
+    assert(pos_share_decide(&mine, false, false, 1) == POS_SHARE_IGNORE);
+    assert(pos_share_decide(&fresh, false, false, 0) == POS_SHARE_IGNORE);       /* annonce partie avant notre ordre */
+    assert(pos_share_decide(&unsent, false, false, 0) == POS_SHARE_IGNORE);      /* mouvement fait hors connexion : le notre est plus recent */
+    assert(pos_share_decide(&unsent, false, false, 1) == POS_SHARE_IGNORE);
+    assert(pos_share_decide(&idle, true, false, 0) == POS_SHARE_STOP);           /* notre echo, dans l'ordre du broker */
+    assert(pos_share_decide(&mine, true, false, 0) == POS_SHARE_IGNORE);         /* notre ancien arret ne coupe pas le nouvel ordre */
+    assert(pos_share_decide(&idle, true, false, 1) == POS_SHARE_IGNORE);
+    assert(pos_share_decide(&idle, false, true, 0) == POS_SHARE_STOP);           /* position retenue, lue a la connexion */
+    assert(pos_share_decide(&mine, false, true, 0) == POS_SHARE_IGNORE);         /* la meme, relue pendant notre mouvement */
+    assert(pos_share_decide(&heard, false, true, 0) == POS_SHARE_IGNORE);
 }
 
 /* Deux boitiers entendent le meme STOP et annoncent chacun leur estimation. Le broker garde un ordre, et chacun relit
@@ -49,7 +52,7 @@ static void same_stop(void) {
             const int author = k ? !first : first;
             for (int box = 0; box < 2; box++) {
                 const pos_share_local_t l = { 0 };
-                if (pos_share_decide(&l, box == author, 0) == POS_SHARE_STOP) closed[box] = sent[author];
+                if (pos_share_decide(&l, box == author, false, 0) == POS_SHARE_STOP) closed[box] = sent[author];
             }
         }
         assert(closed[0] == closed[1] && closed[0] == sent[!first]);
