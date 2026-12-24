@@ -248,8 +248,9 @@ export interface MqttDiscovery { uri?: string }
 
 /* /api/click et /api/click/catalog : la carte du mikroBUS. choice : un CLICK_CHOICE, ou l'id d'une Click. */
 /* label_en : le pilote de la carte nomme ses mesures dans les deux langues (absent d'un firmware d'avant). */
-export interface ClickValue { label: string; label_en?: string; value: string; unit: string; order?: string; kind?: ClickKind }
-export interface ClickStatus { choice: string; state: ClickState; id?: string; name?: string; values: ClickValue[] }
+/* send_every, send_change : quand la mesure part vers Home Assistant (secondes ; ecart dans l'unite de la mesure, « 0 » : aucun). */
+export interface ClickValue { label: string; label_en?: string; value: string; unit: string; order?: string; kind?: ClickKind; slug?: string; send_change?: string }
+export interface ClickStatus { choice: string; state: ClickState; id?: string; name?: string; send_every?: string; values: ClickValue[] }
 export interface ClickCatalog { clicks: { id: string; name: string }[] }
 
 /* Cloud ISNO. */

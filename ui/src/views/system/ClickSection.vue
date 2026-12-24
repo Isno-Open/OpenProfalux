@@ -6,7 +6,7 @@ import { useConfig } from '../../config';
 import { toast } from '../../store';
 import api from '../../api/index';
 import type { ClickStatus, ClickValue } from '../../api/types';
-import { BUTTON, CLICK_CHOICE, CLICK_KIND, CLICK_ORDER, CLICK_STATE, LANG, TONE, isFlagOn, type ClickState } from '../../domain';
+import { BUTTON, CLICK_CHOICE, CLICK_KIND, CLICK_ORDER, CLICK_SEND, CLICK_SEND_EVERY, CLICK_STATE, LANG, TONE, isFlagOn, type ClickState } from '../../domain';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import OpField from '#isno-ui/components/OpField.vue';
 import OpSelect, { type SelectOption } from '#isno-ui/components/OpSelect.vue';
@@ -53,6 +53,7 @@ async function readStatus(): Promise<void> {
   if (!config.value) { load(); return; }   /* premiere lecture ratee : on la refait, elle rappelle readStatus */
   const s = await api.click().catch(() => null);
   if (!s) return;
+  if (status.value?.id !== s.id) drafts.value = {};   /* une autre carte : ses reglages a elle */
   status.value = s;
   if (choice.value === saved.value) choice.value = s.choice;   /* un choix pas encore enregistre n'est pas ecrase */
   saved.value = s.choice;
@@ -61,6 +62,19 @@ async function readStatus(): Promise<void> {
 const readings = computed(() => (status.value?.values ?? []).filter(v => !v.order));
 const controls = computed(() => (status.value?.values ?? []).filter(v => v.order));
 const labelOf = (v: ClickValue): string => (i18n.lang === LANG.fr ? v.label : v.label_en || v.label);
+/* Les reglages d'envoi saisis, pas encore enregistres : CLICK_SEND_EVERY, ou le nom de la mesure. */
+const drafts = ref<Record<string, string>>({});
+const thresholds = computed(() => readings.value.flatMap(v => (v.slug && v.send_change !== undefined ? [{ slug: v.slug, change: v.send_change, reading: v }] : [])));
+const keptSend = (name: string): string | undefined => (name === CLICK_SEND_EVERY ? status.value?.send_every : thresholds.value.find(x => x.slug === name)?.change);
+const sendOf = (name: string): string => drafts.value[name] ?? keptSend(name) ?? '';
+const changedSends = computed(() => Object.entries(drafts.value).filter(([name, value]) => value !== keptSend(name)));
+const validSend = ([name, value]: [string, string]): boolean => {
+  const n = Number(value);
+  if (value === '' || !Number.isFinite(n)) return false;
+  return name === CLICK_SEND_EVERY ? Number.isInteger(n) && n >= CLICK_SEND.everyMin && n <= CLICK_SEND.everyMax : n >= 0 && n <= CLICK_SEND.changeMax;
+};
+const draft = (name: string, e: Event): void => { if (e.target instanceof HTMLInputElement) drafts.value = { ...drafts.value, [name]: e.target.value }; };
+const canSave = computed(() => !saving.value && (choice.value !== saved.value || changedSends.value.length > 0) && changedSends.value.every(validSend));
 const ordering = ref(false);
 const levelOf = (e: Event): string => (e.target instanceof HTMLInputElement ? e.target.value : '0');
 async function order(v: ClickValue, value: string): Promise<void> {
@@ -81,7 +95,12 @@ async function readList(refresh: boolean): Promise<void> {
 }
 async function save(): Promise<void> {
   saving.value = true;
-  try { await api.saveConfig({ click: String(choice.value) }); toast(t('Enregistré')); }
+  try {
+    for (const [name, value] of changedSends.value) await api.setClickSend(name, value);
+    drafts.value = {};
+    if (choice.value !== saved.value) await api.saveConfig({ click: String(choice.value) });
+    toast(t('Enregistré'));
+  }
   catch { toast(t('Échec de l\'enregistrement')); }
   saving.value = false;
   load();
@@ -114,9 +133,22 @@ onUnmounted(() => clearInterval(timer));
         </template>
         <OpStatline v-else>{{ stateTexts()[status.state] }}</OpStatline>
       </template>
+      <fieldset v-if="status?.send_every !== undefined" class="send">
+        <legend>{{ t('Envoi à Home Assistant') }}</legend>
+        <OpField :label="t('Au moins toutes les (secondes)')" control="click-every">
+          <input id="click-every" class="op-input mono" type="number" :min="CLICK_SEND.everyMin" :max="CLICK_SEND.everyMax" step="1"
+                 :value="sendOf(CLICK_SEND_EVERY)" @input="e => draft(CLICK_SEND_EVERY, e)">
+        </OpField>
+        <OpField v-for="x in thresholds" :key="x.slug" :control="`click-change-${x.slug}`"
+                 :label="t('Dès que « {0} » change de ({1})', labelOf(x.reading), x.reading.unit)">
+          <input :id="`click-change-${x.slug}`" class="op-input mono" type="number" min="0" :max="CLICK_SEND.changeMax" step="any"
+                 :value="sendOf(x.slug)" @input="e => draft(x.slug, e)">
+        </OpField>
+        <p class="hint">{{ t('0 : pas d\'envoi anticipé, seulement le rythme. L\'affichage de cette page ne change rien à l\'envoi.') }}</p>
+      </fieldset>
       <div class="row end">
         <OpButton :disabled="listReading" @click="readList(true)">{{ t('Actualiser la liste') }}</OpButton>
-        <OpButton :variant="BUTTON.primary" :disabled="saving || choice === saved" @click="save">{{ t('Enregistrer') }}</OpButton>
+        <OpButton :variant="BUTTON.primary" :disabled="!canSave" @click="save">{{ t('Enregistrer') }}</OpButton>
       </div>
     </div>
   </OpCard>
@@ -124,6 +156,9 @@ onUnmounted(() => clearInterval(timer));
 
 <style scoped>
 .form{display:grid;gap:14px}
+.send{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));border:0;margin:0;padding:0;min-width:0}
+.send legend{font-weight:600;padding:0;margin-bottom:10px}
+.send .hint{grid-column:1/-1;font-size:.8rem;margin:0}
 .value{margin-left:12px;white-space:nowrap}
 .level{display:grid;gap:4px;font-size:.9rem}
 .level input{width:100%;accent-color:var(--accent)}

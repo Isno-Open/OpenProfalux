@@ -1,7 +1,7 @@
 // Fausses donnees des onglets Reseau, OTA, Systeme et Support : les memes champs que /api/config, /api/radios,
 // /api/health, /api/diag, /api/ota/status, /api/rf et /api/log du firmware. Les actions longues (verification
 // GitHub, mise a jour, calibration du gain, captures) reussissent apres un delai.
-import { BAND, CHECK_PHASE, CLICK_CHOICE, CLICK_KIND, CLICK_ORDER, CLICK_STATE, FAILURE, FLAG, GRANT_STATE, NO_SERIAL, RADIO_PROFILE, SCAN_STATE, type CheckPhase, type DownloadKey } from '../domain';
+import { BAND, CHECK_PHASE, CLICK_CHOICE, CLICK_KIND, CLICK_ORDER, CLICK_SEND_EVERY, CLICK_STATE, FAILURE, FLAG, GRANT_STATE, NO_SERIAL, RADIO_PROFILE, SCAN_STATE, type CheckPhase, type DownloadKey } from '../domain';
 import type realSystemApi from './real-system';
 import type { Progress } from './real-system';
 import type {
@@ -36,6 +36,8 @@ const RELAY = { id: 'relay-click', name: 'Relay Click' };
 const RELAY_ORDER = { relay: 'relay_1', lamp: 'lamp' } as const;
 const relay = new Map<string, string>([[RELAY_ORDER.relay, CLICK_ORDER.off], [RELAY_ORDER.lamp, '40']]);
 const AMBIENT = { id: 'ambient6-click', name: 'Ambient 6 Click' };
+const AMBIENT_SLUG = 'illuminance';
+const clickSend = new Map<string, string>([[CLICK_SEND_EVERY, '30'], [AMBIENT_SLUG, '0']]);
 let clickChoice: string = CLICK_CHOICE.auto;
 let rejectNextImage = false;
 const SERIALS: [string, string][] = [['0x0A1B2C3', '2'], ['0x0A1B2D7', '8'], ['0x0B44A21', '4'], ['0x0A1B2E0', '2'], ['0x0D12E77', '2'], ['0x0B44A30', '8']];
@@ -85,8 +87,9 @@ export default {
     if (clickChoice === CLICK_CHOICE.none) return { choice: clickChoice, state: CLICK_STATE.off, values: [] };
     if (clickChoice === RELAY.id) return { choice: clickChoice, state: CLICK_STATE.running, ...RELAY, values: [
       { label: 'Relais 1', label_en: 'Relay 1', value: relay.get(RELAY_ORDER.relay) ?? '', unit: '', order: RELAY_ORDER.relay, kind: CLICK_KIND.switch }, { label: 'Lampe', label_en: 'Lamp', value: relay.get(RELAY_ORDER.lamp) ?? '', unit: '', order: RELAY_ORDER.lamp, kind: CLICK_KIND.light }] };
-    return { choice: clickChoice, state: CLICK_STATE.running, ...AMBIENT, values: [{ label: 'Luminosité', label_en: 'Illuminance', value: String(410 + Math.round(Math.random() * 20)), unit: 'lx' }] };
+    return { choice: clickChoice, state: CLICK_STATE.running, ...AMBIENT, send_every: clickSend.get(CLICK_SEND_EVERY), values: [{ label: 'Luminosité', label_en: 'Illuminance', value: String(410 + Math.round(Math.random() * 20)), unit: 'lx', slug: AMBIENT_SLUG, send_change: clickSend.get(AMBIENT_SLUG) }] };
   },
+  async setClickSend(send: string, value: string) { await wait(120); clickSend.set(send, value); return { ok: FLAG.on }; },
   async clickCatalog(refresh: boolean): Promise<ClickCatalog> { if (refresh) await wait(900); return { clicks: [{ ...AMBIENT }, { ...RELAY }] }; },
   async orderClick(order: string, value: string): Promise<OkReply> {
     await wait(150);
