@@ -57,8 +57,8 @@ export default {
   saveConfig: (body: ConfigUpdate) => post<ConfigReply>('/api/config', body),
   click: () => json<ClickStatus>('/api/click'),
   orderClick: (order: string, value: string) => post('/api/click', { order, value }),
-  /* Le boitier lit la liste chez GitHub : quelques secondes. */
-  clickCatalog: () => json<ClickCatalog>('/api/click/catalog'),
+  /* La liste retenue par le boitier depuis son demarrage. La relire (refresh) passe par GitHub : quelques secondes. */
+  clickCatalog: (refresh: boolean) => json<ClickCatalog>(`/api/click/catalog${refresh ? '?refresh=1' : ''}`),
   discoverMqtt: () => json<MqttDiscovery>('/api/mqtt/discover'),
   radioDetails: () => json<RadiosReply>('/api/radios'),
   /* Calibration du gain : le boitier essaie chaque gain pendant qu'on presse la telecommande. */

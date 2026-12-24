@@ -2,14 +2,18 @@
 #include "click.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <esp_timer.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 
 #include "box_state.h"
 #include "cc1101.h"
 #include "cover_attrs.h"   /* cover_slug : la seule regle de slug */
 #include "entities.h"
+#include "hardware_config.h"
 #include "shutters.h"
 #include "tls_pool.h"
 #include "wifi_bridge.h"
@@ -65,6 +69,29 @@ static bool value(const char *entity, oic_value_t *out) {
         read_radios(&state, now);
     }
     return entities_value(&state, entity, out);
+}
+
+#define LIST_STACK    3072
+#define LIST_PRIO     2
+#define LIST_DELAY_MS 60000   /* apres les connexions MQTT et cloud : elles ont besoin du tour de TLS, la liste peut attendre */
+#define LIST_TRIES    3
+#define LIST_RETRY_MS 60000   /* au demarrage, l'heure ou le reseau peuvent manquer encore */
+static void first_list_task(void *arg) {
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(LIST_DELAY_MS));
+    for (int i = 0; i < LIST_TRIES; i++) {
+        char *list = oic_service_catalog();
+        free(list);
+        if (list) break;
+        vTaskDelay(pdMS_TO_TICKS(LIST_RETRY_MS));
+    }
+    vTaskDelete(NULL);
+}
+void click_network_ready(void) {
+    static bool started;   /* a la tache des evenements seule */
+    oic_network_ready();
+    if (!BOARD_HAS_MIKROBUS || started) return;
+    started = xTaskCreate(first_list_task, "click_first", LIST_STACK, NULL, LIST_PRIO, NULL) == pdPASS;
 }
 
 void click_apply(const char *choice) {
