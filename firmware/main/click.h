@@ -12,3 +12,6 @@
 
 /* Met le reglage en service. Peut attendre la fin d'une lecture ou d'un telechargement (quelques secondes). */
 void click_apply(const char *choice);
+/* Le boitier a une adresse : la recherche d'une carte peut lire l'index, et la liste des cartes se lit une fois pour
+ * toutes (GET /api/click/catalog la rend ensuite aussitot). Ne bloque pas. */
+void click_network_ready(void);

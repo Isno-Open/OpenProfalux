@@ -846,6 +846,8 @@ export const DICT = {
   'Une carte Click de MikroElektronika. Ses mesures arrivent aussi dans Home Assistant.': ['A MikroElektronika Click board. Its readings also show up in Home Assistant.'],
   'Carte': ['Board'],
   'Automatique : le boîtier reconnaît un capteur et télécharge son pilote. Un écran, un relais ou une lumière se choisit ici.': ['Automatic: the box recognises a sensor and downloads its driver. A screen, a relay or a light is chosen here.'],
+  'Actualiser la liste': ['Refresh the list'],
+  'Lecture de la liste des cartes…': ['Reading the list of boards…'],
   'La liste des cartes n\'a pas pu être lue.': ['The list of boards could not be read.'],
   /* views/system/DeviceSection.vue */
   'Écoute RF permanente': ['Permanent RF listening'],

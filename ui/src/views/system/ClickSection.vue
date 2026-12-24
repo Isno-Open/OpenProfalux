@@ -15,7 +15,7 @@ import OpSwitch from '#isno-ui/components/OpSwitch.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
 import { i18n, t } from '../../i18n/index';
 
-const REFRESH_MS = 5000;
+const REFRESH_MS = 2000;   // le boitier relit la carte au meme rythme tant que la page est ouverte
 const ORDER_SETTLE_MS = 400;
 /* Une lumiere donne sa luminosite sans unite ; un reglage d'ecran, la sienne (min, %). */
 const unitOf = (v: ClickValue): string => v.unit || '%';
@@ -24,6 +24,7 @@ const saved = ref<string>(CLICK_CHOICE.auto);
 const status = ref<ClickStatus | null>(null);
 const published = ref<SelectOption[]>([]);
 const listFailed = ref(false);
+const listReading = ref(false);
 const saving = ref(false);
 const { config, load } = useConfig(readStatus);
 
@@ -36,6 +37,8 @@ const stateTexts = () => ({
   [CLICK_STATE.running]: '',
 }) satisfies Record<ClickState, string>;
 
+/* Le nom du choix enregistre, tant que la liste n'est pas la : le boitier le donne si cette carte est en marche. */
+const savedName = computed(() => (status.value?.id === saved.value && status.value.name) || saved.value);
 const options = computed<SelectOption[]>(() => {
   const list: SelectOption[] = [
     { value: CLICK_CHOICE.auto, label: t('Automatique') },
@@ -43,7 +46,7 @@ const options = computed<SelectOption[]>(() => {
     { value: CLICK_CHOICE.none, label: t('Aucune') },
   ];
   /* Le choix enregistre reste visible meme si la liste n'a pas pu etre lue. */
-  return list.some(o => o.value === saved.value) ? list : [{ value: saved.value, label: saved.value }, ...list];
+  return list.some(o => o.value === saved.value) ? list : [{ value: saved.value, label: savedName.value }, ...list];
 });
 
 async function readStatus(): Promise<void> {
@@ -69,10 +72,12 @@ async function order(v: ClickValue, value: string): Promise<void> {
   ordering.value = false;
   await readStatus();
 }
-async function readList(): Promise<void> {
+async function readList(refresh: boolean): Promise<void> {
   listFailed.value = false;
-  try { published.value = (await api.clickCatalog()).clicks.map(c => ({ value: c.id, label: c.name })); }
+  listReading.value = true;
+  try { published.value = (await api.clickCatalog(refresh)).clicks.map(c => ({ value: c.id, label: c.name })); }
   catch { listFailed.value = true; }
+  listReading.value = false;
 }
 async function save(): Promise<void> {
   saving.value = true;
@@ -82,7 +87,7 @@ async function save(): Promise<void> {
   load();
 }
 let timer: ReturnType<typeof setInterval> | undefined;
-onMounted(() => { readList(); timer = setInterval(() => { if (!document.hidden && !saving.value) readStatus(); }, REFRESH_MS); });
+onMounted(() => { readList(false); timer = setInterval(() => { if (!document.hidden && !saving.value) readStatus(); }, REFRESH_MS); });
 onUnmounted(() => clearInterval(timer));
 </script>
 
@@ -94,8 +99,9 @@ onUnmounted(() => clearInterval(timer));
                :hint="t('Automatique : le boîtier reconnaît un capteur et télécharge son pilote. Un écran, un relais ou une lumière se choisit ici.')">
         <OpSelect id="sys-click" v-model="choice" :options="options" />
       </OpField>
-      <OpStatline v-if="listFailed" :tone="TONE.warning">{{ t('La liste des cartes n\'a pas pu être lue.') }}
-        <OpButton small @click="readList">{{ t('Réessayer') }}</OpButton></OpStatline>
+      <OpStatline v-if="listReading">{{ t('Lecture de la liste des cartes…') }}</OpStatline>
+      <OpStatline v-else-if="listFailed" :tone="TONE.warning">{{ t('La liste des cartes n\'a pas pu être lue.') }}
+        <OpButton small @click="readList(true)">{{ t('Réessayer') }}</OpButton></OpStatline>
       <template v-if="status">
         <OpStatline v-if="status.state === CLICK_STATE.running" :tone="TONE.ok"><b>{{ status.name }}</b>
           <span v-for="v in readings" :key="v.label" class="value">{{ t('{0} : {1} {2}', labelOf(v), v.value, v.unit) }}</span></OpStatline>
@@ -109,6 +115,7 @@ onUnmounted(() => clearInterval(timer));
         <OpStatline v-else>{{ stateTexts()[status.state] }}</OpStatline>
       </template>
       <div class="row end">
+        <OpButton :disabled="listReading" @click="readList(true)">{{ t('Actualiser la liste') }}</OpButton>
         <OpButton :variant="BUTTON.primary" :disabled="saving || choice === saved" @click="save">{{ t('Enregistrer') }}</OpButton>
       </div>
     </div>

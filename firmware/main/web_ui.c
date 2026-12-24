@@ -26,6 +26,7 @@
 #include "cloud_enroll.h"      /* cloud_bundle_ok : validation du bundle d'appairage (testée) */
 #include "wifi_bridge.h"
 #include "hardware_config.h"   /* TARGET_NAME (expose la variante a l'UI OTA) */
+#include <stdatomic.h>
 #include <string.h>
 #include <stdlib.h>
 #include "esp_log.h"
@@ -2708,6 +2709,7 @@ static esp_err_t h_cloud_forget(httpd_req_t *r) {
 /* GET /api/click : la carte Click du mikroBUS (click.c). */
 static esp_err_t h_click(httpd_req_t *r) {
     char *js = oic_service_status_json();
+    oic_read_soon();   /* la page est ouverte : la prochaine reponse aura une mesure fraiche */
     if (!js) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "mem");
     httpd_resp_set_type(r, "application/json");
     esp_err_t e = httpd_resp_sendstr(r, js);
@@ -2727,14 +2729,52 @@ static esp_err_t h_click_order(httpd_req_t *r) {
     return httpd_resp_sendstr(r, "{\"ok\":1}");
 }
 
-/* GET /api/click/catalog : les Click publiees pour cette carte. Lit GitHub : quelques secondes. */
-static esp_err_t h_click_catalog(httpd_req_t *r) {
-    char *js = oic_service_catalog_json();
-    if (!js) { httpd_resp_set_status(r, "503 Service Unavailable"); return httpd_resp_sendstr(r, "index"); }
+/* GET /api/click/catalog : les Click publiees pour cette carte, retenues depuis le demarrage ; ?refresh=1 les relit. Lire
+ * GitHub prend 7 s, mesurees sur une Super : dans une tache a part, sinon le serveur, qui n'en a qu'une, ne repond plus a
+ * aucune page pendant ce temps. */
+#define CLICK_LIST_REFRESH "refresh"
+#define CLICK_LIST_STACK 4096
+#define CLICK_LIST_PRIO  3
+#define CLICK_LIST_MAX   2   /* une page rechargee pendant la lecture ; au-dela, la memoire passe avant */
+static atomic_int s_click_lists;
+
+static esp_err_t click_list_unavailable(httpd_req_t *r) {
+    httpd_resp_set_status(r, "503 Service Unavailable");
+    return httpd_resp_sendstr(r, "index");
+}
+static esp_err_t click_list_reply(httpd_req_t *r, char *js) {
     httpd_resp_set_type(r, "application/json");
     esp_err_t e = httpd_resp_sendstr(r, js);
     free(js);
     return e;
+}
+static bool click_list_refresh(httpd_req_t *r) {
+    char query[32], value[4];
+    return httpd_req_get_url_query_str(r, query, sizeof query) == ESP_OK
+           && httpd_query_key_value(query, CLICK_LIST_REFRESH, value, sizeof value) == ESP_OK;
+}
+static void click_list_task(void *arg) {
+    httpd_req_t *r = arg;
+    char *js = click_list_refresh(r) ? oic_service_catalog_json() : oic_service_catalog();
+    if (js) click_list_reply(r, js);
+    else click_list_unavailable(r);
+    httpd_req_async_handler_complete(r);
+    atomic_fetch_sub(&s_click_lists, 1);
+    vTaskDelete(NULL);
+}
+static esp_err_t h_click_catalog(httpd_req_t *r) {
+    char *known = click_list_refresh(r) ? NULL : oic_service_catalog_known();
+    if (known) return click_list_reply(r, known);
+    httpd_req_t *copy = NULL;
+    if (atomic_fetch_add(&s_click_lists, 1) < CLICK_LIST_MAX && httpd_req_async_handler_begin(r, &copy) == ESP_OK) {
+        if (xTaskCreate(click_list_task, "click_list", CLICK_LIST_STACK, copy, CLICK_LIST_PRIO, NULL) == pdPASS) return ESP_OK;
+        click_list_unavailable(copy);
+        httpd_req_async_handler_complete(copy);
+        atomic_fetch_sub(&s_click_lists, 1);
+        return ESP_OK;
+    }
+    atomic_fetch_sub(&s_click_lists, 1);
+    return click_list_unavailable(r);
 }
 
 /* Enregistre une route PROTEGEE (toutes les routes sous "/api/"). */

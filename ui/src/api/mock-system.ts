@@ -87,7 +87,7 @@ export default {
       { label: 'Relais 1', label_en: 'Relay 1', value: relay.get(RELAY_ORDER.relay) ?? '', unit: '', order: RELAY_ORDER.relay, kind: CLICK_KIND.switch }, { label: 'Lampe', label_en: 'Lamp', value: relay.get(RELAY_ORDER.lamp) ?? '', unit: '', order: RELAY_ORDER.lamp, kind: CLICK_KIND.light }] };
     return { choice: clickChoice, state: CLICK_STATE.running, ...AMBIENT, values: [{ label: 'Luminosité', label_en: 'Illuminance', value: String(410 + Math.round(Math.random() * 20)), unit: 'lx' }] };
   },
-  async clickCatalog(): Promise<ClickCatalog> { await wait(900); return { clicks: [{ ...AMBIENT }, { ...RELAY }] }; },
+  async clickCatalog(refresh: boolean): Promise<ClickCatalog> { if (refresh) await wait(900); return { clicks: [{ ...AMBIENT }, { ...RELAY }] }; },
   async orderClick(order: string, value: string): Promise<OkReply> {
     await wait(150);
     if (relay.has(order)) relay.set(order, value);
