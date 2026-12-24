@@ -848,6 +848,7 @@ export const DICT = {
   'Automatique : le boîtier reconnaît un capteur et télécharge son pilote. Un écran, un relais ou une lumière se choisit ici.': ['Automatic: the box recognises a sensor and downloads its driver. A screen, a relay or a light is chosen here.'],
   'Envoi à Home Assistant': ['Sending to Home Assistant'],
   'Au moins toutes les (secondes)': ['At least every (seconds)'],
+  'Dès que « {0} » change de': ['As soon as “{0}” changes by'],
   'Dès que « {0} » change de ({1})': ['As soon as “{0}” changes by ({1})'],
   '0 : pas d\'envoi anticipé, seulement le rythme. L\'affichage de cette page ne change rien à l\'envoi.': ['0: no early sending, only the interval. Viewing this page does not affect what is sent.'],
   'Actualiser la liste': ['Refresh the list'],

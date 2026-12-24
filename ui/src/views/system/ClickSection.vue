@@ -53,7 +53,7 @@ async function readStatus(): Promise<void> {
   if (!config.value) { load(); return; }   /* premiere lecture ratee : on la refait, elle rappelle readStatus */
   const s = await api.click().catch(() => null);
   if (!s) return;
-  if (status.value?.id !== s.id) drafts.value = {};   /* une autre carte : ses reglages a elle */
+  if (s.id) { if (s.id !== draftsFor) drafts.value = {}; draftsFor = s.id; }   /* une autre carte, et non la meme perdue un instant */
   status.value = s;
   if (choice.value === saved.value) choice.value = s.choice;   /* un choix pas encore enregistre n'est pas ecrase */
   saved.value = s.choice;
@@ -64,14 +64,18 @@ const controls = computed(() => (status.value?.values ?? []).filter(v => v.order
 const labelOf = (v: ClickValue): string => (i18n.lang === LANG.fr ? v.label : v.label_en || v.label);
 /* Les reglages d'envoi saisis, pas encore enregistres : CLICK_SEND_EVERY, ou le nom de la mesure. */
 const drafts = ref<Record<string, string>>({});
+let draftsFor = '';   // la carte a laquelle ils s'adressent
 const thresholds = computed(() => readings.value.flatMap(v => (v.slug && v.send_change !== undefined ? [{ slug: v.slug, change: v.send_change, reading: v }] : [])));
 const keptSend = (name: string): string | undefined => (name === CLICK_SEND_EVERY ? status.value?.send_every : thresholds.value.find(x => x.slug === name)?.change);
 const sendOf = (name: string): string => drafts.value[name] ?? keptSend(name) ?? '';
-const changedSends = computed(() => Object.entries(drafts.value).filter(([name, value]) => value !== keptSend(name)));
+/* Comme le boitier l'ecrit : au millieme, sans exposant. */
+const plain = (value: string): string => (value === '' ? '' : String(Number(Number(value).toFixed(3))));
+/* La carte perdue, ses champs ne se voient plus : sa saisie attend son retour, sans bloquer le reste. */
+const changedSends = computed(() => (status.value?.send_every === undefined ? [] : Object.entries(drafts.value)).filter(([name, value]) => plain(value) !== keptSend(name)));
 const validSend = ([name, value]: [string, string]): boolean => {
   const n = Number(value);
   if (value === '' || !Number.isFinite(n)) return false;
-  return name === CLICK_SEND_EVERY ? Number.isInteger(n) && n >= CLICK_SEND.everyMin && n <= CLICK_SEND.everyMax : n >= 0 && n <= CLICK_SEND.changeMax;
+  return name === CLICK_SEND_EVERY ? Number.isInteger(n) && n >= CLICK_SEND.everyMin && n <= CLICK_SEND.everyMax : n === 0 || (n >= CLICK_SEND.changeMin && n <= CLICK_SEND.changeMax);
 };
 const draft = (name: string, e: Event): void => { if (e.target instanceof HTMLInputElement) drafts.value = { ...drafts.value, [name]: e.target.value }; };
 const canSave = computed(() => !saving.value && (choice.value !== saved.value || changedSends.value.length > 0) && changedSends.value.every(validSend));
@@ -96,8 +100,8 @@ async function readList(refresh: boolean): Promise<void> {
 async function save(): Promise<void> {
   saving.value = true;
   try {
-    for (const [name, value] of changedSends.value) await api.setClickSend(name, value);
-    drafts.value = {};
+    for (const [name, value] of changedSends.value) await api.setClickSend(name, plain(value));
+    if (changedSends.value.length) drafts.value = {};
     if (choice.value !== saved.value) await api.saveConfig({ click: String(choice.value) });
     toast(t('Enregistré'));
   }
@@ -140,7 +144,7 @@ onUnmounted(() => clearInterval(timer));
                  :value="sendOf(CLICK_SEND_EVERY)" @input="e => draft(CLICK_SEND_EVERY, e)">
         </OpField>
         <OpField v-for="x in thresholds" :key="x.slug" :control="`click-change-${x.slug}`"
-                 :label="t('Dès que « {0} » change de ({1})', labelOf(x.reading), x.reading.unit)">
+                 :label="x.reading.unit ? t('Dès que « {0} » change de ({1})', labelOf(x.reading), x.reading.unit) : t('Dès que « {0} » change de', labelOf(x.reading))">
           <input :id="`click-change-${x.slug}`" class="op-input mono" type="number" min="0" :max="CLICK_SEND.changeMax" step="any"
                  :value="sendOf(x.slug)" @input="e => draft(x.slug, e)">
         </OpField>

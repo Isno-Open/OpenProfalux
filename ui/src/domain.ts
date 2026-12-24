@@ -175,7 +175,7 @@ export const CLICK_ORDER = { on: 'ON', off: 'OFF' } as const;
 
 /* L'envoi des mesures d'une Click (oic_send.h) : le nom du rythme, qui n'est celui d'aucune mesure, et les bornes du boitier. */
 export const CLICK_SEND_EVERY = '';
-export const CLICK_SEND = { everyMin: 2, everyMax: 3600, changeMax: 1000000 } as const;
+export const CLICK_SEND = { everyMin: 2, everyMax: 3600, changeMin: 0.001, changeMax: 1000000 } as const;
 
 /* Fichiers telecharges (liens directs du boitier). */
 export const DOWNLOAD = { backup: 'backup', frames: 'frames', log: 'log' } as const;
