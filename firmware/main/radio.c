@@ -549,6 +549,15 @@ bool radio_io_forget(const uint8_t src[3]) {
     return ok;
 }
 
+radio_io_replace_t radio_io_replace(const io_identity_t *next, int n, const io_identity_t *now, int m) {
+    if (!s_mtx) return RADIO_IO_KEPT;
+    radio_take();
+    const radio_io_replace_t r = io_store_replace(next, n) ? RADIO_IO_REPLACED : io_store_replace(now, m) ? RADIO_IO_KEPT : RADIO_IO_LOST;
+    if (r == RADIO_IO_LOST) ESP_LOGE(TAG, "identites io : ni les nouvelles ni les anciennes n'ont pu etre rangees");
+    xSemaphoreGive(s_mtx);
+    return r;
+}
+
 bool radio_io_set_profile(const uint8_t src[3], const io_profile_t *p) {
     if (!s_mtx || !src || !p) return false;
     radio_take();

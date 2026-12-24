@@ -30,6 +30,7 @@ les tailles voisines de celles mesurées.
 | T0 | Export → import → export ; ancien export sans rang d'affichage ; volet en double ; zone et ses suiveurs | Config identique champ par champ ; `order` absent → -1 ; doublon ignoré ; suiveurs relus, `members` absent des volets qui n'en ont pas |
 | T1 | Ancien format (une chaîne unique), dataset qui grossit | Le bug d'origine est reproduit : les sauvegardes échouent |
 | T2 | Premier démarrage du nouveau firmware sur cette NVS | Migration réussie, chaque champ identique, anciennes clés effacées |
+| T2 bis | 20 restaurations d'affilée d'autres identités io, de 2 à 8 volets io, sur cette NVS | Config enregistrée à chaque fois, clés présentes après redémarrage, aucune ancienne clé restée |
 | T3 | 10 000 mouvements de volets | Aucun échec |
 | T4 | Volets ajoutés jusqu'à saturation | Un refus laisse `nv` cohérent ; un ajout refusé n'est pas annoncé |
 | T5 | Coupure de courant à **chaque** point d'écriture de la migration | Config toujours lisible et intacte ; migration terminée au démarrage suivant |
@@ -40,6 +41,7 @@ les tailles voisines de celles mesurées.
 | T10 | Même retour, mais l'ancien firmware n'a pu écrire qu'une config vide | Les volets des clés par volet sont conservés |
 | T11 | Le fichier du dataset ne peut pas être écrit ; puis coupure de courant pendant son écriture | Config intacte, dataset gardé en NVS, jamais de fichier incomplet pris pour le dataset ; tout se termine au démarrage suivant |
 | T12 | Centrale de 23 membres aux identifiants les plus longs ; limite de la liste ; parcours de listes piégées ; suppressions d'un volet placé avant une centrale et d'une centrale suivie d'une autre ; pire cas qu'une NVS de 16 Ko enregistre (17 volets enrôlés et leur centrale) ; même config dans l'ancien format | Tous les membres gardés, en mémoire, après export → import et après redémarrage ; 576 caractères acceptés, 577 refusés ; mêmes volets désignés que l'ancien parcours ; aucune liste perdue ni partagée ; l'ancien format ne pouvait pas l'enregistrer |
+| T13 bis | Export, puis suppression d'un volet, chaque demande de mémoire refusée tour à tour | Un document complet ou rien ; aucun autre volet ne disparaît après redémarrage |
 
 ## Comment la coupure est simulée
 

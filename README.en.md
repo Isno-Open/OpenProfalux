@@ -109,7 +109,7 @@ The same box can transmit other protocols, next to the Profalux core:
 - **Position** estimated from travel time (up/down calibration, re-sync at the end stops).
 - **Follows the real remote**: ▲/▼ starts the motor, ■ freezes it (press + stop model).
 - **Several remotes** per shutter.
-- **Backup / restore** of the configuration (names + reference frames + calibration).
+- **Backup / restore** of the configuration (names, reference frames, calibration, io keys, MQTT address). Neither the MQTT password nor the frequency correction, which belongs to each radio module.
 - **OTA**: web upload, MQTT pull, **check for the latest version on GitHub**, and **automatic rollback** if an image fails to boot (2 partitions).
 - Optional **frame capture** to MQTT (deduplicated by serial).
 - **Shutters and gates**: the type is set per device (a shutter goes up/down, a gate opens/closes).

@@ -38,6 +38,20 @@ typedef struct {
     uint8_t man_id;                                            /* fabricant capte du 0x30 */
     uint8_t pair_status;                                       /* f[26] du 0x30 capte */
 } io_profile_t;
+/* Longueur d'une charge utile de commande : 32 octets moins en-tete, compteur, MAC et CRC. */
+#define IO_PAYLOAD_MIN      3
+#define IO_PAYLOAD_SEND_MAX 13
+
+/* Une identite entiere, telle que la sauvegarde la porte (io_backup.h). */
+typedef struct {
+    uint8_t      src[3];
+    uint8_t      key[16];
+    uint32_t     rolling;   /* prochain compteur */
+    io_profile_t profile;
+} io_identity_t;
+/* Avance du compteur a la restauration : la sauvegarde est une photo, la carte d'origine a pu emettre depuis, et le
+ * moteur ignore tout ordre dont le compteur n'avance pas. CHOIX, pas une mesure. */
+#define IO_RESTORE_ROLLING_JUMP 64
 
 /* Compteur roulant INITIAL d'une identite d'enrolement fraiche (jamais vue en NVS).
  * 3, et pas 1 : verite terrain de la passerelle de reference, une identite fraichement creee demarre son 0x30 a
@@ -52,6 +66,20 @@ bool io_store_set(const uint8_t src[3], const uint8_t key[16], const io_profile_
 bool io_store_next_rolling(const uint8_t src[3], uint16_t *out);
 /* Rend true et remplit p si un profil est enregistre pour cette source. */
 bool io_store_get_profile(const uint8_t src[3], io_profile_t *p);
+
+/* Lecture d'une identite. ABSENT : elle n'existe pas, ou ne peut plus servir (profil d'une ancienne version, compteur
+ * epuise). ERROR : la NVS n'a pas repondu (memoire). ⚠️ Les confondre EFFACE une cle qui marchait : une restauration
+ * retire de la NVS les identites qu'elle ne retrouve pas. */
+typedef enum { IO_STORE_FOUND = 0, IO_STORE_ABSENT, IO_STORE_ERROR } io_store_read_t;
+/* L'identite entiere, pour la sauvegarde. *out n'est rempli que pour FOUND. */
+io_store_read_t io_store_export(const uint8_t src[3], io_identity_t *out);
+/* Compteur a donner a une identite lue dans une sauvegarde : en avance sur la photo, jamais sous celui deja reserve ici
+ * pour cette source. A calculer AVANT io_store_replace. */
+bool io_store_restored_rolling(const uint8_t src[3], uint32_t saved, uint32_t *out);   /* false : NVS illisible */
+/* Remplace TOUTES les identites par celles-ci (compteurs ecrits tels quels). La NVS est petite et partagee avec la
+ * config : ajouter les identites restaurees par-dessus les anciennes la remplissait, et plus rien ne s'enregistrait.
+ * false : une ecriture a echoue, la memoire io est dans un etat partiel (rappeler avec les anciennes). Sous mutex radio. */
+bool io_store_replace(const io_identity_t *ids, int n);
 
 /* Oublie UNE identite (cle, profil, compteur) : volet supprime, ou appairage qui n'a pas abouti. Absente = true.
  * Sous mutex radio. */

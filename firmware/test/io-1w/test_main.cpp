@@ -6,6 +6,8 @@
 #include "io_pair.h"
 #include "io_send.h"
 #include "io_radio.h"
+#include "io_backup.h"
+#include "mqtt_uri.h"
 #include "nvs.h"
 #include <cassert>
 #include <cstring>
@@ -16,7 +18,7 @@
 
 using namespace iohome;
 static std::map<std::string, std::vector<uint8_t>> saved, pending;
-static bool commit_ok = true, radio_ok = true;
+static bool commit_ok = true, radio_ok = true, read_ok = true;
 static std::vector<std::vector<uint8_t>> sent;
 static std::vector<int64_t> sent_at;
 
@@ -25,6 +27,7 @@ int nvs_open(const char *, int, nvs_handle_t *h) { *h = 1; pending = saved; retu
 void nvs_close(nvs_handle_t) {}
 int nvs_commit(nvs_handle_t) { if (!commit_ok) return ESP_ERR_INVALID_STATE; saved = pending; return ESP_OK; }
 int nvs_get_blob(nvs_handle_t, const char *key, void *out, size_t *n) {
+    if (!read_ok) return ESP_ERR_NO_MEM;
     auto it = pending.find(key);
     if (it == pending.end()) return ESP_ERR_NVS_NOT_FOUND;
     if (*n < it->second.size()) return ESP_ERR_INVALID_STATE;
@@ -281,6 +284,71 @@ static void test_logs_use_mask() {
     assert(count_of(web, "has_src ? src : NULL") == 1 && count_of(web, "io_prog_from_capture(frame, n, remote, &profile) == 0") == 1);
 }
 
+// Sauvegarde puis restauration sur un AUTRE boitier (memoire vide) : sans la cle et le compteur, le volet restaure
+// n'emettait rien (issue #87).
+static void test_backup(const uint8_t src[3], const uint8_t key[16], const io_profile_t &profile) {
+    const auto before = saved;
+    assert(io_store_set(src, key, &profile, 0x0200));
+    io_identity_t id, back;
+    char line[IO_IDENTITY_TEXT_MAX];
+    assert(io_store_export(src, &id) == IO_STORE_FOUND && id.rolling == 0x0200);
+    assert(io_identity_format(&id, line, sizeof line) && io_identity_parse(line, &back));
+    { char again[IO_IDENTITY_TEXT_MAX]; assert(io_identity_format(&back, again, sizeof again) && std::string(again) == line); }
+    // L'autre boitier : rien en memoire, l'ordre est refuse ; apres restauration il part, compteur en avance.
+    saved.clear(); pending.clear();
+    sent.clear(); sent_at.clear();
+    assert(io_hc_send_shutter_1w(src, key, IO_ACTION_UP) == -1 && sent.empty());
+    assert(io_store_restored_rolling(src, back.rolling, &back.rolling));
+    assert(back.rolling == 0x0200 + IO_RESTORE_ROLLING_JUMP);
+    const uint8_t other[3] = {0x05, 0x66, 0x66};
+    assert(io_store_set(other, key, &profile, 1) && io_store_replace(&back, 1));
+    uint8_t k2[16]; io_profile_t p2;
+    assert(!io_store_get_key(other, k2) && saved.size() == 3);   // les anciennes identites ne s'accumulent pas
+    assert(io_store_get_key(src, k2) && memcmp(k2, key, 16) == 0 && io_store_get_profile(src, &p2) && memcmp(&p2, &profile, sizeof p2) == 0);
+    assert(io_hc_send_shutter_1w(src, k2, IO_ACTION_UP) == 0 && !sent.empty());
+    uint16_t seq; uint32_t roll;
+    assert(io_store_next_rolling(src, &seq) && seq == 0x0200 + IO_RESTORE_ROLLING_JUMP + 1);
+    // NVS sans memoire : ERREUR, jamais « absente » (une cle absente est effacee par la restauration).
+    read_ok = false;
+    assert(io_store_export(src, &back) == IO_STORE_ERROR && io_store_export(other, &back) == IO_STORE_ERROR && !io_store_restored_rolling(src, 1, &roll));
+    read_ok = true;
+    assert(io_store_export(other, &back) == IO_STORE_ABSENT);
+    // Une vieille sauvegarde ne fait jamais reculer le compteur ; en fin de course il plafonne, et l'identite
+    // epuisee ne bloque pas la sauvegarde des autres.
+    assert(io_store_set(src, key, &profile, 0x4000) && io_store_restored_rolling(src, 0x0200, &roll) && roll == 0x4000);
+    assert(io_store_restored_rolling(other, 65530, &roll) && roll == 65535);
+    assert(io_store_set(src, key, &profile, 65535) && io_store_next_rolling(src, &seq) && io_store_export(src, &back) == IO_STORE_ABSENT);
+    commit_ok = false; assert(!io_store_replace(&id, 1)); commit_ok = true;
+    assert(io_store_replace(nullptr, 0) && saved.empty());
+    // Le plus long profil tient dans la ligne ; une identite incomplete ne s'exporte pas.
+    io_identity_t big = id; big.rolling = 65535;
+    for (int a = 0; a < IO_ACTION_COUNT; a++) { memset(big.profile.payload[a], 0xAB, IO_PAYLOAD_SEND_MAX); big.profile.payload_len[a] = IO_PAYLOAD_SEND_MAX; }
+    assert(io_identity_format(&big, line, sizeof line) && io_identity_parse(line, &back) && back.rolling == 65535);
+    const uint8_t unknown[3] = {0x05, 0x55, 0x55};
+    assert(io_store_export(unknown, &back) == IO_STORE_ABSENT && !io_identity_format(&id, line, 20));
+    // Tout ou rien : chaque alteration est refusee.
+    assert(io_identity_format(&id, line, sizeof line));
+    const std::string good = line;
+    for (size_t i = 0; i < good.size(); i++) assert(!io_identity_parse(good.substr(0, i).c_str(), &back));
+    for (const std::string &bad : {good + ",00", good + "0", "2" + good.substr(1), good + " ", std::string("1,"), std::string("")}) assert(!io_identity_parse(bad.c_str(), &back));
+    { std::string z = good; z[good.find(',') + 1] = 'G'; assert(!io_identity_parse(z.c_str(), &back)); }
+    { std::string z = good; const size_t c = z.find(",512,"); assert(c != std::string::npos); z.replace(c, 5, ",65536,"); assert(!io_identity_parse(z.c_str(), &back)); }
+    assert(!io_identity_parse(nullptr, &back));
+    // Le broker sans ses identifiants.
+    char uri[64];
+    for (const auto &c : {std::pair<const char *, const char *>{"mqtt://192.168.1.2:1883", "mqtt://192.168.1.2:1883"}, {"mqtts://u:p@ss@h.fr:8883", "mqtts://h.fr:8883"}, {"u:p@h", "h"}})
+        assert(mqtt_uri_public(c.first, uri, sizeof uri) && std::string(uri) == c.second);
+    assert(!mqtt_uri_public("", uri, sizeof uri) && !mqtt_uri_public(nullptr, uri, sizeof uri) && !mqtt_uri_public("mqtt://u:p@", uri, sizeof uri) && !mqtt_uri_public("mqtt://192.168.1.2", uri, 8));
+    // Cablage : la sauvegarde les ecrit, la restauration lit tout avant de ranger, et avant de toucher aux volets.
+    const std::string sh = source_of("../../main/shutters.c");
+    assert(count_of(sh, "const bool io_ok = backup_add_io_locked(root);") == 1 && count_of(sh, "root && backup_add_io_locked(root) ?") == 1);
+    const size_t read = sh.find("!backup_read_io(root, io_next, &n_next)"), copy = sh.find("!save_prev_copy_locked(PREV_CFG_FILE)");
+    const size_t swap = sh.find("= radio_io_replace(io_next, n_next, io_now, n_now)"), model = sh.find("    reset_state();\n    cfg_model_import(&s_model, root);");
+    assert(read < copy && copy < swap && swap < model && model != std::string::npos);
+    assert(count_of(sh, "mqtt_pass") == 0);
+    saved = before; pending = before;
+}
+
 int main() {
     test_command_capture();
     test_missed_prog();
@@ -419,6 +487,7 @@ int main() {
         commit_ok = false; assert(!io_store_erase(src)); commit_ok = true;
         assert(io_store_get_key(src, key2));   // effacement non valide en flash : l'identite reste
     }
+    test_backup(src, key, profile);
     // Ceremonie d'ajout : 0x39 signe a NOTRE adresse vers 00003F, puis 0x30 vers les 4 destinations au
     // MEME code roulant, avec le man_id de l'ENROLEUR (IO_ENROLL_MAN_ID), pas celui capte. Rien apres le
     // 0x30 : STOP et DESCENTE sont desactives (essai du 2026-11-29). Chaque trame : 4 copies, la 1re avec

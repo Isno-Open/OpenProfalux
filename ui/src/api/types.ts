@@ -88,6 +88,8 @@ export interface SchedStatus extends SchedUpdate {
 
 /* Corps de /api/shutter. */
 export interface ShutterOrder { id: string; cmd: Command; value?: number }
+/** Restauration : volets io restes sans cle (a reappairer), adresse MQTT reprise (mot de passe a saisir). */
+export interface RestoreReply extends OkReply { io_missing?: number; mqtt?: boolean }
 export interface ShutterReply extends OkReply { busy?: boolean }
 
 /* profiles.json : types d'appareil, profils (marque, methode), roles et bornes. */

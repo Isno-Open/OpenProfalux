@@ -28,6 +28,7 @@
 #include "tls_pool.h"
 #include "cloud_enroll.h"   /* cloud_want : gate d'activation du cloud (testée) */
 #include "shutters.h"
+#include "mqtt_uri.h"
 #include "pfx_enrol.h"
 #include "web_ui.h"
 #include "ota.h"
@@ -81,8 +82,8 @@ static char s_device_name[32] = "volet_test";
  * final, sinon nvs_get_str echoue et le boitier se croit sans reseau. */
 static char s_wifi_ssid[WIFI_SSID_BUF] = "";
 static char s_wifi_pass[WIFI_PASS_BUF] = "";
-static char s_mqtt_uri[160]   = "mqtt://ha.local:1883";
-static char s_mqtt_user[128]  = "";   /* certains brokers utilisent des tokens JWT longs */
+static char s_mqtt_uri[MQTT_URI_MAX]   = "mqtt://ha.local:1883";
+static char s_mqtt_user[MQTT_USER_MAX]  = "";   /* certains brokers utilisent des tokens JWT longs */
 static char s_mqtt_pass[256]  = "";   /* HA peut generer des mdp broker >64 : marge (nvs_get_str echoue si buffer trop court -> champ vide -> 'not authorized'). Aligne sur OpenXtraflame. */
 static char s_mqtt_cloud_uri[160] = "";   /* broker cloud (mqtts://hote:8883) ; vide = cloud desactive (local seul) */
 static char s_cloud_dev_id[40]    = "";   /* device_id cloud = CN du certificat client (isolation ACL) ; vide = reprend le nom d'appareil */
