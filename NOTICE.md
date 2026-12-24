@@ -42,10 +42,3 @@ L'interface du boîtier (`ui/`) est construite avec Vite ; deux bibliothèques y
 - qrcode-generator 2.0.4, QR Code Generator for JavaScript, Copyright (c) 2009 Kazuhiko Arase, licence
   MIT (https://github.com/kazuhikoarase/qrcode-generator) : le QR code de l'appairage cloud.
   « QR Code » est une marque déposée de DENSO WAVE INCORPORATED.
-
-Le firmware embarque une police bitmap tierce :
-
-- la police 5 x 7 « classique » d'Adafruit GFX (glcdfont.c), Copyright (c) 2012 Adafruit Industries,
-  licence BSD (https://github.com/adafruit/Adafruit-GFX-Library) : le texte de l'écran du mikroBUS.
-  Seuls les caractères ASCII imprimables sont repris, avec l'avis de licence, dans
-  `firmware/main/font5x7.c`.

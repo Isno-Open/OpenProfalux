@@ -49,4 +49,8 @@ mutate box_state.c 's/^    s_box.frame = \*f;$/    (void)0;/' "une trame jamais 
 mutate box_state.c 's/^    if (s->has_cmd) read_motion(s);$/    (void)0;/' "un volet dont la position n'est jamais relue"
 mutate click.c 's/^    cc1101_rx_level_enable(true);.*$/    (void)0;/' "un niveau jamais demande"
 mutate click.c 's/^    cc1101_rx_level_enable(false);.*$/    (void)0;/' "un niveau releve pour personne"
+mutate click.c 's/^\( *\)box_state(&state.box);/\1\/\/ box_state(\&state.box);/' "un ecran sans ordre, ni trame, ni reseau (appel en commentaire)"
+mutate click.c 's/^\( *\)read_radios(&state, now);/\1\/\/ read_radios(\&state, now);/' "un ecran sans niveau radio (appel en commentaire)"
+mutate click.c 's/entities_value(&state, entity, out)/false/' "des entites jamais lues"
+mutate click.c 's/\.value = value,//' "des entites jamais donnees a la Click"
 echo "activite : $count mutations"

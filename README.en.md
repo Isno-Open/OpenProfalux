@@ -165,7 +165,7 @@ English and French: it follows your browser, and can be changed in **System > De
 
 ### Sensor on the mikroBUS (Super)
 
-A MikroElektronika Click board plugged into the mikroBUS is recognised on its own: the box downloads its driver, checks its signature, and its readings show up in Home Assistant, as a separate device attached to the box. State and choice are in **System > Board on the mikroBUS**. First supported Click: the Ambient 6 (illuminance, MIKROE-3444), **not yet tested on real hardware**. Adding a Click does not change this firmware: it takes a single file in [OpenIsnoClick](https://github.com/Isno-Open/OpenIsnoClick).
+A MikroElektronika Click board plugged into the mikroBUS is recognised on its own: the box downloads its driver, checks its signature, and its readings show up in Home Assistant, as a separate device attached to the box. State and choice are in **System > Click board**. First supported Click: the Ambient 6 (illuminance, MIKROE-3444), **not yet tested on real hardware**. Adding a Click does not change this firmware: it takes a single file in [OpenIsnoClick](https://github.com/Isno-Open/OpenIsnoClick).
 
 ### Screen on the mikroBUS (Super)
 
@@ -173,7 +173,7 @@ A MikroElektronika Click board plugged into the mikroBUS is recognised on its ow
 
 On the [Super board](https://www.isno.fr/en/projects/isno-super), a MikroElektronika **OLED C Click** screen (MIKROE-1585, [in the shop](https://www.isno.fr/en/shop/carte-click-oled-c-ecran-couleur-9696)) plugs into the mikroBUS port, through the [riser](https://www.isno.fr/en/shop/riser-mikrobus) or the corner. It shows the radio live (one curve per band and the last frame received), then the shutter moving, whether the box or its remote sent the command; an arrow tells where the command came from.
 
-Pick it under **System > Board on the mikroBUS** (a screen cannot be recognised on its own). Its driver is not in this firmware: it is downloaded from [OpenIsnoClick](https://github.com/Isno-Open/OpenIsnoClick), so the first time needs Internet; it then stays in memory. Other Click boards are presented on [the Super page](https://www.isno.fr/en/projects/isno-super#click-boards-through-the-riser-or-the-corner).
+Pick it under **System > Click board** (a screen cannot be recognised on its own). Its driver is not in this firmware: it is downloaded from [OpenIsnoClick](https://github.com/Isno-Open/OpenIsnoClick), so the first time needs Internet; it then stays in memory. Other Click boards are presented on [the Super page](https://www.isno.fr/en/projects/isno-super#click-boards-through-the-riser-or-the-corner).
 
 ## Boards and build
 

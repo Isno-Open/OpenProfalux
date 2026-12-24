@@ -101,6 +101,11 @@ if "cc1101_rx_level_enable(true);" not in body(click, "static void read_radios("
 if "cc1101_rx_level_enable(false);" not in body(click, "void click_apply("):
     errors.append("click_apply ne coupe plus le releve du niveau quand la carte change")
 
+# Les valeurs des entites : lues, puis donnees a la Click
+for call in ("entities_value(&state, entity, out)", ".value = value,", "box_state(&state.box);", "read_radios(&state, now);"):
+    if call not in click:
+        errors.append("click.c n'appelle plus " + call)
+
 # 3. Le niveau est releve PENDANT l'ecoute, par qui tient deja le bus, a une place qui ne retarde
 # jamais le traitement d'un evenement ni le rearmement de la capture (relecture de la PR #201), et
 # publie avant le SIDLE.
