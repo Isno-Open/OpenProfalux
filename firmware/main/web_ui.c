@@ -2765,6 +2765,7 @@ static void click_list_task(void *arg) {
     vTaskDelete(NULL);
 }
 static esp_err_t h_click_catalog(httpd_req_t *r) {
+    if (!BOARD_HAS_MIKROBUS) return click_list_unavailable(r);   /* aucune liste a attendre : pas de tache */
     char *known = click_list_refresh(r) ? NULL : oic_service_catalog_known();
     if (known) return click_list_reply(r, known);
     httpd_req_t *copy = NULL;
