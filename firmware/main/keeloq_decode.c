@@ -19,10 +19,6 @@
 /* Liste de fronts (niveau,duree) de-glitchee, partagee par le decodeur. */
 static uint16_t s_ed_dur[2 * (KEELOQ_CAP_SYMBOLS + 2)];
 static uint8_t  s_ed_lvl[2 * (KEELOQ_CAP_SYMBOLS + 2)];
-/* Symbole d'origine (index dans raw) ou commence chaque front : keeloq_decode_tail en deduit ou
- * reprendre une repetition incomplete. */
-static uint16_t s_ed_src[2 * (KEELOQ_CAP_SYMBOLS + 2)];
-_Static_assert(KEELOQ_CAP_SYMBOLS <= 65535, "s_ed_src tient un index de symbole sur 16 bits");
 
 /* Aplatit les symboles RMT en fronts, JETTE les slivers de bruit (<GLITCH_US) et FUSIONNE
  * les fronts de meme niveau qui deviennent adjacents (recolle une impulsion coupee par un
@@ -39,12 +35,29 @@ static size_t deglitch_edges(const kq_sym_t *in, size_t n) {
                 uint32_t s = (uint32_t)s_ed_dur[w - 1] + d[k];
                 s_ed_dur[w - 1] = s > 65535 ? 65535 : (uint16_t)s;
             } else if (w < EMAX) {
-                s_ed_dur[w] = d[k] > 65535 ? 65535 : (uint16_t)d[k]; s_ed_lvl[w] = l[k];
-                s_ed_src[w] = (uint16_t)i; w++;
+                s_ed_dur[w] = d[k] > 65535 ? 65535 : (uint16_t)d[k]; s_ed_lvl[w] = l[k]; w++;
             }
         }
     }
     return w;
+}
+
+/* Le symbole (index dans in) ou commence un front de deglitch_edges : memes regles, refaites pour lui seul. Le retenir
+ * pour chaque front coutait 4 Ko permanents, pour une valeur lue au plus une fois par appel. */
+static size_t edge_symbol(const kq_sym_t *in, size_t n, size_t edge) {
+    size_t w = 0;
+    uint8_t last = 0;
+    for (size_t i = 0; i < n; i++) {
+        const uint32_t d[2] = { in[i].duration0, in[i].duration1 };
+        const uint8_t  l[2] = { in[i].level0,    in[i].level1 };
+        for (int k = 0; k < 2; k++) {
+            if (d[k] == 0) return n;
+            if (d[k] < GLITCH_US || (w > 0 && last == l[k])) continue;
+            if (w == edge) return i;
+            last = l[k]; w++;
+        }
+    }
+    return n;
 }
 
 /* Decode UNE repetition a partir d'une entete (LOW long a l'index hdr). *ran_out : elle s'est
@@ -107,7 +120,7 @@ int keeloq_decode_tail(const kq_sym_t *raw, size_t raw_n, char *out, int max_bit
     static char words[VOTE_MAXW][67];
     int nwords = 0, best = -4, te_any = 0;
     char tmp[80], bestpart[80]; bestpart[0] = 0;
-    if (keep_from) *keep_from = raw_n;
+    size_t resume = w;   /* le front ou reprendre ; w : aucun */
     for (size_t i = 0; i < w; i++) {
         /* On ancre UNIQUEMENT sur le vrai en-tete HCS (10 Te). Les gardes et dropouts
          * (>= 10 ms) sont suivis du PREAMBULE, pas du bit 0 : s'y ancrer decalerait les
@@ -118,13 +131,14 @@ int keeloq_decode_tail(const kq_sym_t *raw, size_t raw_n, char *out, int max_bit
         int nb = decode_word(i, w, tmp, &te, &ran_out);
         /* Repetition en cours (flux non termine) : seule la derniere peut l'etre. Elle ne compte pas,
          * et l'appelant la reprendra quand ses bits seront arrives. */
-        if (!final && ran_out) { if (keep_from) *keep_from = s_ed_src[i]; continue; }
+        if (!final && ran_out) { resume = i; continue; }
         if (nb > best) { best = nb; memcpy(bestpart, tmp, (size_t)nb + 1); }
         if (nb >= VOTE_MINBITS && nwords < VOTE_MAXW) {
             memcpy(words[nwords], tmp, (size_t)nb + 1); nwords++;
             if (te) te_any = te;
         }
     }
+    if (keep_from) *keep_from = resume < w ? edge_symbol(raw, raw_n, resume) : raw_n;
     if (nwords > 0) {                                  /* vote majoritaire bit a bit */
         int L = 0;
         for (int p = 0; p < 66; p++) {

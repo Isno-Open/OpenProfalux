@@ -48,8 +48,10 @@ if ! bench "$r"; then echo "FAIL : le banc echoue deja sur la copie non mutee"; 
 # Regle #39 : une trame rendue doit consommer ses symboles, sinon une meme emission se confirme seule.
 fresh; mutate "$m/rx_stream.c" "            if (rd >= dec->cmp_bits) { s->consumed = from + keep; s->frames++; *which = d; r = rd; found = true; }" "            if (rd >= dec->cmp_bits) { (void)keep; s->frames++; *which = d; r = rd; found = true; }"
 expect_fail "trame rendue sans consommer ses symboles (une emission se confirme seule)"
-fresh; mutate "$m/keeloq_decode.c" "        if (!final && ran_out) { if (keep_from) *keep_from = s_ed_src[i]; continue; }" "        if (!final && ran_out && keep_from) *keep_from = s_ed_src[i];"
+fresh; mutate "$m/keeloq_decode.c" "        if (!final && ran_out) { resume = i; continue; }" "        if (!final && ran_out) resume = i;"
 expect_fail "repetition en cours comptee dans la trame, et gardee (meme emission deux fois)"
+fresh; mutate "$m/keeloq_decode.c" "resume < w ? edge_symbol(raw, raw_n, resume) : raw_n;" "raw_n;"
+expect_fail "repetition en cours jamais reprise (trame coupee entre deux descripteurs perdue)"
 fresh; mutate "$m/keeloq_decode.c" "    if (nb < 66 && i >= w) *ran_out = true;" ""
 expect_fail "repetition coupee au bord d'un descripteur tenue pour complete (bits 65 et 66 perdus)"
 

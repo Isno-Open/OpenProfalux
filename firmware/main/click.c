@@ -95,6 +95,7 @@ void click_network_ready(void) {
 }
 
 void click_apply(const char *choice) {
+    if (!BOARD_HAS_MIKROBUS) return;   /* rien de la carte Click ne reste alors dans l'image */
     static const oic_service_host_t HOST = { .get = get, .publish = publish, .announce_soon = shutters_click_changed, .box = box, .value = value, .nvs_namespace = "cfg" };
     oic_service_apply(&HOST, choice, false);
     cc1101_rx_level_enable(false);   /* le prochain ecran qui demande un niveau le rallumera (read_radios) */
