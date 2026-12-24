@@ -3,7 +3,6 @@
  */
 #include "web_ui.h"
 #include "click.h"
-#include "display.h"   /* option de l'ecran du mikroBUS (/api/config) */
 #include "shutters.h"
 #include "cfg_model.h"   /* tx_override_t (TXOVR_*) : tri-etat des options d'emission par appareil */
 #include "pfx_enrol.h"
@@ -712,12 +711,9 @@ static esp_err_t h_config_get(httpd_req_t *r) {
         if (k > 0 && k + 96 < sizeof(out)) snprintf(out + k - 1, sizeof(out) - k + 1, ",\"mdns_host\":\"%s\",\"mdns_default\":\"%s\"}",
                                                      wifi_bridge_hostname(), dflt);
     }
-    {   /* ecran du mikroBUS : l'option, et si la carte peut la porter (l'interface ne la montre que la) */
-        uint8_t disp = 0; nvs_handle_t dh;
-        if (nvs_open("cfg", NVS_READONLY, &dh) == ESP_OK) { nvs_get_u8(dh, DISPLAY_NVS_KEY, &disp); nvs_close(dh); }
+    {   /* la carte a un mikroBUS : l'interface ne montre le choix d'une Click que la */
         size_t k = strlen(out);
-        if (k > 0 && k + 40 < sizeof(out)) snprintf(out + k - 1, sizeof(out) - k + 1, ",\"display\":%d,\"display_available\":%d}",
-                                                     disp ? 1 : 0, display_available() ? 1 : 0);
+        if (k > 0 && k + 24 < sizeof(out)) snprintf(out + k - 1, sizeof(out) - k + 1, ",\"display_available\":%d}", BOARD_HAS_MIKROBUS);
     }
     {   /* verification de mise a jour automatique : ajoutee en fin d'objet */
         size_t k = strlen(out);
@@ -860,21 +856,10 @@ static esp_err_t h_config_post(httpd_req_t *r) {
             nvs_set_u8(h, "debug", on);
             cc1101_set_rx_debug(on);   /* switch DEBUG console : prise en compte immediate */
         }
-        cJSON *dpj = cJSON_GetObjectItem(j, DISPLAY_NVS_KEY);
-        if ((cJSON_IsBool(dpj) || cJSON_IsNumber(dpj)) && display_available()) {
-            uint8_t on = cJSON_IsTrue(dpj) || (cJSON_IsNumber(dpj) && dpj->valuedouble != 0);
-            nvs_set_u8(h, DISPLAY_NVS_KEY, on);
-            display_set_enabled(on);   /* prise en compte immediate : l'ecran s'allume ou s'eteint */
-        }
         cJSON *ckj = cJSON_GetObjectItem(j, CLICK_NVS_KEY);
-        const bool click_given = cJSON_IsString(ckj) && oic_choice_ok(ckj->valuestring);
-        if (click_given) nvs_set_str(h, CLICK_NVS_KEY, ckj->valuestring);
-        if (click_given || dpj) {   /* l'ecran et une Click se partagent la meme place : les deux reglages ensemble */
-            char choice[OIC_ID_MAX] = OIC_AUTO; size_t csz = sizeof(choice);
-            uint8_t disp = 0;
-            nvs_get_str(h, CLICK_NVS_KEY, choice, &csz);
-            nvs_get_u8(h, DISPLAY_NVS_KEY, &disp);
-            click_apply(choice, disp);
+        if (cJSON_IsString(ckj) && oic_choice_ok(ckj->valuestring)) {
+            nvs_set_str(h, CLICK_NVS_KEY, ckj->valuestring);
+            click_apply(ckj->valuestring);
         }
         cJSON *uaj = cJSON_GetObjectItem(j, "update_auto");
         if (cJSON_IsBool(uaj) || cJSON_IsNumber(uaj)) {
@@ -2752,25 +2737,6 @@ static esp_err_t h_click_catalog(httpd_req_t *r) {
     return e;
 }
 
-/* GET /api/display.png : copie d'ecran du mikroBUS (display_capture_png), envoyee en morceaux au fil
- * de l'encodage. Protegee comme toute l'API (reg). 404 sans ecran (carte sans mikroBUS, option
- * coupee), 503 tant que rien n'est affiche ou si la memoire du tampon manque. */
-static int display_png_chunk(const uint8_t *b, size_t n, void *ctx) {
-    return httpd_resp_send_chunk((httpd_req_t *)ctx, (const char *)b, (ssize_t)n) == ESP_OK ? 0 : 1;
-}
-static esp_err_t h_display_png(httpd_req_t *r) {
-    httpd_resp_set_type(r, "image/png");
-    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
-    switch ((display_capture_t)display_capture_png(display_png_chunk, r)) {
-    case DISPLAY_CAPTURE_OK:          return httpd_resp_send_chunk(r, NULL, 0);
-    case DISPLAY_CAPTURE_OFF:         return httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, "pas d'ecran sur le mikroBUS (option coupee ou carte sans mikroBUS)");
-    case DISPLAY_CAPTURE_NOT_YET:     httpd_resp_set_type(r, "text/plain"); httpd_resp_set_status(r, "503 Service Unavailable"); return httpd_resp_sendstr(r, "ecran pas encore dessine");
-    case DISPLAY_CAPTURE_NO_MEM:      httpd_resp_set_type(r, "text/plain"); httpd_resp_set_status(r, "503 Service Unavailable"); return httpd_resp_sendstr(r, "memoire insuffisante pour la copie d'ecran");
-    case DISPLAY_CAPTURE_SEND_FAILED: break;
-    }
-    return ESP_FAIL;   /* envoi interrompu : la connexion se ferme */
-}
-
 /* Enregistre une route PROTEGEE (toutes les routes sous "/api/"). */
 static void reg(httpd_handle_t s, const char *uri, httpd_method_t m, esp_err_t (*h)(httpd_req_t *)) {
     if (s_nroutes >= MAX_ROUTES) { ESP_LOGE(TAG, "route NON enregistree: %s (table pleine)", uri); return; }
@@ -2874,7 +2840,6 @@ void web_ui_start(void) {
     reg(s, "/api/click/catalog", HTTP_GET, h_click_catalog);
     reg(s, "/api/click", HTTP_POST, h_click_order);
     reg(s, "/api/click", HTTP_GET, h_click);   /* carte Click du mikroBUS : etat et mesures */
-    reg(s, "/api/display.png", HTTP_GET, h_display_png);   /* copie d'ecran du mikroBUS */
     reg(s, "/api/ota/status",   HTTP_GET,  h_ota_status);
     reg(s, "/api/ota/check",    HTTP_POST, h_ota_check);
     reg(s, "/api/ota/upload",   HTTP_POST, h_ota_upload);

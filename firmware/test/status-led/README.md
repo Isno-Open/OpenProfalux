@@ -54,7 +54,7 @@ Depuis la racine du dépôt :
 
 ```bash
 cd firmware/test/status-led
-python3 ../../../tools/gen_board.py ../../../boards/isno-super.json board_pins.h ../../../boards/mikrobus/oled-c.json
+python3 ../../../tools/gen_board.py ../../../boards/isno-super.json board_pins.h
 cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=address,undefined -g \
    -I ../../main -I . main/test_main.c ../../main/status_led.c \
    -o status_led_host_test

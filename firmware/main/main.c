@@ -34,7 +34,6 @@
 #include "ota.h"
 #include "sched_task.h"
 #include "click.h"
-#include "display.h"
 #include <esp_timer.h>
 #include <esp_mac.h>
 #include "mdns.h"
@@ -69,7 +68,6 @@ static bool s_log_frames = false;   /* option UI "capture toutes les trames" (na
 static bool s_mqtt_obey  = true;    /* obeir aux ordres cover MQTT (namespace cfg) ; defaut oui */
 static bool s_debug      = false;   /* switch UI "debug console" : logge chaque capture RX */
 static char s_click[OIC_ID_MAX] = OIC_AUTO;   /* carte Click du mikroBUS (click.h) */
-static bool s_display    = false;   /* ecran du mikroBUS (option, coupee par defaut : voir display.h) */
 static bool s_upd_auto   = true;    /* verification de mise a jour automatique (toutes les 6 h) */
 static bool s_tx_rpt     = false;   /* option UI : bit de repetition comme la telecommande */
 static bool s_tx_rmt     = false;   /* option UI : emission par le RMT (timing materiel) */
@@ -109,7 +107,6 @@ static void load_config(void) {
     uint8_t mo = 1; nvs_get_u8(h, "mqtt_obey", &mo); s_mqtt_obey = mo;   /* absent = oui */
     uint8_t db = 0; nvs_get_u8(h, "debug", &db); s_debug = db;
     uint8_t ua = 1; nvs_get_u8(h, "upd_auto", &ua); s_upd_auto = ua;   /* absent = active */
-    uint8_t dp = 0; nvs_get_u8(h, DISPLAY_NVS_KEY, &dp); s_display = dp;   /* absent = coupe */
     sz = sizeof(s_click);       nvs_get_str(h, CLICK_NVS_KEY, s_click, &sz);   /* absent = automatique */
     uint8_t rp = 0; nvs_get_u8(h, "tx_rpt", &rp); s_tx_rpt = rp;
     uint8_t rm = 0; nvs_get_u8(h, "tx_rmt", &rm); s_tx_rmt = rm;
@@ -409,11 +406,8 @@ void app_main(void) {
     /* 5. Reseau : Ethernet filaire d'abord (si la carte en declare), sinon Wi-Fi. */
     memprobe("boot-avant-wifi");
     wifi_bridge_init();
-    /* Ecran du mikroBUS, seulement si l'option est activee : sans elle, aucune broche du mikroBUS
-     * n'est touchee. Apres wifi_bridge_init (l'ecran lit les interfaces reseau), avant l'attente du
-     * Wi-Fi : il montre la recherche, puis l'adresse obtenue. */
-    if (s_display) display_set_enabled(true);
-    click_apply(s_click, s_display);
+    /* Avant l'attente du Wi-Fi : une Click a ecran montre la recherche, puis l'adresse obtenue. */
+    click_apply(s_click);
 #if BOARD_HAS_ETHERNET
     wifi_bridge_start_eth();
     /* Laisse le lien physique monter et le DHCP repondre (jusqu'a ~15 s). */

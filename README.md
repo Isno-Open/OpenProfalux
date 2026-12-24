@@ -177,7 +177,7 @@ Une carte Click de MikroElektronika branchée sur le mikroBUS se reconnaît tout
 
 Sur la [carte Super](https://www.isno.fr/projets/isno-super), un écran **OLED C Click** de MikroElektronika (MIKROE-1585, [dans la boutique](https://www.isno.fr/boutique/carte-click-oled-c-ecran-couleur-9696)) se branche sur le port mikroBUS, par le [riser](https://www.isno.fr/boutique/riser-mikrobus) ou le corner. Il montre la radio en direct (une courbe par bande et la dernière trame reçue), puis le volet qui bouge, qu'il soit commandé par le boîtier ou par sa télécommande ; une flèche indique d'où vient l'ordre.
 
-C'est une option coupée par défaut : **Système > Carte Click > « OLED C Click (écran) »**. Brochage et sources : [`firmware/test/display/README.md`](firmware/test/display/README.md). D'autres cartes Click sont présentées sur [la page de la Super](https://www.isno.fr/projets/isno-super#les-cartes-click-par-le-riser-ou-le-corner).
+Il se choisit dans **Système > Carte Click** (un écran ne se reconnaît pas tout seul). Son pilote n'est pas dans ce firmware : il se télécharge depuis [OpenIsnoClick](https://github.com/Isno-Open/OpenIsnoClick), il faut donc Internet la première fois, puis il reste en mémoire. D'autres cartes Click sont présentées sur [la page de la Super](https://www.isno.fr/projets/isno-super#les-cartes-click-par-le-riser-ou-le-corner).
 
 ## Cartes et construction
 

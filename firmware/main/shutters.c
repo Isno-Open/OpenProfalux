@@ -4,7 +4,7 @@
  * dataset de trames et le ring RF vivent en SPIFFS (partition "storage").
  */
 #include "shutters.h"
-#include "display.h"   /* display_note_command : l'ecran du mikroBUS montre le dernier ordre */
+#include "box_state.h"   /* box_note_command, box_note_frame : ce dont le boitier se souvient */
 #include "tx_te.h"
 #include "cfg_store.h"
 #include "cfg_model.h"
@@ -1286,7 +1286,7 @@ int shutters_cmd_synced(const char *id, const char *cmd, int value) {
     memprobe("volet-avant-cmd");
     int rc = shutters_cmd(id, cmd, value);               /* prend le LOCK, emet, avance virt_counter */
     memprobe("volet-apres-cmd");
-    if (rc == 0) display_note_command(id, cmd, value);   /* ecran du mikroBUS : dernier ordre envoye */
+    if (rc == 0) box_note_command(id, cmd, value);   /* dernier ordre envoye */
     if (idx >= 0) {
         uint16_t cnt = 0;
         LOCK(); if (idx < s_nvolets && s_volets[idx].virt) cnt = s_volets[idx].virt_counter; UNLOCK();
@@ -2133,10 +2133,10 @@ static void dataset_log_frame(const char *shex, uint8_t button, uint32_t hop, in
  * def_up/def_down/def_stop : les boutons du PROTOCOLE de la trame (Somfy : SOMFY_RTS_CMD_*), pris quand
  * le volet ne declare pas les siens ; 0 = aucun (KeeLoq : les boutons appris sur le volet seulement).
  * moved : le volet que l'appui a mis en mouvement, pour l'ecran du mikroBUS (id vide si aucun ;
- * action DISPLAY_ACTION_OPEN ou _CLOSE). Une telecommande GENERALE en bouge plusieurs : regle
+ * action BOX_ACTION_OPEN ou _CLOSE). Une telecommande GENERALE en bouge plusieurs : regle
  * simple, l'ecran montre le PREMIER mis en mouvement, dans l'ordre de la configuration. */
-typedef struct { char id[SH_ID_LEN]; display_action_t action; } moved_t;
-static void note_moved(moved_t *moved, const volet_t *v, display_action_t action) {
+typedef struct { char id[SH_ID_LEN]; box_action_t action; } moved_t;
+static void note_moved(moved_t *moved, const volet_t *v, box_action_t action) {
     if (moved->id[0]) return;   /* le premier garde l'ecran */
     strlcpy(moved->id, v->id, sizeof moved->id);
     moved->action = action;
@@ -2164,9 +2164,9 @@ static void track_shutter_position(const char *shex, uint8_t button, uint8_t def
             zone_follow(v, 0);
             freeze(v);
         } else if (up_btn && button == up_btn) {
-            if (!v->own_move && v->dir != +1) { track_move(v, +1); zone_follow(v, +1); note_moved(moved, v, DISPLAY_ACTION_OPEN); }
+            if (!v->own_move && v->dir != +1) { track_move(v, +1); zone_follow(v, +1); note_moved(moved, v, BOX_ACTION_OPEN); }
         } else if (down_btn && button == down_btn) {
-            if (!v->own_move && v->dir != -1) { track_move(v, -1); zone_follow(v, -1); note_moved(moved, v, DISPLAY_ACTION_CLOSE); }
+            if (!v->own_move && v->dir != -1) { track_move(v, -1); zone_follow(v, -1); note_moved(moved, v, BOX_ACTION_CLOSE); }
         }
         /* v->own_move : notre propre echo (meme serial rejoue) -> ignore.
          * PAS de break : un meme serial (telecommande GENERALE) peut piloter plusieurs volets
@@ -2178,7 +2178,7 @@ static void track_shutter_position(const char *shex, uint8_t button, uint8_t def
  * savent que si un volet appris porte cette telecommande : le premier trouve, dans l'ordre de la
  * configuration, les donne (meme regle que track_shutter_position). La marque ne sert que si
  * aucun volet ne la porte : elle reste alors vide, et l'ecran dit le protocole. Sous LOCK. */
-static void frame_for_display(const char *shex, uint8_t button, int8_t rssi, display_proto_t proto, display_frame_t *f) {
+static void describe_frame(const char *shex, uint8_t button, int8_t rssi, box_proto_t proto, box_frame_t *f) {
     memset(f, 0, sizeof *f);
     f->has = true;
     f->radio = (uint8_t)radio_last_rx_radio();
@@ -2191,9 +2191,9 @@ static void frame_for_display(const char *shex, uint8_t button, int8_t rssi, dis
         for (int j = 0; j < v->n_serials && !mine; j++) mine = !strcmp(v->serials[j], shex);
         if (!mine) continue;
         strlcpy(f->name, v->id, sizeof f->name);
-        if (v->up_btn && button == v->up_btn)          f->action = DISPLAY_ACTION_OPEN;
-        else if (v->down_btn && button == v->down_btn) f->action = DISPLAY_ACTION_CLOSE;
-        else if (v->stop_btn && button == v->stop_btn) f->action = DISPLAY_ACTION_STOP;
+        if (v->up_btn && button == v->up_btn)          f->action = BOX_ACTION_OPEN;
+        else if (v->down_btn && button == v->down_btn) f->action = BOX_ACTION_CLOSE;
+        else if (v->stop_btn && button == v->stop_btn) f->action = BOX_ACTION_STOP;
         return;
     }
 }
@@ -2261,12 +2261,12 @@ void shutters_on_rx(const char *bits, uint32_t serial, uint8_t button, int8_t rs
     }
     moved_t moved = { .id = "" };
     track_shutter_position(shex, button, 0, 0, 0, &moved);   /* toujours (idempotent sur les repetitions) */
-    display_frame_t df;
-    frame_for_display(shex, button, rssi, DISPLAY_PROTO_KEELOQ, &df);
+    box_frame_t df;
+    describe_frame(shex, button, rssi, BOX_PROTO_KEELOQ, &df);
     UNLOCK();
-    display_note_frame(&df);   /* ecran du mikroBUS : derniere trame recue (hors du LOCK) */
+    box_note_frame(&df);   /* derniere trame recue (hors du LOCK) */
     /* Un volet mis en mouvement par sa telecommande : l'ecran le montre comme apres un ordre */
-    if (moved.id[0]) display_note_remote(moved.id, moved.action);
+    if (moved.id[0]) box_note_remote(moved.id, moved.action);
     pub_flush();   /* etat pile eventuel (empile sous LOCK) */
     /* DEADLOCK FIX : ne JAMAIS publier en MQTT sous le LOCK. Un publish QoS1 retained peut
      * bloquer (outbox pleine pendant une rafale d'apprentissage) ; or l'ESP est abonne a
@@ -3495,20 +3495,20 @@ void shutters_on_rx_proto(int radio, int decoder, const char *bits, int8_t rssi,
     else track_shutter_position(shex, button, 0, 0, 0, &moved);
     /* Ecran du mikroBUS : la trame 433 comme une KeeLoq (protocole, volet associe, commande, niveau).
      * Une commande Somfy se lit par l'enumeration du moteur quand aucun volet ne declare ses boutons. */
-    static const display_proto_t PROTO_OF[RX_DEC_COUNT] = {
-        [RX_DEC_KEELOQ] = DISPLAY_PROTO_KEELOQ, [RX_DEC_SOMFY_RTS] = DISPLAY_PROTO_SOMFY_RTS,
-        [RX_DEC_CAME_TOP432] = DISPLAY_PROTO_CAME_TOP432,
+    static const box_proto_t PROTO_OF[RX_DEC_COUNT] = {
+        [RX_DEC_KEELOQ] = BOX_PROTO_KEELOQ, [RX_DEC_SOMFY_RTS] = BOX_PROTO_SOMFY_RTS,
+        [RX_DEC_CAME_TOP432] = BOX_PROTO_CAME_TOP432,
     };
-    display_frame_t df;
-    frame_for_display(shex, button, rssi, PROTO_OF[decoder], &df);
-    if (decoder == RX_DEC_SOMFY_RTS && df.action == DISPLAY_ACTION_NONE) {
-        if (button == SOMFY_RTS_CMD_UP) df.action = DISPLAY_ACTION_OPEN;
-        else if (button == SOMFY_RTS_CMD_DOWN) df.action = DISPLAY_ACTION_CLOSE;
-        else if (button == SOMFY_RTS_CMD_MY) df.action = DISPLAY_ACTION_STOP;
+    box_frame_t df;
+    describe_frame(shex, button, rssi, PROTO_OF[decoder], &df);
+    if (decoder == RX_DEC_SOMFY_RTS && df.action == BOX_ACTION_NONE) {
+        if (button == SOMFY_RTS_CMD_UP) df.action = BOX_ACTION_OPEN;
+        else if (button == SOMFY_RTS_CMD_DOWN) df.action = BOX_ACTION_CLOSE;
+        else if (button == SOMFY_RTS_CMD_MY) df.action = BOX_ACTION_STOP;
     }
     UNLOCK();
-    display_note_frame(&df);   /* hors du LOCK, comme shutters_on_rx */
-    if (moved.id[0]) display_note_remote(moved.id, moved.action);   /* le volet que la telecommande 433 bouge */
+    box_note_frame(&df);   /* hors du LOCK, comme shutters_on_rx */
+    if (moved.id[0]) box_note_remote(moved.id, moved.action);   /* le volet que la telecommande 433 bouge */
     if (do_pub) {   /* hors du LOCK, comme shutters_on_rx */
         mqtt_pub_raw("openprofalux/frames/last", pub_lf, 0, 1);
         char lt[48]; snprintf(lt, sizeof(lt), "openprofalux/frames/log/%d", pub_slot);
