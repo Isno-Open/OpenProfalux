@@ -2717,13 +2717,15 @@ static esp_err_t h_click(httpd_req_t *r) {
     return e;
 }
 
-/* POST /api/click {"order","value"} : commande une entite de la carte Click (relais, lumiere). */
+/* POST /api/click {"order","value"} : commande une entite de la carte Click (relais, lumiere).
+ *                 {"send","value"}  : quand envoyer ses mesures a Home Assistant (oic_service_send). */
 static esp_err_t h_click_order(httpd_req_t *r) {
     char *body = read_body_max(r, 128);
     if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
-    const cJSON *o = cJSON_GetObjectItem(j, "order"), *v = cJSON_GetObjectItem(j, "value");
-    const bool ok = cJSON_IsString(o) && cJSON_IsString(v) && oic_service_order(o->valuestring, v->valuestring);
+    const cJSON *o = cJSON_GetObjectItem(j, "order"), *s = cJSON_GetObjectItem(j, "send"), *v = cJSON_GetObjectItem(j, "value");
+    const bool ok = cJSON_IsString(v) && (cJSON_IsString(o) ? oic_service_order(o->valuestring, v->valuestring)
+                                                            : cJSON_IsString(s) && oic_service_send(s->valuestring, v->valuestring));
     cJSON_Delete(j);
     if (!ok) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "order");
     return httpd_resp_sendstr(r, "{\"ok\":1}");

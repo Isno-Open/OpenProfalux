@@ -57,6 +57,8 @@ export default {
   saveConfig: (body: ConfigUpdate) => post<ConfigReply>('/api/config', body),
   click: () => json<ClickStatus>('/api/click'),
   orderClick: (order: string, value: string) => post('/api/click', { order, value }),
+  /* send : une mesure (slug), ou CLICK_SEND_EVERY pour le rythme. 400 = refuse. */
+  setClickSend: (send: string, value: string) => post('/api/click', { send, value }),
   /* La liste retenue par le boitier depuis son demarrage. La relire (refresh) passe par GitHub : quelques secondes. */
   clickCatalog: (refresh: boolean) => json<ClickCatalog>(`/api/click/catalog${refresh ? '?refresh=1' : ''}`),
   discoverMqtt: () => json<MqttDiscovery>('/api/mqtt/discover'),
