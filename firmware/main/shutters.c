@@ -888,8 +888,8 @@ static bool do_stop(volet_t *v) {
          * Ils continuent donc eux aussi jusqu'a leur butee, et gardent leur suivi en cours. */
     } else {
         v->dir = 0; v->target = -1; v->own_move = false; s_pos_dirty = true;   /* fin mouvement : suivi telecommande OK + retenir la position */
-        v->press_us = esp_timer_get_time();
         note_led_here(v);
+        v->press_us = esp_timer_get_time();
         zone_follow(v, 0);
     }
     radio_pause_rx(false);  /* fin de notre commande : on reprend l'ecoute (sync + frame-log) */
