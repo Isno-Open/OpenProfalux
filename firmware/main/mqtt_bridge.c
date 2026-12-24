@@ -42,6 +42,8 @@ static bool mqtt_event_proves_network(esp_mqtt_event_id_t id) {
 static const char *TAG = "mqtt";
 static esp_mqtt_client_handle_t s_mqtt = NULL;
 static mqtt_handlers_t          s_hdl = {0};
+static bool s_rx_retained;   /* message local en cours : conserve par le broker, envoye a l'abonnement */
+bool mqtt_rx_retained(void) { return s_rx_retained; }
 static char s_client_id[32];
 static char s_avail_topic[64];   /* topic de disponibilite HA (LWT) : openprofalux/<device>/status */
 
@@ -333,6 +335,7 @@ static void handle_incoming(const char *topic, int tlen, const char *data, int d
         || strncmp(t, TOPIC_BASE "/frames/log/", strlen(TOPIC_BASE "/frames/log/")) == 0
         || strncmp(t, TOPIC_BASE "/listen/", strlen(TOPIC_BASE "/listen/")) == 0   /* set + state (restauration au boot) */
         || strncmp(t, TOPIC_BASE "/counter/", strlen(TOPIC_BASE "/counter/")) == 0   /* synchro compteur inter-cartes */
+        || strncmp(t, TOPIC_BASE "/motion/", strlen(TOPIC_BASE "/motion/")) == 0     /* position partagee inter-cartes */
         || strncmp(t, TOPIC_BASE "/busy/", strlen(TOPIC_BASE "/busy/")) == 0         /* verrou d'emission inter-cartes */
         || strncmp(t, TOPIC_BASE "/update/", strlen(TOPIC_BASE "/update/")) == 0     /* install MAJ via HA */
         || strncmp(t, TOPIC_BASE "/remote/", strlen(TOPIC_BASE "/remote/")) == 0     /* telecommandes connues (portail) */
@@ -394,7 +397,7 @@ static const char *const SUBS_COMMON[] = {
  * sans fin) au boot -> la tache MQTT traite ce flot en prenant le LOCK pendant que la discovery publie sous le
  * LOCK -> DEADLOCK au demarrage. */
 static const char *const SUBS_LOCAL_ONLY[] = {
-    "counter/#", "busy/#",
+    "counter/#", "busy/#", "motion/#",
     "+/click/+/set",   /* ordres d'une carte Click ; ceux d'un autre boitier s'ecartent a la reception (oic_service.h) */
 };
 #define SUBS_LOCAL_ONLY_N ((int)(sizeof(SUBS_LOCAL_ONLY) / sizeof(SUBS_LOCAL_ONLY[0])))
@@ -478,6 +481,7 @@ static void mqtt_event_cb(void *arg, esp_event_base_t base, int32_t id, void *ev
             /* Un ordre pour la carte Click. Jamais un ordre RETENU : un relais ne doit pas se fermer tout seul parce que
              * le boitier redemarre. */
             if (!evt->retain && evt->total_data_len == evt->data_len && oic_service_message(evt->topic, evt->topic_len, evt->data, evt->data_len)) break;
+            s_rx_retained = evt->retain;
             /* un message en morceaux (plus grand que le tampon d'esp-mqtt) est reassemble avant d'etre traite */
             switch (mqtt_rx_feed(&s_rx_local, evt->topic, evt->topic_len, evt->data, evt->data_len,
                                  evt->current_data_offset, evt->total_data_len, MQTT_RX_MAX)) {

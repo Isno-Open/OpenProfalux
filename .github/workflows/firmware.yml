@@ -908,6 +908,17 @@ jobs:
              -o virt_counter_host_test
           ./virt_counter_host_test
 
+  # Position partagee entre deux boitiers (pos_share.c) et son branchement. Voir firmware/test/pos-share.
+  banc-pos-share:
+    name: Banc de test de la position partagee entre boitiers
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: pos_share (gcc + AddressSanitizer, puis mutations)
+        run: bash firmware/test/pos-share/run.sh
+
   # Noms des types d'appareils publies au portail cloud (cover_attrs.c) : miroir des cles de
   # profiles.json "types" et de leurs codes. Voir firmware/test/cover-attrs. Pur, gcc suffit.
   banc-cover-attrs:

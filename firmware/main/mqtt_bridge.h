@@ -131,6 +131,9 @@ typedef struct {
     char *(*export_backup)(void);                                     /* sauvegarde demandee par le portail : JSON a liberer, NULL si echec */
 } mqtt_handlers_t;
 
+/* Le message local en cours de traitement est-il un message CONSERVE, donc d'age inconnu ? A lire dans on_message. */
+bool mqtt_rx_retained(void);
+
 int  mqtt_bridge_set_handlers(const mqtt_handlers_t *h);
 
 #endif

@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 /* Voir cloud_topic.h : un prefixe se termine par "/" (sous-arbre) ou designe un topic exact. */
-const char *const CLOUD_LOCAL_ONLY[] = { "frames/", "counter/", "busy/", "log", NULL };
+const char *const CLOUD_LOCAL_ONLY[] = { "frames/", "counter/", "busy/", "motion/", "log", NULL };
 
 static bool local_only(const char *rest) {
     for (const char *const *p = CLOUD_LOCAL_ONLY; *p; p++) {
