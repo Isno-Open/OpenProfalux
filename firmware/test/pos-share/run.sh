@@ -27,6 +27,7 @@ mutate shutters.c 's/^    if (v->follows) s_pub_cloud_only = true;$/    (void)0;
 mutate shutters.c 's/^                if (v->follows) { rest(v); v->follows = false; }$/                if (0) rest(v);/' "un suiveur qui annonce sa butee estimee"
 mutate shutters.c 's/^            v->follows = true; v->unshared = false;$/            v->follows = true;/' "une annonce recue qui repart aussitot"
 mutate shutters.c 's/^static void freeze(volet_t \*v) { rest(v); note_led_here(v); }$/static void freeze(volet_t *v) { rest(v); }/' "l'arret par la telecommande jamais annonce"
+mutate shutters.c 's/{ freeze(v); publish_volet_state(v); }/freeze(v);/' "un STOP de la telecommande qui laisse le volet en mouvement dans Home Assistant"
 mutate shutters.c '/^    note_led_here(v);$/d' "un ordre d'ici jamais annonce"
 mutate shutters.c 's/{ motion_received(topic + sizeof(MOTION_TOPIC) - 1, data, len); return; }/return;/' "une annonce recue et ignoree"
 mutate pos_share.c 's/^    if (retained \&\& l->dir != 0) return POS_SHARE_IGNORE;.*$//' "un arret ancien, relu a la reconnexion, qui coupe un mouvement"

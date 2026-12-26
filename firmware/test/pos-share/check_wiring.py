@@ -56,6 +56,7 @@ need("pos_share_decide(&l, self, mqtt_rx_retained(), m.dir)" in received, "une p
 need("if (act == POS_SHARE_MOVE || act == POS_SHARE_STOP) resume_listen_after_cmd();" in received, "l'ecoute peut rester coupee")
 need("note_led_here" not in body(shutters, "int shutters_cmd("), "un arret annonce sans rien envoyer au moteur")
 need("if (v->follows) { rest(v); v->follows = false; }" in body(shutters, "static void tick_task("), "un suiveur annonce sa butee estimee")
+need("if (v->dir != 0) { freeze(v); publish_volet_state(v); }" in body(shutters, "static void track_shutter_position("), "un STOP de la telecommande fige le volet sans le publier")
 need("motion_received(topic + sizeof(MOTION_TOPIC) - 1, data, len);" in shutters, "une annonce recue n'est pas traitee")
 need('"motion/#"' in body(bridge, "SUBS_LOCAL_ONLY[]"), "sujet non abonne sur le broker local")
 need("s_rx_retained = evt->retain;" in bridge, "le drapeau du broker n'est pas lu")
