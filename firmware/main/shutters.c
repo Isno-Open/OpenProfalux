@@ -2239,7 +2239,8 @@ static void track_shutter_position(const char *shex, uint8_t button, uint8_t def
              * encore quand elle a atteint sa butee estimee, et le STOP de la piece l'arrete aussi.
              * zone_follow ne fige que les suiveurs en mouvement : les repetitions sont sans effet. */
             zone_follow(v, 0);
-            freeze(v);
+            /* Publie ici : tick_task ne regarde plus un volet arrete, l'etat resterait sur « ouverture ». */
+            if (v->dir != 0) { freeze(v); publish_volet_state(v); }
         } else if (up_btn && button == up_btn) {
             if (!v->own_move && v->dir != +1) { track_move(v, +1); zone_follow(v, +1); note_moved(moved, v, BOX_ACTION_OPEN); }
         } else if (down_btn && button == down_btn) {
