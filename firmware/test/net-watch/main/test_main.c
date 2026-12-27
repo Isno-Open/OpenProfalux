@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "net_watch.h"
+#include "wifi_security.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (!(cond)) { printf("ECHEC : %s\n", msg); failures++; } else printf("ok   : %s\n", msg); } while (0)
@@ -14,6 +15,10 @@ static net_watch_action_t run(net_watch_t *w, int n, bool assoc, nw_gateway_t gw
 
 int main(void) {
     net_watch_t w;
+
+    CHECK(wifi_sec_wants_wpa2(17, false), "securite refusee : un essai en WPA2 simple");
+    CHECK(!wifi_sec_wants_wpa2(17, true), "deja en WPA2 simple : pas de second essai, le mode secours prend le relais");
+    CHECK(!wifi_sec_wants_wpa2(15, false) && !wifi_sec_wants_wpa2(201, false) && !wifi_sec_wants_wpa2(202, false), "mot de passe faux ou reseau absent : la securite n'est pas abaissee");
 
     nw_init(&w);
     CHECK(run(&w, 50, true, NW_GW_ANSWERED) == NW_ACT_NONE, "passerelle qui repond : jamais d'action");

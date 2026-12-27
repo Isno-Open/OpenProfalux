@@ -1,3 +1,4 @@
+#include "wifi_security.h"
 #include "wifi_bridge.h"
 #include <stdlib.h>   /* setenv */
 #include <string.h>
@@ -61,6 +62,21 @@ static void (*s_on_back)(void) = NULL;
 static uint8_t s_last_reason = 0;
 static char s_sta_ssid[33] = "";
 
+/* Securite refusee (voir wifi_security.h) : l'evenement note la demande, une TACHE relance la pile. */
+_Static_assert(WIFI_SEC_REASON_MISMATCH == WIFI_REASON_IE_IN_4WAY_DIFFERS, "raison ESP-IDF renumerotee");
+static volatile bool s_want_wpa2 = false;
+static bool s_wpa2_only = false;
+void wifi_bridge_apply_security(void) {
+    if (!s_want_wpa2) return;
+    s_want_wpa2 = false; s_wpa2_only = true;
+    ESP_LOGW(TAG, "securite refusee par la box (raison %d) : nouvel essai en WPA2 simple", WIFI_SEC_REASON_MISMATCH);
+    esp_wifi_stop();
+    esp_err_t err = esp_wifi_disable_pmf_config(WIFI_IF_STA);   /* entre stop et start, comme l'exige l'API */
+    if (err != ESP_OK) ESP_LOGE(TAG, "WPA2 simple impossible : %s", esp_err_to_name(err));
+    esp_wifi_start();                    /* STA_START -> esp_wifi_connect */
+    esp_wifi_set_ps(WIFI_PS_NONE);       /* apres chaque start (voir wifi_bridge_start_sta) */
+}
+
 static void fallback_retry_cb(void *arg) {
     (void)arg;
     if (!wifi_bridge_is_connected()) esp_wifi_connect();
@@ -75,6 +91,7 @@ static const char *reason_text(uint8_t r) {
         case WIFI_REASON_AUTH_FAIL:
         case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
         case WIFI_REASON_HANDSHAKE_TIMEOUT:      return "connexion refusee (mot de passe ?)";
+        case WIFI_REASON_IE_IN_4WAY_DIFFERS:     return "securite refusee (box en WPA3 ?)";
         default:                                 return "echec de connexion";
     }
 }
@@ -140,6 +157,7 @@ static void wifi_watchdog_task(void *arg) {
     net_watch_t nw; nw_init(&nw);
     while (1) {
         vTaskDelay(pdMS_TO_TICKS(10000));
+        wifi_bridge_apply_security();   /* box changee ou reglee pendant que le boitier tourne */
         if (wifi_bridge_is_connected()) {
             down_s = 0;
             if ((probe_s += 10) < NW_PROBE_PERIOD_S) continue;
@@ -195,6 +213,7 @@ static void wifi_event_cb(void *arg, esp_event_base_t base, int32_t id, void *da
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         xEventGroupClearBits(s_wifi_events, WIFI_CONNECTED_BIT);
         status_led_set_wifi(STATUS_LINK_CONNECTING);   /* lien perdu, qui se retente */
+        if (wifi_sec_wants_wpa2(((wifi_event_sta_disconnected_t *)data)->reason, s_wpa2_only)) s_want_wpa2 = true;
         if (s_fallback && s_retry_timer) {
             /* Mode secours : essais espaces ; la raison n'est ecrite que quand elle change
              * (le journal de l'interface ne fait que 8 Ko). ASSOC_LEAVE = notre propre
@@ -207,7 +226,7 @@ static void wifi_event_cb(void *arg, esp_event_base_t base, int32_t id, void *da
             }
             fallback_schedule();
         } else {
-            ESP_LOGW(TAG, "Disconnected, retry");
+            ESP_LOGW(TAG, "Disconnected, retry (raison %u)", ((wifi_event_sta_disconnected_t *)data)->reason);
             esp_wifi_connect();
         }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_AP_STACONNECTED) {
@@ -339,6 +358,9 @@ int wifi_bridge_start_sta(const char *ssid, const char *pass) {
     wifi_config_t cfg = {0};
     strncpy((char*)cfg.sta.ssid, ssid, sizeof(cfg.sta.ssid));
     strncpy((char*)cfg.sta.password, pass, sizeof(cfg.sta.password));
+    /* Mode « WPA2/3 Compatibilite » des box recentes (RSN override) : l'ignorer, et s'y connecter en
+     * WPA2. Une box en WPA3 seul, ou en transition, garde le WPA3. */
+    cfg.sta.disable_wpa3_compatible_mode = 1;
     strncpy(s_sta_ssid, ssid, sizeof(s_sta_ssid) - 1);
     status_led_set_wifi(STATUS_LINK_CONNECTING);
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
