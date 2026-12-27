@@ -130,7 +130,9 @@ On Mac, a tested procedure installs ESP-IDF v6.1 natively (no fiddly Docker USB)
 
 Served by the ESP32, no app needed: shutter control, adding devices, calibration, RF monitor and
 network settings (Wi-Fi, MQTT, Cloud). It is available in
-English and French: it follows your browser, and can be changed in **System > Device > Language**.
+English and French: it follows your browser, and can be changed in **System > Device > Display**. In the same
+place, the shutter slider is horizontal (the default) or vertical, drawn as a shutter that comes down; both choices
+are kept in the browser.
 
 <table>
   <tr>

@@ -1,7 +1,7 @@
 # Traduire l'interface web
 
 L'interface du boîtier est écrite en français. La langue se choisit dans
-**Système › Appareil › Langue** (Français, English) ; le choix est gardé dans le
+**Système › Appareil › Affichage** (Français, English) ; le choix est gardé dans le
 navigateur (localStorage), rien n'est écrit dans le boîtier. Au premier
 chargement, un navigateur en français a l'interface en français, tous les
 autres l'ont en anglais.

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-// Systeme › Appareil : langue de la page, nom, mot de passe de l'interface, options d'ecoute et de pilotage, puis les
-// reglages de reception de chaque radio.
+// Systeme › Appareil : affichage de la page (langue, curseur des volets horizontal ou vertical), nom, mot de passe de
+// l'interface, options d'ecoute et de pilotage, puis les reglages de reception de chaque radio.
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useConfig } from '../../config';
 import { toast, sessionClosed, protectionRemoved } from '../../store';
 import api from '../../api/index';
 import type { RadioDetail } from '../../api/types';
-import { BUTTON, IO_OFFSET_KHZ, LANG, TONE, isFlagOn, type Lang } from '../../domain';
+import { BUTTON, IO_OFFSET_KHZ, LANG, POSITION_LAYOUT, TONE, isFlagOn, type Lang, type PositionLayout } from '../../domain';
 import OpCard from '#isno-ui/components/OpCard.vue';
 import OpField from '#isno-ui/components/OpField.vue';
 import OpSelect, { type SelectOption } from '#isno-ui/components/OpSelect.vue';
@@ -17,10 +17,19 @@ import RadioList from '../../components/domain/RadioList.vue';
 import RadioCard from '../../components/domain/RadioCard.vue';
 import { LANGS, i18n, setLang, t } from '../../i18n/index';
 import RichText from '../../components/RichText.vue';
+import { positionLayout, setPositionLayout } from '../../display';
+import { POSITION_LAYOUTS } from '../../lib/positionLayout';
 
 /* Chaque langue se nomme dans sa propre langue : on la reconnait sans lire les autres. */
 const LANG_NAME: Record<Lang, string> = { [LANG.fr]: 'Français', [LANG.en]: 'English' };
 const langOptions: SelectOption[] = LANGS.map(l => ({ value: l, label: LANG_NAME[l] }));
+/* Le sens du curseur des volets, nomme dans la langue choisie : horizontal (la barre) ou vertical (la fenetre). */
+const LAYOUT_NAME = computed<Record<PositionLayout, string>>(() => ({ [POSITION_LAYOUT.bar]: t('Horizontal (par défaut)'), [POSITION_LAYOUT.window]: t('Vertical') }));
+const layoutOptions = computed<SelectOption[]>(() => POSITION_LAYOUTS.map(l => ({ value: l, label: LAYOUT_NAME.value[l] })));
+function chooseLayout(value: string | number): void {
+  const next = POSITION_LAYOUTS.find(l => l === value);
+  if (next) setPositionLayout(next);
+}
 function chooseLang(value: string | number): void {
   const next = LANGS.find(l => l === value);
   if (next) setLang(next);
@@ -90,10 +99,22 @@ async function removeProtection(): Promise<void> {
 
 <template>
   <div class="grid">
-    <OpCard :title="t('Langue')">
-      <OpField :label="t('Langue de l\'interface')" control="lang-select" :hint="t('Gardée dans ce navigateur.')">
-        <OpSelect id="lang-select" :model-value="i18n.lang" :options="langOptions" @update:model-value="chooseLang" />
-      </OpField>
+    <OpCard :title="t('Affichage')">
+      <div class="form">
+        <OpField :label="t('Langue de l\'interface')" control="lang-select" :hint="t('Gardée dans ce navigateur.')">
+          <OpSelect id="lang-select" :model-value="i18n.lang" :options="langOptions" @update:model-value="chooseLang" />
+        </OpField>
+        <OpField :label="t('Curseur des volets')" control="layout-select">
+          <OpSelect id="layout-select" :model-value="positionLayout" :options="layoutOptions" @update:model-value="chooseLayout" />
+          <!-- une ligne par choix, son nom en gras (espace insecable avant les deux-points, qui ne commencent jamais une
+               ligne), puis ou le choix est garde : chaque navigateur a le sien, le telephone peut rester a l'horizontale -->
+          <template #hint>
+            <span class="hint-line"><RichText :text="t('<b>Horizontal</b>\u00a0: une jauge sous les boutons.')" /></span>
+            <span class="hint-line"><RichText :text="t('<b>Vertical</b>\u00a0: le volet dessiné à côté des boutons.')" /></span>
+            <span class="hint-line">{{ t('Gardé dans ce navigateur.') }}</span>
+          </template>
+        </OpField>
+      </div>
     </OpCard>
 
     <OpCard :title="t('Appareil')">
@@ -145,6 +166,7 @@ async function removeProtection(): Promise<void> {
 
 <style scoped>
 .form{display:grid;gap:14px}
+.hint-line{display:block}
 .option{display:grid;gap:4px}
 .option .hint{padding-left:48px}
 </style>

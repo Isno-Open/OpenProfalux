@@ -34,6 +34,8 @@ const EXCEPTIONS = new Set([
   'PROG telecommande', 'passerelle',
   // contenu du fichier de sauvegarde fabrique par les fausses donnees
   'fausses données',
+  // touches du clavier (KeyboardEvent.key) qui deplacent la position d'un volet (lib/positionLayout.ts)
+  'ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp',
 ]);
 
 const words = (text: string): string[] => text.match(/\p{L}+/gu) ?? [];
