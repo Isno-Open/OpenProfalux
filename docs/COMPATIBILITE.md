@@ -80,6 +80,13 @@ Même moteur, deux points où la procédure d'enrôlement diffère de celle déc
 le volet doit être **descendu de quelques lames** et non en butée haute, et le moteur ne
 fait **pas d'aller-retour de confirmation** à la fin.
 
+**Profalux radio 868, position de départ (profil R6)** : la notice Profalux NB021 (étape 5, ajouter un
+2ème émetteur) demande de placer le volet **à 5 cm sous la butée haute** avant de commencer, puis, dans
+la minute et avec la télécommande d'origine : montée (arrêt seul), descente 3 s, stop, montée (arrêt
+seul). Relevé sur une MAI-EMPX-B1 dont le rejeu est refusé (868,334 MHz, TE 468 µs) : essai commencé
+volet déjà en haut, sans la première montée au journal radio, échec ; même réglage, départ 5 cm plus
+bas et tous les gestes reçus, réussite avec le mouvement de confirmation.
+
 **Eveno Zuni-R** : les télécommandes émettent à **868,33 MHz**, environ 100 kHz sous
 Profalux (868,425 MHz), au bord de la bande passante de réception. Avec le profil Profalux,
 elles ne sont pas captées, même collées à l'antenne. Choisir le profil radio **Eveno** dans
