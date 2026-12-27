@@ -65,7 +65,7 @@ import RichText from '../../components/RichText.vue';
 
 /* Gestes PHYSIQUES a faire APRES l'emission, par routine du moteur (pfx_enrol.c, champ routine des modeles). */
 const gestureTexts = (): Record<string, string[]> => ({
-  R6: [t('Monte le volet jusqu\'en butée haute.'), t('Descends de ~4 lames.'), t('Remonte jusqu\'en butée haute.'),
+  R6: [t('Montée → laisse le volet s\'arrêter seul en butée haute.'), t('Descente → Stop après ~3 s (~4 lames).'), t('Montée → laisse s\'arrêter seul.'),
     t('Le volet fait un va-et-vient = enrôlé ✅. S\'il ne bouge pas, attends ~10 s puis teste ▲ ■ ▼ quand même : beaucoup de moteurs confirment sans bouger.')],
   R7: [t('Monte → descends ~4 lames → remonte (procédure proche, à confirmer).'),
     t('Va-et-vient = enrôlé. S\'il ne bouge pas, attends ~10 s puis teste ▲ ■ ▼ quand même. Rapporte le résultat sur GitHub.')],
@@ -74,7 +74,10 @@ const gestureTexts = (): Record<string, string[]> => ({
 });
 const DEFAULT_ROUTINE = 'R6';
 /* Geste a faire AVANT l'emission (certains modeles partent d'une position de reference). */
-const beforeTexts = (): Record<string, string> => ({ R8: t('NeoSol : AVANT d\'émettre, descends le volet et laisse ~4 lames apparentes.') });
+const beforeTexts = (): Record<string, string> => ({
+  R6: t('AVANT d\'émettre, descends le volet d\'environ 5 cm sous la butée haute (~4 lames) : il ne doit pas être déjà en haut.'),
+  R8: t('NeoSol : AVANT d\'émettre, descends le volet et laisse ~4 lames apparentes.'),
+});
 const MOTOR_DELAY_S = 10;     // secondes de confirmation du moteur avant de tester
 const CAPTURE_WINDOW_S = 15;
 const EMISSION_S = 5;

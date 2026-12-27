@@ -640,9 +640,7 @@ export const DICT = {
   'Filtrer par type': ['Filter by type'],
   'Aucun appareil de ce type. Va dans <link>Ajouter un appareil</link>': ['No device of this type. Go to <link>Add a device</link>'],
   /* views/devices/EnrolFlow.vue */
-  'Monte le volet jusqu\'en butée haute.': ['Raise the shutter until it is fully open.'],
-  'Descends de ~4 lames.': ['Lower it by ~4 slats.'],
-  'Remonte jusqu\'en butée haute.': ['Raise it again until it is fully open.'],
+  'Descente → Stop après ~3 s (~4 lames).': ['Down → Stop after ~3 s (~4 slats).'],
   'Le volet fait un va-et-vient = enrôlé ✅. S\'il ne bouge pas, attends ~10 s puis teste ▲ ■ ▼ quand même : beaucoup de moteurs confirment sans bouger.': ['The shutter moves back and forth = enrolled ✅. If it does not move, wait ~10 s then test ▲ ■ ▼ anyway: many motors confirm without moving.'],
   'Monte → descends ~4 lames → remonte (procédure proche, à confirmer).': ['Raise → lower by ~4 slats → raise again (similar procedure, to be confirmed).'],
   'Va-et-vient = enrôlé. S\'il ne bouge pas, attends ~10 s puis teste ▲ ■ ▼ quand même. Rapporte le résultat sur GitHub.': ['Back and forth = enrolled. If it does not move, wait ~10 s then test ▲ ■ ▼ anyway. Report the result on GitHub.'],
@@ -650,6 +648,7 @@ export const DICT = {
   'Descente → laisse ~4 lames apparentes.': ['Down → leave ~4 slats visible.'],
   'Montée → laisse s\'arrêter seul.': ['Up → let it stop by itself.'],
   'Le volet fait un va-et-vient = enrôlé ✅. S\'il ne bouge pas, attends ~10 s puis teste ▲ ■ ▼ quand même. Rapporte le résultat sur GitHub.': ['The shutter moves back and forth = enrolled ✅. If it does not move, wait ~10 s then test ▲ ■ ▼ anyway. Report the result on GitHub.'],
+  'AVANT d\'émettre, descends le volet d\'environ 5 cm sous la butée haute (~4 lames) : il ne doit pas être déjà en haut.': ['BEFORE transmitting, lower the shutter about 5 cm below its fully open position (~4 slats): it must not already be fully open.'],
   'NeoSol : AVANT d\'émettre, descends le volet et laisse ~4 lames apparentes.': ['NeoSol: BEFORE transmitting, lower the shutter and leave ~4 slats visible.'],
   'Identité {0} · slot {1}/63 · compteur {2}': ['Identity {0} · slot {1}/63 · counter {2}'],
   'télécommande {0}': ['remote {0}'],
