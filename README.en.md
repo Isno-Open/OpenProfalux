@@ -18,8 +18,8 @@ the cloud is **optional** and adds to local control without taking anything away
 
 The project started with Profalux, and that is where it is most proven. **CAME gates** are driven
 by replay. **Somfy RTS** is validated in service at a user's home, on an external venetian blind
-(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. **Velux io-homecontrol** shutters are driven at two users' homes, one solar and one wired. Somfy RTS and
-Somfy io are still **experimental**: details below.
+(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. **Velux io-homecontrol** shutters are driven at two users' homes, one solar and one wired. Only
+**Somfy io** is still being researched: details below.
 
 > The documentation in `docs/` is written in French. Questions and issues in English (or German)
 > are welcome.
@@ -222,7 +222,7 @@ an unavoidable copy is checked, it is not maintained by hand.
 - ✅ **Replay validated on the bench** (the motor follows a replayed frame, even after the real remote).
 - ✅ **Enrollment confirmed by users** (NeoSol S300, MOT-PX3R10 solar motor, FranciaFlex M4G).
 - ✅ **CAME gates (433 MHz)** by replay: validated on a real gate (report from Pascal/lecanard38, [#102](https://github.com/Isno-Open/OpenProfalux/issues/102)).
-- 🧪 **Somfy RTS (433 MHz)** transmitted: PROG pairing, control, short burst (full travel). Validated in service at a user's home, on an external venetian blind (J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
+- ✅ **Somfy RTS (433 MHz)**: PROG pairing, control, short burst (full travel). Validated in service at a user's home, on an external venetian blind (J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
 - ✅ **io-homecontrol Velux**: pairing and control confirmed by two users, on solar and wired shutters ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118), [#87](https://github.com/Isno-Open/OpenProfalux/issues/87)). From version 0.2.24.
 - 🔬 **io-homecontrol Somfy** under study, not working yet ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
 - ⏳ To be validated on real installations: travel-time calibration, antenna range, multiple shutters.

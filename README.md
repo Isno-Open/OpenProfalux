@@ -19,8 +19,8 @@ Le pilotage à distance par le cloud est **en option** et s'ajoute au local sans
 Le projet est né avec Profalux, et c'est là qu'il est le plus éprouvé. Les **portails CAME** se
 pilotent par rejeu. **Somfy RTS** est validé en service chez un utilisateur, sur un brise-soleil
 orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer.
-Les volets **Velux io-homecontrol** se pilotent chez deux utilisateurs, solaire et filaire. Somfy RTS et
-Somfy io restent **expérimentaux** : détails plus bas.
+Les volets **Velux io-homecontrol** se pilotent chez deux utilisateurs, solaire et filaire. Seul
+**Somfy io** reste en recherche : détails plus bas.
 
 📖 **Montage pas à pas, photos et l'histoire complète du reverse** : [www.isno.fr/projets/openprofalux](https://www.isno.fr/projets/openprofalux)
 
@@ -228,7 +228,7 @@ ne se tient pas à la main.
 - ✅ **Rejeu validé au banc** (le moteur suit une trame rejouée, y compris après la vraie télécommande).
 - ✅ **Enrôlement confirmé par des utilisateurs** (NeoSol S300, moteur solaire MOT-PX3R10, FranciaFlex M4G).
 - ✅ **Portails CAME (433 MHz)** par rejeu : validé sur un portail réel (retour Pascal/lecanard38, [#102](https://github.com/Isno-Open/OpenProfalux/issues/102)).
-- 🧪 **Somfy RTS (433 MHz)** émis : appairage PROG, pilotage, rafale courte (course complète). Validé en service chez un utilisateur, sur un brise-soleil orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
+- ✅ **Somfy RTS (433 MHz)** : appairage PROG, pilotage, rafale courte (course complète). Validé en service chez un utilisateur, sur un brise-soleil orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
 - ✅ **io-homecontrol Velux** : appairage et pilotage confirmés par deux utilisateurs, volets solaire et filaires ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118), [#87](https://github.com/Isno-Open/OpenProfalux/issues/87)). Dès la version 0.2.24.
 - 🔬 **io-homecontrol Somfy** à l'étude, pas encore fonctionnel ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
 - ⏳ À valider sur l'installation : calibration des temps de course, portée antenne, multi-volets.
