@@ -79,7 +79,10 @@ void wifi_bridge_apply_security(void) {
 
 static void fallback_retry_cb(void *arg) {
     (void)arg;
-    if (!wifi_bridge_is_connected()) esp_wifi_connect();
+    if (wifi_bridge_is_connected()) return;
+    /* Box revenue pendant le secours, et qui refuse la securite : la relance fait aussi l'essai. */
+    if (s_want_wpa2) wifi_bridge_apply_security();
+    else esp_wifi_connect();
 }
 static void fallback_schedule(void) {
     esp_timer_stop(s_retry_timer);
