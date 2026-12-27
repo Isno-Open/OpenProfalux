@@ -203,6 +203,12 @@ export const LANG_STORAGE_KEY = 'opfx_lang';
 /* Cle du theme choisi dans le navigateur (THEME, attribut data-theme ; lue aussi par index.html). */
 export const THEME_STORAGE_KEY = 'opfx_theme';
 
+/* Dessin du curseur des volets, choisi dans ce navigateur (Systeme › Appareil › Affichage) : la barre, affichee
+   « Horizontal » et par defaut, ou la fenetre dont le tablier descend, affichee « Vertical » (lib/positionLayout.ts). */
+export const POSITION_LAYOUT = { bar: 'bar', window: 'window' } as const;
+export type PositionLayout = ValueOf<typeof POSITION_LAYOUT>;
+export const POSITION_LAYOUT_STORAGE_KEY = 'opfx_position_layout';
+
 /* But d'un rapport Support (champ purpose de /api/report). */
 export const REPORT_PURPOSE = { debug: 'debug', newBrand: 'new-brand' } as const;
 

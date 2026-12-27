@@ -132,11 +132,15 @@ jobs:
         run: tools/build_ui.sh
       # Ce que l'ecran d'enrolement dit de la telecommande d'origine (src/lib/enrolFollow.ts) : essais, cablage
       # dans EnrolFlow.vue, et temoins qui exigent l'echec (dont l'appel retire de l'enregistrement).
+      # Le dessin de la position des volets, barre ou fenetre (src/lib/positionLayout.ts, src/display.ts) : meme
+      # schema, cablage dans PositionBar, ShutterTile et la carte « Affichage ».
       - name: Essais de l'interface (vitest), cablage et temoins
         run: |
           (cd ui && npm test)
           python3 ui/test/enrol-follow/check_wiring.py
           ui/test/enrol-follow/mutations.sh
+          python3 ui/test/position-layout/check_wiring.py
+          ui/test/position-layout/mutations.sh
       # L'anglais de l'interface : src/i18n/i18n.test.ts (lance par npm test ci-dessus) refuse un texte visible hors de
       # t(), une entree du dictionnaire morte, une valeur {0} perdue, un texte de profiles.json ou un refus du firmware
       # sans anglais. Chaque temoin injecte un de ces defauts dans une copie et exige que l'essai vise echoue.

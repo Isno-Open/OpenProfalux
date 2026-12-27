@@ -16,6 +16,8 @@ import PositionBar from './PositionBar.vue';
 import BatteryBadge from './BatteryBadge.vue';
 import SignalBars from '#isno-ui/components/SignalBars.vue';
 import { t } from '../../i18n/index';
+import { positionLayout } from '../../display';
+import { POSITION_LAYOUT } from '../../domain';
 
 const props = defineProps<{
   device: Device;
@@ -36,6 +38,9 @@ const icon = computed<IconName>(() => (isCentral.value ? ICON.central : isZone.v
    desynchronise l'estimation, et un pourcentage faux est pire qu'aucun. */
 /* Un volet io se suit sans l'ecoute permanente : sa position vient de nos propres commandes (le firmware la publie). */
 const positional = computed(() => (!!status.value?.listening || isIo(props.device)) && !!type.value.positional && !isCentral.value && !isZone.value);
+/* Fenetre (choix du navigateur) : seulement pour une tuile qui montre une position, jamais pour un portail (son bouton
+   unique reste seul, et sa position, s'il en avait une, en barre dessous). */
+const vertical = computed(() => positional.value && !isGate.value && positionLayout.value === POSITION_LAYOUT.window);
 const sending = computed<Command | ''>(() => (state.sending && state.sending.id === props.device.id ? state.sending.cmd : ''));
 const busy = computed(() => state.radioBusy || !!props.arranging);
 const listOf = (members: string | undefined): string => (members ? members.split(',').join(', ') : t('aucun'));
@@ -50,7 +55,7 @@ const send = (cmd: Command, value?: number): Promise<void> =>
 </script>
 
 <template>
-  <article class="tile" :class="{ arranging, hovered }">
+  <article class="tile" :class="{ arranging, hovered, packed: positionLayout === POSITION_LAYOUT.window }">
     <header class="top">
       <span class="name">
         <span v-if="arranging" class="grip" :title="t('Glisser pour déplacer')" aria-hidden="true">⠿</span>
@@ -67,9 +72,13 @@ const send = (cmd: Command, value?: number): Promise<void> =>
     </header>
 
     <GateControl v-if="isGate" :label="gateLabel" :sending="sending === COMMAND.up" :disabled="busy" @command="cmd => send(cmd)" />
+    <div v-else-if="vertical" class="drive">
+      <ShutterControl vertical :labels="type.dpad ?? {}" :sending="sending" :disabled="busy" @command="cmd => send(cmd)" />
+      <PositionBar :layout="POSITION_LAYOUT.window" :position="device.position" :disabled="busy" @choose="p => send(COMMAND.position, p)" />
+    </div>
     <ShutterControl v-else :labels="type.dpad ?? {}" :sending="sending" :disabled="busy" @command="cmd => send(cmd)" />
 
-    <PositionBar v-if="positional" :position="device.position" :disabled="busy" @choose="p => send(COMMAND.position, p)" />
+    <PositionBar v-if="positional && !vertical" :position="device.position" :disabled="busy" @choose="p => send(COMMAND.position, p)" />
 
     <footer class="details">
       <template v-if="isCentral">{{ t('volets : {0}', listOf(device.members)) }}</template>
@@ -103,4 +112,8 @@ const send = (cmd: Command, value?: number): Promise<void> =>
 .grip{color:var(--muted);cursor:grab;font-size:1.1rem;line-height:1}
 .received{display:inline-flex;align-items:center;gap:5px}
 .line{flex-basis:100%}
+/* Option fenetre : une tuile sans position (centrale, zone, portail) est plus basse que sa voisine de rangee ;
+   son contenu reste en haut au lieu d'etirer ses boutons. */
+.packed{align-content:start}
+.drive{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:stretch}
 </style>
