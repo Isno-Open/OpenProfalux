@@ -18,6 +18,7 @@
 #include "esp_system.h"
 #include "nvs.h"
 #include "ota_rollback.h"
+#include "launcher_update.h"
 #include "github_tag.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -132,6 +133,25 @@ bool ota_by_launcher(void)
 {
     const esp_partition_t *run = esp_ota_get_running_partition();
     return run && esp_ota_get_next_update_partition(NULL) == run;
+}
+
+/* Le projet au catalogue du hub (depot OpenHub, registry/follow/followed.json, « slug »). */
+#define HUB_SLUG "openprofalux"
+#define HANDOVER_DELAY_MS 1500
+static void handover_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(HANDOVER_DELAY_MS));
+    esp_restart();
+}
+bool ota_ask_launcher(void)
+{
+    if (!ota_by_launcher() || !ota_claim()) return false;   /* deux clics : une seule demande */
+    esp_err_t err = launcher_update_request(HUB_SLUG);
+    if (err == ESP_OK && xTaskCreate(handover_task, "vers_launcher", 2560, NULL, 5, NULL) != pdPASS) esp_restart();
+    if (err != ESP_OK) { ESP_LOGE(TAG, "launcher non sollicite : %s", esp_err_to_name(err)); ota_release(); return false; }
+    ESP_LOGW(TAG, "mise a jour confiee a ISNO Launcher, redemarrage");
+    return true;
 }
 
 esp_err_t ota_init(void)

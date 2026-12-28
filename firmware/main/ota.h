@@ -37,6 +37,9 @@ esp_err_t ota_init(void);
  * image ne peut remplacer en marche. Les mises a jour viennent alors du launcher (le hub), et tout ce module refuse
  * les siennes : ESP_ERR_NOT_SUPPORTED, ou false pour ota_pull_async. */
 bool ota_by_launcher(void);
+/* Sur une telle carte : passe la main au launcher, qui met a jour depuis le hub, puis redemarre (dans une tache, la
+ * reponse a le temps de partir). false : launcher anterieur, ou demande non ecrite ; rien n'a change. */
+bool ota_ask_launcher(void);
 void      ota_get_status(ota_status_t *out);
 /* ESP_ERR_INVALID_STATE : une autre mise a jour est en cours (une seule a la fois, envoi ou telechargement). */
 esp_err_t ota_upload_begin(size_t total_bytes);

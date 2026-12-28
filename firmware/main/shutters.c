@@ -55,6 +55,7 @@
 #include "hardware_config.h"
 #include "mqtt_bridge.h"
 #include "ota.h"
+#include "launcher_update.h"
 #include "ha_update.h"
 #include "esp_app_desc.h"   /* esp_app_get_description()->version = version installee */
 #include "esp_wifi.h"
@@ -2972,7 +2973,10 @@ static void on_ota_progress(ota_state_t state, uint32_t written, uint32_t total)
 }
 /* Ordre « Installer » de HA : installer, ou verifier d'abord, ou dire pourquoi rien ne se passe. */
 static void update_install(void) {
-    if (ota_by_launcher()) { ESP_LOGW(TAG, "installer : les mises a jour de cette carte viennent d'ISNO Launcher"); return; }
+    if (ota_by_launcher()) {
+        if (!ota_ask_launcher()) ESP_LOGW(TAG, "installer : les mises a jour de cette carte viennent d'ISNO Launcher");
+        return;
+    }
     const esp_app_desc_t *d = esp_app_get_description();
     switch (ha_install_decide(d ? d->version : NULL, ota_latest_version(), ota_latest_url(), ota_busy())) {
     case HA_INSTALL_NOW:
@@ -3760,9 +3764,9 @@ static void update_check_task(void *arg) {
 /* Lance une verification si aucune ne tourne. false = deja en cours ou pas de memoire (la
  * suivante, 6 h plus tard ou a la demande, reessaiera). */
 static bool update_check_spawn(void) {
-    /* Une version de GitHub que ce boitier ne peut pas installer ne s'annonce pas : l'entite de HA et le portail
-     * offriraient un bouton « Installer » qui echoue. */
-    if (ota_by_launcher()) return false;
+    /* Une version que ce boitier ne peut pas installer ne s'annonce pas : l'entite de HA et le portail offriraient un
+     * bouton « Installer » qui echoue. Avec un launcher qui sait mettre a jour, il aboutit (ota_ask_launcher). */
+    if (ota_by_launcher() && !launcher_update_offered()) return false;
     taskENTER_CRITICAL(&s_upd_mux);
     bool busy = s_upd_task != NULL;
     if (!busy) s_upd_task = (TaskHandle_t)1;   /* reserve la place avant de creer, hors section */

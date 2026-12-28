@@ -234,6 +234,7 @@ export default {
     for (let p = 0; p <= 100; p += 4) { onProgress(p / 100, `envoi ${Math.round((file.size / 1024) * p / 100)} / ${Math.round(file.size / 1024)} Ko`); await wait(120); }
     return ok();
   },
+  async otaByLauncher() { return { ok: FLAG.on }; },
   async otaRollback() {
     await wait(600);
     const previous = ota.precedente ?? ota.version;

@@ -90,6 +90,7 @@ idf_component_register(
         "remote_battery.c"
         "cfg_store.c"
         "launcher_wifi.c"
+        "launcher_update.c"
         "status_led.c"
         "status_led_target.c"
         "cfg_model.c"

@@ -142,6 +142,8 @@ export default {
       if (s.state === OTA_STATE.rebooting) return { rebooting: true };
     }
   },
+  /* Carte installee par ISNO Launcher : il prend l'image au hub, l'installe et relance. Vrai si la carte redemarre. */
+  otaByLauncher: () => requireOk(post<OkReply>('/api/ota/launcher')),
   /* L'avancement de l'envoi vient du navigateur (XHR). Un refus du boitier (une mise a jour deja en cours) porte sa
      raison dans err. */
   otaUpload: (file: File, onProgress: Progress) => new Promise<OkReply>((resolve, reject) => {

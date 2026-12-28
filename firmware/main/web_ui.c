@@ -48,6 +48,7 @@
 #include "esp_system.h"      /* esp_reset_reason, tas libre (/api/health) */
 #include "esp_heap_caps.h"
 #include "esp_spiffs.h"
+#include "launcher_update.h"
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
 #include "esp_http_client.h" /* POST du rapport vers le relais www.isno.fr */
@@ -1121,12 +1122,12 @@ static esp_err_t h_ota_status(httpd_req_t *r) {
     snprintf(out, sizeof(out), "{\"state\":%d,\"total\":%u,\"written\":%u,\"msg\":\"%s\",\"version\":\"%s\",\"target\":\"" TARGET_NAME "\","
              "\"latest\":\"%s\",\"latest_url\":\"%s\",\"checks\":%u,\"checking\":%d,\"check_waiting\":%d,"
              "\"img\":\"%s\",\"rb_auto\":%d,\"annulee\":\"%s\",\"annulee_auto\":%d,"
-             "\"rb_possible\":%d,\"precedente\":\"%s\",\"launcher\":%d}",
+             "\"rb_possible\":%d,\"precedente\":\"%s\",\"launcher\":%d,\"launcher_update\":%d}",
              st.state, (unsigned)st.total_bytes, (unsigned)st.written_bytes, st.message, st.active_version,
              ota_latest_version(), ota_latest_url(), (unsigned)ota_check_count(),
              shutters_update_checking() ? 1 : 0, shutters_update_waiting() ? 1 : 0,
              rb.on_trial ? "essai" : "validee", rb.rb_auto, rb.discarded, rb.discarded_auto ? 1 : 0,
-             rb.rb_possible ? 1 : 0, rb.previous, ota_by_launcher() ? 1 : 0);
+             rb.rb_possible ? 1 : 0, rb.previous, ota_by_launcher() ? 1 : 0, launcher_update_offered() ? 1 : 0);
     httpd_resp_set_type(r, "application/json");
     httpd_resp_sendstr(r, out);
     return ESP_OK;
@@ -1269,6 +1270,12 @@ static esp_err_t h_ota_pull(httpd_req_t *r) {
     /* Refuse parce qu'une mise a jour est deja en cours (ota_claim) : on le dit. */
     if (!ok && https && ota_busy()) return httpd_resp_sendstr(r, OTA_BUSY_REPLY);
     return httpd_resp_sendstr(r, ok ? "{\"ok\":1}" : "{\"ok\":0}");
+}
+
+/* Carte installee par ISNO Launcher : lui confier la mise a jour (ota_ask_launcher). La carte redemarre ensuite. */
+static esp_err_t h_ota_launcher(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, ota_ask_launcher() ? "{\"ok\":1}" : OTA_LAUNCHER_REPLY);
 }
 
 /* ── /api/rx/calibrate : auto-calibrage du gain RX ──
@@ -2924,6 +2931,7 @@ void web_ui_start(void) {
     reg(s, "/api/sched",        HTTP_GET,  h_sched_get);
     reg(s, "/api/sched",        HTTP_POST, h_sched_post);
     reg(s, "/api/ota/pull",     HTTP_POST, h_ota_pull);
+    reg(s, "/api/ota/launcher", HTTP_POST, h_ota_launcher);   /* carte ISNO : le launcher met a jour depuis le hub */
     reg(s, "/api/frames",       HTTP_GET,  h_frames);
     reg(s, "/api/rf",           HTTP_GET,  h_rf);
     reg(s, "/api/rx/calibrate", HTTP_POST, h_rx_calibrate);
