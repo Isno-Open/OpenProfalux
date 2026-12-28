@@ -93,6 +93,21 @@ static bool is_valid_command(const uint8_t *frame, int n) {
     return io_profile_from_capture(frame, n, &probe, IO_ACTION_UP) == 0;
 }
 
+/* Octet du bouton dans la charge utile, apres l'origine et l'ACEI (profiles.json, cmd : [[2, ...]]). */
+static constexpr int IO_PAYLOAD_BUTTON = 2;
+
+extern "C" int io_command_action(const uint8_t *frame, int n, const io_profile_t *p) {
+    if (!p || !is_valid_command(frame, n)) return -1;
+    const uint8_t button = frame[OFFSET_DATA + IO_PAYLOAD_BUTTON];
+    int found = -1;
+    for (int a = 0; a < IO_ACTION_COUNT; a++) {
+        if (p->payload_len[a] <= IO_PAYLOAD_BUTTON || p->payload[a][IO_PAYLOAD_BUTTON] != button) continue;
+        if (found >= 0) return -1;   /* deux actions au meme code : on ne devine pas */
+        found = a;
+    }
+    return found;
+}
+
 /* Le code roulant d'une commande 0x00 precede HMAC et CRC. */
 static int rolling_offset(int n) { return n - (int)(HMAC_SIZE + CRC_SIZE + ROLLING_CODE_SIZE); }
 

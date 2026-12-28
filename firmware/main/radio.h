@@ -70,6 +70,12 @@ void radio_set_listening(bool on);     /* interrupteur MAITRE : l'ecoute permane
  * passent la radio en FSK io sous mutex, puis restaurent l'OOK et la porteuse. ── */
 void radio_set_io_listening(bool on);  /* ecoute permanente io : journalise chaque trame captee */
 bool radio_is_io_listening(void);
+/* Suivi des telecommandes io d'origine : meme ecoute 2-FSK, donc a la place de l'ecoute PFX, mais demandee par
+ * shutters.c (« Ecoute RF permanente » d'une maison toute en io) et sans journaliser chaque trame. */
+void radio_set_io_following(bool on);
+/* Chaque trame io entendue par l'ecoute permanente, hors mutex ; radio_last_rx_press_us donne son moment. */
+typedef void (*radio_io_cb_t)(const uint8_t *frame, int n, int8_t rssi);
+void radio_set_io_cb(radio_io_cb_t cb);
 /* Ce qu'une capture attend : une commande 0x00 (geste 1) ou le 0x30 d'enrolement (geste 2, PROG). La
  * validite est jugee par la meme fonction que l'enrolement (io_profile_from_capture / io_enroll_from_capture),
  * source unique du controle. */

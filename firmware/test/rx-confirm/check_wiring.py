@@ -113,7 +113,7 @@ check(re.search(r"s_rx_press_us\s*=\s*lone\[r\]\.lone_us\s*;", lone) is not None
       and re.search(r"s_rx_press_us\s*=\s*lone\[r\]\.confirmed_us\s*;", confirmed) is not None
       and re.search(r"s_rx_press_us\s*=\s*c->first_us\s*;", task) is not None,
       "W8 chaque livraison dit le moment de l'appui")
-track = body(shutters, "static void track_shutter_position(")
+track = body(shutters, "static void track_remote_order(")
 gate = track.find("rx_press_newer(&v->press_us, radio_last_rx_press_us())")
 check(0 <= gate < min(track.find("zone_follow(v, 0)"), track.find("track_move(v, +1)"), track.find("track_move(v, -1)")),
       "W8 le suivi ecarte un appui plus ancien que le dernier applique")

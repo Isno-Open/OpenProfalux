@@ -152,10 +152,10 @@ if fd < 0 or nf < 0:
 elif nf < unl:
     errors.append("shutters_on_rx note la trame pour l'ecran sous le LOCK")
 # Une telecommande associee qui fait bouger un volet : l'ecran passe sur CE volet, hors du LOCK
-track = body(shutters, "static void track_shutter_position(")
+track = body(shutters, "static void track_remote_order(")
 for d, a in (("+1", "BOX_ACTION_OPEN"), ("-1", "BOX_ACTION_CLOSE")):
     if not re.search(r"track_move\(v, %s\); zone_follow\(v, %s\); note_moved\(moved, v, %s\);" % (re.escape(d), re.escape(d), a), track):
-        errors.append("track_shutter_position ne retient plus le volet que l'appui met en mouvement (%s)" % a)
+        errors.append("track_remote_order ne retient plus le volet que l'appui met en mouvement (%s)" % a)
 if "if (moved->id[0]) return;" not in body(shutters, "static void note_moved("):
     errors.append("note_moved ne garde plus le PREMIER volet mis en mouvement (regle d'une telecommande generale)")
 # Une trame d'un autre protocole (Somfy RTS, CAME : radio 433) est notee aussi, hors du LOCK, avec le

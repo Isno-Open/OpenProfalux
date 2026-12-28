@@ -349,7 +349,34 @@ static void test_backup(const uint8_t src[3], const uint8_t key[16], const io_pr
     saved = before; pending = before;
 }
 
+// Suivi de la telecommande d'origine : l'action se lit dans le profil du volet, quelle que soit la forme de la trame.
+static void test_command_action() {
+    const uint8_t broadcast[3] = {0x00, 0x00, 0x3F}, somfy_long[3] = {0x00, 0x01, 0xBF};
+    /* Charge Velux relevee chez joe288 (3ZR B01, 23/12) : 01 61 D2 00 00 00 ; monter et descendre : profiles.json. */
+    auto velux = [&](uint8_t button) { return mkframe(0x00, broadcast, CMD_EXECUTE, {0x01, 0x61, button, 0x00, 0x00, 0x00}, 6); };
+    auto action = [](const std::vector<uint8_t> &f, const io_profile_t *p) { return io_command_action(f.data(), (int)f.size(), p); };
+    io_profile_t p; memset(&p, 0, sizeof p);
+    const uint8_t buttons[IO_ACTION_COUNT] = {0x00, 0xD2, 0xC8};
+    for (int a = 0; a < IO_ACTION_COUNT; a++) {
+        auto f = velux(buttons[a]);
+        assert(io_profile_from_capture(f.data(), (int)f.size(), &p, (io_action_t)a) == 0);
+    }
+    for (int a = 0; a < IO_ACTION_COUNT; a++) assert(action(velux(buttons[a]), &p) == a);
+    /* Forme longue d'une Somfy io, meme octet de bouton : meme action. */
+    assert(action(mkframe(0x00, somfy_long, CMD_EXECUTE, {0x01, 0x43, 0xC8, 0x00, 0x80, 0xD3, 0x00, 0x00}, 6), &p) == IO_ACTION_DOWN);
+    assert(action(velux(0x64), &p) == -1);                                  // position intermediaire : inconnue
+    assert(action(mkframe(0x20, broadcast, 0x20, {0x01, 0x61, 0xC8, 0x00, 0x00, 0x00}, 6), &p) == -1);   // pas un 0x00
+    auto broken = velux(0xC8); broken[11] ^= 0x01;
+    assert(action(broken, &p) == -1);                                       // CRC faux
+    io_profile_t empty; memset(&empty, 0, sizeof empty);
+    assert(action(velux(0x00), &empty) == -1);                              // un profil vide n'est pas « monter »
+    io_profile_t twin = p; memcpy(twin.payload[IO_ACTION_STOP], twin.payload[IO_ACTION_UP], sizeof twin.payload[0]);
+    assert(action(velux(0x00), &twin) == -1);                               // deux actions au meme code
+    assert(io_command_action(nullptr, 25, &p) == -1 && action(velux(0x00), nullptr) == -1);
+}
+
 int main() {
+    test_command_action();
     test_command_capture();
     test_missed_prog();
     test_velux_prog();

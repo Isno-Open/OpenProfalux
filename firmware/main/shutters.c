@@ -288,6 +288,7 @@ static bool pub_flush(void) {
     return delivered;
 }
 
+static void update_io_following(void);
 static void update_listening(void);   /* (defini plus bas) : allume le RX si volet appris OU option capture */
 
 static volet_t *find_volet(const char *id) {
@@ -354,6 +355,7 @@ int shutters_remote_dump(int i, int from, char *serial, int sser, char *name, in
  * sauvegardes sans le moindre message. */
 static esp_err_t save_cfg(void) {
     char key[8] = "";
+    update_io_following();   /* un volet ajoute, supprime ou associe change la radio a ecouter */
     esp_err_t e = cfg_model_save(&s_model, key);
     if (e != ESP_OK)
         ESP_LOGE(TAG, "save_cfg ECHEC sur '%s' : %s (%d volets)", key, esp_err_to_name(e), s_nvolets);
@@ -2218,38 +2220,103 @@ static void note_moved(moved_t *moved, const volet_t *v, box_action_t action) {
     strlcpy(moved->id, v->id, sizeof moved->id);
     moved->action = action;
 }
+/* Un ordre de la vraie telecommande sur UN volet : +1 monter, -1 descendre, 0 stop. Commun a tous les protocoles. */
+static void track_remote_order(volet_t *v, int dir, moved_t *moved) {
+    /* Un appui isole (murale Eveno) est livre en differe : plus ancien que le dernier applique a ce
+     * volet, il relancerait le suivi d'un moteur deja arrete (revue Codex de la PR #196). */
+    if (!rx_press_newer(&v->press_us, radio_last_rx_press_us())) return;
+    /* Profalux = appui + stop : ▲/▼ lance le moteur vers la butee, STOP le fige.
+     * On demarre le suivi au 1er appui (repetitions du burst ignorees), on fige au STOP. */
+    if (dir == 0) {
+        /* Toujours, meme si la zone est deja a l'arret : un suiveur plus lent qu'elle roule
+         * encore quand elle a atteint sa butee estimee, et le STOP de la piece l'arrete aussi.
+         * zone_follow ne fige que les suiveurs en mouvement : les repetitions sont sans effet. */
+        zone_follow(v, 0);
+        /* Publie ici : tick_task ne regarde plus un volet arrete, l'etat resterait sur « ouverture ». */
+        if (v->dir != 0) { freeze(v); publish_volet_state(v); }
+        return;
+    }
+    /* v->own_move : notre propre echo (meme serial rejoue) -> ignore. */
+    if (v->own_move || v->dir == dir) return;
+    if (dir > 0) { track_move(v, +1); zone_follow(v, +1); note_moved(moved, v, BOX_ACTION_OPEN); }
+    else         { track_move(v, -1); zone_follow(v, -1); note_moved(moved, v, BOX_ACTION_CLOSE); }
+}
+static bool has_serial(const volet_t *v, const char *shex) {
+    for (int j = 0; j < v->n_serials; j++) if (!strcmp(v->serials[j], shex)) return true;
+    return false;
+}
 static void track_shutter_position(const char *shex, uint8_t button, uint8_t def_up, uint8_t def_down, uint8_t def_stop,
                                    moved_t *moved) {
     for (int i = 0; i < s_nvolets; i++) {
         volet_t *v = &s_volets[i];
-        bool mine = false;
-        for (int j = 0; j < v->n_serials; j++) if (!strcmp(v->serials[j], shex)) { mine = true; break; }
-        if (!mine) continue;
+        if (v->proto == VOLET_PROTO_IO || !has_serial(v, shex)) continue;   /* une adresse io n'est pas un serial : track_io_position */
         const uint8_t up_btn = v->up_btn ? v->up_btn : def_up;
         const uint8_t down_btn = v->down_btn ? v->down_btn : def_down;
         const uint8_t stop_btn = v->stop_btn ? v->stop_btn : def_stop;
-        /* Un appui isole (murale Eveno) est livre en differe : plus ancien que le dernier applique a ce
-         * volet, il relancerait le suivi d'un moteur deja arrete (revue Codex de la PR #196). */
-        const bool order = (stop_btn && button == stop_btn) || (up_btn && button == up_btn) || (down_btn && button == down_btn);
-        if (!order || !rx_press_newer(&v->press_us, radio_last_rx_press_us())) continue;
-        /* Profalux = appui + stop : ▲/▼ lance le moteur vers la butee, STOP le fige.
-         * On demarre le suivi au 1er appui (repetitions du burst ignorees), on fige au STOP. */
-        if (stop_btn && button == stop_btn) {
-            /* Toujours, meme si la zone est deja a l'arret : un suiveur plus lent qu'elle roule
-             * encore quand elle a atteint sa butee estimee, et le STOP de la piece l'arrete aussi.
-             * zone_follow ne fige que les suiveurs en mouvement : les repetitions sont sans effet. */
-            zone_follow(v, 0);
-            /* Publie ici : tick_task ne regarde plus un volet arrete, l'etat resterait sur « ouverture ». */
-            if (v->dir != 0) { freeze(v); publish_volet_state(v); }
-        } else if (up_btn && button == up_btn) {
-            if (!v->own_move && v->dir != +1) { track_move(v, +1); zone_follow(v, +1); note_moved(moved, v, BOX_ACTION_OPEN); }
-        } else if (down_btn && button == down_btn) {
-            if (!v->own_move && v->dir != -1) { track_move(v, -1); zone_follow(v, -1); note_moved(moved, v, BOX_ACTION_CLOSE); }
-        }
-        /* v->own_move : notre propre echo (meme serial rejoue) -> ignore.
-         * PAS de break : un meme serial (telecommande GENERALE) peut piloter plusieurs volets
+        if      (stop_btn && button == stop_btn) track_remote_order(v, 0, moved);
+        else if (up_btn && button == up_btn)     track_remote_order(v, +1, moved);
+        else if (down_btn && button == down_btn) track_remote_order(v, -1, moved);
+        /* PAS de break : un meme serial (telecommande GENERALE) peut piloter plusieurs volets
          * -> on met a jour l'etat de TOUS les volets qui portent ce serial (sync HA correcte). */
     }
+}
+
+static void io_src_of(uint32_t serial, uint8_t src[3]);
+/* Trame io entendue par l'ecoute permanente : la telecommande d'origine d'un volet io (associee a l'appairage ou par
+ * shutters_io_attach) fait suivre sa position. L'action se lit dans le profil du volet. Toute autre trame (balise
+ * d'un moteur, telecommande d'un voisin) est ignoree. */
+static void shutters_on_rx_io(const uint8_t *frame, int n, int8_t rssi) {
+    uint8_t src[3];
+    if (!io_frame_src(frame, n, src)) return;
+    char shex[SH_SERIAL_LEN];
+    snprintf(shex, sizeof shex, "0x%07X", (unsigned)((src[0] << 16) | (src[1] << 8) | src[2]));
+    static const int DIR_OF[IO_ACTION_COUNT] = { [IO_ACTION_UP] = +1, [IO_ACTION_STOP] = 0, [IO_ACTION_DOWN] = -1 };
+    moved_t moved = { .id = "" };
+    LOCK();
+    for (int i = 0; i < s_nvolets; i++) {
+        volet_t *v = &s_volets[i];
+        if (v->proto != VOLET_PROTO_IO || !has_serial(v, shex)) continue;
+        uint8_t own[3]; io_profile_t p;
+        io_src_of(v->virt_serial, own);
+        const int action = io_store_get_profile(own, &p) ? io_command_action(frame, n, &p) : -1;
+        if (action < 0) continue;
+        ESP_LOGI(TAG, "RX io %s action=%d rssi=%d dBm -> '%s'", shex, action, rssi, v->id);
+        track_remote_order(v, DIR_OF[action], &moved);
+    }
+    UNLOCK();
+    if (moved.id[0]) box_note_remote(moved.id, moved.action);
+    pub_flush();
+}
+
+/* Associe (ou dissocie) l'adresse d'une vraie telecommande io a un volet io, pour le suivi seulement : le volet
+ * continue d'emettre avec son identite. */
+static int io_remote_edit(const char *id, uint32_t src, bool attach, const char **why) {
+    char shex[SH_SERIAL_LEN]; snprintf(shex, sizeof shex, "0x%07X", (unsigned)src);
+    int rc = -1; *why = NULL;
+    LOCK();
+    volet_t *v = find_volet(id);
+    if (!v || v->proto != VOLET_PROTO_IO) *why = "ce volet n'est pas un volet io";
+    else if (attach && src == v->virt_serial) *why = "c'est l'adresse du boitier, pas celle d'une telecommande";
+    else if (attach && !has_serial(v, shex) && v->n_serials >= SH_MAX_SERIALS) *why = "trop de telecommandes associees a ce volet";
+    else {
+        const int before = v->n_serials;
+        if (!attach) v->n_serials = 0;
+        else if (!has_serial(v, shex)) strlcpy(v->serials[v->n_serials++], shex, SH_SERIAL_LEN);
+        if (save_cfg() == ESP_OK) rc = 0;
+        else { v->n_serials = before; *why = "enregistrement impossible"; }
+    }
+    UNLOCK();
+    if (rc == 0) ESP_LOGW(TAG, "volet io '%s' : %s", id, attach ? shex : "telecommandes d'origine oubliees");
+    return rc;
+}
+int shutters_io_attach(const char *id, uint32_t src, const char **why) { return io_remote_edit(id, src, true, why); }
+int shutters_io_detach(const char *id, const char **why) { return io_remote_edit(id, 0, false, why); }
+bool shutters_is_io(const char *id) {
+    LOCK();
+    const volet_t *v = find_volet(id);
+    const bool io = v && v->proto == VOLET_PROTO_IO;
+    UNLOCK();
+    return io;
 }
 
 /* Ce que l'ecran du mikroBUS dit d'une trame recue. Le nom du volet et le sens du bouton ne se
@@ -3500,6 +3567,20 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
  * d'entendre l'air, comme un enrolement qui retient la telecommande d'origine. */
 static volatile shutters_air_observer_t s_air_observer = NULL;
 
+/* La radio n'ecoute qu'une modulation a la fois. L'ecoute permanente passe donc en io seulement quand elle ne prive
+ * personne : au moins un volet io avec sa telecommande d'origine, et aucun appareil d'un autre protocole (une
+ * centrale n'a pas de radio a elle). Un observateur (enrolement Profalux) reprend l'ecoute OOK. */
+static void update_io_following(void) {
+    bool followed = false, other = false;
+    for (int i = 0; i < s_nvolets; i++) {
+        const volet_t *v = &s_volets[i];
+        if (v->central) continue;
+        if (v->proto != VOLET_PROTO_IO) other = true;
+        else if (v->n_serials > 0) followed = true;
+    }
+    radio_set_io_following(s_log_frames && s_air_observer == NULL && followed && !other);
+}
+
 static void update_listening(void) {
     /* Ecoute permanente = uniquement si l'option est activee. Evite la saturation
      * (boucle RMT sur le bruit OOK) en usage normal. L'apprentissage et le rejeu
@@ -3508,6 +3589,7 @@ static void update_listening(void) {
      * temps de sa session : sans elle, les gestes faits a la telecommande pendant un enrolement ne
      * seraient pas entendus. */
     radio_set_listening(s_log_frames || s_air_observer != NULL);
+    update_io_following();
 }
 
 void shutters_observe_air(shutters_air_observer_t observer) {
@@ -3816,6 +3898,7 @@ void shutters_init(void) {
         else ESP_LOGE(TAG, "verification MAJ : minuterie non creee");
     }
     radio_init();
+    radio_set_io_cb(shutters_on_rx_io);   /* telecommande d'origine d'un volet io */
     radio_set_proto_cb(shutters_on_rx_proto);   /* Somfy RTS, CAME : journal RF */
     radio_set_known_serial(known_remote_serial);   /* trame isolee d'une telecommande connue (murales Eveno) */
     radio_start(on_air);   /* tache radio prete (arbitre TX) */

@@ -122,7 +122,7 @@ fresh; mutate "$m/rx_confirm.c" "    l->lone_us = l->due[0].since_us;" "    (voi
 expect_fail "appui isole livre sans sa date"
 fresh; mutate "$m/radio.c" "                s_rx_press_us = lone[r].lone_us;" ""
 expect_fail "rx_task ne dit pas le moment de l'appui isole"
-fresh; mutate "$m/shutters.c" "        if (!order || !rx_press_newer(&v->press_us, radio_last_rx_press_us())) continue;" "        if (!order) continue;"
+fresh; mutate "$m/shutters.c" "    if (!rx_press_newer(&v->press_us, radio_last_rx_press_us())) return;" "    (void)0;"
 expect_fail "le suivi applique un appui plus ancien que le dernier (revue Codex)"
 fresh; mutate "$m/shutters.c" "        if (!rx_press_newer(&m->press_us, z->press_us)) continue;" "        (void)0;"
 expect_fail "une zone defait l'appui plus recent d'un suiveur"

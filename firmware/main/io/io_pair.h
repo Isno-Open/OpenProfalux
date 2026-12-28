@@ -38,6 +38,10 @@ void io_enroll_defaults(io_profile_t *out);
 /* Trame du PROG, 0x30 ou 0x2e : remplit les champs d'enrolement. `src` : la telecommande attendue, celle du
  * geste 1 (NULL = n'importe laquelle). 0 si la trame prouve le PROG, -1 sinon. */
 int io_prog_from_capture(const uint8_t *frame, int n, const uint8_t *src, io_profile_t *out);
+/* L'action (monter, stop, descendre) d'une commande 0x00 entendue, reconnue par le profil du volet : l'octet du
+ * bouton, compare a celui des trois charges que le volet emet lui-meme. Aucun code de marque ici. -1 : autre trame,
+ * CRC faux, position intermediaire, ou profil qui ne distingue pas ses actions. */
+int io_command_action(const uint8_t *frame, int n, const io_profile_t *p);
 /* Adresse de l'emetteur d'une trame au CRC juste. */
 bool io_frame_src(const uint8_t *frame, int n, uint8_t out[3]);
 /* Longueur annoncee et CRC justes, quelle que soit la commande. */
