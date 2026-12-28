@@ -418,7 +418,7 @@ void app_main(void) {
         wifi_bridge_start_sta(s_wifi_ssid, s_wifi_pass);
         /* Wait for connection or timeout */
         int retry = 0;
-        while (!wifi_bridge_is_connected() && retry++ < 60) vTaskDelay(pdMS_TO_TICKS(500));
+        while (!wifi_bridge_is_connected() && retry++ < 60) { vTaskDelay(pdMS_TO_TICKS(500)); wifi_bridge_apply_security(); }
     }
     if (!wifi_bridge_is_connected()) {
         uint8_t mac[6] = {0}; esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
