@@ -126,6 +126,8 @@ export default {
   ioTrace: () => fetch('/api/io/trace', { credentials: 'same-origin' }).then(r => (r.ok ? r.text() : Promise.reject(r.status))),
   ioListen: (on: boolean) => requireOk(post<IoListenReply>('/api/io/listen', { on })),
   ioListenState: () => requireOk(post<IoListenReply>('/api/io/listen', {})),   // sans « on » : ne change rien
+  /* Telecommande d'origine d'un volet io : associer (vrai si un appui a ete entendu) ou tout oublier. */
+  ioRemote: (id: string, on: boolean) => postWithText<OkReply>('/api/io/remote', { id, on }).then(d => !!d.ok),
   ioErase: () => requireOk(post<IoEraseReply>('/api/io/erase')),
   ioBanner: (label: string) => requireOk(post(`/api/io/banner?label=${encodeURIComponent(label)}`)),
 

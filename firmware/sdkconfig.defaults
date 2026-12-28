@@ -76,3 +76,7 @@ CONFIG_LWIP_SO_LINGER=y
 # main/ota.c et l'issue #163 : sans elle, les enregistrements TLS de 16 Ko du serveur de
 # fichiers de GitHub epuisent la memoire d'un seul tenant de l'ESP32 de l'ATOM Lite.
 CONFIG_ESP_HTTPS_OTA_ENABLE_PARTIAL_DOWNLOAD=y
+
+# TLS : le boitier n'est jamais que client (MQTT, cloud, GitHub), son serveur web est en HTTP. Sans le cote serveur,
+# l'image laisse libre la place du pilote des cartes Click sur la Super (controle « Taille de l'image » de la CI).
+CONFIG_MBEDTLS_TLS_CLIENT_ONLY=y

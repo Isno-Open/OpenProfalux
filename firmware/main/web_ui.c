@@ -2166,6 +2166,8 @@ static esp_err_t h_io_pair_1w(httpd_req_t *r) {
     io_trace_flush();
     return e;
 }
+/* Adresse io (3 octets) en entier, comme virt_serial. */
+#define IO_ADDR(b) (((uint32_t)(b)[0] << 16) | ((uint32_t)(b)[1] << 8) | (b)[2])
 static esp_err_t io_pair_1w_run(httpd_req_t *r) {
     char *body = read_body(r);
     if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
@@ -2287,6 +2289,9 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
         return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "appairage emis mais volet non cree : recommence l'appairage");
     }
     io_trace_event("GESTE 3 : volet %s cree (0x30 emis)", id);
+    /* La telecommande du geste 1 commande ce volet : ses appuis feront suivre la position. Un echec n'annule rien. */
+    const char *why = NULL;
+    if (shutters_io_attach(id, IO_ADDR(remote), &why) != 0) ESP_LOGE(TAG, "io : telecommande d'origine non associee (%s)", why ? why : "?");
     /* Range la porteuse apprise dans le parametre frequence par appareil (meme champ que Profalux) :
      * les commandes io (radio_io_send(v->freq_khz)) l'utiliseront, et elle est editable dans l'avance. */
     if (freq_khz) shutters_set_tx_params(id, freq_khz, 0, -1, -1, 0, NULL);
@@ -2297,6 +2302,32 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
     return httpd_resp_sendstr(r, out);
 }
 
+/* POST {"id":"...","on":true|false} : associe la telecommande d'origine d'un volet io deja appaire. on=true ecoute
+ * UN appui (8 s, comme le geste 1) et retient son adresse ; on=false oublie celles du volet. N'emet rien. */
+static esp_err_t h_io_remote(httpd_req_t *r) {
+    char *body = read_body(r);
+    if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    cJSON *j = cJSON_Parse(body); free(body);
+    char id[SH_ID_LEN] = "";
+    const char *given = jstr(j, "id");
+    if (given) strlcpy(id, given, sizeof id);
+    const bool on = cJSON_IsTrue(cJSON_GetObjectItem(j, "on"));
+    cJSON_Delete(j);
+    if (!shutters_is_io(id)) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "ce volet n'est pas un volet io");
+    const char *why = NULL;
+    int rc;
+    httpd_resp_set_type(r, "application/json");
+    if (on) {
+        uint8_t frame[32], src[3];
+        const int n = radio_io_sniff(frame, sizeof frame, 8000, IO_SNIFF_CMD, 0, NULL);
+        if (n <= 0 || !io_frame_src(frame, n, src)) return httpd_resp_sendstr(r, "{\"ok\":0}");
+        rc = shutters_io_attach(id, IO_ADDR(src), &why);
+    } else {
+        rc = shutters_io_detach(id, &why);
+    }
+    if (rc != 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, why ? why : "refus");
+    return httpd_resp_sendstr(r, "{\"ok\":1}");
+}
 /* POST {"on":true|false} : met la radio en ecoute io 2-FSK continue ; chaque trame recue part au
  * journal ("Trame io captee (N octets) : ..."). Un POST sans corps rend juste l'etat courant. */
 static esp_err_t h_io_listen(httpd_req_t *r) {
@@ -2931,6 +2962,7 @@ void web_ui_start(void) {
     reg(s, "/api/cloud/forget", HTTP_POST, h_cloud_forget);   /* oubli complet */
     reg(s, "/api/io/pair/1w", HTTP_POST, h_io_pair_1w);
     reg(s, "/api/io/sniff",  HTTP_POST, h_io_sniff);   /* io-homecontrol : capture d'une trame (experimental, #87) */
+    reg(s, "/api/io/remote", HTTP_POST, h_io_remote);  /* telecommande d'origine d'un volet io : suivi de position */
     reg(s, "/api/io/listen", HTTP_POST, h_io_listen);  /* io-homecontrol : ecoute io permanente ON/OFF (#87) */
     reg(s, "/api/io/banner", HTTP_POST, h_io_banner);  /* repere de phase dans le journal (capture segmentee) */
     reg(s, "/api/io/erase",  HTTP_POST, h_io_erase);   /* vide les identites io stockees */

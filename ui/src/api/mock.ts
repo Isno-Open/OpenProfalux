@@ -344,6 +344,13 @@ export default {
   async ioTrace() { return 'trace io (mode mock)\n'; },
   async ioListen(on: boolean) { ioListening = on; return okWith({ on: on ? 1 : 0 }); },
   async ioListenState() { return okWith({ on: ioListening ? 1 : 0 }); },
+  async ioRemote(id: string, on: boolean) {
+    await wait(on ? 1500 : 200);
+    const d = find(id);
+    if (!d) throw 'ce volet n\'est pas un volet io';
+    d.serials = on ? [...new Set([...d.serials, '0x0A1B2C3'])] : [];
+    return true;
+  },
   async ioErase() { return okWith({ erased: 0 }); },
   async ioBanner() { return ok(); },
 

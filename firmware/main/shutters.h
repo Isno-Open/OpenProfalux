@@ -65,6 +65,10 @@ sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address
 /* Reste-t-il une place pour un appareil de plus ? */
 bool shutters_has_room(void);
 int  shutters_create_io_volet(const char *id, uint32_t src);
+/* Telecommande io d'origine (adresse 24 bits) d'un volet io, pour suivre sa position. 0 si fait, sinon *why. */
+int  shutters_io_attach(const char *id, uint32_t src, const char **why);
+int  shutters_io_detach(const char *id, const char **why);   /* oublie toutes ses telecommandes d'origine */
+bool shutters_is_io(const char *id);
 int  shutters_create_rejeu(const char *id, uint8_t type);                /* appareil a rejeu brut OOK (code fixe) */
 int  shutters_set_type(const char *id, uint8_t type);                    /* corrige le dev_type d'un appareil existant */
 int  shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz); /* capture le cadre brut d'une commande, a freq_khz (0 = porteuse radio) */

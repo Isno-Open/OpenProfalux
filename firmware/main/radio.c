@@ -39,10 +39,13 @@ int radio_last_rx_radio(void) { return s_rx_radio; }
 static int64_t           s_rx_press_us = 0;
 int64_t radio_last_rx_press_us(void) { return s_rx_press_us; }
 void radio_set_proto_cb(radio_proto_cb_t cb) { s_pcb = cb; }
+static radio_io_cb_t     s_io_cb = NULL;
+void radio_set_io_cb(radio_io_cb_t cb) { s_io_cb = cb; }
 static volatile bool     s_run     = false;
 static volatile bool     s_paused  = false;  /* pause temporaire (pendant nos TX stream) */
 static volatile bool     s_listen  = false;  /* interrupteur maitre (case UI "capture toutes les trames") */
 static volatile bool     s_io_listen = false; /* ecoute permanente io (2-FSK) : exclusive de l'ecoute PFX (#87) */
+static volatile bool     s_io_follow = false; /* suivi des telecommandes io d'origine : meme ecoute, sans journal */
 /* Radio de la derniere emission : l'ecran du mikroBUS dit sur quelle bande elle est passee. Ecrite
  * sous s_mtx, lue sans verrou (un int). s_rx_radio et radio_last_rx_radio : plus haut. */
 static volatile int      s_tx_radio = 0;
@@ -279,6 +282,10 @@ void radio_set_io_listening(bool on) {
     ESP_LOGW(TAG, "ecoute io permanente %s (2-FSK Somfy io)", on ? "ON" : "OFF");
 }
 bool radio_is_io_listening(void) { return s_io_listen; }
+void radio_set_io_following(bool on) {
+    if (on != s_io_follow) ESP_LOGI(TAG, "suivi des telecommandes io %s", on ? "ON" : "OFF");
+    s_io_follow = on;
+}
 
 /* Lignes « entendu » d'une meme ecoute : une ceremonie tient dedans, un voisin bavard ne noie pas la trace. */
 #define IO_HEARD_LINES_MAX 24
@@ -773,7 +780,7 @@ static void rx_task(void *arg) {
     uint32_t seen_gen = s_take_gen;
     while (s_run) {
         /* Une fenetre io complete sous mutex, restauration OOK avant de le rendre. */
-        if (s_io_listen && !s_paused) {
+        if ((s_io_listen || s_io_follow) && !s_paused) {
             radio_take();
             uint32_t ook_freq = cc1101_get_freq_khz();
             io_radio_config();
@@ -784,7 +791,11 @@ static void rx_task(void *arg) {
             io_radio_restore_ook();
             cc1101_set_freq_khz(ook_freq);
             xSemaphoreGive(s_mtx);
-            if (ni > 0) {
+            if (ni > 0 && s_io_cb) {   /* suivi de position : la telecommande d'origine d'un volet io */
+                s_rx_press_us = esp_timer_get_time();
+                s_io_cb(iob, ni, rssi);
+            }
+            if (ni > 0 && s_io_listen) {
                 char hex[2 * 32 + 1];
                 int m = ni > 32 ? 32 : ni;
                 io_frame_hex_public(iob, m, hex, sizeof hex);
@@ -799,7 +810,7 @@ static void rx_task(void *arg) {
                  * pour que le journal d'un appairage capte soit DIRECTEMENT comparable ligne a ligne a
                  * celui de notre enrolement (0x00, 0x30, serie 0x20, 0x2e cote a cote). */
                 if (lbl) ESP_LOGW(TAG, "===== io ETAPE : %s captee (%u kHz) =====", lbl, (unsigned)khz);
-            } else {
+            } else if (ni <= 0) {
                 vTaskDelay(pdMS_TO_TICKS(5));
             }
             continue;

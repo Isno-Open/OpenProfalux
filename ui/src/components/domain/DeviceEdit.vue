@@ -16,6 +16,7 @@ import OpStatline from '#isno-ui/components/OpStatline.vue';
 import ChipPicker from './ChipPicker.vue';
 import TxParamsPanel, { type TxValues } from './TxParamsPanel.vue';
 import IoReadingsPanel from './IoReadingsPanel.vue';
+import IoRemotePanel from './IoRemotePanel.vue';
 import { t } from '../../i18n/index';
 
 const props = defineProps<{ device: Device }>();
@@ -148,6 +149,7 @@ async function remove(): Promise<void> {
       </template>
     </OpField>
     <div v-if="captureLabel" class="row"><OpButton small :icon="ICON.remote" @click="openCapture">{{ captureLabel }}</OpButton></div>
+    <IoRemotePanel v-if="isIo(device)" :device="device" />
 
     <TxParamsPanel v-if="kind.hasTx" :profile="profile" :values="values" open :on-save="saveTx" />
     <IoReadingsPanel v-if="isIo(device)" :device="device" :on-save="saveIo" />

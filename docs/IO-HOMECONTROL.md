@@ -109,3 +109,18 @@ trancher. C'est l'etape en cours.
 Couche physique et format de trame : **portes et verifies sur CC1101** contre de vraies
 trames. Appairage : **en cours, non prouve**. Aucune date ni promesse de support io tant
 que ce n'est pas eprouve sur un vrai moteur. Les essais sont suivis dans l'issue #87.
+
+## Suivre la télécommande d'origine
+
+Un volet io appairé suit aussi les appuis de sa télécommande d'origine. Son adresse est retenue à
+l'appairage ; pour un volet déjà appairé, elle s'associe d'un appui dans sa fiche (« Associer une
+télécommande d'origine »), sans réappairage. L'action se lit dans le profil du volet : l'octet du
+bouton est comparé à celui des trois commandes que le boîtier émet.
+
+Il faut que « Écoute RF permanente » soit active. La radio n'écoute qu'une modulation à la fois :
+le suivi io ne marche donc que si tous les appareils du boîtier sont en io. Dès qu'un appareil d'un
+autre protocole est présent, l'écoute reste celle de Profalux et de Somfy RTS.
+
+Relevé le 23/12 chez joe288 (Velux 3ZR B01, issue #87) : 13 appuis sur 13 reçus, une adresse par
+télécommande, tous des stop (`01 61 D2`). La montée, la descente et l'écoute en continu sont encore
+à confirmer sur une vraie télécommande Velux.
