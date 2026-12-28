@@ -65,7 +65,10 @@ CHECKS = [
     ("rx_task date l'appui puis remet la trame io", 0 <= press < call),
     ("la trame io est remise hors du mutex radio", 0 <= task.find("xSemaphoreGive(s_mtx);") < call),
     ("shutters.c recoit les trames io", "radio_set_io_cb(shutters_on_rx_io);" in shutters),
-    ("l'action vient du profil et suit le volet", "io_command_action(frame, n, &p)" in heard and "track_remote_order(" in heard),
+    ("l'action vient du profil et suit le volet", "io_command_action(frame, n, &p)" in heard and "track_remote_order(v, DIR_OF[action], false, &moved);" in heard),
+    ("notre echo reste ecarte pour les autres protocoles", "if ((v->own_move && maybe_echo) || v->dir == dir) return;" in body(shutters, "static void track_remote_order(")
+     and body(shutters, "static void track_shutter_position(").count(", true, moved);") == 3),
+    ("un refus d'enregistrement rend aussi la radio", "v->n_serials = before; update_io_following();" in body(shutters, "static int io_remote_edit(")),
     ("l'ecoute io exige l'option, un volet suivi, aucun autre protocole ni observateur",
      "radio_set_io_following(s_log_frames && s_air_observer == NULL && followed && !other);" in follow),
     ("le choix suit chaque changement de la liste", "update_io_following();" in body(shutters, "static esp_err_t save_cfg(void) {")),

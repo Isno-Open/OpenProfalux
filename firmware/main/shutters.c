@@ -2220,8 +2220,9 @@ static void note_moved(moved_t *moved, const volet_t *v, box_action_t action) {
     strlcpy(moved->id, v->id, sizeof moved->id);
     moved->action = action;
 }
-/* Un ordre de la vraie telecommande sur UN volet : +1 monter, -1 descendre, 0 stop. Commun a tous les protocoles. */
-static void track_remote_order(volet_t *v, int dir, moved_t *moved) {
+/* Un ordre de la vraie telecommande sur UN volet : +1 monter, -1 descendre, 0 stop. Commun a tous les protocoles.
+ * maybe_echo : la trame peut etre la notre (un volet clone rejoue le serial de sa telecommande). */
+static void track_remote_order(volet_t *v, int dir, bool maybe_echo, moved_t *moved) {
     /* Un appui isole (murale Eveno) est livre en differe : plus ancien que le dernier applique a ce
      * volet, il relancerait le suivi d'un moteur deja arrete (revue Codex de la PR #196). */
     if (!rx_press_newer(&v->press_us, radio_last_rx_press_us())) return;
@@ -2237,7 +2238,7 @@ static void track_remote_order(volet_t *v, int dir, moved_t *moved) {
         return;
     }
     /* v->own_move : notre propre echo (meme serial rejoue) -> ignore. */
-    if (v->own_move || v->dir == dir) return;
+    if ((v->own_move && maybe_echo) || v->dir == dir) return;
     if (dir > 0) { track_move(v, +1); zone_follow(v, +1); note_moved(moved, v, BOX_ACTION_OPEN); }
     else         { track_move(v, -1); zone_follow(v, -1); note_moved(moved, v, BOX_ACTION_CLOSE); }
 }
@@ -2253,9 +2254,9 @@ static void track_shutter_position(const char *shex, uint8_t button, uint8_t def
         const uint8_t up_btn = v->up_btn ? v->up_btn : def_up;
         const uint8_t down_btn = v->down_btn ? v->down_btn : def_down;
         const uint8_t stop_btn = v->stop_btn ? v->stop_btn : def_stop;
-        if      (stop_btn && button == stop_btn) track_remote_order(v, 0, moved);
-        else if (up_btn && button == up_btn)     track_remote_order(v, +1, moved);
-        else if (down_btn && button == down_btn) track_remote_order(v, -1, moved);
+        if      (stop_btn && button == stop_btn) track_remote_order(v, 0, true, moved);
+        else if (up_btn && button == up_btn)     track_remote_order(v, +1, true, moved);
+        else if (down_btn && button == down_btn) track_remote_order(v, -1, true, moved);
         /* PAS de break : un meme serial (telecommande GENERALE) peut piloter plusieurs volets
          * -> on met a jour l'etat de TOUS les volets qui portent ce serial (sync HA correcte). */
     }
@@ -2281,7 +2282,8 @@ static void shutters_on_rx_io(const uint8_t *frame, int n, int8_t rssi) {
         const int action = io_store_get_profile(own, &p) ? io_command_action(frame, n, &p) : -1;
         if (action < 0) continue;
         ESP_LOGI(TAG, "RX io %s action=%d rssi=%d dBm -> '%s'", shex, action, rssi, v->id);
-        track_remote_order(v, DIR_OF[action], &moved);
+        /* Le boitier emet avec sa propre adresse : cet appui n'est jamais notre echo, il inverse aussi notre course. */
+        track_remote_order(v, DIR_OF[action], false, &moved);
     }
     UNLOCK();
     if (moved.id[0]) box_note_remote(moved.id, moved.action);
@@ -2303,7 +2305,7 @@ static int io_remote_edit(const char *id, uint32_t src, bool attach, const char 
         if (!attach) v->n_serials = 0;
         else if (!has_serial(v, shex)) strlcpy(v->serials[v->n_serials++], shex, SH_SERIAL_LEN);
         if (save_cfg() == ESP_OK) rc = 0;
-        else { v->n_serials = before; *why = "enregistrement impossible"; }
+        else { v->n_serials = before; update_io_following(); *why = "enregistrement impossible"; }   /* save_cfg avait deja choisi la radio */
     }
     UNLOCK();
     if (rc == 0) ESP_LOGW(TAG, "volet io '%s' : %s", id, attach ? shex : "telecommandes d'origine oubliees");
