@@ -39,13 +39,13 @@ int radio_last_rx_radio(void) { return s_rx_radio; }
 static int64_t           s_rx_press_us = 0;
 int64_t radio_last_rx_press_us(void) { return s_rx_press_us; }
 void radio_set_proto_cb(radio_proto_cb_t cb) { s_pcb = cb; }
+static radio_io_cb_t     s_io_cb = NULL;
 void radio_set_io_cb(radio_io_cb_t cb) { s_io_cb = cb; }
 static volatile bool     s_run     = false;
 static volatile bool     s_paused  = false;  /* pause temporaire (pendant nos TX stream) */
 static volatile bool     s_listen  = false;  /* interrupteur maitre (case UI "capture toutes les trames") */
 static volatile bool     s_io_listen = false; /* ecoute permanente io (2-FSK) : exclusive de l'ecoute PFX (#87) */
 static volatile bool     s_io_follow = false; /* suivi des telecommandes io d'origine : meme ecoute, sans journal */
-static radio_io_cb_t     s_io_cb = NULL;
 /* Radio de la derniere emission : l'ecran du mikroBUS dit sur quelle bande elle est passee. Ecrite
  * sous s_mtx, lue sans verrou (un int). s_rx_radio et radio_last_rx_radio : plus haut. */
 static volatile int      s_tx_radio = 0;

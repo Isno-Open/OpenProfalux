@@ -370,6 +370,8 @@ static void test_command_action() {
     assert(action(broken, &p) == -1);                                       // CRC faux
     io_profile_t empty; memset(&empty, 0, sizeof empty);
     assert(action(velux(0x00), &empty) == -1);                              // un profil vide n'est pas « monter »
+    io_profile_t no_up = p; no_up.payload_len[IO_ACTION_UP] = 0; memset(no_up.payload[IO_ACTION_UP], 0, sizeof no_up.payload[0]);
+    assert(action(velux(0x00), &no_up) == -1);                              // montee non apprise : ses zeros ne comptent pas
     io_profile_t twin = p; memcpy(twin.payload[IO_ACTION_STOP], twin.payload[IO_ACTION_UP], sizeof twin.payload[0]);
     assert(action(velux(0x00), &twin) == -1);                               // deux actions au meme code
     assert(io_command_action(nullptr, 25, &p) == -1 && action(velux(0x00), nullptr) == -1);
