@@ -301,6 +301,7 @@ export interface OtaStatus {
   precedente?: string;
   annulee?: string;
   annulee_auto?: number;
+  launcher?: Flag;   // firmware installe par ISNO Launcher : les mises a jour viennent de lui
   latest: string;
   latest_url: string;
   checks: number;

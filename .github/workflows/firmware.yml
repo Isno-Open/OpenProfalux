@@ -620,6 +620,10 @@ jobs:
              -o ota_rollback_host_test
           ./ota_rollback_host_test
 
+      - name: carte du launcher (cablage)
+        working-directory: firmware/test/ota-rollback
+        run: python3 check_wiring.py
+
   # Le mapping de topics cloud (cloud_topic.c) : le prefixe par device_id qui isole chaque boitier
   # dans openprofalux/{device_id}/# (isolation ACL). Voir firmware/test/cloud-topic. Pur, gcc suffit.
   banc-cloud-topic:

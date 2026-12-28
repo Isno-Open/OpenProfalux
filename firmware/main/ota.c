@@ -126,8 +126,17 @@ static void rb_auto_load_and_observe(bool known, uint32_t st)
     nvs_close(h);
 }
 
+/* Un seul emplacement : le « prochain » est celui qui tourne (esp_ota_begin rendrait ESP_ERR_OTA_PARTITION_CONFLICT).
+ * La table ne change pas en marche : le calcul se refait sans cout. */
+bool ota_by_launcher(void)
+{
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    return run && esp_ota_get_next_update_partition(NULL) == run;
+}
+
 esp_err_t ota_init(void)
 {
+    if (ota_by_launcher()) ESP_LOGI(TAG, "un seul emplacement (ISNO Launcher) : les mises a jour viennent du launcher");
     ota_mutex = xSemaphoreCreateMutex();
     memset(&status, 0, sizeof(status));
     status.state = OTA_STATE_IDLE;
@@ -181,6 +190,7 @@ void ota_get_status(ota_status_t *out)
 
 esp_err_t ota_upload_begin(size_t total_bytes)
 {
+    if (ota_by_launcher()) return ESP_ERR_NOT_SUPPORTED;
     if (!ota_claim()) return ESP_ERR_INVALID_STATE;   /* une autre mise a jour est en cours */
     /* En essai, esp_ota_begin refuse toute ecriture (ESP_ERR_OTA_ROLLBACK_INVALID_STATE) :
      * qui envoie une mise a jour a montre que la version actuelle tourne, on la valide. */
@@ -279,6 +289,7 @@ static void ota_pull_task(void *arg) {
     vTaskDelete(NULL);
 }
 bool ota_pull_async(const char *url) {
+    if (ota_by_launcher()) { ESP_LOGW(TAG, "telechargement refuse : les mises a jour viennent d'ISNO Launcher"); return false; }
     /* Reservee ici, avant la tache : l'appelant (serveur web, MQTT, entite de HA) sait tout de suite si le
      * telechargement part, et rien ne peut s'intercaler entre sa reponse et le debut de la tache. */
     if (!url || !ota_claim()) {
@@ -300,6 +311,7 @@ bool ota_pull_async(const char *url) {
 
 esp_err_t ota_pull_from_url(const char *url)
 {
+    if (ota_by_launcher()) return ESP_ERR_NOT_SUPPORTED;
     if (!ota_claim()) return ESP_ERR_INVALID_STATE;   /* une autre mise a jour est en cours */
     return pull_claimed(url);
 }

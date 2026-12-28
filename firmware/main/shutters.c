@@ -1,7 +1,7 @@
 /*
  * shutters.c : modele cover OpenProfalux (clone/replay + position time-based).
  * Config persistee en NVS, un document JSON par volet (voir cfg_store.h). Le
- * dataset de trames et le ring RF vivent en SPIFFS (partition "storage").
+ * dataset de trames et le ring RF vivent en SPIFFS (shutters_spiffs_label).
  */
 #include "shutters.h"
 #include "box_state.h"   /* box_note_command, box_note_frame : ce dont le boitier se souvient */
@@ -39,6 +39,7 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "esp_spiffs.h"
+#include "esp_partition.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -439,8 +440,19 @@ typedef struct { uint32_t serial, hop, t; uint8_t button; int8_t rssi; uint8_t p
  * demarrage, avant la tache tick_task, seule a appeler save_ring. */
 #define RING_CHUNK 64
 static ringrec_t s_ringchunk[RING_CHUNK];
+/* La partition de fichiers, trouvee par son TYPE : notre table la nomme « storage », celle d'ISNO Launcher « spiffs ».
+ * Un nom ecrit ici ne montait rien sur une carte livree avec le launcher : journal RF, trace io et copie de la
+ * configuration perdus. */
+const char *shutters_spiffs_label(void) {
+    static const char *label = NULL;
+    if (!label) {
+        const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, NULL);
+        if (p) label = p->label;
+    }
+    return label;
+}
 static void spiffs_mount(void) {   /* la NVS (16 Ko) ne tient pas le ring 300 -> SPIFFS (partition storage, 960 Ko) */
-    esp_vfs_spiffs_conf_t c = { .base_path = "/spiffs", .partition_label = "storage", .max_files = 4, .format_if_mount_failed = true };
+    esp_vfs_spiffs_conf_t c = { .base_path = "/spiffs", .partition_label = shutters_spiffs_label(), .max_files = 4, .format_if_mount_failed = true };
     esp_err_t e = esp_vfs_spiffs_register(&c);
     ESP_LOGI(TAG, "spiffs mount: %s", esp_err_to_name(e));
 }
@@ -2960,6 +2972,7 @@ static void on_ota_progress(ota_state_t state, uint32_t written, uint32_t total)
 }
 /* Ordre « Installer » de HA : installer, ou verifier d'abord, ou dire pourquoi rien ne se passe. */
 static void update_install(void) {
+    if (ota_by_launcher()) { ESP_LOGW(TAG, "installer : les mises a jour de cette carte viennent d'ISNO Launcher"); return; }
     const esp_app_desc_t *d = esp_app_get_description();
     switch (ha_install_decide(d ? d->version : NULL, ota_latest_version(), ota_latest_url(), ota_busy())) {
     case HA_INSTALL_NOW:
@@ -3747,6 +3760,9 @@ static void update_check_task(void *arg) {
 /* Lance une verification si aucune ne tourne. false = deja en cours ou pas de memoire (la
  * suivante, 6 h plus tard ou a la demande, reessaiera). */
 static bool update_check_spawn(void) {
+    /* Une version de GitHub que ce boitier ne peut pas installer ne s'annonce pas : l'entite de HA et le portail
+     * offriraient un bouton « Installer » qui echoue. */
+    if (ota_by_launcher()) return false;
     taskENTER_CRITICAL(&s_upd_mux);
     bool busy = s_upd_task != NULL;
     if (!busy) s_upd_task = (TaskHandle_t)1;   /* reserve la place avant de creer, hors section */

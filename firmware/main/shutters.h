@@ -69,6 +69,7 @@ int  shutters_create_io_volet(const char *id, uint32_t src);
 int  shutters_io_attach(const char *id, uint32_t src, const char **why);
 int  shutters_io_detach(const char *id, const char **why);   /* oublie toutes ses telecommandes d'origine */
 bool shutters_is_io(const char *id);
+const char *shutters_spiffs_label(void);   /* partition de fichiers de cette carte, NULL si elle n'en a pas */
 int  shutters_create_rejeu(const char *id, uint8_t type);                /* appareil a rejeu brut OOK (code fixe) */
 int  shutters_set_type(const char *id, uint8_t type);                    /* corrige le dev_type d'un appareil existant */
 int  shutters_rejeu_capture(const char *id, const char *cmd, int radio, uint32_t freq_khz); /* capture le cadre brut d'une commande, a freq_khz (0 = porteuse radio) */

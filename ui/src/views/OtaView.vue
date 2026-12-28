@@ -63,6 +63,8 @@ onMounted(async () => {
 });
 onUnmounted(() => clearTimeout(recheck));
 
+/* Un seul emplacement : ce boitier ne peut pas se remplacer lui-meme (ota_by_launcher, ota.c). */
+const byLauncher = computed(() => isFlagOn(status.value?.launcher, false));
 const available = computed(() => updateAvailable(status.value));
 const rollbackInfo = computed<Message | null>(() => {
   const s = status.value;
@@ -153,7 +155,11 @@ function onFileChosen(f: File | null): void { file.value = f; confirm.value = OT
 
 <template>
   <OpCard :title="t('Mise à jour (OTA)')" :sub="currentVersion">
-    <div class="ota">
+    <div v-if="byLauncher" class="ota">
+      <OpStatline :tone="TONE.neutral">{{ t('OpenProfalux a été installé par ISNO Launcher : c\'est lui qui installe aussi les mises à jour.') }}</OpStatline>
+      <p class="hint">{{ t('Pour revenir au launcher : redémarre la carte. Sa LED est verte pendant 2 secondes. Appuie sur RESET pendant le vert, trois fois de suite. Rien n\'est effacé.') }}</p>
+    </div>
+    <div v-else class="ota">
       <OpStatline v-if="rollbackInfo" :tone="rollbackInfo.tone">{{ rollbackInfo.text }}</OpStatline>
       <OpStatline v-if="cancelled" :tone="TONE.danger">{{ t('La mise à jour {0} n\'a pas démarré correctement : le boîtier est revenu tout seul à la version précédente.', cancelled) }}</OpStatline>
 
