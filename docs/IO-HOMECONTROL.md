@@ -122,5 +122,5 @@ le suivi io ne marche donc que si tous les appareils du boîtier sont en io. Dè
 autre protocole est présent, l'écoute reste celle de Profalux et de Somfy RTS.
 
 Relevé le 23/12 chez joe288 (Velux 3ZR B01, issue #87) : 13 appuis sur 13 reçus, une adresse par
-télécommande, tous des stop (`01 61 D2`). La montée, la descente et l'écoute en continu sont encore
-à confirmer sur une vraie télécommande Velux.
+télécommande, tous des stop (`01 61 D2`). Le suivi a été essayé chez lui le 28/12 (version
+d'essai 0.2.25-test2-velux) et fonctionne.
