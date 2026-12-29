@@ -3305,8 +3305,9 @@ static void resync_all(void) {
 /* 1552 o mesures sur l'ATOM le 2026-11-17 (2 volets, 8 telecommandes), + 1 Ko ; + 512 o pour la liste des horaires
  * (sched/list) : publish_sched 672 o, sched_status_json 176, puis shutters_target_kind 320 ou l'ecriture cJSON
  * (96 o par niveau, 4 niveaux), cadres mesures par -fstack-usage le 2026-12-02. Le journal de fin de tache dit
- * la pile vraiment utilisee. */
-#define BULK_STACK 3072
+ * la pile vraiment utilisee. + 1 Ko le 2026-12-29 : 2756 o sur 3072 releves sur une Super (5 volets, 16 telecommandes,
+ * 3 horaires, carte Click) apres la republication vers le cloud, il ne restait que 316 o. */
+#define BULK_STACK 4096
 static TaskHandle_t s_bulk_task = NULL;   /* non NULL = la tache tourne ou va tourner */
 static portMUX_TYPE s_bulk_mux = portMUX_INITIALIZER_UNLOCKED;
 

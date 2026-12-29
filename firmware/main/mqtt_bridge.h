@@ -57,6 +57,15 @@ int mqtt_pub_cloud(const char *topic, const char *payload, int qos, int retain);
 /* Millisecondes depuis la derniere connexion du cloud ; UINT32_MAX si deconnecte ou jamais connecte. */
 uint32_t mqtt_cloud_connected_age_ms(void);
 void mqtt_cloud_resume(void);
+
+/* Une connexion TLS de passage (verification GitHub, liste des cartes Click) : le tour de poignee de main,
+ * PUIS la pause du cloud, dont la liaison tient ~25 Ko. Mesure du 2026-12-29 sur une Super (deux radios, ecran,
+ * cloud actif) : une seule de ces connexions faisait tomber la memoire libre de 30 Ko a 668 o, et a 348 o en
+ * 0.2.24, ou une mise a jour par fichier etait alors refusee. Le tour d'abord : ainsi le cloud qui repart attend
+ * que la connexion suivante ait rendu le sien. */
+typedef struct { bool turn, paused; } tls_guest_t;
+tls_guest_t tls_guest_begin(void);
+void tls_guest_end(tls_guest_t guest);
 /* Nom donne au boitier sur le portail (cle NVS « cloud_name », cfg) : 60 caracteres UTF-8 au plus. */
 #define CLOUD_NAME_NVS_KEY "cloud_name"
 #define CLOUD_NAME_MAX     244   /* 60 caracteres de 4 octets au plus, et le zero final */

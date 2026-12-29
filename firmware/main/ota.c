@@ -418,12 +418,12 @@ esp_err_t ota_check_github(void)
         .user_agent = "OpenProfalux-OTA",   /* l'API GitHub exige un User-Agent */
     };
     memtrace_window("github", 6000, false);   /* build de diagnostic seulement (memprobe.h) */
+    /* Le tour et la memoire du cloud (tls_guest_begin), tenus toute la verification (quelques secondes). */
+    const tls_guest_t guest = tls_guest_begin();
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    if (!c) return ESP_FAIL;
-    /* Tour de poignee de main (tls_pool.h), tenu toute la verification (quelques secondes). */
-    bool turn = tls_turn_take(TLS_TURN_WAIT_MS);
+    if (!c) { tls_guest_end(guest); s_check_n++; return ESP_FAIL; }
     esp_err_t err = esp_http_client_open(c, 0);
-    if (err != ESP_OK) { esp_http_client_cleanup(c); if (turn) tls_turn_give(); s_check_n++; return err; }
+    if (err != ESP_OK) { esp_http_client_cleanup(c); tls_guest_end(guest); s_check_n++; return err; }
     esp_http_client_fetch_headers(c);
     github_tag_t st; github_tag_init(&st);
     char chunk[256];
@@ -436,7 +436,7 @@ esp_err_t ota_check_github(void)
     }
     const char *tag = st.tag;
     esp_http_client_close(c); esp_http_client_cleanup(c);
-    if (turn) tls_turn_give();
+    tls_guest_end(guest);
     esp_err_t rc = ESP_FAIL;
     if (tag[0]) {
         {   /* bloc garde tel quel : meme construction de l'adresse qu'avant */

@@ -1086,15 +1086,25 @@ bool mqtt_cloud_pause(void) {
     if (!cloud_ctl_post(&c)) return false;
     s_cloud_paused = true;
     for (int t = 0; s_mqtt_cloud && t < CLOUD_PAUSE_WAIT_MS; t += CLOUD_PAUSE_STEP_MS) vTaskDelay(pdMS_TO_TICKS(CLOUD_PAUSE_STEP_MS));
-    ESP_LOGI(TAG, "cloud en pause pendant la mise a jour (%s)", s_mqtt_cloud ? "arret en cours" : "arrete");
+    ESP_LOGI(TAG, "cloud en pause, sa memoire sert a un telechargement (%s)", s_mqtt_cloud ? "arret en cours" : "arrete");
     return true;
 }
 
 void mqtt_cloud_resume(void) {
     if (!s_cloud_paused) return;
     s_cloud_paused = false;
-    ESP_LOGI(TAG, "mise a jour non aboutie : le cloud reprend");
+    ESP_LOGI(TAG, "le cloud reprend");
     mqtt_cloud_request_start(s_pause_uri, s_pause_dev);
+}
+
+tls_guest_t tls_guest_begin(void) {
+    tls_guest_t guest = { .turn = tls_turn_take(TLS_TURN_WAIT_MS) };
+    guest.paused = mqtt_cloud_pause();   /* false : pas de cloud, ou deja en pause pour une mise a jour, qui le relancera */
+    return guest;
+}
+void tls_guest_end(tls_guest_t guest) {
+    if (guest.paused) mqtt_cloud_resume();
+    if (guest.turn) tls_turn_give();
 }
 
 

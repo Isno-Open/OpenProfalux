@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <esp_log.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -15,18 +16,18 @@
 #include "entities.h"
 #include "hardware_config.h"
 #include "shutters.h"
-#include "tls_pool.h"
+#include "mqtt_bridge.h"   /* tls_guest_begin */
 #include "wifi_bridge.h"
 
 #define STATE_LIFE_US (100 * 1000)   /* une image demande une trentaine de valeurs : toutes du meme instant */
 #define HEARD_US      (1000 * 1000)  /* une fenetre d'ecoute dure 250 ms : sans niveau neuf depuis, la radio n'ecoute plus */
 #define HA_DEVICE "openprofalux"   /* l'appareil commun des boitiers dans HA (shutters.c) */
 
-/* Une poignee de main TLS a la fois (tls_pool.h), comme la verification de mise a jour. */
+/* Le tour TLS et la memoire du cloud, comme la verification de mise a jour (tls_guest_begin). */
 static bool get(const char *url, oic_sink_t sink, void *ctx) {
-    const bool turn = tls_turn_take(TLS_TURN_WAIT_MS);
+    const tls_guest_t guest = tls_guest_begin();
     const bool ok = oic_https_get(url, sink, ctx);
-    if (turn) tls_turn_give();
+    tls_guest_end(guest);
     return ok;
 }
 static bool publish(const char *topic, const char *payload) { return shutters_publish(topic, payload, true); }
@@ -71,7 +72,8 @@ static bool value(const char *entity, oic_value_t *out) {
     return entities_value(&state, entity, out);
 }
 
-#define LIST_STACK    3072
+#define LIST_STACK    2048    /* elle attend : la poignee de main TLS se fait dans la tache du composant (click_cat, 8 Ko). 868 o
+                               * mesures le 2026-12-29 ; tout ce qui depasse manque au telechargement lui-meme */
 #define LIST_PRIO     2
 #define LIST_DELAY_MS 60000   /* apres les connexions MQTT et cloud : elles ont besoin du tour de TLS, la liste peut attendre */
 #define LIST_TRIES    3
@@ -85,6 +87,7 @@ static void first_list_task(void *arg) {
         if (list) break;
         vTaskDelay(pdMS_TO_TICKS(LIST_RETRY_MS));
     }
+    ESP_LOGI("click", "liste des cartes : pile %u/%u o utilises", (unsigned)(LIST_STACK - uxTaskGetStackHighWaterMark(NULL)), (unsigned)LIST_STACK);
     vTaskDelete(NULL);
 }
 void click_network_ready(void) {
