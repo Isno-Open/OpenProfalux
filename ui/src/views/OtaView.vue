@@ -125,15 +125,15 @@ async function install(source: OtaSource): Promise<void> {
     outcome.value = { tone: TONE.danger, text: typeof e === 'string' ? t('Échec : {0}. Le boîtier garde sa version.', e) : t('Échec. Le boîtier garde sa version.') };
   }
 }
-/* Carte installee par ISNO Launcher : la carte redemarre sur lui, il prend l'image au hub, l'installe et relance. Deux
-   redemarrages et un telechargement : bien plus long qu'une mise a jour ordinaire. */
-const LAUNCHER_POLL_MS = 3000, LAUNCHER_WAIT_MS = 6 * 60 * 1000;
+/* Carte installee par ISNO Launcher : le meme bouton, la meme confirmation, les memes messages. Derriere, la carte
+   redemarre sur lui, il prend l'image au hub, l'installe et relance : l'utilisateur n'a pas a le savoir. */
+const LAUNCHER_POLL_MS = 3000, LAUNCHER_WAIT_MS = 8 * 60 * 1000;
 async function installByLauncher(): Promise<void> {
   confirm.value = OTA_CONFIRM.none; outcome.value = null;
   const before = status.value?.version, bootBefore = lastBoot();
+  progress.value = { value: null, text: t('téléchargement…') };
   try { await api.otaByLauncher(); }
-  catch (e) { outcome.value = { tone: TONE.danger, text: t('Échec : {0}. Le boîtier garde sa version.', firmwareText(String(e))) }; return; }
-  progress.value = { value: null, text: t('ISNO Launcher installe la mise à jour. Ne débranche pas la carte (2 à 3 minutes).') };
+  catch (e) { progress.value = null; outcome.value = { tone: TONE.danger, text: t('Échec : {0}. Le boîtier garde sa version.', firmwareText(String(e))) }; return; }
   let sawDown = false;
   for (const end = Date.now() + LAUNCHER_WAIT_MS; Date.now() < end;) {
     await new Promise(resolve => setTimeout(resolve, LAUNCHER_POLL_MS));
@@ -141,15 +141,15 @@ async function installByLauncher(): Promise<void> {
     if (!s) { sawDown = true; continue; }
     if (!backFromLauncher({ sawDown, before, version: s.version, bootBefore, bootNow: lastBoot() })) continue;
     progress.value = null;
-    outcome.value = s.version === before
-      ? { tone: TONE.warning, text: t('La carte est revenue sur la version {0} : la mise à jour n\'a pas pu se faire. Réessaie dans quelques minutes.', s.version) }
-      : { tone: TONE.ok, text: t('Redémarré sur la version {0}, rechargement…', s.version || '?') };
-    if (s.version !== before) setTimeout(() => location.reload(), 900);
+    if (s.version === before) { outcome.value = { tone: TONE.danger, text: t('Échec. Le boîtier garde sa version.') }; return; }
+    outcome.value = { tone: TONE.ok, text: t('Redémarré sur la version {0}, rechargement…', s.version || '?') };
+    setTimeout(() => location.reload(), 900);
     return;
   }
   progress.value = null;
   outcome.value = { tone: TONE.warning, text: t('Le boîtier ne répond pas encore : recharge la page dans un instant.') };
 }
+const installLatest = (): Promise<void> => (byLauncher.value ? installByLauncher() : install(OTA_SOURCE.github));
 async function rollback(): Promise<void> {
   confirm.value = OTA_CONFIRM.none;
   const bootBefore = lastBoot();
@@ -181,25 +181,13 @@ function onFileChosen(f: File | null): void { file.value = f; confirm.value = OT
 
 <template>
   <OpCard :title="t('Mise à jour (OTA)')" :sub="currentVersion">
-    <div v-if="byLauncher && launcherUpdates" class="ota">
-      <p class="hint">{{ t('OpenProfalux a été installé par ISNO Launcher. Il installe aussi les mises à jour, depuis le hub ISNO.') }}</p>
-      <div class="row">
-        <OpButton :disabled="checking || !!progress" @click="checkLatest">{{ t('Vérifier la dernière version') }}</OpButton>
-        <OpButton v-if="available && status" :variant="BUTTON.primary" :icon="ICON.ota" :disabled="!!progress" @click="confirm = OTA_CONFIRM.github">{{ t('Installer {0}', withoutV(status.latest)) }}</OpButton>
-      </div>
-      <OpStatline v-if="check" :tone="check.tone" role="status">{{ check.text }}</OpStatline>
-      <OpStatline v-if="confirm === OTA_CONFIRM.github" :tone="TONE.warning">{{ t('La carte va redémarrer sur ISNO Launcher, qui installe la mise à jour puis relance OpenProfalux (2 à 3 minutes).') }}
-        <OpButton small :variant="BUTTON.primary" @click="installByLauncher">{{ t('Confirmer') }}</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">{{ t('Annuler') }}</OpButton></OpStatline>
-      <div v-if="progress" class="progress"><OpProgress :value="progress.value" :label="t('Mise à jour')" /><span class="hint">{{ progress.text }}</span></div>
-      <OpStatline v-if="outcome" :tone="outcome.tone">{{ outcome.text }}</OpStatline>
-    </div>
-    <div v-else-if="byLauncher" class="ota">
+    <div v-if="byLauncher && !launcherUpdates" class="ota">
       <OpStatline :tone="TONE.neutral">{{ t('OpenProfalux a été installé par ISNO Launcher : c\'est lui qui installe aussi les mises à jour.') }}</OpStatline>
       <p class="hint">{{ t('Pour revenir au launcher : redémarre la carte. Sa LED est verte pendant 2 secondes. Appuie sur RESET pendant le vert, trois fois de suite. Rien n\'est effacé.') }}</p>
     </div>
     <div v-else class="ota">
-      <OpStatline v-if="rollbackInfo" :tone="rollbackInfo.tone">{{ rollbackInfo.text }}</OpStatline>
-      <OpStatline v-if="cancelled" :tone="TONE.danger">{{ t('La mise à jour {0} n\'a pas démarré correctement : le boîtier est revenu tout seul à la version précédente.', cancelled) }}</OpStatline>
+      <OpStatline v-if="rollbackInfo && !byLauncher" :tone="rollbackInfo.tone">{{ rollbackInfo.text }}</OpStatline>
+      <OpStatline v-if="cancelled && !byLauncher" :tone="TONE.danger">{{ t('La mise à jour {0} n\'a pas démarré correctement : le boîtier est revenu tout seul à la version précédente.', cancelled) }}</OpStatline>
 
       <h3 class="section-title">{{ t('Depuis GitHub') }}</h3>
       <div class="row">
@@ -208,8 +196,8 @@ function onFileChosen(f: File | null): void { file.value = f; confirm.value = OT
       </div>
       <OpStatline v-if="check" :tone="check.tone" role="status">{{ check.text }}</OpStatline>
       <p v-else class="hint">{{ t('Le boîtier interroge GitHub et récupère la dernière release publiée.') }}</p>
-      <OpStatline v-if="confirm === OTA_CONFIRM.github" :tone="TONE.warning"><RichText :text="t('Le boîtier va télécharger la mise à jour puis <b>redémarrer</b> (environ 30 s).')" />{{ ' ' }}
-        <OpButton small :variant="BUTTON.primary" @click="install(OTA_SOURCE.github)">{{ t('Confirmer') }}</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">{{ t('Annuler') }}</OpButton></OpStatline>
+      <OpStatline v-if="confirm === OTA_CONFIRM.github" :tone="TONE.warning"><RichText :text="byLauncher ? t('Le boîtier va télécharger la mise à jour puis <b>redémarrer</b> (1 à 3 minutes).') : t('Le boîtier va télécharger la mise à jour puis <b>redémarrer</b> (environ 30 s).')" />{{ ' ' }}
+        <OpButton small :variant="BUTTON.primary" @click="installLatest">{{ t('Confirmer') }}</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">{{ t('Annuler') }}</OpButton></OpStatline>
       <div class="option">
         <OpSwitch v-model="auto" :disabled="!config" @update:model-value="toggleAuto">{{ t('Vérification automatique') }}</OpSwitch>
         <OpStatline v-if="configFailed" :tone="TONE.danger"><RichText :text="t('<b>Configuration non lue</b> : réglage indisponible pour l\'instant.')" />{{ ' ' }}
@@ -217,22 +205,25 @@ function onFileChosen(f: File | null): void { file.value = f; confirm.value = OT
         <p class="hint">{{ t('Le boîtier interroge GitHub toutes les 6 h (entité de mise à jour Home Assistant). Désactivée, il ne le fait que sur le bouton ci-dessus.') }}</p>
       </div>
 
-      <h3 class="section-title">{{ t('Depuis un fichier') }}</h3>
-      <OpFileInput accept=".bin" :label="t('Choisir le firmware (.bin)')" @chosen="onFileChosen" />
-      <OpStatline v-if="looksFull && file" :tone="TONE.warning"><RichText :text="t('« {0} » ressemble à un binaire <b>complet</b> (flash par câble), pas à une image OTA : l\'OTA le refusera. Prends plutôt le fichier « -ota.bin ».')" :args="[file.name]" /></OpStatline>
-      <div class="row">
-        <OpButton :variant="BUTTON.primary" :disabled="!file || !!progress" @click="confirm = OTA_CONFIRM.file">{{ t('Flasher') }}</OpButton>
-        <OpButton :variant="BUTTON.danger" :disabled="!canRollback || !!progress" @click="confirm = OTA_CONFIRM.rollback">{{ t('↩ Version précédente') }}</OpButton>
-      </div>
-      <OpStatline v-if="confirm === OTA_CONFIRM.file && file" :tone="TONE.warning">{{ t('Envoyer « {0} » au boîtier, puis redémarrer dessus ?', file.name) }}
-        <OpButton small :variant="BUTTON.primary" @click="install(OTA_SOURCE.file)">{{ t('Confirmer') }}</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">{{ t('Annuler') }}</OpButton></OpStatline>
-      <OpStatline v-if="confirm === OTA_CONFIRM.rollback" :tone="TONE.warning">{{ status?.precedente ? t('Revenir à la version {0} et redémarrer ?', status.precedente) : t('Revenir à la version précédente et redémarrer ?') }}
-        <OpButton small :variant="BUTTON.danger" @click="rollback">{{ t('Revenir') }}</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">{{ t('Annuler') }}</OpButton></OpStatline>
-      <p v-if="!canRollback" class="hint">{{ t('Pas de version précédente valide sur ce boîtier : rien vers quoi revenir (première installation, ou mise à jour annulée).') }}</p>
+      <!-- Un seul emplacement (byLauncher) : ni envoi de fichier, ni version precedente a reprendre. -->
+      <template v-if="!byLauncher">
+        <h3 class="section-title">{{ t('Depuis un fichier') }}</h3>
+        <OpFileInput accept=".bin" :label="t('Choisir le firmware (.bin)')" @chosen="onFileChosen" />
+        <OpStatline v-if="looksFull && file" :tone="TONE.warning"><RichText :text="t('« {0} » ressemble à un binaire <b>complet</b> (flash par câble), pas à une image OTA : l\'OTA le refusera. Prends plutôt le fichier « -ota.bin ».')" :args="[file.name]" /></OpStatline>
+        <div class="row">
+          <OpButton :variant="BUTTON.primary" :disabled="!file || !!progress" @click="confirm = OTA_CONFIRM.file">{{ t('Flasher') }}</OpButton>
+          <OpButton :variant="BUTTON.danger" :disabled="!canRollback || !!progress" @click="confirm = OTA_CONFIRM.rollback">{{ t('↩ Version précédente') }}</OpButton>
+        </div>
+        <OpStatline v-if="confirm === OTA_CONFIRM.file && file" :tone="TONE.warning">{{ t('Envoyer « {0} » au boîtier, puis redémarrer dessus ?', file.name) }}
+          <OpButton small :variant="BUTTON.primary" @click="install(OTA_SOURCE.file)">{{ t('Confirmer') }}</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">{{ t('Annuler') }}</OpButton></OpStatline>
+        <OpStatline v-if="confirm === OTA_CONFIRM.rollback" :tone="TONE.warning">{{ status?.precedente ? t('Revenir à la version {0} et redémarrer ?', status.precedente) : t('Revenir à la version précédente et redémarrer ?') }}
+          <OpButton small :variant="BUTTON.danger" @click="rollback">{{ t('Revenir') }}</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">{{ t('Annuler') }}</OpButton></OpStatline>
+        <p v-if="!canRollback" class="hint">{{ t('Pas de version précédente valide sur ce boîtier : rien vers quoi revenir (première installation, ou mise à jour annulée).') }}</p>
+      </template>
 
       <div v-if="progress" class="progress"><OpProgress :value="progress.value" :label="t('Mise à jour')" /><span class="hint">{{ progress.text }}</span></div>
       <OpStatline v-if="outcome" :tone="outcome.tone">{{ outcome.text }}</OpStatline>
-      <p class="hint">{{ t('Écrit sur la partition inactive, puis redémarre dessus. Si la nouvelle version plante dans sa première minute, le boîtier revient tout seul à l\'ancienne (retour automatique actif). Ne pas le débrancher pendant cette minute : il reviendrait aussi à l\'ancienne version.') }}</p>
+      <p v-if="!byLauncher" class="hint">{{ t('Écrit sur la partition inactive, puis redémarre dessus. Si la nouvelle version plante dans sa première minute, le boîtier revient tout seul à l\'ancienne (retour automatique actif). Ne pas le débrancher pendant cette minute : il reviendrait aussi à l\'ancienne version.') }}</p>
     </div>
   </OpCard>
 </template>
