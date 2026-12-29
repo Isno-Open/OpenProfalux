@@ -208,6 +208,16 @@ void ota_get_status(ota_status_t *out)
     }
 }
 
+/* La pause du cloud tenue par LA mise a jour en cours (une seule a la fois, ota_claim) : rendue une fois, et seulement
+ * si elle a ete prise, pour ne pas rendre celle d'une verification GitHub ou d'un telechargement Click. */
+static bool s_cloud_held = false;
+static void cloud_hold(void) { if (!s_cloud_held) s_cloud_held = mqtt_cloud_pause(); }
+static void cloud_let_go(void) {
+    if (!s_cloud_held) return;
+    s_cloud_held = false;
+    mqtt_cloud_resume();
+}
+
 esp_err_t ota_upload_begin(size_t total_bytes)
 {
     if (ota_by_launcher()) return ESP_ERR_NOT_SUPPORTED;
@@ -215,13 +225,13 @@ esp_err_t ota_upload_begin(size_t total_bytes)
     /* En essai, esp_ota_begin refuse toute ecriture (ESP_ERR_OTA_ROLLBACK_INVALID_STATE) :
      * qui envoie une mise a jour a montre que la version actuelle tourne, on la valide. */
     validate_if_on_trial("nouvelle mise a jour");
-    mqtt_cloud_pause();   /* ~25 Ko rendus : sinon l'envoi s'interrompait (voir mqtt_bridge.c) */
+    cloud_hold();   /* ~25 Ko rendus : sinon l'envoi s'interrompait (voir mqtt_bridge.c) */
     previous_erased();   /* esp_ota_begin efface l'autre partition */
     update_partition = esp_ota_get_next_update_partition(NULL);
-    if (!update_partition) { ESP_LOGE(TAG, "aucune partition de mise a jour"); mqtt_cloud_resume(); ota_release(); return ESP_FAIL; }
+    if (!update_partition) { ESP_LOGE(TAG, "aucune partition de mise a jour"); cloud_let_go(); ota_release(); return ESP_FAIL; }
     esp_err_t err = esp_ota_begin(update_partition, total_bytes, &update_handle);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); mqtt_cloud_resume(); ota_release();
+        ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); cloud_let_go(); ota_release();
         /* ESP_ERR_INVALID_STATE est reserve au refus d'ota_claim (« une mise a jour est deja en cours ») :
          * un echec d'esp_ota_begin qui le rendrait ne doit pas se faire passer pour lui. */
         return err == ESP_ERR_INVALID_STATE ? ESP_FAIL : err;
@@ -268,14 +278,14 @@ fail:
     status.state = OTA_STATE_FAILED;
     strncpy(status.message, esp_err_to_name(err), sizeof(status.message) - 1);
     xSemaphoreGive(ota_mutex);
-    mqtt_cloud_resume();
+    cloud_let_go();
     return err;
 }
 
 esp_err_t ota_upload_abort(void)
 {
     esp_ota_abort(update_handle);
-    mqtt_cloud_resume();
+    cloud_let_go();
     xSemaphoreTake(ota_mutex, portMAX_DELAY);
     status.state = OTA_STATE_IDLE;
     strncpy(status.message, "aborted", sizeof(status.message) - 1);
@@ -355,13 +365,13 @@ static esp_err_t pull_claimed(const char *url)
                                        .partial_http_download = true, .max_http_request_size = OTA_RANGE_BYTES };
     esp_https_ota_handle_t handle = NULL;
     validate_if_on_trial("nouvelle mise a jour");   /* comme ota_upload_begin */
-    mqtt_cloud_pause();   /* comme ota_upload_begin : la memoire du telechargement TLS */
+    cloud_hold();   /* comme ota_upload_begin : la memoire du telechargement TLS */
     previous_erased();
     /* Tour de poignee de main (tls_pool.h), tenu tout le telechargement : en cas de succes, le
      * boitier redemarre ; chaque sortie en echec le rend. */
     bool turn = tls_turn_take(TLS_TURN_WAIT_MS);
     esp_err_t err = esp_https_ota_begin(&ota_cfg, &handle);
-    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
+    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); cloud_let_go(); return err; }
     status.state = OTA_STATE_RECEIVING;
     status.total_bytes = esp_https_ota_get_image_size(handle);
     status.written_bytes = 0;
@@ -377,9 +387,9 @@ static esp_err_t pull_claimed(const char *url)
                  esp_https_ota_get_image_len_read(handle), esp_err_to_name(err),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                  (unsigned)ps.free_now, (unsigned)ps.size, (unsigned)ps.free_min, (unsigned)ps.spills);
-        esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
+        esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); cloud_let_go(); return err; }
     err = esp_https_ota_finish(handle);
-    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
+    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); cloud_let_go(); return err; }
     status.state = OTA_STATE_REBOOTING;
     progress();   /* fin de l'installation, publiee AVANT le redemarrage (voir on_ota_progress) */
     vTaskDelay(pdMS_TO_TICKS(3000));

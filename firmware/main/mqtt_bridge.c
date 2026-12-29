@@ -1,4 +1,5 @@
 #include "mqtt_bridge.h"
+#include "cloud_hold.h"
 #include "click.h"
 #include "mqtt_rx.h"
 #include "mqtt_subs.h"   /* abonnements regroupes en quelques paquets */
@@ -1005,6 +1006,7 @@ typedef struct { cloud_ctl_op_t op; char uri[160]; char dev[40]; } cloud_ctl_t;
 #define CLOUD_CTL_DEPTH 4
 #define CLOUD_CTL_STACK 4096   /* demarrage : lecture des certificats et configuration TLS */
 static QueueHandle_t s_cloud_ctl_q = NULL;
+static volatile bool s_cloud_restarting = false;   /* reprise demandee apres une pause, pas encore executee */
 
 /* Annonce « disabled » (retenue, QoS 1), puis deconnexion PROPRE : un DISCONNECT annule le testament
  * « offline », qui sinon ecraserait l'annonce. Le delai laisse partir les deux paquets avant l'arret du
@@ -1028,7 +1030,7 @@ static void cloud_ctl_task(void *arg) {
     cloud_ctl_t c;
     for (;;) {
         if (xQueueReceive(q, &c, portMAX_DELAY) != pdTRUE) continue;
-        if (c.op == CLOUD_CTL_START) mqtt_cloud_start(c.uri, c.dev);   /* arrete l'ancien client d'abord (sans annonce) */
+        if (c.op == CLOUD_CTL_START) { mqtt_cloud_start(c.uri, c.dev); s_cloud_restarting = false; }   /* arrete l'ancien client d'abord (sans annonce) */
         else if (c.op == CLOUD_CTL_PAUSE) mqtt_cloud_stop();          /* pause (mise a jour) : ni annonce, ni reglage touche */
         else {   /* coupe voulue : le portail le sait (desactive : grise ; oublie : retire du compte) */
             cloud_announce_leave(c.op == CLOUD_CTL_FORGET ? PRESENCE_FORGOTTEN : PRESENCE_DISABLED);
@@ -1075,31 +1077,46 @@ bool mqtt_cloud_request_forget(void) {
  * mqtt_cloud_resume le relance aussitot. */
 #define CLOUD_PAUSE_WAIT_MS 3000   /* arret du client : la tache se termine, la memoire revient */
 #define CLOUD_PAUSE_STEP_MS 100
-static volatile bool s_cloud_paused = false;
+static cloud_hold_t s_cloud_hold;            /* sous s_cloud_hold_mux */
+static portMUX_TYPE s_cloud_hold_mux = portMUX_INITIALIZER_UNLOCKED;
 static char s_pause_uri[160], s_pause_dev[40];
 
+static bool cloud_hold_leave(void) {
+    portENTER_CRITICAL(&s_cloud_hold_mux);
+    const bool last = cloud_hold_give(&s_cloud_hold);
+    portEXIT_CRITICAL(&s_cloud_hold_mux);
+    return last;
+}
+
 bool mqtt_cloud_pause(void) {
-    if (!s_mqtt_cloud || s_cloud_paused) return false;
-    strlcpy(s_pause_uri, s_curi_saved, sizeof(s_pause_uri));
-    strlcpy(s_pause_dev, s_cloud_id, sizeof(s_pause_dev));
-    cloud_ctl_t c = { .op = CLOUD_CTL_PAUSE };
-    if (!cloud_ctl_post(&c)) return false;
-    s_cloud_paused = true;
-    for (int t = 0; s_mqtt_cloud && t < CLOUD_PAUSE_WAIT_MS; t += CLOUD_PAUSE_STEP_MS) vTaskDelay(pdMS_TO_TICKS(CLOUD_PAUSE_STEP_MS));
-    ESP_LOGI(TAG, "cloud en pause, sa memoire sert a un telechargement (%s)", s_mqtt_cloud ? "arret en cours" : "arrete");
+    portENTER_CRITICAL(&s_cloud_hold_mux);
+    /* Rien a tenir : pas de cloud, ni en marche, ni en pause, ni en train de reprendre. */
+    const bool wanted = s_mqtt_cloud || s_cloud_restarting || cloud_hold_active(&s_cloud_hold);
+    const bool first = wanted && cloud_hold_take(&s_cloud_hold);
+    portEXIT_CRITICAL(&s_cloud_hold_mux);
+    if (!wanted) return false;
+    if (first) {
+        strlcpy(s_pause_uri, s_curi_saved, sizeof(s_pause_uri));
+        strlcpy(s_pause_dev, s_cloud_id, sizeof(s_pause_dev));
+        cloud_ctl_t c = { .op = CLOUD_CTL_PAUSE };
+        if (!cloud_ctl_post(&c)) { cloud_hold_leave(); return false; }
+    }
+    /* Le second attend aussi : la memoire n'est rendue qu'une fois le client arrete. */
+    for (int t = 0; (s_mqtt_cloud || s_cloud_restarting) && t < CLOUD_PAUSE_WAIT_MS; t += CLOUD_PAUSE_STEP_MS) vTaskDelay(pdMS_TO_TICKS(CLOUD_PAUSE_STEP_MS));
+    if (first) ESP_LOGI(TAG, "cloud en pause, sa memoire sert a un telechargement (%s)", s_mqtt_cloud ? "arret en cours" : "arrete");
     return true;
 }
 
 void mqtt_cloud_resume(void) {
-    if (!s_cloud_paused) return;
-    s_cloud_paused = false;
+    if (!cloud_hold_leave()) return;
     ESP_LOGI(TAG, "le cloud reprend");
-    mqtt_cloud_request_start(s_pause_uri, s_pause_dev);
+    s_cloud_restarting = true;
+    if (!mqtt_cloud_request_start(s_pause_uri, s_pause_dev)) s_cloud_restarting = false;
 }
 
 tls_guest_t tls_guest_begin(void) {
     tls_guest_t guest = { .turn = tls_turn_take(TLS_TURN_WAIT_MS) };
-    guest.paused = mqtt_cloud_pause();   /* false : pas de cloud, ou deja en pause pour une mise a jour, qui le relancera */
+    guest.paused = mqtt_cloud_pause();   /* false : pas de cloud, rien a relancer */
     return guest;
 }
 void tls_guest_end(tls_guest_t guest) {

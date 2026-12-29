@@ -24,7 +24,7 @@ import type { Progress } from '../api/real-system';
 import { withoutV, isNewer, updateAvailable } from '../versions';
 import { useConfig } from '../config';
 import {
-  BUTTON, CHECK_PHASE, FAILURE, FLAG, HTTP_CONFLICT, OTA_CONFIRM, OTA_IMAGE, OTA_SOURCE, TONE, bootInstant, isFlagOn,
+  BUTTON, CHECK_PHASE, FAILURE, FLAG, HTTP_CONFLICT, OTA_CONFIRM, OTA_IMAGE, OTA_SOURCE, TONE, backFromLauncher, bootInstant, isFlagOn,
   type OtaConfirm, type OtaSource,
 } from '../domain';
 import { ICON } from '../icons';
@@ -130,16 +130,16 @@ async function install(source: OtaSource): Promise<void> {
 const LAUNCHER_POLL_MS = 3000, LAUNCHER_WAIT_MS = 6 * 60 * 1000;
 async function installByLauncher(): Promise<void> {
   confirm.value = OTA_CONFIRM.none; outcome.value = null;
-  const before = status.value?.version;
+  const before = status.value?.version, bootBefore = lastBoot();
   try { await api.otaByLauncher(); }
   catch (e) { outcome.value = { tone: TONE.danger, text: t('Échec : {0}. Le boîtier garde sa version.', firmwareText(String(e))) }; return; }
   progress.value = { value: null, text: t('ISNO Launcher installe la mise à jour. Ne débranche pas la carte (2 à 3 minutes).') };
-  let down = false;
+  let sawDown = false;
   for (const end = Date.now() + LAUNCHER_WAIT_MS; Date.now() < end;) {
     await new Promise(resolve => setTimeout(resolve, LAUNCHER_POLL_MS));
     const s = await api.otaStatus().catch(() => null);
-    if (!s) { down = true; continue; }
-    if (!down) continue;
+    if (!s) { sawDown = true; continue; }
+    if (!backFromLauncher({ sawDown, before, version: s.version, bootBefore, bootNow: lastBoot() })) continue;
     progress.value = null;
     outcome.value = s.version === before
       ? { tone: TONE.warning, text: t('La carte est revenue sur la version {0} : la mise à jour n\'a pas pu se faire. Réessaie dans quelques minutes.', s.version) }

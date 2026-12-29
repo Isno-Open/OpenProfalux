@@ -49,8 +49,9 @@ bool mqtt_cloud_request_forget(void);
 /* Oubli complet du cloud : annonce « oublie », arret, certificats et configuration effaces. Depuis
  * l'interface (POST /api/cloud/forget) ou sur ordre du portail (boitier retire de son compte). */
 void mqtt_cloud_forget_all(void);
-/* Mise a jour : met le cloud en pause (memoire), sans rien enregistrer ni annoncer ; true s'il tournait.
- * mqtt_cloud_resume le relance si la mise a jour n'aboutit pas (apres un redemarrage, il repart seul). */
+/* Mise a jour : met le cloud en pause (memoire), sans rien enregistrer ni annoncer ; true si
+ * l'appelant le tient, et doit alors le rendre UNE fois par mqtt_cloud_resume. Plusieurs peuvent le tenir : il ne
+ * reprend qu'au dernier (cloud_hold.h). Apres un redemarrage, il repart seul. */
 bool mqtt_cloud_pause(void);
 /* Publie vers le cloud SEUL (topic local reecrit), si actif. Rend MQTT_PUB_QUEUED, MQTT_PUB_OFFLINE ou MQTT_PUB_LOST. */
 int mqtt_pub_cloud(const char *topic, const char *payload, int qos, int retain);
