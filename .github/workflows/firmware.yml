@@ -394,7 +394,7 @@ jobs:
           ./github_tag_host_test
 
   # Le compte de ceux qui tiennent le cloud en pause (cloud_hold.h) : il ne reprend qu'au dernier.
-  banc-cloud-hold:
+  cloud-hold-test:
     name: Banc de test de la pause du cloud
     runs-on: ubuntu-latest
     timeout-minutes: 5
