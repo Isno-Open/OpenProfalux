@@ -68,6 +68,14 @@ export const OTA_STATE = { idle: 0, rebooting: 4, failed: 99 } as const;
    distinguent au-dela de REBOOT_MARGIN_MS. */
 export const bootInstant = (uptimeS: number, at: number): number => at - uptimeS * 1000;
 export const REBOOT_MARGIN_MS = 3000;
+/* La carte est-elle revenue du launcher ? Trois preuves, une seule suffit : la page a vu la coupure, la version a
+   change, ou la carte a redemarre. La coupure ne suffit pas : un telephone verrouille pendant l'installation ne la
+   voit jamais. */
+export interface LauncherReturn { sawDown: boolean; before: string | undefined; version: string | undefined; bootBefore: number | null; bootNow: number | null }
+export const backFromLauncher = (r: LauncherReturn): boolean =>
+  r.sawDown
+  || (r.before !== undefined && r.version !== undefined && r.version !== r.before)
+  || (r.bootBefore !== null && r.bootNow !== null && r.bootNow > r.bootBefore + REBOOT_MARGIN_MS);
 export const OTA_IMAGE = { trial: 'essai' } as const;
 
 /* Balayage « Caler sur ma telecommande » (/api/rx/sweep) et calibration du gain (/api/rx/calibrate). */

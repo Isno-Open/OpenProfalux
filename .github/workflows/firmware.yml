@@ -393,6 +393,21 @@ jobs:
              -o github_tag_host_test
           ./github_tag_host_test
 
+  # Le compte de ceux qui tiennent le cloud en pause (cloud_hold.h) : il ne reprend qu'au dernier.
+  cloud-hold-test:
+    name: Banc de test de la pause du cloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: cloud_hold (gcc + AddressSanitizer)
+        working-directory: firmware/test/cloud-hold
+        run: |
+          cc -std=gnu11 -Wall -Wextra -fsanitize=address -g \
+             -I ../../main main/test_main.c -o cloud_hold_host_test
+          ./cloud_hold_host_test
+
   # Le decodeur OOK HCS30x/KeeLoq (keeloq_decode.c) sur des trames en bouchon :
   # voir firmware/test/keeloq/README.md. Il est PUR, donc un simple gcc suffit,
   # sans l'image IDF : quelques secondes, et il rend 1 au premier echec.
@@ -619,6 +634,10 @@ jobs:
              -I main -I ../../main main/test_main.c ../../main/ota_rollback.c \
              -o ota_rollback_host_test
           ./ota_rollback_host_test
+
+      - name: carte du launcher (cablage)
+        working-directory: firmware/test/ota-rollback
+        run: python3 check_wiring.py
 
   # Le mapping de topics cloud (cloud_topic.c) : le prefixe par device_id qui isole chaque boitier
   # dans openprofalux/{device_id}/# (isolation ACL). Voir firmware/test/cloud-topic. Pur, gcc suffit.

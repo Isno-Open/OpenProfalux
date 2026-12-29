@@ -147,7 +147,7 @@
       "mecanisme": "enrolement", "modulation": "2-FSK", "code": "roulant", "band": "868",
       "flow": "pair-io", "endpoint": "/api/io/pair/1w",
       "freq_khz": 868950,
-      "io": { "learn": "Sur une Velux io : appui long (~10 s) sur RESET, jusqu'au va-et-vient du volet.", "en": { "learn": "On a Velux io: hold RESET (~10 s) until the shutter moves briefly up and down." }, "cmd": { "up": [[2, "0x00"]], "stop": [[2, "0xD2"]], "down": [[2, "0xC8"]] } },
+      "io": { "learn": "Sur une Velux io : appui long (~10 s) sur RESET, jusqu'au va-et-vient du volet. Sur un interrupteur mural KLI 310 à 313 : 1 seconde sur le bouton engrenage.", "en": { "learn": "On a Velux io: hold RESET (~10 s) until the shutter moves briefly up and down. On a KLI 310 to 313 wall switch: press the gear button for 1 second." }, "cmd": { "up": [[2, "0x00"]], "stop": [[2, "0xD2"]], "down": [[2, "0xC8"]] } },
       "note": "io-homecontrol 1W, ENROLEMENT. man_id 0x01 (Velux), CAPTE du 0x30. 3 gestes : capter la telecommande (1 commande 0x00 -> cible, gabarit, basse conso, freq), capter le PROG (0x30), appairer. Codes bouton DECLARES ici (cmd) : Velux ne change que [2], ses [5] sont a 0. Valide par @vodhash (solaire, 3UR B01, PR #118) et @joe288 (filaire, 3ZR B01, #87). Une telecommande qui n'emet que le 0x2e au RESET est acceptee."
     }
   ]

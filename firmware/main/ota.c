@@ -18,6 +18,7 @@
 #include "esp_system.h"
 #include "nvs.h"
 #include "ota_rollback.h"
+#include "launcher_update.h"
 #include "github_tag.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -126,8 +127,36 @@ static void rb_auto_load_and_observe(bool known, uint32_t st)
     nvs_close(h);
 }
 
+/* Un seul emplacement : le « prochain » est celui qui tourne (esp_ota_begin rendrait ESP_ERR_OTA_PARTITION_CONFLICT).
+ * La table ne change pas en marche : le calcul se refait sans cout. */
+bool ota_by_launcher(void)
+{
+    const esp_partition_t *run = esp_ota_get_running_partition();
+    return run && esp_ota_get_next_update_partition(NULL) == run;
+}
+
+/* Le projet au catalogue du hub (depot OpenHub, registry/follow/followed.json, « slug »). */
+#define HUB_SLUG "openprofalux"
+#define HANDOVER_DELAY_MS 1500
+static void handover_task(void *arg)
+{
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(HANDOVER_DELAY_MS));
+    esp_restart();
+}
+bool ota_ask_launcher(void)
+{
+    if (!ota_by_launcher() || !ota_claim()) return false;   /* deux clics : une seule demande */
+    esp_err_t err = launcher_update_request(HUB_SLUG);
+    if (err == ESP_OK && xTaskCreate(handover_task, "vers_launcher", 2560, NULL, 5, NULL) != pdPASS) esp_restart();
+    if (err != ESP_OK) { ESP_LOGE(TAG, "launcher non sollicite : %s", esp_err_to_name(err)); ota_release(); return false; }
+    ESP_LOGW(TAG, "mise a jour confiee a ISNO Launcher, redemarrage");
+    return true;
+}
+
 esp_err_t ota_init(void)
 {
+    if (ota_by_launcher()) ESP_LOGI(TAG, "un seul emplacement (ISNO Launcher) : les mises a jour viennent du launcher");
     ota_mutex = xSemaphoreCreateMutex();
     memset(&status, 0, sizeof(status));
     status.state = OTA_STATE_IDLE;
@@ -179,19 +208,30 @@ void ota_get_status(ota_status_t *out)
     }
 }
 
+/* La pause du cloud tenue par LA mise a jour en cours (une seule a la fois, ota_claim) : rendue une fois, et seulement
+ * si elle a ete prise, pour ne pas rendre celle d'une verification GitHub ou d'un telechargement Click. */
+static bool s_cloud_held = false;
+static void cloud_hold(void) { if (!s_cloud_held) s_cloud_held = mqtt_cloud_pause(); }
+static void cloud_let_go(void) {
+    if (!s_cloud_held) return;
+    s_cloud_held = false;
+    mqtt_cloud_resume();
+}
+
 esp_err_t ota_upload_begin(size_t total_bytes)
 {
+    if (ota_by_launcher()) return ESP_ERR_NOT_SUPPORTED;
     if (!ota_claim()) return ESP_ERR_INVALID_STATE;   /* une autre mise a jour est en cours */
     /* En essai, esp_ota_begin refuse toute ecriture (ESP_ERR_OTA_ROLLBACK_INVALID_STATE) :
      * qui envoie une mise a jour a montre que la version actuelle tourne, on la valide. */
     validate_if_on_trial("nouvelle mise a jour");
-    mqtt_cloud_pause();   /* ~25 Ko rendus : sinon l'envoi s'interrompait (voir mqtt_bridge.c) */
+    cloud_hold();   /* ~25 Ko rendus : sinon l'envoi s'interrompait (voir mqtt_bridge.c) */
     previous_erased();   /* esp_ota_begin efface l'autre partition */
     update_partition = esp_ota_get_next_update_partition(NULL);
-    if (!update_partition) { ESP_LOGE(TAG, "aucune partition de mise a jour"); mqtt_cloud_resume(); ota_release(); return ESP_FAIL; }
+    if (!update_partition) { ESP_LOGE(TAG, "aucune partition de mise a jour"); cloud_let_go(); ota_release(); return ESP_FAIL; }
     esp_err_t err = esp_ota_begin(update_partition, total_bytes, &update_handle);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); mqtt_cloud_resume(); ota_release();
+        ESP_LOGE(TAG, "esp_ota_begin: %s", esp_err_to_name(err)); cloud_let_go(); ota_release();
         /* ESP_ERR_INVALID_STATE est reserve au refus d'ota_claim (« une mise a jour est deja en cours ») :
          * un echec d'esp_ota_begin qui le rendrait ne doit pas se faire passer pour lui. */
         return err == ESP_ERR_INVALID_STATE ? ESP_FAIL : err;
@@ -238,14 +278,14 @@ fail:
     status.state = OTA_STATE_FAILED;
     strncpy(status.message, esp_err_to_name(err), sizeof(status.message) - 1);
     xSemaphoreGive(ota_mutex);
-    mqtt_cloud_resume();
+    cloud_let_go();
     return err;
 }
 
 esp_err_t ota_upload_abort(void)
 {
     esp_ota_abort(update_handle);
-    mqtt_cloud_resume();
+    cloud_let_go();
     xSemaphoreTake(ota_mutex, portMAX_DELAY);
     status.state = OTA_STATE_IDLE;
     strncpy(status.message, "aborted", sizeof(status.message) - 1);
@@ -279,6 +319,7 @@ static void ota_pull_task(void *arg) {
     vTaskDelete(NULL);
 }
 bool ota_pull_async(const char *url) {
+    if (ota_by_launcher()) { ESP_LOGW(TAG, "telechargement refuse : les mises a jour viennent d'ISNO Launcher"); return false; }
     /* Reservee ici, avant la tache : l'appelant (serveur web, MQTT, entite de HA) sait tout de suite si le
      * telechargement part, et rien ne peut s'intercaler entre sa reponse et le debut de la tache. */
     if (!url || !ota_claim()) {
@@ -300,6 +341,7 @@ bool ota_pull_async(const char *url) {
 
 esp_err_t ota_pull_from_url(const char *url)
 {
+    if (ota_by_launcher()) return ESP_ERR_NOT_SUPPORTED;
     if (!ota_claim()) return ESP_ERR_INVALID_STATE;   /* une autre mise a jour est en cours */
     return pull_claimed(url);
 }
@@ -323,13 +365,13 @@ static esp_err_t pull_claimed(const char *url)
                                        .partial_http_download = true, .max_http_request_size = OTA_RANGE_BYTES };
     esp_https_ota_handle_t handle = NULL;
     validate_if_on_trial("nouvelle mise a jour");   /* comme ota_upload_begin */
-    mqtt_cloud_pause();   /* comme ota_upload_begin : la memoire du telechargement TLS */
+    cloud_hold();   /* comme ota_upload_begin : la memoire du telechargement TLS */
     previous_erased();
     /* Tour de poignee de main (tls_pool.h), tenu tout le telechargement : en cas de succes, le
      * boitier redemarre ; chaque sortie en echec le rend. */
     bool turn = tls_turn_take(TLS_TURN_WAIT_MS);
     esp_err_t err = esp_https_ota_begin(&ota_cfg, &handle);
-    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
+    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); cloud_let_go(); return err; }
     status.state = OTA_STATE_RECEIVING;
     status.total_bytes = esp_https_ota_get_image_size(handle);
     status.written_bytes = 0;
@@ -345,9 +387,9 @@ static esp_err_t pull_claimed(const char *url)
                  esp_https_ota_get_image_len_read(handle), esp_err_to_name(err),
                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                  (unsigned)ps.free_now, (unsigned)ps.size, (unsigned)ps.free_min, (unsigned)ps.spills);
-        esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
+        esp_https_ota_abort(handle); if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); cloud_let_go(); return err; }
     err = esp_https_ota_finish(handle);
-    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); mqtt_cloud_resume(); return err; }
+    if (err != ESP_OK) { if (turn) tls_turn_give(); status.state = OTA_STATE_FAILED; progress(); cloud_let_go(); return err; }
     status.state = OTA_STATE_REBOOTING;
     progress();   /* fin de l'installation, publiee AVANT le redemarrage (voir on_ota_progress) */
     vTaskDelay(pdMS_TO_TICKS(3000));
@@ -386,12 +428,12 @@ esp_err_t ota_check_github(void)
         .user_agent = "OpenProfalux-OTA",   /* l'API GitHub exige un User-Agent */
     };
     memtrace_window("github", 6000, false);   /* build de diagnostic seulement (memprobe.h) */
+    /* Le tour et la memoire du cloud (tls_guest_begin), tenus toute la verification (quelques secondes). */
+    const tls_guest_t guest = tls_guest_begin();
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    if (!c) return ESP_FAIL;
-    /* Tour de poignee de main (tls_pool.h), tenu toute la verification (quelques secondes). */
-    bool turn = tls_turn_take(TLS_TURN_WAIT_MS);
+    if (!c) { tls_guest_end(guest); s_check_n++; return ESP_FAIL; }
     esp_err_t err = esp_http_client_open(c, 0);
-    if (err != ESP_OK) { esp_http_client_cleanup(c); if (turn) tls_turn_give(); s_check_n++; return err; }
+    if (err != ESP_OK) { esp_http_client_cleanup(c); tls_guest_end(guest); s_check_n++; return err; }
     esp_http_client_fetch_headers(c);
     github_tag_t st; github_tag_init(&st);
     char chunk[256];
@@ -404,7 +446,7 @@ esp_err_t ota_check_github(void)
     }
     const char *tag = st.tag;
     esp_http_client_close(c); esp_http_client_cleanup(c);
-    if (turn) tls_turn_give();
+    tls_guest_end(guest);
     esp_err_t rc = ESP_FAIL;
     if (tag[0]) {
         {   /* bloc garde tel quel : meme construction de l'adresse qu'avant */

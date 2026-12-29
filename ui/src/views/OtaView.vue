@@ -24,7 +24,7 @@ import type { Progress } from '../api/real-system';
 import { withoutV, isNewer, updateAvailable } from '../versions';
 import { useConfig } from '../config';
 import {
-  BUTTON, CHECK_PHASE, FAILURE, FLAG, HTTP_CONFLICT, OTA_CONFIRM, OTA_IMAGE, OTA_SOURCE, TONE, bootInstant, isFlagOn,
+  BUTTON, CHECK_PHASE, FAILURE, FLAG, HTTP_CONFLICT, OTA_CONFIRM, OTA_IMAGE, OTA_SOURCE, TONE, backFromLauncher, bootInstant, isFlagOn,
   type OtaConfirm, type OtaSource,
 } from '../domain';
 import { ICON } from '../icons';
@@ -34,7 +34,7 @@ import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpSwitch from '#isno-ui/components/OpSwitch.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
 import OpFileInput from '#isno-ui/components/OpFileInput.vue';
-import { t } from '../i18n/index';
+import { firmwareText, t } from '../i18n/index';
 import RichText from '../components/RichText.vue';
 
 const TRIAL_RECHECK_MS = 65000;   // apres la minute de validation d'une version en essai
@@ -63,6 +63,9 @@ onMounted(async () => {
 });
 onUnmounted(() => clearTimeout(recheck));
 
+/* Un seul emplacement : ce boitier ne peut pas se remplacer lui-meme (ota_by_launcher, ota.c). */
+const byLauncher = computed(() => isFlagOn(status.value?.launcher, false));
+const launcherUpdates = computed(() => isFlagOn(status.value?.launcher_update, false));
 const available = computed(() => updateAvailable(status.value));
 const rollbackInfo = computed<Message | null>(() => {
   const s = status.value;
@@ -122,6 +125,31 @@ async function install(source: OtaSource): Promise<void> {
     outcome.value = { tone: TONE.danger, text: typeof e === 'string' ? t('Échec : {0}. Le boîtier garde sa version.', e) : t('Échec. Le boîtier garde sa version.') };
   }
 }
+/* Carte installee par ISNO Launcher : la carte redemarre sur lui, il prend l'image au hub, l'installe et relance. Deux
+   redemarrages et un telechargement : bien plus long qu'une mise a jour ordinaire. */
+const LAUNCHER_POLL_MS = 3000, LAUNCHER_WAIT_MS = 6 * 60 * 1000;
+async function installByLauncher(): Promise<void> {
+  confirm.value = OTA_CONFIRM.none; outcome.value = null;
+  const before = status.value?.version, bootBefore = lastBoot();
+  try { await api.otaByLauncher(); }
+  catch (e) { outcome.value = { tone: TONE.danger, text: t('Échec : {0}. Le boîtier garde sa version.', firmwareText(String(e))) }; return; }
+  progress.value = { value: null, text: t('ISNO Launcher installe la mise à jour. Ne débranche pas la carte (2 à 3 minutes).') };
+  let sawDown = false;
+  for (const end = Date.now() + LAUNCHER_WAIT_MS; Date.now() < end;) {
+    await new Promise(resolve => setTimeout(resolve, LAUNCHER_POLL_MS));
+    const s = await api.otaStatus().catch(() => null);
+    if (!s) { sawDown = true; continue; }
+    if (!backFromLauncher({ sawDown, before, version: s.version, bootBefore, bootNow: lastBoot() })) continue;
+    progress.value = null;
+    outcome.value = s.version === before
+      ? { tone: TONE.warning, text: t('La carte est revenue sur la version {0} : la mise à jour n\'a pas pu se faire. Réessaie dans quelques minutes.', s.version) }
+      : { tone: TONE.ok, text: t('Redémarré sur la version {0}, rechargement…', s.version || '?') };
+    if (s.version !== before) setTimeout(() => location.reload(), 900);
+    return;
+  }
+  progress.value = null;
+  outcome.value = { tone: TONE.warning, text: t('Le boîtier ne répond pas encore : recharge la page dans un instant.') };
+}
 async function rollback(): Promise<void> {
   confirm.value = OTA_CONFIRM.none;
   const bootBefore = lastBoot();
@@ -153,7 +181,23 @@ function onFileChosen(f: File | null): void { file.value = f; confirm.value = OT
 
 <template>
   <OpCard :title="t('Mise à jour (OTA)')" :sub="currentVersion">
-    <div class="ota">
+    <div v-if="byLauncher && launcherUpdates" class="ota">
+      <p class="hint">{{ t('OpenProfalux a été installé par ISNO Launcher. Il installe aussi les mises à jour, depuis le hub ISNO.') }}</p>
+      <div class="row">
+        <OpButton :disabled="checking || !!progress" @click="checkLatest">{{ t('Vérifier la dernière version') }}</OpButton>
+        <OpButton v-if="available && status" :variant="BUTTON.primary" :icon="ICON.ota" :disabled="!!progress" @click="confirm = OTA_CONFIRM.github">{{ t('Installer {0}', withoutV(status.latest)) }}</OpButton>
+      </div>
+      <OpStatline v-if="check" :tone="check.tone" role="status">{{ check.text }}</OpStatline>
+      <OpStatline v-if="confirm === OTA_CONFIRM.github" :tone="TONE.warning">{{ t('La carte va redémarrer sur ISNO Launcher, qui installe la mise à jour puis relance OpenProfalux (2 à 3 minutes).') }}
+        <OpButton small :variant="BUTTON.primary" @click="installByLauncher">{{ t('Confirmer') }}</OpButton><OpButton small @click="confirm = OTA_CONFIRM.none">{{ t('Annuler') }}</OpButton></OpStatline>
+      <div v-if="progress" class="progress"><OpProgress :value="progress.value" :label="t('Mise à jour')" /><span class="hint">{{ progress.text }}</span></div>
+      <OpStatline v-if="outcome" :tone="outcome.tone">{{ outcome.text }}</OpStatline>
+    </div>
+    <div v-else-if="byLauncher" class="ota">
+      <OpStatline :tone="TONE.neutral">{{ t('OpenProfalux a été installé par ISNO Launcher : c\'est lui qui installe aussi les mises à jour.') }}</OpStatline>
+      <p class="hint">{{ t('Pour revenir au launcher : redémarre la carte. Sa LED est verte pendant 2 secondes. Appuie sur RESET pendant le vert, trois fois de suite. Rien n\'est effacé.') }}</p>
+    </div>
+    <div v-else class="ota">
       <OpStatline v-if="rollbackInfo" :tone="rollbackInfo.tone">{{ rollbackInfo.text }}</OpStatline>
       <OpStatline v-if="cancelled" :tone="TONE.danger">{{ t('La mise à jour {0} n\'a pas démarré correctement : le boîtier est revenu tout seul à la version précédente.', cancelled) }}</OpStatline>
 

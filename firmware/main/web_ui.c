@@ -48,6 +48,7 @@
 #include "esp_system.h"      /* esp_reset_reason, tas libre (/api/health) */
 #include "esp_heap_caps.h"
 #include "esp_spiffs.h"
+#include "launcher_update.h"
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
 #include "esp_http_client.h" /* POST du rapport vers le relais www.isno.fr */
@@ -1121,12 +1122,12 @@ static esp_err_t h_ota_status(httpd_req_t *r) {
     snprintf(out, sizeof(out), "{\"state\":%d,\"total\":%u,\"written\":%u,\"msg\":\"%s\",\"version\":\"%s\",\"target\":\"" TARGET_NAME "\","
              "\"latest\":\"%s\",\"latest_url\":\"%s\",\"checks\":%u,\"checking\":%d,\"check_waiting\":%d,"
              "\"img\":\"%s\",\"rb_auto\":%d,\"annulee\":\"%s\",\"annulee_auto\":%d,"
-             "\"rb_possible\":%d,\"precedente\":\"%s\"}",
+             "\"rb_possible\":%d,\"precedente\":\"%s\",\"launcher\":%d,\"launcher_update\":%d}",
              st.state, (unsigned)st.total_bytes, (unsigned)st.written_bytes, st.message, st.active_version,
              ota_latest_version(), ota_latest_url(), (unsigned)ota_check_count(),
              shutters_update_checking() ? 1 : 0, shutters_update_waiting() ? 1 : 0,
              rb.on_trial ? "essai" : "validee", rb.rb_auto, rb.discarded, rb.discarded_auto ? 1 : 0,
-             rb.rb_possible ? 1 : 0, rb.previous);
+             rb.rb_possible ? 1 : 0, rb.previous, ota_by_launcher() ? 1 : 0, launcher_update_offered() ? 1 : 0);
     httpd_resp_set_type(r, "application/json");
     httpd_resp_sendstr(r, out);
     return ESP_OK;
@@ -1146,6 +1147,8 @@ static esp_err_t h_ota_status(httpd_req_t *r) {
 #define OTA_UPLOAD_IDLE_MAX 3   /* delais de reception (5 s chacun) sans un octet avant d'abandonner */
 /* Refus d'une mise a jour quand une autre est en cours (ota_claim) : la raison s'affiche apres « Echec : ». */
 static const char OTA_BUSY_REPLY[] = "{\"ok\":0,\"err\":\"une mise à jour est déjà en cours\"}";
+
+static const char OTA_LAUNCHER_REPLY[] = "{\"ok\":0,\"err\":\"les mises à jour de cette carte viennent d'ISNO Launcher\"}";
 
 static void ota_upload_task(void *arg) {
     httpd_req_t *r = arg;
@@ -1190,10 +1193,10 @@ static esp_err_t h_ota_upload(httpd_req_t *r) {
     int total = r->content_len;
     if (total <= 0) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "empty");
     esp_err_t err = ota_upload_begin(total);
-    if (err == ESP_ERR_INVALID_STATE) {   /* une autre mise a jour est en cours */
+    if (err == ESP_ERR_INVALID_STATE || err == ESP_ERR_NOT_SUPPORTED) {   /* une autre est en cours, ou carte du launcher */
         httpd_resp_set_status(r, "409 Conflict");
         httpd_resp_set_type(r, "application/json");
-        httpd_resp_sendstr(r, OTA_BUSY_REPLY);
+        httpd_resp_sendstr(r, err == ESP_ERR_NOT_SUPPORTED ? OTA_LAUNCHER_REPLY : OTA_BUSY_REPLY);
         return ESP_FAIL;   /* le corps de l'envoi refuse n'est pas lu : connexion fermee */
     }
     if (err != ESP_OK) return httpd_resp_send_err(r, HTTPD_500_INTERNAL_SERVER_ERROR, "ota begin");
@@ -1263,9 +1266,16 @@ static esp_err_t h_ota_pull(httpd_req_t *r) {
     bool ok = https && ota_pull_async(url);
     if (j) cJSON_Delete(j);
     httpd_resp_set_type(r, "application/json");
+    if (!ok && https && ota_by_launcher()) return httpd_resp_sendstr(r, OTA_LAUNCHER_REPLY);
     /* Refuse parce qu'une mise a jour est deja en cours (ota_claim) : on le dit. */
     if (!ok && https && ota_busy()) return httpd_resp_sendstr(r, OTA_BUSY_REPLY);
     return httpd_resp_sendstr(r, ok ? "{\"ok\":1}" : "{\"ok\":0}");
+}
+
+/* Carte installee par ISNO Launcher : lui confier la mise a jour (ota_ask_launcher). La carte redemarre ensuite. */
+static esp_err_t h_ota_launcher(httpd_req_t *r) {
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, ota_ask_launcher() ? "{\"ok\":1}" : OTA_LAUNCHER_REPLY);
 }
 
 /* ── /api/rx/calibrate : auto-calibrage du gain RX ──
@@ -1511,7 +1521,7 @@ static esp_err_t h_health(httpd_req_t *r) {
     nvs_stats_t nv = {0}; nvs_get_stats(NULL, &nv);
     char ns[400]; nvs_ns_usage(ns, sizeof(ns));
     int nvol = 0; size_t vent = cfg_store_volet_entries(&nvol);
-    size_t sp_total = 0, sp_used = 0; esp_spiffs_info("storage", &sp_total, &sp_used);
+    size_t sp_total = 0, sp_used = 0; esp_spiffs_info(shutters_spiffs_label(), &sp_total, &sp_used);
     const esp_partition_t *run = esp_ota_get_running_partition();
     char crash[CRASH_JSON_MAX]; crash_trace_json(crash, sizeof(crash));
     char out[760 + CRASH_JSON_MAX];
@@ -2921,6 +2931,7 @@ void web_ui_start(void) {
     reg(s, "/api/sched",        HTTP_GET,  h_sched_get);
     reg(s, "/api/sched",        HTTP_POST, h_sched_post);
     reg(s, "/api/ota/pull",     HTTP_POST, h_ota_pull);
+    reg(s, "/api/ota/launcher", HTTP_POST, h_ota_launcher);   /* carte ISNO : le launcher met a jour depuis le hub */
     reg(s, "/api/frames",       HTTP_GET,  h_frames);
     reg(s, "/api/rf",           HTTP_GET,  h_rf);
     reg(s, "/api/rx/calibrate", HTTP_POST, h_rx_calibrate);

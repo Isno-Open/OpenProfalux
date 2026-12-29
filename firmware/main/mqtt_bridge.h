@@ -49,14 +49,24 @@ bool mqtt_cloud_request_forget(void);
 /* Oubli complet du cloud : annonce « oublie », arret, certificats et configuration effaces. Depuis
  * l'interface (POST /api/cloud/forget) ou sur ordre du portail (boitier retire de son compte). */
 void mqtt_cloud_forget_all(void);
-/* Mise a jour : met le cloud en pause (memoire), sans rien enregistrer ni annoncer ; true s'il tournait.
- * mqtt_cloud_resume le relance si la mise a jour n'aboutit pas (apres un redemarrage, il repart seul). */
+/* Mise a jour : met le cloud en pause (memoire), sans rien enregistrer ni annoncer ; true si
+ * l'appelant le tient, et doit alors le rendre UNE fois par mqtt_cloud_resume. Plusieurs peuvent le tenir : il ne
+ * reprend qu'au dernier (cloud_hold.h). Apres un redemarrage, il repart seul. */
 bool mqtt_cloud_pause(void);
 /* Publie vers le cloud SEUL (topic local reecrit), si actif. Rend MQTT_PUB_QUEUED, MQTT_PUB_OFFLINE ou MQTT_PUB_LOST. */
 int mqtt_pub_cloud(const char *topic, const char *payload, int qos, int retain);
 /* Millisecondes depuis la derniere connexion du cloud ; UINT32_MAX si deconnecte ou jamais connecte. */
 uint32_t mqtt_cloud_connected_age_ms(void);
 void mqtt_cloud_resume(void);
+
+/* Une connexion TLS de passage (verification GitHub, liste des cartes Click) : le tour de poignee de main,
+ * PUIS la pause du cloud, dont la liaison tient ~25 Ko. Mesure du 2026-12-29 sur une Super (deux radios, ecran,
+ * cloud actif) : une seule de ces connexions faisait tomber la memoire libre de 30 Ko a 668 o, et a 348 o en
+ * 0.2.24, ou une mise a jour par fichier etait alors refusee. Le tour d'abord : ainsi le cloud qui repart attend
+ * que la connexion suivante ait rendu le sien. */
+typedef struct { bool turn, paused; } tls_guest_t;
+tls_guest_t tls_guest_begin(void);
+void tls_guest_end(tls_guest_t guest);
 /* Nom donne au boitier sur le portail (cle NVS « cloud_name », cfg) : 60 caracteres UTF-8 au plus. */
 #define CLOUD_NAME_NVS_KEY "cloud_name"
 #define CLOUD_NAME_MAX     244   /* 60 caracteres de 4 octets au plus, et le zero final */
