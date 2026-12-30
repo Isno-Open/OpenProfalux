@@ -21,7 +21,7 @@ C'est ce que fait le firmware, par le broker MQTT :
 
 | Topic | Contenu | Rôle |
 |---|---|---|
-| `openprofalux/counter/<serial>` | le compteur, message conservé (*retained*) | après chaque émission, le boîtier publie son compteur ; à la réception, chacun garde **le plus grand**. Un boîtier qui redémarre reprend le niveau. Cinq secondes après chaque connexion, il republie les compteurs que le broker n'a pas, ou qu'il a en retard. |
+| `openprofalux/counter/<serial>` | le compteur, message conservé (*retained*) | après chaque émission, le boîtier publie son compteur ; à la réception, chacun garde **le plus grand**. Un boîtier qui redémarre reprend le niveau. Cinq secondes après chaque connexion, il republie les compteurs que le broker n'a pas, ou qu'il a en retard, jusqu'à ce que le broker les lui rende à jour. |
 | `openprofalux/busy/<serial>` | `1` puis `0` | verrou posé **avant** d'émettre et levé après. Un boîtier qui le reçoit refuse d'émettre ce volet pendant ce temps. Le verrou expire seul au bout de 3 s si le boîtier émetteur plante : rien ne reste bloqué. |
 | `openprofalux/motion/<volet>` | `{"from":"A1B2C3","dir":0,"closed":532}` : le boîtier (fin de son adresse MAC), le sens (`-1` descend, `0` arrêté, `1` monte) et la fermeture en pour mille | **position partagée** : le boîtier qui lance un volet, l'arrête ou entend sa télécommande l'annonce ; les autres reprennent sa position. Seul l'arrêt est conservé par le broker : un boîtier qui redémarre reprend la dernière position connue. |
 

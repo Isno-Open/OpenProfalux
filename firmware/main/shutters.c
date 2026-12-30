@@ -1306,7 +1306,14 @@ static void counters_expect(void) {
     for (int i = 0; i < s_nvolets; i++) s_volets[i].counter_due = counter_shared(&s_volets[i]);
     s_counters_at_us = esp_timer_get_time() + COUNTER_SHARE_DELAY_MS * 1000LL;
 }
-/* Appele sous LOCK, par tick_task. Un message perdu faute de memoire est retente au delai suivant. */
+/* Le broker a rendu ce compteur : a jour, il n'est plus a publier ; en retard, il l'est de nouveau. C'est aussi
+ * notre propre message qui revient : lui seul prouve que le broker l'a recu. Appele sous LOCK. */
+static void counter_heard(volet_t *v, uint16_t broker) {
+    v->counter_due = vc_ahead(v->virt_counter, broker);
+    if (v->counter_due && !s_counters_at_us) s_counters_at_us = esp_timer_get_time() + COUNTER_SHARE_DELAY_MS * 1000LL;
+}
+/* Appele sous LOCK, par tick_task. Republie a chaque delai tant que le broker n'a pas rendu le bon compteur : un
+ * message perdu en route, ou ecrase par celui d'un boitier en retard, est ainsi rattrape. */
 static void counters_share(void) {
     if (!s_counters_at_us || !s_mqtt_ready || esp_timer_get_time() < s_counters_at_us) return;
     bool left = false;
@@ -1315,7 +1322,8 @@ static void counters_share(void) {
         if (!v->counter_due) continue;
         char t[48], p[8]; sync_topic(t, sizeof t, "counter", v->virt_serial);
         snprintf(p, sizeof p, "%u", v->virt_counter);
-        if (pub_defer(t, p, 0, 1)) v->counter_due = false; else left = true;
+        pub_defer(t, p, 0, 1);
+        left = true;
     }
     s_counters_at_us = left ? esp_timer_get_time() + COUNTER_SHARE_DELAY_MS * 1000LL : 0;
 }
@@ -3473,7 +3481,7 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
             if (s_volets[i].virt && s_volets[i].proto != VOLET_PROTO_IO && s_volets[i].virt_serial == serial) {
                 uint16_t keep = vc_keep(rx, s_volets[i].virt_counter);
                 if (keep != s_volets[i].virt_counter) { s_volets[i].virt_counter = keep; save_cfg(); }
-                s_volets[i].counter_due = vc_ahead(s_volets[i].virt_counter, rx);   /* le broker est en retard sur nous */
+                counter_heard(&s_volets[i], rx);
                 break;
             }
         UNLOCK();
