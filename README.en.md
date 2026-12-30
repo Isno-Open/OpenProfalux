@@ -233,3 +233,8 @@ an unavoidable copy is checked, it is not maintained by hand.
 
 The same approach (capture + replay) could apply to other 868 MHz shutters with an unchecked
 rolling code (Delta Dore X2D, France Fermetures LIBRIO…), not verified.
+
+## Using OpenProfalux?
+
+A link to <https://github.com/Isno-Open/OpenProfalux> in your project, article or tutorial is always appreciated, and helps
+others find it. If you reuse some of the code, the [MIT license](LICENSE) asks you to keep the copyright notice.
