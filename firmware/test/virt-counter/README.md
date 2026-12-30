@@ -7,9 +7,7 @@ Restaurer une sauvegarde reprenait le compteur de la sauvegarde : s'il avait ser
 la table d'enrôlement le fait déjà (`cnt_ahead` dans `pfx_enrol.c`), modulo 2^16.
 
 ```bash
-cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fsanitize=address -g \
-   -I main -I ../../main main/test_main.c ../../main/virt_counter.c -o virt_counter_host_test
-./virt_counter_host_test
+bash run.sh
 ```
 
 | Test | Attendu |
@@ -21,3 +19,7 @@ cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fsanitize=address -g \
 
 Le banc détecte chaque règle cassée exprès : comparaison sans le modulo, égal compté en avance, demi-tour
 compté en avance, garde inversée.
+
+Le même compteur se partage entre boîtiers par le broker (`docs/PLUSIEURS-BOITIERS.md`). `check_wiring.py` lit le
+firmware et vérifie qu'à la connexion il republie les compteurs que le broker a perdus ou qu'il a en retard, et
+`run.sh` casse chaque branchement pour vérifier que le contrôle le voit.

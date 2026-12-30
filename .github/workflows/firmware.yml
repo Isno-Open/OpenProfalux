@@ -923,13 +923,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: virt_counter (gcc + AddressSanitizer)
-        working-directory: firmware/test/virt-counter
-        run: |
-          cc -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fsanitize=address -g \
-             -I main -I ../../main main/test_main.c ../../main/virt_counter.c \
-             -o virt_counter_host_test
-          ./virt_counter_host_test
+      - name: virt_counter (gcc + AddressSanitizer, puis mutations)
+        run: bash firmware/test/virt-counter/run.sh
 
   # Position partagee entre deux boitiers (pos_share.c) et son branchement. Voir firmware/test/pos-share.
   banc-pos-share:

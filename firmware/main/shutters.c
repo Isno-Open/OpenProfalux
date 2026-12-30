@@ -1277,6 +1277,8 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
  * Deux cartes qui portent la MEME identite virtuelle (meme serial) doivent avancer le MEME compteur,
  * que l'ordre vienne de HA ou de l'UI de l'une d'elles, et ne jamais emettre en meme temps.
  *   openprofalux/counter/<serial>  retained : le compteur ; a la reception on garde le MAX (vc_keep).
+ *                                  Publie apres chaque ordre, et apres une connexion si le broker est en
+ *                                  retard ou l'a perdu (counters_share).
  *   openprofalux/busy/<serial>     1/0      : verrou ; un busy recu arme un refus local ~3 s (auto-
  *                                             expire si la carte emettrice plante : jamais de blocage).
  * Les publications se font HORS LOCK (mqtt_pub_raw direct, JAMAIS sous le LOCK, voir pub_defer). ── */
@@ -1292,6 +1294,38 @@ static void sync_pub_counter(uint32_t serial, uint16_t cnt) {
     char t[48], p[8]; sync_topic(t, sizeof t, "counter", serial);
     snprintf(p, sizeof p, "%u", cnt);
     mqtt_pub_raw(t, p, 0, 1);              /* retained : une carte au boot reprend le niveau */
+}
+/* A la connexion, le broker rend les compteurs retenus. S'il a tout oublie (redemarre sans persistance), ou si
+ * des ordres sont partis d'ici pendant la coupure, les autres boitiers resteraient en retard et le moteur
+ * ignorerait leur prochain ordre. On laisse donc aux retenus le temps d'arriver, puis on publie ceux qu'il n'a pas. */
+#define COUNTER_SHARE_DELAY_MS 5000u
+static int64_t s_counters_at_us;   /* echeance ; 0 = rien a publier. Sous LOCK */
+static bool counter_shared(const volet_t *v) { return v->virt && v->proto != VOLET_PROTO_IO; }
+/* Connexion au broker : tous sont a publier, sauf ceux qu'il va rendre a jour. Appele sous LOCK. */
+static void counters_expect(void) {
+    for (int i = 0; i < s_nvolets; i++) s_volets[i].counter_due = counter_shared(&s_volets[i]);
+    s_counters_at_us = esp_timer_get_time() + COUNTER_SHARE_DELAY_MS * 1000LL;
+}
+/* Le broker a rendu ce compteur : a jour, il n'est plus a publier ; en retard, il l'est de nouveau. C'est aussi
+ * notre propre message qui revient : lui seul prouve que le broker l'a recu. Appele sous LOCK. */
+static void counter_heard(volet_t *v, uint16_t broker) {
+    v->counter_due = vc_ahead(v->virt_counter, broker);
+    if (v->counter_due && !s_counters_at_us) s_counters_at_us = esp_timer_get_time() + COUNTER_SHARE_DELAY_MS * 1000LL;
+}
+/* Appele sous LOCK, par tick_task. Republie a chaque delai tant que le broker n'a pas rendu le bon compteur : un
+ * message perdu en route, ou ecrase par celui d'un boitier en retard, est ainsi rattrape. */
+static void counters_share(void) {
+    if (!s_counters_at_us || !s_mqtt_ready || esp_timer_get_time() < s_counters_at_us) return;
+    bool left = false;
+    for (int i = 0; i < s_nvolets; i++) {
+        volet_t *v = &s_volets[i];
+        if (!v->counter_due) continue;
+        char t[48], p[8]; sync_topic(t, sizeof t, "counter", v->virt_serial);
+        snprintf(p, sizeof p, "%u", v->virt_counter);
+        pub_defer(t, p, 0, 1);
+        left = true;
+    }
+    s_counters_at_us = left ? esp_timer_get_time() + COUNTER_SHARE_DELAY_MS * 1000LL : 0;
 }
 static void sync_pub_busy(uint32_t serial, bool on) {
     char t[48]; sync_topic(t, sizeof t, "busy", serial);
@@ -1489,6 +1523,7 @@ static void tick_task(void *arg) {
                 publish_volet_state(v);
         }
         if (++remotes_ticks * TICK_MS >= REMOTES_SYNC_MS) { remotes_ticks = 0; remotes_sync(); }   /* telecommandes connues (portail) */
+        counters_share();   /* compteurs que le broker n'a pas rendus a la connexion */
         UNLOCK();
         pub_flush();   /* publie les changements de position/etat HORS LOCK */
         if (s_pos_dirty) { s_pos_dirty = false; LOCK(); save_cfg(); UNLOCK(); }   /* fige la nouvelle position en NVS (retenue au reboot) */
@@ -3231,6 +3266,7 @@ void shutters_mqtt_announce(const char *device) {
     LOCK();
     strlcpy(s_device, (device && *device) ? device : "op", sizeof(s_device));
     s_mqtt_ready = true;
+    counters_expect();
     UNLOCK();
     s_announce_pending = true;   /* -> announce_all, dans sh_bulk */
     bulk_spawn();
@@ -3445,6 +3481,7 @@ void shutters_mqtt_on_message(const char *topic, const char *data, int len) {
             if (s_volets[i].virt && s_volets[i].proto != VOLET_PROTO_IO && s_volets[i].virt_serial == serial) {
                 uint16_t keep = vc_keep(rx, s_volets[i].virt_counter);
                 if (keep != s_volets[i].virt_counter) { s_volets[i].virt_counter = keep; save_cfg(); }
+                counter_heard(&s_volets[i], rx);
                 break;
             }
         UNLOCK();
