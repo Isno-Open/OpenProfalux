@@ -234,6 +234,11 @@ an unavoidable copy is checked, it is not maintained by hand.
 The same approach (capture + replay) could apply to other 868 MHz shutters with an unchecked
 rolling code (Delta Dore X2D, France Fermetures LIBRIO…), not verified.
 
+## Thanks
+
+Thanks to [@Akkeoss](https://github.com/Akkeoss), who built a large part of the web interface and the schedules, and to
+everyone who contributes code, tests on their own shutters and shares feedback.
+
 ## Using OpenProfalux?
 
 A link to <https://github.com/Isno-Open/OpenProfalux> in your project, article or tutorial is always appreciated, and helps

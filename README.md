@@ -239,6 +239,11 @@ ne se tient pas à la main.
 Même approche (capture + rejeu) potentiellement applicable à d'autres volets 868 MHz à
 rolling code non contraint (Delta Dore X2D, France Fermetures LIBRIO…), non vérifié.
 
+## Remerciements
+
+Merci à [@Akkeoss](https://github.com/Akkeoss), à qui l'interface web et les programmations doivent beaucoup, et à toutes les
+personnes qui proposent du code, essaient sur leurs volets et partagent leurs retours.
+
 ## Vous utilisez OpenProfalux ?
 
 Un lien vers <https://github.com/Isno-Open/OpenProfalux> dans votre projet, votre article ou votre tutoriel fait plaisir, et
