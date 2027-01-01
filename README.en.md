@@ -231,6 +231,7 @@ an unavoidable copy is checked, it is not maintained by hand.
 - ✅ **Somfy RTS (433 MHz)**: PROG pairing, control, short burst (full travel). Validated in service at a user's home, on an external venetian blind (J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
 - ✅ **io-homecontrol Velux**: pairing and control confirmed by two users, on solar and wired shutters ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118), [#87](https://github.com/Isno-Open/OpenProfalux/issues/87)). From version 0.2.24.
 - 🔬 **io-homecontrol Somfy**: a first motor controlled at one user's home, to be confirmed on others. From version 0.2.25 ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
+- 🔬 **Bubendorff (868.95 MHz)**: pairing and control written, **never tried on a shutter**. Testers welcome: see [docs/BUBENDORFF.md](docs/BUBENDORFF.md) (in French).
 - ⏳ To be validated on real installations: travel-time calibration, antenna range, multiple shutters.
 
 ## Possible extensions

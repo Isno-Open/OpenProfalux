@@ -227,7 +227,7 @@ static bool volet_equal(const volet_t *a, const volet_t *b) {
     return !strcmp(a->up, b->up) && !strcmp(a->down, b->down) && !strcmp(a->stop, b->stop)
         && a->up_btn == b->up_btn && a->down_btn == b->down_btn && a->stop_btn == b->stop_btn
         && a->virt == b->virt && a->virt_serial == b->virt_serial
-        && a->virt_counter == b->virt_counter && a->proto == b->proto
+        && a->virt_counter == b->virt_counter && a->virt_seed == b->virt_seed && a->proto == b->proto
         && a->central == b->central && !strcmp(a->members ? a->members : "", b->members ? b->members : "")
         && a->travel_up_ms == b->travel_up_ms && a->travel_down_ms == b->travel_down_ms
         && a->orientation == b->orientation && a->order == b->order
@@ -426,6 +426,9 @@ int main(void) {
         volet_t *v = mk_volet(&g_ref, "Virtuel", 8, 0, 0);                        /* volet virtuel */
         v->virt = true; v->virt_serial = 0x0670123; v->virt_counter = 4321;
         v->proto = VOLET_PROTO_SOMFY_RTS;   /* protocole non-Profalux : doit survivre a l'aller-retour */
+        volet_t *bu = mk_volet(&g_ref, "Bubendorff", 10, 0, 0);
+        bu->virt = true; bu->virt_serial = 0x011234; bu->virt_counter = 2;
+        bu->proto = VOLET_PROTO_BUBENDORFF; bu->virt_seed = 0xFEDCBA98u;          /* graine : 32 bits entiers, sans perte */
         volet_t *z = mk_volet(&g_ref, "Zone salon", 9, 0, 0);                     /* zone : volet appris + suiveurs */
         cfg_volet_set_members(z, "Volet du salon,Volet cuisine");
         char *js = cfg_model_export(&g_ref.m);
@@ -435,12 +438,12 @@ int main(void) {
         char *js2 = cfg_model_export(&g_tmp.m);
         bool rt = root && store_equal(&g_tmp, &g_ref) && js2 && !strcmp(js, js2);
         CHECK(rt, "export -> import -> export ne redonne pas la meme config");
-        /* proto d'emission : ecrit seulement s'il n'est pas Profalux (0). Un seul volet en
-         * porte un ici, donc "proto" doit apparaitre exactement une fois ; les volets
+        /* proto d'emission : ecrit seulement s'il n'est pas Profalux (0). Deux volets en
+         * portent un ici, donc "proto" doit apparaitre exactement deux fois ; les volets
          * Profalux gardent le JSON et les sauvegardes a l'identique. */
         int nproto = 0;
         for (const char *p = js; js && (p = strstr(p, "\"proto\"")) != NULL; p += 7) nproto++;
-        CHECK(nproto == 1, "un seul volet doit ecrire \"proto\" (trouve %d)", nproto);
+        CHECK(nproto == 2, "deux volets doivent ecrire \"proto\" (trouve %d)", nproto);
         printf("  aller-retour de %d volets (centrale, virtuel, zone, guillemets, accents) : %s\n", g_ref.nvolets, rt ? "identique" : "DIFFERENT");
         /* Zone : ses suiveurs reviennent, sans en faire une centrale ; un volet sans
          * suiveurs n'ecrit pas de "members" (les sauvegardes restent celles d'avant). */

@@ -28,7 +28,7 @@ export type DeviceType = ValueOf<typeof DEVICE_TYPE>;
 export const DEVICE_TYPE_CODE = { shutter: 0, gate: 1 } as const;
 
 /* Protocole d'un appareil virtuel (champ proto). */
-export const PROTOCOL = { somfy: 'somfy', profalux: 'profalux', io: 'io' } as const;
+export const PROTOCOL = { somfy: 'somfy', profalux: 'profalux', io: 'io', bubendorff: 'bubendorff' } as const;
 export type Protocol = ValueOf<typeof PROTOCOL>;
 
 /* Mecanisme d'un profil (profiles.json « mecanisme ») et d'un appareil. */
@@ -36,11 +36,11 @@ export const MECHANISM = { enrolment: 'enrolement', replay: 'rejeu', clone: 'clo
 export type Mechanism = ValueOf<typeof MECHANISM>;
 
 /* Parcours d'ajout d'un profil (profiles.json « flow »). */
-export const FLOW = { learn: 'learn', replay: 'rejeu', enrolPfx: 'enrol-pfx', createSomfy: 'create-somfy', pairIo: 'pair-io' } as const;
+export const FLOW = { learn: 'learn', replay: 'rejeu', enrolPfx: 'enrol-pfx', createSomfy: 'create-somfy', createBubendorff: 'create-bubendorff', pairIo: 'pair-io' } as const;
 export type Flow = ValueOf<typeof FLOW>;
 
 /* Marques nommees par le code (profiles.json « marque »). */
-export const BRAND = { profalux: 'Profalux', somfy: 'Somfy RTS', came: 'CAME' } as const;
+export const BRAND = { profalux: 'Profalux', somfy: 'Somfy RTS', bubendorff: 'Bubendorff', came: 'CAME' } as const;
 
 /* Role d'un appareil (profiles.json « roles », membres permis d'une centrale ou d'une zone). */
 export const ROLE = { simple: 'simple', central: 'central', zone: 'zone' } as const;
@@ -117,7 +117,7 @@ export const TAB = {
 export type TabId = ValueOf<typeof TAB>;
 export const SECTION = {
   add: 'add', devices: 'devices', central: 'central', calibration: 'calib', captured: 'list',
-  learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy', io: 'io',
+  learn: 'learn', replay: 'rejeu', enrol: 'enrol', somfy: 'somfy', bubendorff: 'bubendorff', io: 'io',
   wifi: 'wifi', mqtt: 'mqtt', cloud: 'cloud',
   device: 'device', click: 'click', health: 'health', radio: 'radio', backup: 'backup', rf: 'rf', log: 'log',
 } as const;

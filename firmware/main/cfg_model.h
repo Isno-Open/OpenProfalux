@@ -28,6 +28,7 @@ typedef enum {
     VOLET_PROTO_PROFALUX  = 0,   /* KeeLoq 0x067 : pfx_enrol_frame + compteur roulant */
     VOLET_PROTO_SOMFY_RTS = 1,   /* Somfy RTS : trame OOK 433,42 MHz (somfy_tx), code roulant */
     VOLET_PROTO_IO        = 2,   /* io 1W : identite et compteur dans io_store */
+    VOLET_PROTO_BUBENDORFF = 3,  /* Bubendorff 868,95 MHz (bubendorff_tx) : source, graine et code tournant */
 } volet_proto_t;
 
 #include "dev_type.h"   /* dev_type_t : type d'appareil (en-tete sans dependance, teste sur PC) */
@@ -48,6 +49,7 @@ typedef struct {
     bool     virt;
     uint32_t virt_serial;    /* serial 0x067 (contient le slot ; cle via pfx_key_for_serial) */
     uint16_t virt_counter;   /* compteur roulant courant */
+    uint32_t virt_seed;      /* Bubendorff : graine du code tournant, SECRETE (jamais dans le statut ni le journal) */
     uint8_t  proto;          /* volet_proto_t : protocole d'emission (0 = Profalux, defaut) */
     uint8_t  type;           /* dev_type_t : ce qu'on pilote (0 = volet, defaut). Oriente l'UI, pas l'emission. */
     /* ── Parametres d'emission RESOLUS PAR APPAREIL (etage 2 de la pyramide, issue #111). ──

@@ -1079,6 +1079,21 @@ jobs:
              -o somfy_rts_host_test
           ./somfy_rts_host_test
 
+  # Le codec Bubendorff (bubendorff.c) contre des vecteurs calcules par un autre modele, son branchement et le
+  # secret de la graine ; mutations.sh exige chaque echec. L'obeissance d'un vrai volet reste a prouver.
+  banc-bubendorff:
+    name: Banc de test du codec Bubendorff
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Trames, compteurs, envoi complet et branchement (gcc + AddressSanitizer)
+        run: firmware/test/bubendorff/run.sh
+
+      - name: Temoins de mutation
+        run: firmware/test/bubendorff/mutations.sh
+
   # Les profils radio (radio_profile.c) : frequence par marque, plage autorisee, mot de
   # frequence CC1101. Pur, un simple gcc suffit.
   banc-radio-profile:

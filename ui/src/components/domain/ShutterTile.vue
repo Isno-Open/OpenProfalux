@@ -4,7 +4,7 @@
 // volets, sans position propre.
 import { computed } from 'vue';
 import { state, sendCommand, typeOf, remoteName } from '../../store';
-import { isIo } from '../../profiles';
+import { isBubendorff, isIo } from '../../profiles';
 import type { Device } from '../../api/types';
 import { COMMAND, DEVICE_TYPE, TONE, type Command } from '../../domain';
 import { ICON, type IconName } from '../../icons';
@@ -36,8 +36,8 @@ const isGate = computed(() => type.value.key === DEVICE_TYPE.gate);
 const icon = computed<IconName>(() => (isCentral.value ? ICON.central : isZone.value ? ICON.zone : isGate.value ? ICON.gate : ICON.shutter));
 /* Position affichee seulement avec l'ecoute permanente : sans elle, un appui sur la vraie telecommande
    desynchronise l'estimation, et un pourcentage faux est pire qu'aucun. */
-/* Un volet io se suit sans l'ecoute permanente : sa position vient de nos propres commandes (le firmware la publie). */
-const positional = computed(() => (!!status.value?.listening || isIo(props.device)) && !!type.value.positional && !isCentral.value && !isZone.value);
+/* Un volet io ou Bubendorff se suit sans l'ecoute permanente : sa position vient de nos propres commandes (le firmware la publie). */
+const positional = computed(() => (!!status.value?.listening || isIo(props.device) || isBubendorff(props.device)) && !!type.value.positional && !isCentral.value && !isZone.value);
 /* Fenetre (choix du navigateur) : seulement pour une tuile qui montre une position, jamais pour un portail (son bouton
    unique reste seul, et sa position, s'il en avait une, en barre dessous). */
 const vertical = computed(() => positional.value && !isGate.value && positionLayout.value === POSITION_LAYOUT.window);

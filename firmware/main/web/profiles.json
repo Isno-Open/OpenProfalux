@@ -129,6 +129,16 @@
       "note": "Generation RTS (adresse 24 bits + code roulant). freq 433,42 DISTINCTE du CAME 433,92 (meme band 433, porteuse differente). frame_bits 56/80 PAR VOLET (semantique : le 80 ajoute une extension). Le timing sync Somfy (hw_sync 2560, sw_sync 4850, symbol 1280, first x2 / repeat x7) est une CONSTANTE de protocole, source unique dans somfy_rts.h, PAS dupliquee ici."
     },
     {
+      "type": "volet", "marque": "Bubendorff", "nom": "Volet Bubendorff (868 MHz), en test",
+      "description": "Pas encore essayé sur un volet. Le boîtier devient un émetteur supplémentaire ; la télécommande principale sert à l'enrôlement et continue de marcher.",
+      "en": { "nom": "Bubendorff shutter (868 MHz), in testing",
+              "description": "Not tried on a shutter yet. The box becomes an additional transmitter; the main remote is used for pairing and keeps working." },
+      "mecanisme": "enrolement", "modulation": "OOK", "code": "roulant", "band": "868",
+      "flow": "create-bubendorff",
+      "freq_khz": 868950,
+      "note": "Volets Bubendorff radio 868,95 MHz. Trame, code tournant et enrolement : docs/BUBENDORFF.md. Les modeles 433,92 MHz et Zigbee sont d'autres protocoles. Pas de bloc rx : la reception n'est pas ecrite. Le debit (2500 bauds) et la forme de trame sont des constantes de protocole, dans bubendorff.h."
+    },
+    {
       "type": "volet", "marque": "Somfy", "nom": "Volet Somfy io (868 MHz), en test",
       "description": "Un premier moteur est piloté, chez un utilisateur ; à confirmer sur d'autres. La télécommande d'origine sert à l'appairage et continue de marcher.",
       "en": { "nom": "Somfy io shutter (868 MHz), in testing",

@@ -51,17 +51,23 @@ int  shutters_learn_assign(const char *id, const char *action, const char *bits)
 /* Cree un volet "virtuel PFX" a partir d'une identite 0x067 enrolee (pilote par generation,
  * pas rejeu) : apparait dans l'onglet Volets + cover HA. Retourne 0 si OK. */
 int  shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter);
+/* Resultat de la creation d'un volet virtuel sans capture (Somfy RTS, Bubendorff). */
+typedef enum {
+    SH_CREATED = 0,
+    SH_CREATE_INVALID,          /* nom vide, adresse nulle ou hors 24 bits, adresse reservee, plus de place */
+    SH_CREATE_NAME_TOO_LONG,    /* ne tiendrait pas dans SH_ID_LEN : il serait tronque */
+    SH_CREATE_NAME_TAKEN,       /* un autre appareil porte deja ce nom */
+    SH_CREATE_NO_RADIO,         /* aucune radio de la carte ne couvre la frequence du volet */
+    SH_CREATE_NOT_SAVED,        /* fiche non enregistree (flash pleine ?) : rien n'est cree */
+} sh_create_t;
 /* Volet Somfy RTS (adresse 24 bits, pas de capture). Un nom deja pris est refuse : le reprendre
  * remettait le code roulant a 1 (le moteur appaire ignorait alors toutes les commandes) ou
  * convertissait un volet Profalux en Somfy. Seule exception, le meme volet Somfy a la meme adresse
  * (formulaire renvoye) : accepte tel quel, code roulant garde. */
-typedef enum {
-    SH_SOMFY_CREATED = 0,
-    SH_SOMFY_INVALID,          /* nom vide, adresse nulle ou hors 24 bits, adresse reservee, plus de place */
-    SH_SOMFY_NAME_TOO_LONG,    /* ne tiendrait pas dans SH_ID_LEN : il serait tronque */
-    SH_SOMFY_NAME_TAKEN,       /* un autre appareil porte deja ce nom */
-} sh_somfy_create_t;
-sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address);
+sh_create_t shutters_create_virtual_somfy(const char *id, uint32_t address);
+/* Volet Bubendorff : le boitier tire lui-meme son identite et sa graine. Un nom deja pris est refuse,
+ * sauf par un volet Bubendorff : il est alors garde tel quel, pour reprendre un enrolement interrompu. */
+sh_create_t shutters_create_virtual_bubendorff(const char *id);
 /* Reste-t-il une place pour un appareil de plus ? */
 bool shutters_has_room(void);
 int  shutters_create_io_volet(const char *id, uint32_t src);

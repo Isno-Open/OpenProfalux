@@ -18,7 +18,7 @@ const FIRMWARE = fileURLToPath(new URL('../../../firmware/main/', import.meta.ur
 
 /* Mots identiques en francais et en anglais, laisses tels quels dans les pages. */
 const TECHNICAL = new Set([
-  'OpenProfalux', 'openprofalux', 'ISNO', 'isno', 'fr', 'app', 'https', 'mqtt', 'mqtts', 'Profalux', 'Eveno', 'NeoSol', 'Somfy', 'RTS', 'CAME', 'KeeLoq',
+  'OpenProfalux', 'openprofalux', 'ISNO', 'isno', 'fr', 'app', 'https', 'mqtt', 'mqtts', 'Profalux', 'Eveno', 'NeoSol', 'Somfy', 'RTS', 'Bubendorff', 'CAME', 'KeeLoq',
   'Wi', 'Fi', 'MQTT', 'TLS', 'OTA', 'NVS', 'RMT', 'TX', 'OK', 'TE', 'GDO', 'SDIO', 'eFuse', 'PARTNUM', 'VERSION', 'OLED', 'HTTP', 'MHz', 'kHz', 'dBm', 'µs', 'bits',
   'Broker', 'Cloud', 'Firmware', 'Radio', 'nbsp',
 ]);

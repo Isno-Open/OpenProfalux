@@ -7,7 +7,7 @@
 import { computed, ref, watch } from 'vue';
 import { route, navigate } from '../../router';
 import { state, withRadio, radioFor, refresh, toast, remoteName, renameFailureText } from '../../store';
-import { profiles, types, typeKey, mechanism, deviceIcon, profileOf, isSomfy, hasComma, mhz, nameMax, nameTooLong, nameTooLongText, fitName } from '../../profiles';
+import { profiles, types, typeKey, mechanism, deviceIcon, profileOf, isCreated, hasComma, mhz, nameMax, nameTooLong, nameTooLongText, fitName } from '../../profiles';
 import api from '../../api/index';
 import { isOtherRemote, type CaptureRequest } from '../../api/real';
 import type { Profile } from '../../api/types';
@@ -52,11 +52,11 @@ const newLabel = computed(() => t('+ Nouveau {0}', (types()[typeKeyOf.value]?.la
 
 const replay = computed(() => (profile.value ? profile.value.flow === FLOW.replay : !!device.value?.rejeu));
 const virtual = computed(() => !!device.value?.virt);
-const somfy = computed(() => virtual.value && isSomfy(device.value));
+const createdOnly = computed(() => virtual.value && isCreated(device.value));
 /* Le profil qui donne radio et frequence : celui de l'adresse, sinon celui de la fiche de l'appareil. */
 const effectiveProfile = computed(() => profile.value ?? (device.value ? profileOf(device.value) : null));
 const actions = computed<CaptureAction[]>(() => {
-  if (somfy.value) return [];
+  if (createdOnly.value) return [];
   const declared = types()[typeKeyOf.value]?.capture;
   if (!declared) return shutterActions();
   return declared.flatMap(a => (isCommand(a.cmd) ? [{ cmd: a.cmd, label: a.label }] : []));
@@ -171,7 +171,7 @@ const sub = computed(() => (!profile.value
     : t('Donne un nom, puis capture chaque commande en appuyant sur ta télécommande. Une capture par commande suffit.')));
 const instruction = computed(() => {
   if (!id.value) return t('Choisis un volet ci-dessus (ou crée-en un) pour activer la capture.');
-  if (somfy.value) return t('Volet Somfy « {0} » : rien à capturer, il se pilote depuis l\'onglet Volets.', id.value);
+  if (createdOnly.value) return t('Volet « {0} » : rien à capturer, il se pilote depuis l\'onglet Volets.', id.value);
   if (virtual.value) return t('Volet enrôlé « {0} » : pour suivre la position, clique Capturer puis appuie sur sa télécommande d\'origine en tenant le bouton une seconde (moins d\'un mètre du boîtier). Facultatif.', id.value);
   return t('Clique Capturer, puis appuie sur le bouton de ta télécommande en le tenant une seconde (moins d\'un mètre du boîtier).');
 });
@@ -204,7 +204,7 @@ const enrolmentRoute = (p: Profile): string => `${TAB.remotes}/${SECTION.enrol}/
         <input id="cap-name" v-model="name" class="op-input" :disabled="!!busy" :placeholder="replay ? t('ex : Portail entrée') : t('ex : Salon')"
                :maxlength="nameMax()" autocomplete="off">
       </OpField>
-      <OpField v-if="!replay && !somfy" :label="t('Nom de la télécommande')" control="cap-remote" :hint="remoteSerial ? '' : t('Facultatif : pour la reconnaître dans Captées.')">
+      <OpField v-if="!replay && !createdOnly" :label="t('Nom de la télécommande')" control="cap-remote" :hint="remoteSerial ? '' : t('Facultatif : pour la reconnaître dans Captées.')">
         <div class="row line">
           <input id="cap-remote" v-model="remoteNameDraft" class="op-input" :maxlength="nameMax()" :placeholder="remoteSerial ? t('Nom de cette télécommande') : t('ex : Murale chambre parents')" autocomplete="off">
           <OpButton v-if="remoteSerial" @click="renameRemote">{{ t('Renommer') }}</OpButton>
@@ -212,7 +212,7 @@ const enrolmentRoute = (p: Profile): string => `${TAB.remotes}/${SECTION.enrol}/
       </OpField>
       <OpStatline v-if="nameError" :tone="TONE.danger">{{ nameError }}</OpStatline>
       <OpStatline v-if="serialsLine" :tone="serialsLine.tone">{{ serialsLine.text }}</OpStatline>
-      <OpStatline v-if="somfy" :tone="TONE.ok"><RichText :text="t('<b>Volet Somfy RTS (télécommande virtuelle).</b> Il est piloté par son adresse et son code roulant : pas de télécommande à capturer.')" /></OpStatline>
+      <OpStatline v-if="createdOnly" :tone="TONE.ok"><RichText :text="t('<b>Volet créé par le boîtier (télécommande virtuelle).</b> Il est piloté par son identité et son code roulant : pas de télécommande à capturer.')" /></OpStatline>
       <OpStatline v-else-if="virtual" :tone="TONE.ok"><RichText :text="t('<b>Volet enrôlé (télécommande virtuelle).</b> Il est piloté par génération, pas besoin de cloner. En option, apprends ci-dessous sa <b>télécommande d\'origine</b> : le boîtier suivra alors la position quand tu l\'utilises.')" /></OpStatline>
 
       <TxParamsPanel v-if="profile" ref="panel" :profile="profile" tune />

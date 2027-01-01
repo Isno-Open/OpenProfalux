@@ -3,7 +3,7 @@
 // supprimee revient si elle est de nouveau captee ; une telecommande ignoree ne revient plus.
 import { computed, reactive, ref, watch } from 'vue';
 import { state, refresh, toast, renameFailureText } from '../../store';
-import { hasComma, isSomfy, nameMax, nameTooLong, nameTooLongText, fitName } from '../../profiles';
+import { hasComma, isCreated, nameMax, nameTooLong, nameTooLongText, fitName } from '../../profiles';
 import api from '../../api/index';
 import { BUTTON, MOVE_COMMANDS, TONE } from '../../domain';
 import { movesOf, symbols } from '../../lib/moves';
@@ -34,14 +34,14 @@ function openCreation(serial: string, name: string): void { attaching.value = ''
 /* Associer la telecommande a un volet enrole (telecommande virtuelle Profalux) deja cree, pour que le boitier suive
    sa position quand on le manoeuvre avec la vraie telecommande (issue #159). Un volet clone n'est pas propose : ses
    commandes emises seraient remplacees. */
-const enrolled = computed(() => (status.value?.volets ?? []).filter(d => d.virt && !isSomfy(d)).map(d => ({ value: d.id, label: d.id })));
+const enrolled = computed(() => (status.value?.volets ?? []).filter(d => d.virt && !isCreated(d)).map(d => ({ value: d.id, label: d.id })));
 const attaching = ref('');   // serial pour lequel on choisit le volet
 const target = ref<string | number>('');
 function openAttachment(serial: string): void { creating.value = ''; attaching.value = serial; target.value = enrolled.value[0]?.value ?? ''; }
 /* Volet enrole qui suit deja cette telecommande, mais pas pour toutes ses commandes : le journal RF n'en portait
    qu'une partie a l'association. Le bouton reste alors offert, pour ranger les commandes captees depuis. */
 function incomplete(serial: string): string {
-  const d = status.value?.volets.find(x => x.virt && !isSomfy(x) && x.serials.includes(serial));
+  const d = status.value?.volets.find(x => x.virt && !isCreated(x) && x.serials.includes(serial));
   return d && MOVE_COMMANDS.some(m => !d.cmd[m]) ? d.id : '';
 }
 async function attach(serial: string, id: string): Promise<void> {

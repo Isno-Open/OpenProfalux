@@ -52,6 +52,7 @@
 #include "somfy_rts.h"   /* boutons Somfy par defaut du suivi de position */
 #include "esp_random.h"   /* base des appuis CAME (shutters_on_rx_proto) */
 #include "somfy_tx.h"
+#include "bubendorff_tx.h"
 #include "hardware_config.h"
 #include "mqtt_bridge.h"
 #include "ota.h"
@@ -833,6 +834,33 @@ static bool emit_virt_somfy(volet_t *v, uint8_t button) {
     return somfy_emit_cmd(v, somfy_tx_cmd_from_button(button));
 }
 
+/* Volet VIRTUEL Bubendorff : virt_serial porte la source, virt_seed la graine, virt_counter le code tournant.
+ * Reserve-puis-emet, comme les autres. Un appui au compteur 0 presente l'emetteur au volet (bubendorff.h). */
+static bool bub_emit_cmd(volet_t *v, uint16_t counter, bub_cmd_t cmd) {
+    const uint16_t before = v->virt_counter;
+    if (!v->virt_seed) {   /* fiche reecrite par un ancien firmware, qui ne connait pas ce champ */
+        ESP_LOGE(TAG, "TX BUBENDORFF annule : '%s' a perdu sa graine, le supprimer et le creer de nouveau", v->id);
+        return false;
+    }
+    const bub_remote_t r = { .source = v->virt_serial, .rolling_seed = v->virt_seed };
+    v->virt_counter = bub_next_counter(counter);
+    if (save_cfg() != ESP_OK) {
+        v->virt_counter = before;
+        ESP_LOGE(TAG, "TX BUBENDORFF annule : compteur non enregistre (flash pleine ?)");
+        return false;
+    }
+    if (bub_tx_emit(&r, counter, cmd, v->freq_khz) != 0) {
+        /* La presentation n'est pas partie : la garder a faire, sinon le volet ne recevrait jamais la graine.
+         * Un autre compteur reste saute, ce que le volet tolere comme un appui hors de portee. */
+        if (counter == 0) { v->virt_counter = 0; save_cfg(); }
+        ESP_LOGE(TAG, "TX BUBENDORFF : rien n'est parti");
+        return false;
+    }
+    ESP_LOGW(TAG, "TX BUBENDORFF source=0x%06X cmd=0x%02X compteur=%u",
+             (unsigned)v->virt_serial, (unsigned)cmd, (unsigned)counter);
+    return true;
+}
+
 /* Emission d'un volet virtuel, aiguillee par son protocole. Profalux/KeeLoq et Somfy RTS
  * (issue #73) sont cables ; chaque protocole porte sa propre radio, sans toucher aux
  * autres. `button` est un code PFX_BTN_*, traduit par protocole. Renvoie true si une trame a
@@ -844,6 +872,8 @@ static bool emit_virt(volet_t *v, uint8_t button) {
         return emit_virt_profalux(v, button);
     case VOLET_PROTO_SOMFY_RTS:
         return emit_virt_somfy(v, button);
+    case VOLET_PROTO_BUBENDORFF:
+        return bub_emit_cmd(v, v->virt_counter, bub_tx_cmd_from_button(button));
     case VOLET_PROTO_IO: {
         const uint8_t src[3] = { (uint8_t)(v->virt_serial >> 16), (uint8_t)(v->virt_serial >> 8), (uint8_t)v->virt_serial };
         io_action_t act = button == PFX_BTN_UP ? IO_ACTION_UP : button == PFX_BTN_DOWN ? IO_ACTION_DOWN : IO_ACTION_STOP;
@@ -957,9 +987,9 @@ _Static_assert(COVER_NAME_MAX == SH_ID_LEN - 1, "COVER_NAME_MAX (profiles.json n
 static int volet_rank(const volet_t *v) { return v->order >= 0 ? v->order + 1 : 0; }
 
 static bool volet_positional(const volet_t *v) {
-    /* io : pas d'ecoute PFX, l'estimation vient de nos propres commandes ; l'etalonnage reste
-     * exige comme pour les autres. */
-    return (s_log_frames || v->proto == VOLET_PROTO_IO) && !v->central && !is_zone(v)
+    /* io et Bubendorff : l'ecoute PFX ne les entend pas, l'estimation vient de nos propres commandes ;
+     * l'etalonnage reste exige comme pour les autres. */
+    return (s_log_frames || v->proto == VOLET_PROTO_IO || v->proto == VOLET_PROTO_BUBENDORFF) && !v->central && !is_zone(v)
         && cover_travel_ok(v->travel_up_ms) && cover_travel_ok(v->travel_down_ms);
 }
 
@@ -1238,13 +1268,15 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         UNLOCK(); pub_flush();
         return 0;
     }
-    if (!strcmp(cmd, "prog")) {   /* appairage Somfy RTS : emet la commande PROG vers le moteur */
-        if (!v->virt || (volet_proto_t)v->proto != VOLET_PROTO_SOMFY_RTS) {
-            ESP_LOGW(TAG, "CMD prog refusee : '%s' n'est pas un volet Somfy virtuel", id);
+    if (!strcmp(cmd, "prog")) {   /* appairage : Somfy RTS emet PROG, Bubendorff se presente (compteur 0) */
+        const bool somfy = v->virt && (volet_proto_t)v->proto == VOLET_PROTO_SOMFY_RTS;
+        const bool bub = v->virt && (volet_proto_t)v->proto == VOLET_PROTO_BUBENDORFF;
+        if (!somfy && !bub) {
+            ESP_LOGW(TAG, "CMD prog refusee : '%s' n'est ni un volet Somfy ni un volet Bubendorff virtuel", id);
             UNLOCK(); return -1;
         }
         radio_pause_rx(true);
-        bool sent = somfy_emit_cmd(v, SOMFY_RTS_CMD_PROG);
+        bool sent = bub ? bub_emit_cmd(v, 0, BUB_CMD_UP) : somfy_emit_cmd(v, SOMFY_RTS_CMD_PROG);
         radio_pause_rx(false);
         UNLOCK();
         return sent ? 0 : -1;
@@ -1265,7 +1297,7 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
         else if (value < v->position - 1) sent = start_move(v, +1, value);   /* plus ouvert -> monter */
         else { v->target = value; v->dir = 0; }   /* rien ne part au moteur : rien a annoncer */
     }
-    int rc = (v->proto == VOLET_PROTO_IO && !sent) ? -1 : 0;
+    int rc = ((v->proto == VOLET_PROTO_IO || v->proto == VOLET_PROTO_BUBENDORFF) && !sent) ? -1 : 0;
     resume_listen_after_cmd();   /* rafales parties : l'ecoute reprend, sauf STOP chronometre en attente */
     publish_volet_state(v);
     UNLOCK();
@@ -1282,7 +1314,7 @@ int shutters_cmd(const char *id, const char *cmd, int value) {
  *   openprofalux/busy/<serial>     1/0      : verrou ; un busy recu arme un refus local ~3 s (auto-
  *                                             expire si la carte emettrice plante : jamais de blocage).
  * Les publications se font HORS LOCK (mqtt_pub_raw direct, JAMAIS sous le LOCK, voir pub_defer). ── */
-#define SYNC_LOCK_MS   1500u   /* duree max d'une emission : verrou local tenu au plus ce temps */
+#define SYNC_LOCK_MS   2500u   /* duree max d'une emission (Bubendorff : 1,8 s) : verrou local tenu au plus ce temps */
 #define SYNC_STALE_MS  3000u   /* un busy recu plus vieux que ca est ignore (carte emettrice plantee) */
 static uint32_t s_busy_until[SH_MAX_VOLETS];   /* ms (esp_timer) jusqu'a laquelle le serial est verrouille ; 0 = libre */
 static bool     s_self_emit[SH_MAX_VOLETS];    /* on emet soi-meme ce serial -> ignorer l'echo de notre busy */
@@ -1652,9 +1684,9 @@ int shutters_create_virtual(const char *id, uint32_t serial, uint16_t counter) {
 /* Cree (ou convertit) un volet VIRTUEL Somfy RTS : contrairement au Profalux, pas de capture
  * d'identite, on choisit une adresse 24 bits. Le code roulant part a 1 et se persiste comme
  * le Profalux. L'appairage reel (commande PROG) se declenche ensuite depuis l'UI. */
-sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address) {
-    if (!id || !*id || !address || address > SOMFY_RTS_ADDR_MAX) return SH_SOMFY_INVALID;
-    if (strlen(id) >= SH_ID_LEN) return SH_SOMFY_NAME_TOO_LONG;
+sh_create_t shutters_create_virtual_somfy(const char *id, uint32_t address) {
+    if (!id || !*id || !address || address > SOMFY_RTS_ADDR_MAX) return SH_CREATE_INVALID;
+    if (strlen(id) >= SH_ID_LEN) return SH_CREATE_NAME_TOO_LONG;
     /* Une adresse Somfy ne doit JAMAIS ressembler a une identite Profalux 0x067 valide. Sinon un
      * ancien firmware (d'avant le champ `proto`) qui restaure ce volet le prendrait pour un volet
      * virtuel Profalux et emettrait une vraie trame 0x067 sur 868, pouvant commander un moteur
@@ -1663,7 +1695,7 @@ sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address
     if (pfx_key_for_serial(address, NULL, NULL)) {
         ESP_LOGW(TAG, "volet Somfy '%s' refuse : adresse 0x%06X ressemble a une identite Profalux 0x067",
                  id, (unsigned)address);
-        return SH_SOMFY_INVALID;
+        return SH_CREATE_INVALID;
     }
     LOCK();
     volet_t *v = find_volet(id);
@@ -1671,10 +1703,10 @@ sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address
         bool same = v->virt && v->proto == VOLET_PROTO_SOMFY_RTS && v->virt_serial == address;
         UNLOCK();
         if (!same) ESP_LOGW(TAG, "volet Somfy '%s' refuse : nom deja pris", id);
-        return same ? SH_SOMFY_CREATED : SH_SOMFY_NAME_TAKEN;
+        return same ? SH_CREATED : SH_CREATE_NAME_TAKEN;
     }
     v = get_or_create(id);
-    if (!v) { UNLOCK(); return SH_SOMFY_INVALID; }
+    if (!v) { UNLOCK(); return SH_CREATE_INVALID; }
     v->virt = true;
     v->proto = VOLET_PROTO_SOMFY_RTS;
     v->virt_serial = address;
@@ -1684,7 +1716,52 @@ sh_somfy_create_t shutters_create_virtual_somfy(const char *id, uint32_t address
     UNLOCK();
     pub_flush();
     ESP_LOGW(TAG, "volet Somfy '%s' cree : adresse 0x%06X", id, (unsigned)address);
-    return SH_SOMFY_CREATED;
+    return SH_CREATED;
+}
+
+/* true si un volet virtuel porte deja cette identite : le compteur partage entre boitiers (MQTT) n'est
+ * range que par elle, deux volets de protocoles differents s'y melangeraient. Appele sous LOCK. */
+static bool virt_serial_taken(uint32_t serial) {
+    for (int i = 0; i < s_nvolets; i++)
+        if (s_volets[i].virt && s_volets[i].virt_serial == serial) return true;
+    return false;
+}
+
+sh_create_t shutters_create_virtual_bubendorff(const char *id) {
+    if (!id || !*id) return SH_CREATE_INVALID;
+    if (strlen(id) >= SH_ID_LEN) return SH_CREATE_NAME_TOO_LONG;
+    /* Sans radio a cette frequence, radio_tx_ook_pulses detournerait la radio active hors de sa bande. */
+    if (cc1101_radio_for_khz(BUB_FREQ_KHZ) < 0) return SH_CREATE_NO_RADIO;
+    LOCK();
+    volet_t *v = find_volet(id);
+    if (v) {   /* le meme volet, redemande (page rechargee pendant l'enrolement) : garde tel quel */
+        const bool same = v->virt && v->proto == VOLET_PROTO_BUBENDORFF;
+        UNLOCK();
+        return same ? SH_CREATED : SH_CREATE_NAME_TAKEN;
+    }
+    v = get_or_create(id);
+    if (!v) { UNLOCK(); return SH_CREATE_INVALID; }
+    uint32_t source;
+    /* Jamais une identite Profalux valide : un ancien firmware qui relirait cette fiche l'emettrait (meme regle que Somfy). */
+    do source = BUB_SOURCE_PREFIX | (esp_random() & BUB_SOURCE_MASK);
+    while (!(source & BUB_SOURCE_MASK) || virt_serial_taken(source) || pfx_key_for_serial(source, NULL, NULL));
+    uint32_t seed;
+    do seed = esp_random(); while (!seed);
+    v->virt = true;
+    v->proto = VOLET_PROTO_BUBENDORFF;
+    v->virt_serial = source;
+    v->virt_seed = seed;
+    v->virt_counter = 0;   /* le premier appui presente l'emetteur */
+    if (save_cfg() != ESP_OK) {
+        cfg_model_remove(&s_model, (int)(v - s_volets));
+        UNLOCK();
+        return SH_CREATE_NOT_SAVED;
+    }
+    announce_one(v);
+    UNLOCK();
+    pub_flush();
+    ESP_LOGW(TAG, "volet Bubendorff '%s' cree : source 0x%06X", id, (unsigned)source);
+    return SH_CREATED;
 }
 
 /* Ne convertit jamais un appareil existant d'un autre protocole. */
@@ -2524,10 +2601,11 @@ static cJSON *status_device_json(const volet_t *v) {
         cJSON_AddBoolToObject(o, "virt", true);
         bool somfy = (volet_proto_t)v->proto == VOLET_PROTO_SOMFY_RTS;
         bool io = (volet_proto_t)v->proto == VOLET_PROTO_IO;
-        cJSON_AddStringToObject(o, "proto", io ? "io" : somfy ? "somfy" : "profalux");
+        bool bub = (volet_proto_t)v->proto == VOLET_PROTO_BUBENDORFF;
+        cJSON_AddStringToObject(o, "proto", io ? "io" : somfy ? "somfy" : bub ? "bubendorff" : "profalux");
         char vhex[SH_SERIAL_LEN];
-        /* Profalux : identite 0x067 sur 7 quartets. Somfy et io : adresse 24 bits sur 6 quartets. */
-        snprintf(vhex, sizeof(vhex), (somfy || io) ? "0x%06X" : "0x%07X",
+        /* Profalux : identite 0x067 sur 7 quartets. Somfy, io et Bubendorff : 24 bits sur 6 quartets. */
+        snprintf(vhex, sizeof(vhex), (somfy || io || bub) ? "0x%06X" : "0x%07X",
                  (unsigned)(somfy ? (v->virt_serial & SOMFY_RTS_ADDR_MAX) : v->virt_serial));
         cJSON_AddStringToObject(o, "virt_serial", vhex);
         if (io) {   /* releve de capture, panneau avance : TOUT est capte, rien en dur */
@@ -3632,6 +3710,7 @@ static void update_io_following(void) {
     for (int i = 0; i < s_nvolets; i++) {
         const volet_t *v = &s_volets[i];
         if (v->central) continue;
+        if (v->proto == VOLET_PROTO_BUBENDORFF) continue;   /* ses telecommandes ne s'entendent pas encore : rien a lui prendre */
         if (v->proto != VOLET_PROTO_IO) other = true;
         else if (v->n_serials > 0) followed = true;
     }
