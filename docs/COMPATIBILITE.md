@@ -131,6 +131,8 @@ rejeu ne fait rien, mais l'**enrôlement** réussit à **868,357 MHz** avec le p
 (MAI-RDPX / RDTELPX), sur un ESP32-C3 SuperMini et un CC1101. Deux réflexes : caler d'abord
 la réception du boîtier sur la fréquence de la télécommande (Système > Appareil), et si un
 ordre ne passe pas toujours, activer le bit de répétition sur l'appareil.
+Les gestes, d'après la notice Profalux NB014 (4.2) et l'essai de X1334200 : volet à mi-hauteur au départ, puis, dans la
+minute et avec la télécommande d'origine, montée et stop, descente et stop, montée et stop. Inutile d'aller en butée.
 
 ![Étiquette du volet monobloc E4, photo @X1334200](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/profalux-e4-etiquette-volet.webp)
 
