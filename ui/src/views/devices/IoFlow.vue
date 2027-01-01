@@ -20,6 +20,7 @@ import OpButton from '#isno-ui/components/OpButton.vue';
 import OpStatline from '#isno-ui/components/OpStatline.vue';
 import OpSteps from '#isno-ui/components/OpSteps.vue';
 import OpProgress from '#isno-ui/components/OpProgress.vue';
+import OpDetails from '#isno-ui/components/OpDetails.vue';
 import ShutterControl from '../../components/domain/ShutterControl.vue';
 import RichText from '../../components/RichText.vue';
 import { firmwareText, t } from '../../i18n/index';
@@ -173,7 +174,7 @@ async function rename(): Promise<void> {
         <h3 class="section-title">{{ t('4. Tester, puis nommer') }}</h3>
         <p class="hint">{{ t('Le moteur peut mettre un instant à répondre. Ces boutons pilotent le volet que tu viens d\'appairer.') }}</p>
         <ShutterControl class="test-pad" :labels="dpad" :sending="sending" :disabled="state.radioBusy" @command="cmd => sendCommand({ id: pairedId, cmd })" />
-        <OpStatline v-if="profile.io?.moteur_plein" :tone="TONE.warning">{{ profile.io.moteur_plein }}</OpStatline>
+        <OpDetails v-if="profile.io?.moteur_plein" :title="t('Le volet a bougé à l\'appairage, mais n\'obéit pas ?')"><p class="hint">{{ profile.io.moteur_plein }}</p></OpDetails>
         <OpField :label="t('Nom du volet')" control="io-name" :hint="t('Il est déjà dans l\'onglet Volets. Donne-lui un nom pour le retrouver, Home Assistant compris.')">
           <div class="row line">
             <input id="io-name" v-model="name" class="op-input" :placeholder="t('ex : Chambre')" :maxlength="nameMax()">
