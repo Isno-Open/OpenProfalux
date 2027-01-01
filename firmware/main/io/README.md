@@ -29,7 +29,8 @@ L'ecran « Ajouter un appareil » enchaine trois gestes :
    entendu), `overlay` (octets d'action declares par marque dans `profiles.json`) et `freq_khz`.
 
 A chaque appairage, le boitier tire une identite neuve (adresse et cle, alea materiel), la range en NVS, puis emet
-la paire `0x30`. Un appairage qui n'aboutit pas, comme un volet supprime, oublie son identite. Sans place dans la
+la paire `0x30`, ou la suite complete d'une telecommande Somfy (`0x30`, `0x20`, `0x2e`) quand la marque est Somfy
+(`man_id` 02). La marque vient du `0x30` capte, sinon du champ `man_id` envoye par le profil. Un appairage qui n'aboutit pas, comme un volet supprime, oublie son identite. Sans place dans la
 liste des appareils, l'appairage est refuse avant d'emettre.
 
 La sauvegarde JSON de la configuration n'exporte ni les cles ni les compteurs io : un volet io restaure sur une
@@ -43,7 +44,8 @@ nouvel essai automatique (batterie des moteurs solaires). Les volets io passent 
 HA et le suivi de position par temps de course communs ; une position intermediaire ajoute une
 rafale STOP. Leur compteur vit dans `io_store`, hors des topics partages `counter/<serial>` et
 `busy/<serial>` ; l'interrupteur « obeir aux ordres MQTT » s'applique. En 1W le moteur ne repond
-rien : la position est estimee, et les appuis sur la telecommande d'origine ne sont pas suivis.
+rien : la position est estimee. Les appuis sur la telecommande d'origine sont suivis si tous les appareils du boitier
+sont en io (voir `docs/IO-HOMECONTROL.md`).
 
 ## Correction de frequence
 
@@ -52,5 +54,6 @@ Reglage systeme `io_freq_offset_khz` (`/api/config`, onglet Systeme) : entier de
 porteuse OOK n'est pas touchee. Un module M5Stack decale de -58 kHz (868 345 au lieu de 868 403
 en Profalux) ne recoit ni n'est recu en io sans `-58`.
 
-Valide sur un volet solaire Velux (telecommande 3UR B01, type 860963) et trois volets filaires (3ZR B01). Banc hote :
+Valide sur un volet solaire Velux (telecommande 3UR B01, type 860963) et trois volets filaires (3ZR B01), et sur un moteur
+Somfy io (lecanard38, le 2027-01-01). Banc hote :
 `make -C firmware/test/io-1w test`. Voir `docs/IO-HOMECONTROL.md` et l'issue #87.

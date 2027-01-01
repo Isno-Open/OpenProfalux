@@ -511,12 +511,12 @@ int radio_io_enroll(const io_profile_t *profile, const uint8_t src[3], const uin
         if (wait_ceremony_end) io_wait_ceremony_end(emit_khz, 6000);
         uint8_t ourframe[31];
         int ourlen = 0;
-        /* Forme de l'enroleur ACCEPTE par le moteur Somfy de reference (capture du 2026-11-08) : rien
-         * d'autre que NOTRE 0x30, en paire FC20 puis FC00 a 143 ms, vers la destination d'enrolement
-         * captee, man_id de l'enroleur, compteur initial. Ni 0x39 avant, ni autres destinataires, ni
-         * commandes apres. Cette forme n'avait jamais ete recue lisible avant le 2026-11-29 (bus SPI,
-         * quartz) : les essais qui l'avaient « ecartee » ne prouvaient rien. La ceremonie a quatre
-         * destinataires (io_hc_pair_1w_ceremony) reste dans io_pair.cpp, non appelee. */
+        /* Deux formes, choisies par la marque (man_id capte, ou declare par le profil si le 0x30 n'a pas ete entendu) :
+         *  - Somfy : la suite complete de sa telecommande (0x30, 0x20, 0x2e). Validee le 2027-01-01 sur le moteur de
+         *    lecanard38, apres sa reinitialisation. La meme suite y avait echoue le 24/12, moteur non reinitialise :
+         *    sa liste de telecommandes etait sans doute pleine ;
+         *  - les autres : notre 0x30 seul, en paire FC20 puis FC00 a 143 ms. Validee sur Velux (vodhash, joe288).
+         * La ceremonie a quatre destinataires (io_hc_pair_1w_ceremony) reste dans io_pair.cpp, non appelee. */
         io_trace_event("APPAIRAGE : 0x30 a %u kHz, vers %02X%02X%02X, man_id capte 0x%02X, statut 0x%02X",
                        (unsigned)emit_khz, profile->enroll_target[0], profile->enroll_target[1],
                        profile->enroll_target[2], profile->man_id, profile->pair_status);

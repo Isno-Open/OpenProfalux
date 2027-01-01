@@ -110,9 +110,11 @@ export interface ProfileTx { te_us?: number; repeat_bit?: boolean; rmt?: boolean
 export type IoOverlay = Record<MoveCommand, (number | string)[][]>;
 /* Bloc io d'un profil io : textes d'aide de l'appairage, et octets d'action declares par marque. */
 export interface ProfileIo {
+  man_id?: number;         // marque du protocole io : sert au firmware quand le PROG n'a pas ete entendu
   learn?: string;
   appaire_note?: string;
-  en?: { learn?: string; appaire_note?: string };
+  moteur_plein?: string;   // que faire si le moteur a reagi a l'appairage mais n'obeit pas
+  en?: { learn?: string; appaire_note?: string; moteur_plein?: string };
   cmd?: IoOverlay;
 }
 export interface Profile {
@@ -331,6 +333,7 @@ export interface IoPairRequest {
   moved?: boolean;   // PROG non entendu, mais l'utilisateur a vu le volet bouger
   overlay: IoOverlay;
   freq_khz: number;
+  man_id?: number;   // marque declaree par le profil, pour le cas ou le 0x30 n'a pas ete entendu
 }
 export interface IoPairReply extends OkReply { id: string }
 export interface IoListenReply extends OkReply { on?: number }

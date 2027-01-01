@@ -272,6 +272,14 @@ static void test_logs_use_mask() {
     assert(count_of(web, "io_radio_last_carrier_khz(), shown);") == 2);
     for (const char *raw : {"ourframe[i]", "iob[i]", "\"%02X\", buf[i]"}) assert(count_of(radio, raw) == 0);
     assert(count_of(web, "io_enroll_defaults(&profile);") == 1);
+    // PROG non entendu : la marque declaree par le profil decide de la forme, et jamais contre une marque captee.
+    const size_t defaults = web.find("io_enroll_defaults(&profile);"), declared = web.find("if (profok && !key_heard && declared_man) profile.man_id = declared_man;");
+    assert(declared != std::string::npos && defaults < declared && declared < web.find("radio_io_enroll(&profile"));
+    assert(count_of(web, "key_heard = profok && !io_cmd_is_pair_confirm(io_frame_cmd(frame, n));") == 1);
+    assert(count_of(radio, "r = somfy ? io_hc_pair_1w_somfy(profile, src, key, ourframe, &ourlen) : io_hc_pair_1w(profile, src, key, ourframe, &ourlen);") == 1);
+    const std::string profiles = source_of("../../main/web/profiles.json");
+    assert(count_of(profiles, "\"io\": { \"man_id\": 2, \"learn\": \"Sur une Somfy io") == 1 && count_of(profiles, "\"io\": { \"man_id\": 1, \"learn\": \"Sur une Velux io") == 1);
+    assert(count_of(source_of("../../../ui/src/views/devices/IoFlow.vue"), "man_id: profile.value?.io?.man_id }") == 1);
     // Aucune place : refus AVANT d'emettre. Appairage rate ou volet supprime : identite oubliee.
     assert(web.find("if (!shutters_has_room())") < web.find("radio_io_enroll(&profile"));
     assert(count_of(radio, "    }\n    /* Un nouvel essai tire une autre identite") == 1 && count_of(radio, "\n    if (r != 0) io_store_erase(src);") == 1);

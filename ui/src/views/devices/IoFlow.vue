@@ -99,7 +99,7 @@ async function pair(moved = false): Promise<void> {
   if (!overlay) { toast(t('Profil sans codes de commande (io.cmd) : impossible de générer les ordres')); return; }
   pairMsg.value = { tone: TONE.neutral, text: t('Émission de la nouvelle identité…'), running: true };
   try {
-    const d = await withRadio(() => api.ioPair({ cmd: commandFrame.value, ...(moved ? { moved } : { enroll: enrolFrame.value }), overlay, freq_khz: carrierKhz.value }));
+    const d = await withRadio(() => api.ioPair({ cmd: commandFrame.value, ...(moved ? { moved } : { enroll: enrolFrame.value }), overlay, freq_khz: carrierKhz.value, man_id: profile.value?.io?.man_id }));
     pairedId.value = d.id;
     name.value = d.id;
     pairMsg.value = { tone: TONE.ok, text: t('Trame d\'appairage envoyée ({0}). L\'io ne renvoie pas d\'accusé : regarde si le volet fait un petit va-et-vient, puis teste les flèches ci-dessous.', d.id) };
@@ -173,6 +173,7 @@ async function rename(): Promise<void> {
         <h3 class="section-title">{{ t('4. Tester, puis nommer') }}</h3>
         <p class="hint">{{ t('Le moteur peut mettre un instant à répondre. Ces boutons pilotent le volet que tu viens d\'appairer.') }}</p>
         <ShutterControl class="test-pad" :labels="dpad" :sending="sending" :disabled="state.radioBusy" @command="cmd => sendCommand({ id: pairedId, cmd })" />
+        <OpStatline v-if="profile.io?.moteur_plein" :tone="TONE.warning">{{ profile.io.moteur_plein }}</OpStatline>
         <OpField :label="t('Nom du volet')" control="io-name" :hint="t('Il est déjà dans l\'onglet Volets. Donne-lui un nom pour le retrouver, Home Assistant compris.')">
           <div class="row line">
             <input id="io-name" v-model="name" class="op-input" :placeholder="t('ex : Chambre')" :maxlength="nameMax()">

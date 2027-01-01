@@ -18,8 +18,8 @@ the cloud is **optional** and adds to local control without taking anything away
 
 The project started with Profalux, and that is where it is most proven. **CAME gates** are driven
 by replay. **Somfy RTS** is validated in service at a user's home, on an external venetian blind
-(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. **Velux io-homecontrol** shutters are driven at two users' homes, one solar and one wired. Only
-**Somfy io** is still being researched: details below.
+(J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed. **Velux io-homecontrol** shutters are driven at two users' homes, one solar and one wired. With
+**Somfy io**, a first motor is controlled, to be confirmed on others: details below.
 
 > The documentation in `docs/` is written in French. Questions and issues in English (or German)
 > are welcome.
@@ -97,9 +97,12 @@ The same box can transmit other protocols, next to the Profalux core:
   - **Velux**: confirmed by two users, vodhash on a solar shutter (3UR B01 remote,
     [#118](https://github.com/Isno-Open/OpenProfalux/pull/118)) and joe288 on three wired shutters (3ZR B01
     remote). The box is paired using the original remote, which keeps working. The shutter sends nothing
-    back: its position is estimated, and presses on the original remote are not followed;
-  - **Somfy io**: research, **not working yet**. At one tester's home, the motor accepts the pairing
-    (the shutter moves briefly), but does not obey commands yet.
+    back: its position is estimated. From 0.2.25, it also follows presses on the original remote, if every
+    device on the box uses io;
+  - **Somfy io**, from version **0.2.25**: **a first motor controlled**, at lecanard38's home. Only one
+    report so far, to be confirmed on other motors. If the shutter moves briefly during pairing but does
+    not obey, its motor may be full: see
+    [docs/COMPATIBILITE.md](docs/COMPATIBILITE.md#moteur-somfy-io-plein).
 
 ## What the firmware does (`firmware/`)
 
@@ -226,7 +229,7 @@ an unavoidable copy is checked, it is not maintained by hand.
 - ✅ **CAME gates (433 MHz)** by replay: validated on a real gate (report from Pascal/lecanard38, [#102](https://github.com/Isno-Open/OpenProfalux/issues/102)).
 - ✅ **Somfy RTS (433 MHz)**: PROG pairing, control, short burst (full travel). Validated in service at a user's home, on an external venetian blind (J4 WT motor, Soliris RTS receiver); other RTS motors are still to be confirmed ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
 - ✅ **io-homecontrol Velux**: pairing and control confirmed by two users, on solar and wired shutters ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118), [#87](https://github.com/Isno-Open/OpenProfalux/issues/87)). From version 0.2.24.
-- 🔬 **io-homecontrol Somfy** under study, not working yet ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
+- 🔬 **io-homecontrol Somfy**: a first motor controlled at one user's home, to be confirmed on others. From version 0.2.25 ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
 - ⏳ To be validated on real installations: travel-time calibration, antenna range, multiple shutters.
 
 ## Possible extensions

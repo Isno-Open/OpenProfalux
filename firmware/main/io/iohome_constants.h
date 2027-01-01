@@ -140,7 +140,8 @@ constexpr uint8_t PAIR_STATUS_BYTE        = 0x01;   // 2e octet de statut du 0x3
 // une identite), PAS du moteur. Verite terrain (capture d'un enrolement reel par une passerelle de reference le 2026-11-08,
 // + banc vodhash) : la reference enrole un moteur SOMFY et vodhash un VELUX avec la MEME valeur 0x01. Les
 // MANUFACTURER_*_PAIR ci-dessus sont la marque que les TELECOMMANDES mettent dans LEUR ceremonie
-// (Somfy 0x02) : a NE PAS reemettre comme notre man_id (bug io12g/h : on reemettait le 0x02 capte).
+// (Somfy 0x02). Avec le 0x30 SEUL, on garde 0x01. La suite Somfy complete (IO_SOMFY_PAIR_STEPS) emet 0x02,
+// comme la telecommande qu'elle imite : validee ainsi sur un moteur le 2027-01-01.
 constexpr uint8_t IO_ENROLL_MAN_ID        = 0x01;
 
 // Rythme d'emission de l'appairage, RELEVE sur l'enrolement reel d'une passerelle tierce du 2026-10-24 (issue #87,
@@ -217,11 +218,9 @@ constexpr IoPairStep IO_SOMFY_PAIR_STEPS[] = {
 constexpr uint8_t  IO_SOMFY_PAIR_COPIES      = 4;
 constexpr uint16_t IO_SOMFY_PAIR_COPY_MS     = 25;   // de debut a debut
 
-// NOTE 2026-10-28 : les adresses d'ecriture de la rafale 0x20 (0x0C00, 0x05XX) ont ete
-// RETIREES. C'etait du REGLAGE DE FINS DE COURSE (doc io : enter_settings_mode,
-// save_lower/upper_end_limit, save_settings), emis par la telecommande MAITRE qui parraine,
-// pas par la nouvelle telecommande qui s'enrole. L'emettre sur un moteur deja regle le
-// dereglerait. L'enrolement « nouvelle telecommande » = un seul 0x30 (voir io_pair.cpp).
+// Les 0x20 de cette suite ecrivent des reglages (la doc io les rattache aux fins de course). Le moteur recoit deja
+// exactement les memes de sa telecommande d'origine, a chaque PROG : les reemettre ne lui apprend rien de neuf. Ne
+// JAMAIS en changer les octets. Reservee aux telecommandes Somfy (man_id 0x02) ; une Velux garde le 0x30 seul.
 
 // Authentication Commands (0x3C-0x3D)
 constexpr uint8_t CMD_CHALLENGE_REQUEST = 0x3C;

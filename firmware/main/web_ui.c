@@ -2159,10 +2159,12 @@ static esp_err_t h_io_sniff(httpd_req_t *r) {
  *     "overlay":{ "up":[[2,"0x00"]], "stop":[[2,"0xD2"]], "down":[[2,"0xC8"]] } }
  * "enroll" contient la trame du PROG deja capturee, ou "moved" dit que le volet a bouge sans qu'on l'entende.
  * Sans l'un ni l'autre, l'ancien flux fusionne (ecoute puis appairage) reste accepte.
+ * "man_id" : la marque DECLAREE par le profil choisi. Elle ne sert que si le 0x30 n'a pas ete entendu : c'est elle
+ * qui decide de la forme de l'appairage (suite complete pour une Somfy, 0x30 seul sinon).
  * La commande 0x00 donne cmd_target + le gabarit de charge utile + basse conso (variable de l'appareil) ;
  * l'overlay (lu de profiles.json par le navigateur, declare par marque) pose les octets d'action sur le
  * gabarit pour former monter/stop/descendre ; le 0x30 capte donne enroll_target + man_id + basse conso +
- * statut. La porteuse est geree par appareil (volet_t.freq_khz, apprise au geste 1). ZERO 0x20/0x2E/0x39. */
+ * statut. La porteuse est geree par appareil (volet_t.freq_khz, apprise au geste 1). Jamais de 0x39. */
 
 /* Appairage : le traitement est entoure pour que CHAQUE sortie (refus, echec, succes) laisse sa cause
  * dans la trace persistante, avec la place restante en memoire de configuration au moment du clic. */
@@ -2243,6 +2245,9 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
     /* "moved" : l'ecoute n'a rien donne, mais l'utilisateur a VU le volet faire son va-et-vient. */
     const bool moved = !(enroll_hex && *enroll_hex) && cJSON_IsTrue(cJSON_GetObjectItem(j, "moved"));
     const bool separate_actions = (enroll_hex && *enroll_hex) || moved;
+    cJSON *manj = cJSON_GetObjectItem(j, "man_id");
+    const uint8_t declared_man = cJSON_IsNumber(manj) && manj->valuedouble > 0 && manj->valuedouble < 256 ? (uint8_t)manj->valuedouble : 0;
+    bool key_heard = false;   /* le 0x30 de la telecommande, qui porte sa marque */
     if (profok && moved) {
         io_enroll_defaults(&profile);
         io_trace_event("GESTE 3 : PROG non entendu, volet vu en mouvement par l'utilisateur, destination et statut habituels");
@@ -2251,6 +2256,7 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
         if (separate_actions) n = hex_to_frame(enroll_hex, frame, sizeof frame);
         else                  n = radio_io_sniff(frame, sizeof frame, 20000, IO_SNIFF_ENROLL, freq_khz, remote);
         profok = n > 0 && io_prog_from_capture(frame, n, remote, &profile) == 0;
+        key_heard = profok && !io_cmd_is_pair_confirm(io_frame_cmd(frame, n));
         /* DIAG enrolement : le 0x30 capte n'apparait pas dans l'ecoute permanente (en pause pendant le
          * sniff). On le logge ICI, avec l'horodatage ESP, pour mesurer a distance le delai capture->emission
          * et le situer dans la ceremonie PROG (son 0x2E arrive ~1,9 s plus tard). Rien n'est modifie au flux. */
@@ -2261,6 +2267,7 @@ static esp_err_t io_pair_1w_run(httpd_req_t *r) {
                      n, (unsigned)io_radio_last_carrier_khz(), ehex);
         }
     }
+    if (profok && !key_heard && declared_man) profile.man_id = declared_man;
     if (!profok) {
         cJSON_Delete(j);
         io_trace_event("GESTE 3 : REFUSE avant emission, commande, overlay ou trame 0x30 du PROG invalide");
