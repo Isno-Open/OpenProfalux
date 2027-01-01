@@ -117,6 +117,7 @@ static cJSON *volet_to_json(const volet_t *v) {
          * sauvegardes existantes a l'identique. */
         if (v->proto != VOLET_PROTO_PROFALUX)
             ok &= NULL != cJSON_AddNumberToObject(o, "proto", v->proto);
+        if (v->virt_seed) ok &= NULL != cJSON_AddNumberToObject(o, "virt_seed", v->virt_seed);
     }
     /* Type d'appareil (dev_type_t) : attribut GENERAL, pas reserve aux virtuels. Un rejeu (CAME)
      * portail doit aussi persister son type, sinon il retombe en volet au reboot. Omis quand = volet (0). */
@@ -245,6 +246,8 @@ static void parse_volet_json(const cfg_model_t *m, cJSON *o) {
         v->virt         = true;
         v->virt_serial  = (uint32_t)cJSON_GetNumberValue(cJSON_GetObjectItem(o, "virt_serial"));
         v->virt_counter = (uint16_t)cJSON_GetNumberValue(cJSON_GetObjectItem(o, "virt_counter"));
+        cJSON *seed     = cJSON_GetObjectItem(o, "virt_seed");
+        v->virt_seed    = seed ? (uint32_t)cJSON_GetNumberValue(seed) : 0;
         cJSON *pr       = cJSON_GetObjectItem(o, "proto");   /* absent -> Profalux (0) */
         v->proto        = pr ? (uint8_t)cJSON_GetNumberValue(pr) : (uint8_t)VOLET_PROTO_PROFALUX;
     }

@@ -362,6 +362,14 @@ export default {
     return ok();
   },
 
+  /* Bubendorff */
+  async bubendorffCreate(id: string) {
+    await wait(400);
+    if (find(id)) throw 'un appareil porte deja ce nom';
+    newDevice({ id, virt: true, proto: PROTOCOL.bubendorff, virt_serial: '0x011234' });
+    return ok();
+  },
+
   /* Centrale, calibration */
   async saveCentral({ id, members }: { id: string; members: string[] }) {
     await wait(300);

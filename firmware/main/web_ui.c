@@ -2007,6 +2007,19 @@ static bool somfy_address_parse(const cJSON *a, uint32_t *out) {
     return true;
 }
 
+/* Le refus d'une creation de volet virtuel, en clair. NULL si le volet est cree. */
+static const char *create_refusal(sh_create_t rc) {
+    switch (rc) {
+        case SH_CREATED:              return NULL;
+        case SH_CREATE_NAME_TOO_LONG: return "nom trop long (accents comptes double)";
+        case SH_CREATE_NAME_TAKEN:    return "un appareil porte deja ce nom";
+        case SH_CREATE_NO_RADIO:      return "aucune radio de cette carte ne couvre cette frequence";
+        case SH_CREATE_NOT_SAVED:     return "enregistrement impossible";
+        case SH_CREATE_INVALID:       break;
+    }
+    return "creation impossible";
+}
+
 static esp_err_t h_somfy_create(httpd_req_t *r) {
     char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
     cJSON *j = cJSON_Parse(body); free(body);
@@ -2020,16 +2033,30 @@ static esp_err_t h_somfy_create(httpd_req_t *r) {
         err = "adresse invalide : un nombre de 1 a 0xFFFFFF (24 bits)";
     else if (pfx_key_for_serial(address, NULL, NULL))
         err = "adresse reservee (ressemble a une identite Profalux 0x067), choisis-en une autre";
-    sh_somfy_create_t rc = err ? SH_SOMFY_INVALID : shutters_create_virtual_somfy(id, address);
-    if (!err) switch (rc) {
-        case SH_SOMFY_CREATED:       break;
-        case SH_SOMFY_NAME_TOO_LONG: err = "nom trop long (accents comptes double)"; break;
-        case SH_SOMFY_NAME_TAKEN:    err = "un appareil porte deja ce nom"; break;
-        case SH_SOMFY_INVALID:       err = "creation impossible"; break;
-    }
+    sh_create_t rc = err ? SH_CREATE_INVALID : shutters_create_virtual_somfy(id, address);
+    if (!err) err = create_refusal(rc);
     if (err) ESP_LOGW(TAG, "volet Somfy '%s' refuse : %s", id ? id : "", err);
     cJSON *o = cJSON_CreateObject();
-    cJSON_AddNumberToObject(o, "ok", rc == SH_SOMFY_CREATED ? 1 : 0);
+    cJSON_AddNumberToObject(o, "ok", rc == SH_CREATED ? 1 : 0);
+    if (err) cJSON_AddStringToObject(o, "err", err);
+    char *js = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o); cJSON_Delete(j);
+    httpd_resp_set_type(r, "application/json");
+    esp_err_t e = httpd_resp_sendstr(r, js ? js : "{\"ok\":0}");
+    free(js);
+    return e;
+}
+/* Cree un volet Bubendorff : {id}. Le boitier tire l'identite et la graine ; l'enrolement suit, commande "prog". */
+static esp_err_t h_bubendorff_create(httpd_req_t *r) {
+    char *body = read_body(r); if (!body) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "body");
+    cJSON *j = cJSON_Parse(body); free(body);
+    if (!j) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "json");
+    const char *id = jstr(j, "id");
+    const char *err = !id || !*id ? "nom manquant" : strchr(id, ',') ? "virgule dans le nom" : NULL;
+    if (!err) err = create_refusal(shutters_create_virtual_bubendorff(id));
+    if (err) ESP_LOGW(TAG, "volet Bubendorff '%s' refuse : %s", id ? id : "", err);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "ok", err ? 0 : 1);
     if (err) cJSON_AddStringToObject(o, "err", err);
     char *js = cJSON_PrintUnformatted(o);
     cJSON_Delete(o); cJSON_Delete(j);
@@ -2970,6 +2997,7 @@ void web_ui_start(void) {
     reg(s, "/api/pfx/save_volet", HTTP_POST, h_pfx_save_volet);
     reg(s, "/api/central", HTTP_POST, h_central);
     reg(s, "/api/somfy/create", HTTP_POST, h_somfy_create);
+    reg(s, "/api/bubendorff/create", HTTP_POST, h_bubendorff_create);
     reg(s, "/api/rejeu/create", HTTP_POST, h_rejeu_create);
     reg(s, "/api/rejeu/capture", HTTP_POST, h_rejeu_capture);
     reg(s, "/api/cloud/status", HTTP_GET,  h_cloud_status);   /* controle cloud app.isno.fr */

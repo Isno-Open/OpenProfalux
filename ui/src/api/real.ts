@@ -132,6 +132,7 @@ export default {
   ioBanner: (label: string) => requireOk(post(`/api/io/banner?label=${encodeURIComponent(label)}`)),
 
   somfyCreate: (body: { id: string; address: string; [key: string]: unknown }) => requireOk(post('/api/somfy/create', body)),
+  bubendorffCreate: (id: string) => requireOk(post('/api/bubendorff/create', { id })),
   saveCentral: ({ id, members }: { id: string; members: string[] }) => requireOk(post('/api/central', { id, members })),
   calibrate: (body: { id: string; travel_up_ms: number; travel_down_ms: number }) => requireOk(post('/api/calibrate', body)),
 

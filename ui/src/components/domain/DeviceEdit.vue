@@ -4,7 +4,7 @@
 import { computed, ref, watch } from 'vue';
 import { state, refresh, saveFailureText, toast } from '../../store';
 import { navigate } from '../../router';
-import { profiles, types, typeKey, kindOf, profileOf, brandOf, isIo, isSomfy, hasComma, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
+import { profiles, types, typeKey, kindOf, profileOf, brandOf, isIo, isCreated, hasComma, nameMax, nameTooLong, nameTooLongText } from '../../profiles';
 import api from '../../api/index';
 import type { Device } from '../../api/types';
 import { BUTTON, EXISTING_DEVICE, SECTION, TAB, TONE } from '../../domain';
@@ -90,10 +90,10 @@ async function saveZone(): Promise<void> {
 const follows = computed(() => props.device.follows ?? []);
 const quoted = (name: string): string => t('« {0} »', name);
 /* L'ecran de capture, sur CET appareil : recapturer ses commandes, ou apprendre la telecommande d'origine d'un
-   volet virtuel (suivi de position). Rien pour une centrale ni un volet Somfy. */
+   volet virtuel (suivi de position). Rien pour une centrale ni un volet Somfy ou Bubendorff. */
 const captureLabel = computed(() => {
   const d = props.device;
-  if (d.central || (d.virt && (isSomfy(d) || isIo(d)))) return null;
+  if (d.central || (d.virt && (isCreated(d) || isIo(d)))) return null;
   return d.virt ? t('Apprendre sa télécommande d\'origine (suivi de position)') : t('Capturer ou recapturer ses commandes');
 });
 const openCapture = (): void => navigate(`${TAB.remotes}/${SECTION.learn}/${EXISTING_DEVICE}/${encodeURIComponent(props.device.id)}`);

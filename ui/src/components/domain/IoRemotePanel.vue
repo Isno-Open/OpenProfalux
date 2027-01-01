@@ -6,7 +6,7 @@ import api from '../../api/index';
 import type { Device } from '../../api/types';
 import { BUTTON, SECTION, TAB, TONE, type Tone } from '../../domain';
 import { ICON } from '../../icons';
-import { isIo } from '../../profiles';
+import { isBubendorff, isIo } from '../../profiles';
 import { refresh, state } from '../../store';
 import OpButton from '#isno-ui/components/OpButton.vue';
 import OpField from '#isno-ui/components/OpField.vue';
@@ -18,7 +18,7 @@ const props = defineProps<{ device: Device }>();
 const busy = ref(false);
 const message = ref<{ tone: Tone; text: string } | null>(null);
 /* Meme regle que update_io_following (shutters.c) : une seule modulation ecoutee a la fois. */
-const mixed = computed(() => (state.status?.volets ?? []).some(d => !d.central && !isIo(d)));
+const mixed = computed(() => (state.status?.volets ?? []).some(d => !d.central && !isIo(d) && !isBubendorff(d)));
 
 async function attach(): Promise<void> {
   busy.value = true;

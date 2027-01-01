@@ -235,6 +235,7 @@ ne se tient pas à la main.
 - ✅ **Somfy RTS (433 MHz)** : appairage PROG, pilotage, rafale courte (course complète). Validé en service chez un utilisateur, sur un brise-soleil orientable (moteur J4 WT, récepteur Soliris RTS) ; les autres moteurs RTS restent à confirmer ([#73](https://github.com/Isno-Open/OpenProfalux/issues/73)).
 - ✅ **io-homecontrol Velux** : appairage et pilotage confirmés par deux utilisateurs, volets solaire et filaires ([#118](https://github.com/Isno-Open/OpenProfalux/pull/118), [#87](https://github.com/Isno-Open/OpenProfalux/issues/87)). Dès la version 0.2.24.
 - 🔬 **io-homecontrol Somfy** : un premier moteur piloté chez un utilisateur, à confirmer sur d'autres. Dès la version 0.2.25 ([#87](https://github.com/Isno-Open/OpenProfalux/issues/87)).
+- 🔬 **Bubendorff (868,95 MHz)** : enrôlement et pilotage écrits, **jamais essayés sur un volet**. Testeurs bienvenus : voir [docs/BUBENDORFF.md](docs/BUBENDORFF.md).
 - ⏳ À valider sur l'installation : calibration des temps de course, portée antenne, multi-volets.
 
 ## Extensions possibles

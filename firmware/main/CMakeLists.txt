@@ -98,6 +98,8 @@ idf_component_register(
         "keeloq_decode.c"
         "somfy_rts.c"
         "somfy_tx.c"
+        "bubendorff.c"
+        "bubendorff_tx.c"
         "came_tx.c"
         "came_frame.c"
         "rx_decoders.c"
