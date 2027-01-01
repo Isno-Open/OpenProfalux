@@ -53,7 +53,7 @@ test('bande 868 : toute la famille KeeLoq 868 proposee (Profalux et Eveno cloner
      profils 868 de la table sont proposes, l'utilisateur choisit. Le compte vient de la table. */
   assert.equal(r.proposed.length, DOC.profils.filter((p) => p.band === '868').length);
   assert.ok(r.proposed.every((c) => c.profil.band === '868'));
-  const keeloq868 = DOC.profils.filter((p) => p.band === '868' && p.modulation === 'OOK');
+  const keeloq868 = DOC.profils.filter((p) => p.band === '868' && p.modulation === 'OOK' && p.flow !== 'create-bubendorff');
   assert.equal(keeloq868.length, 5);
   assert.ok(keeloq868.every((p) => r.proposed.some((c) => c.profil === p)));
   // Une murale Eveno se clone comme une Profalux, sur SA porteuse (#195).

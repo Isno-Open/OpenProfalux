@@ -14,8 +14,27 @@ fichier a chaque compilation (compilations reproductibles). Un .gz deja a jour
 n'est pas reecrit, pour ne pas relancer l'edition de liens pour rien.
 """
 import gzip
+import json
 import os
 import sys
+
+
+DEV_KEYS = ("note",)   # notes de developpeur d'un JSON, jamais affichees ; de meme toute cle en « _ »
+
+
+def embedded(path):
+    """Le contenu a embarquer. Un JSON perd ses notes de developpeur et ses espaces : 3,5 Ko de flash."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if not path.endswith(".json"):
+        return data
+
+    def strip(x):
+        if isinstance(x, dict):
+            return {k: strip(v) for k, v in x.items() if k not in DEV_KEYS and not k.startswith("_")}
+        return [strip(v) for v in x] if isinstance(x, list) else x
+
+    return json.dumps(strip(json.loads(data)), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def main(argv):
@@ -25,8 +44,7 @@ def main(argv):
     out_dir, sources = argv[1], argv[2:]
     os.makedirs(out_dir, exist_ok=True)
     for src in sources:
-        with open(src, "rb") as f:
-            data = gzip.compress(f.read(), compresslevel=9, mtime=0)
+        data = gzip.compress(embedded(src), compresslevel=9, mtime=0)
         dst = os.path.join(out_dir, os.path.basename(src) + ".gz")
         try:
             with open(dst, "rb") as f:
