@@ -97,8 +97,9 @@ The same box can transmit other protocols, next to the Profalux core:
   - **Velux**: confirmed by two users, vodhash on a solar shutter (3UR B01 remote,
     [#118](https://github.com/Isno-Open/OpenProfalux/pull/118)) and joe288 on three wired shutters (3ZR B01
     remote). The box is paired using the original remote, which keeps working. The shutter sends nothing
-    back: its position is estimated. From 0.2.25, it also follows presses on the original remote, if every
-    device on the box uses io;
+    back: its position is estimated. The box listens either to io, or to Profalux and Somfy RTS, never
+    both: from 0.2.25, it follows the original remote only if it has nothing but io shutters. With a Profalux
+    shutter added, commands work, but that remote is not followed;
   - **Somfy io**, from version **0.2.25**: **a first motor controlled**, at lecanard38's home. Only one
     report so far, to be confirmed on other motors. If the shutter moves briefly during pairing but does
     not obey, its motor may be full: see

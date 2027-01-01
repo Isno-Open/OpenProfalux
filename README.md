@@ -97,8 +97,9 @@ Le même boîtier sait émettre d'autres protocoles, à côté du cœur Profalux
   - **Velux** : confirmé chez deux utilisateurs, vodhash sur un volet solaire (télécommande 3UR B01,
     [#118](https://github.com/Isno-Open/OpenProfalux/pull/118)) et joe288 sur trois volets filaires
     (télécommande 3ZR B01). On appaire le boîtier avec la télécommande d'origine, qui continue de marcher.
-    Le volet ne renvoie rien : sa position est estimée. À partir de la 0.2.25, elle suit aussi les appuis sur la
-    télécommande d'origine, si tous les appareils du boîtier sont en io ;
+    Le volet ne renvoie rien : sa position est estimée. Le boîtier écoute soit l'io, soit Profalux et Somfy RTS,
+    jamais les deux : à partir de la 0.2.25, il suit la télécommande d'origine seulement s'il n'a que des volets
+    io. Avec un volet Profalux en plus, les ordres marchent, mais cette télécommande n'est pas suivie ;
   - **Somfy io**, à partir de la version **0.2.25** : **un premier moteur piloté**, chez lecanard38. Un seul
     retour pour l'instant, à confirmer sur d'autres moteurs. Si le volet fait un va-et-vient à l'appairage
     mais n'obéit pas, son moteur est peut-être plein : voir
