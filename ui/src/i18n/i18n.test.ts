@@ -82,7 +82,7 @@ describe('le dictionnaire', () => {
 });
 
 /* Dans profiles.json, tout objet qui porte l'un de ces champs les redit en anglais dans son bloc « en ». */
-const TEXT_FIELDS = ['label', 'members_label', 'nom', 'description', 'dpad', 'learn', 'appaire_note'];
+const TEXT_FIELDS = ['label', 'members_label', 'nom', 'description', 'dpad', 'learn', 'appaire_note', 'moteur_plein'];
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 function untranslated(node: unknown, path: string): string[] {
   if (Array.isArray(node)) return node.flatMap((n, i) => untranslated(n, `${path}[${i}]`));

@@ -146,12 +146,12 @@ static int io_radio_tx_packet_at(const uint8_t *buf, size_t len, int64_t data_st
     if (!buf || len == 0 || len > 60) return -1;     /* trame io encapsulee ~40 o, < taille FIFO 64 */
     /* Pour une emission programmee, garder le preambule normal de 10 ms au lieu de commencer TX
      * tout de suite et de fabriquer artificiellement un preambule long de plus de 100 ms. */
-    if (data_start_us > 0) wait_until_us(data_start_us - 10000);
     cc1101_strobe_cmd(CC_SIDLE);
     /* Premiere trame d'une rafale : ce que la puce va REELLEMENT emettre (modulation, format, debit,
      * excursion, puissance), relu juste avant STX et ecrit dans la trace. Les suivantes partent sous
      * la meme configuration ; ne pas les relire evite de decaler la rafale. */
     if (first_tx) verify_phy_traced(RADIO_PHY_IO_FSK, "avant emission io", true);
+    if (data_start_us > 0) wait_until_us(data_start_us - 10000);   /* apres la relecture, qui mangerait le preambule */
     cc1101_strobe_cmd(CC_SFTX);                       /* vide la TXFIFO */
     cc1101_write_reg(CC_REG_PKTLEN, (uint8_t)len);    /* longueur fixe = ce paquet */
     /* FIFO vide au demarrage TX : le CC1101 prolonge le preambule (fiche technique 15.2). */
@@ -274,6 +274,13 @@ int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_
                    (unsigned)chip.pa_index, (unsigned)chip.pa_level, bad ? "NON CONFORME" : "conforme", hex);
     if (bad) verify_phy_traced(RADIO_PHY_IO_FSK, "pendant une emission io", false);
     return rc;
+}
+
+int io_radio_tx_frame_quiet(const uint8_t *io_bytes, uint8_t n, int64_t data_start_us, int64_t *actual_start_us) {
+    uint8_t fifo[64];
+    const size_t k = io_frame_to_fifo(io_bytes, n, fifo, sizeof fifo);
+    if (k == 0 || k > 60) return -1;
+    return io_radio_tx_packet_at(fifo, k, data_start_us, actual_start_us);
 }
 
 int io_radio_tx_frame(const uint8_t *io_bytes, uint8_t n) {

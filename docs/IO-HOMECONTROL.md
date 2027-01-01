@@ -1,7 +1,8 @@
 # io-homecontrol : etude de faisabilite et avancement
 
-> **Au 2026-12-23** : **Velux** est confirme sur de vrais volets par deux utilisateurs (#118, #87) et entre
-> dans la version 0.2.24. **Somfy io** : un moteur a accepte l'appairage, mais n'obeit pas encore aux ordres.
+> **Au 2027-01-01** : **Velux** est confirme sur de vrais volets par deux utilisateurs (#118, #87), depuis la version
+> 0.2.24. **Somfy io** : un premier moteur obeit, chez lecanard38, a partir de la version 0.2.25. Voir « Appairage
+> Somfy : ce qui a marche » en fin de note.
 > La suite de cette note est l'etude d'origine, gardee pour l'historique.
 
 Note d'exploration, pas un engagement. Objectif : evaluer si OpenProfalux peut piloter
@@ -104,7 +105,7 @@ La question ouverte : l'enrolement Somfy io est-il faisable en 1W (pari non prou
 impose-t-il un echange 2W ? La capture d'un enrolement reel sur un vrai moteur doit
 trancher. C'est l'etape en cours.
 
-## Statut
+## Statut (a l'epoque de l'etude)
 
 Couche physique et format de trame : **portes et verifies sur CC1101** contre de vraies
 trames. Appairage : **en cours, non prouve**. Aucune date ni promesse de support io tant
@@ -124,3 +125,21 @@ autre protocole est présent, l'écoute reste celle de Profalux et de Somfy RTS.
 Relevé le 23/12 chez joe288 (Velux 3ZR B01, issue #87) : 13 appuis sur 13 reçus, une adresse par
 télécommande, tous des stop (`01 61 D2`). Le suivi a été essayé chez lui le 28/12 (version
 d'essai 0.2.25-test2-velux) et fonctionne.
+
+## Appairage Somfy : ce qui a marché
+
+Relevé le 1er janvier 2027 sur un moteur Somfy io, en 1W, avec un seul CC1101.
+
+1. La télécommande d'origine, déjà connue du moteur, passe en PROG.
+2. Le boîtier émet la même suite qu'elle, sous sa propre identité : `0x30` (la clé, `man_id` 02), puis des `0x20`
+   signés, avec un `0x2e` signé avant les trois derniers. Douze trames, quatre copies chacune, en 2,4 secondes. Jamais
+   de `0x39`, qui retire une télécommande.
+3. Montée, stop et descente partent ensuite comme pour un Velux.
+
+La même suite avait échoué sur ce moteur le 24 décembre : va-et-vient, puis aucune réaction aux ordres. Entre les deux, le
+moteur a été réinitialisé. L'explication la plus probable est une liste de télécommandes pleine. On ne sait pas si la suite
+complète est indispensable, ou si le `0x30` seul suffirait sur un moteur réinitialisé. Une télécommande Velux garde le
+`0x30` seul.
+
+Si le boîtier n'entend pas le `0x30` de la télécommande, c'est la marque du profil choisi (`man_id`, dans `profiles.json`)
+qui décide de la forme de l'appairage.

@@ -24,6 +24,7 @@ Sur isno.fr, chaque article n'affiche que sa langue ; ici sur GitHub, les deux s
 | FranciaFlex | M4G | ![FranciaFlex M4g, photo @lecanard38](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/m4g.webp) | 868 MHz | NA | oui | forum HACF // HACF forum |
 | Somfy | récepteur Soliris RTS + moteur J4 WT (appairage PROG) // Soliris RTS receiver + J4 WT motor (PROG pairing) | ![Somfy Situo RTS, photo @Machin77](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/somfy-situo-rts.webp) | 433,42 MHz (Somfy RTS) // 433.42 MHz (Somfy RTS) | NA | oui | #73 |
 | Velux | volets roulants io-homecontrol, solaire et filaires (dès la version 0.2.24) // io-homecontrol roller shutters, solar and wired (from version 0.2.24) | 3UR B01, 3ZR B01 ![Velux 3ZR B01, photo @joe288](https://raw.githubusercontent.com/Isno-Open/OpenProfalux/main/docs/images/remotes/velux-3zr-b01.webp) | 868,95 MHz (io-homecontrol) // 868.95 MHz (io-homecontrol) | NA | oui | #87, #118 |
+| Somfy | volet roulant io-homecontrol, modèle du moteur à préciser (dès la version 0.2.25, un seul retour) // io-homecontrol roller shutter, motor model to be specified (from version 0.2.25, a single report) |  | 868,95 MHz (io-homecontrol) // 868.95 MHz (io-homecontrol) | NA | oui | #87 |
 | CAME | portail, récepteur AF43S // gate, AF43S receiver | TOP-432 (EV/EE/NA) | 433,92 MHz (code fixe OOK) // 433.92 MHz (fixed OOK code) | oui | NA | #102 |
 
 Colonnes Rejeu et Enrôlement : « oui » = confirmé par un retour, « non » = testé sans succès,
@@ -141,6 +142,18 @@ volet. Certaines télécommandes n'envoient alors que la trame de fin : le boît
 d'origine continue de marcher. Le volet ne renvoie rien : sa position est estimée par le temps de course,
 et le boîtier ne suit pas les appuis faits sur la télécommande d'origine. Confirmé par vodhash (solaire, 3UR
 B01) et joe288 (trois volets filaires, 3ZR B01).
+
+<a id="moteur-somfy-io-plein"></a>
+**Somfy io, moteur plein** : le volet fait son va-et-vient à l'appairage, mais n'obéit ensuite à aucun ordre du
+boîtier. Penser d'abord à un moteur plein : Somfy annonce [9 télécommandes au
+maximum](https://forum.somfy.fr/questions/625320) sur l'Oximo io, et 10 sur une autre fiche. Chaque appairage peut
+prendre une place, même si le volet n'obéit pas : ne pas les multiplier. Réinitialiser le moteur en suivant sa notice,
+réenregistrer sa télécommande d'origine, puis appairer le boîtier **une seule fois**. Chez lecanard38, le même
+appairage, avec la même version, a échoué avant la réinitialisation et réussi après.
+
+*English: if the shutter moves briefly during pairing but then ignores the box, its motor is probably full (Somfy gives
+a maximum of 9 or 10 remotes). Do not pair again and again. Reset the motor by following its manual, register the
+original remote again, then pair the box only once.*
 
 ## À compléter
 

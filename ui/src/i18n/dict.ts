@@ -1001,6 +1001,7 @@ export const DICT = {
   'Le volet a bougé, appairer quand même': ['The shutter moved, pair anyway'],
   'Radio io': ['io radio'],
   'Chaque geste (capture, émission, échec) est enregistré dans une trace conservée sur le boîtier, même après un redémarrage : <link>ouvrir la trace io</link>.': ['Every gesture (capture, transmission, failure) is recorded in a trace kept on the box, even after a restart: <link>open the io trace</link>.'],
+  'Le volet a bougé à l\'appairage, mais n\'obéit pas ?': ['The shutter moved during pairing, but does not obey?'],
   '4. Tester, puis nommer': ['4. Test, then name'],
   'Le moteur peut mettre un instant à répondre. Ces boutons pilotent le volet que tu viens d\'appairer.': ['The motor may take a moment to respond. These buttons control the shutter you have just paired.'],
   'Il est déjà dans l\'onglet Volets. Donne-lui un nom pour le retrouver, Home Assistant compris.': ['It is already in the Shutters tab. Give it a name to find it again, in Home Assistant too.'],

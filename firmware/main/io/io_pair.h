@@ -50,6 +50,7 @@ bool io_frame_crc_ok(const uint8_t *frame, int n);
 void io_frame_hex_public(const uint8_t *frame, int n, char *out, size_t cap);
 /* Nom de marque d'apres le man_id capte du 0x30 (0x02 Somfy / 0x01 Velux), pour le panneau avance. */
 const char *io_man_name(uint8_t man_id);
+bool io_man_is_somfy(uint8_t man_id);
 /* Octet de commande d'une trame io (offset fixe), ou 0xFF si la trame est trop courte. Pour que les
  * sondes de diagnostic (radio.c, C) nomment une trame captee sans connaitre la disposition io. */
 uint8_t io_frame_cmd(const uint8_t *frame, int n);
@@ -69,6 +70,9 @@ bool io_make_random_identity(const uint8_t rnd[19], uint64_t seed_us,
  * journal de diagnostic ; passer NULL/NULL si on n'en veut pas. */
 int io_hc_pair_1w(const io_profile_t *profile, const uint8_t src[3], const uint8_t key[16],
                   uint8_t *out_frame, int *out_len);
+/* Le 0x30 suivi des 0x20 et du 0x2e d'une telecommande Somfy io, au rythme mesure (IO_SOMFY_PAIR_STEPS). */
+int io_hc_pair_1w_somfy(const io_profile_t *profile, const uint8_t src[3], const uint8_t key[16],
+                        uint8_t *out_frame, int *out_len);
 /* Ceremonie d'ajout complete (recette iohc-flipper, Somfy et Velux) : 0x39 signe (notre adresse),
  * 0x30 vers 4 destinations (man_id CAPTE), puis STOP et DESCENTE signes. out_frame recoit le 0x30. */
 int io_hc_pair_1w_ceremony(const io_profile_t *profile, const uint8_t src[3], const uint8_t key[16],

@@ -61,6 +61,9 @@ int io_radio_tx_frame(const uint8_t *io_bytes, uint8_t n);
  * esp_timer. `actual_start_us` recoit l'instant effectif de remplissage de la FIFO. */
 int io_radio_tx_frame_at(const uint8_t *io_bytes, uint8_t n, int64_t data_start_us,
                          int64_t *actual_start_us);
+/* La meme, sans rien ecrire : une ligne au port serie prend pres de 10 ms, trop entre deux copies a 25 ms.
+ * L'appelant journalise la trame une fois la suite finie. */
+int io_radio_tx_frame_quiet(const uint8_t *io_bytes, uint8_t n, int64_t data_start_us, int64_t *actual_start_us);
 int io_radio_rx_packet(uint8_t *buf, size_t max, uint32_t timeout_ms);
 /* Releve d'une ecoute : synchros suivies d'octets illisibles, niveau le plus fort, niveau de la derniere trame. */
 typedef struct { uint32_t broken; int8_t peak_dbm; int8_t frame_dbm; } io_rx_stats_t;
